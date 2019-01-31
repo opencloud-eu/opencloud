@@ -36,7 +36,7 @@ func brokerFindCommand() *command {
 			return formatError(res.Status)
 		}
 
-		fmt.Printf("resource can be found at %s\n", res.ProviderInfo.Location)
+		fmt.Printf("resource can be found at %s\n", res.StorageProvider.Endpoint)
 		return nil
 	}
 	return cmd
