@@ -58,6 +58,22 @@ func (s *svc) doMove(w http.ResponseWriter, r *http.Request) {
 
 	dst := urlPath[len(baseURI):]
 
+	if overwrite == "F" {
+		dstStatReq := &storageproviderv0alphapb.StatRequest{Filename: dst}
+		dstStatRes, err := client.Stat(ctx, dstStatReq)
+		if err != nil {
+			logger.Error(ctx, err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		if dstStatRes.Status.Code == rpcpb.Code_CODE_OK {
+			logger.Println(ctx, "destination already exists: ", dst)
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+	}
+
 	req := &storageproviderv0alphapb.MoveRequest{SourceFilename: src, TargetFilename: dst}
 	res, err := client.Move(ctx, req)
 	if err != nil {
