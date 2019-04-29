@@ -46,8 +46,7 @@ type config struct {
 }
 
 type svc struct {
-	prefix  string
-	handler http.Handler
+	prefix string
 }
 
 func (s *svc) Prefix() string {
