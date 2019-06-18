@@ -20,22 +20,45 @@ package ocssvc
 
 import (
 	"net/http"
-
-	"github.com/cs3org/reva/pkg/appctx"
 )
 
-// the config for the ocs api
-func (s *svc) doConfig(w http.ResponseWriter, r *http.Request) {
-	res := &Response{
-		OCS: &Payload{
-			Meta: MetaOK,
-			Data: s.c.Config,
-		},
-	}
+// ConfigHandler renders the config endpoint
+type ConfigHandler struct {
+	c ConfigData
+}
 
-	err := WriteOCSResponse(w, r, res)
-	if err != nil {
-		appctx.GetLogger(r.Context()).Error().Err(err).Msg("error writing ocs response")
-		w.WriteHeader(http.StatusInternalServerError)
+func (h *ConfigHandler) init(c *Config) {
+	h.c = c.Config
+	// config
+	if h.c.Version == "" {
+		h.c.Version = "1.7"
 	}
+	if h.c.Website == "" {
+		h.c.Website = "reva"
+	}
+	if h.c.Host == "" {
+		h.c.Host = "" // TODO get from context?
+	}
+	if h.c.Contact == "" {
+		h.c.Contact = ""
+	}
+	if h.c.SSL == "" {
+		h.c.SSL = "false" // TODO get from context?
+	}
+}
+
+// Handler renders the config
+func (h *ConfigHandler) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		WriteOCSSuccess(w, r, h.c)
+	})
+}
+
+// ConfigData holds basic config
+type ConfigData struct {
+	Version string `json:"version" xml:"version"`
+	Website string `json:"website" xml:"website"`
+	Host    string `json:"host" xml:"host"`
+	Contact string `json:"contact" xml:"contact"`
+	SSL     string `json:"ssl" xml:"ssl"`
 }
