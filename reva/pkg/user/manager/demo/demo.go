@@ -47,7 +47,7 @@ func (m *manager) GetUser(ctx context.Context, username string) (*user.User, err
 }
 
 func (m *manager) FindUsers(ctx context.Context, query string) ([]*user.User, error) {
-	return []*user.User{}, nil // FIXME implement IsInGroup for demo user manager
+	return []*user.User{}, nil // FIXME implement FindUsers for demo user manager
 }
 
 func (m *manager) GetUserGroups(ctx context.Context, username string) ([]string, error) {
