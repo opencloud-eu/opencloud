@@ -25,8 +25,10 @@ import (
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/iframeuisvc"
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/ocdavsvc"
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/ocssvc"
+	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/oidcprovider"
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/preferencessvc"
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/prometheussvc"
 	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/webuisvc"
+	_ "github.com/cs3org/reva/cmd/revad/svcs/httpsvcs/wellknown"
 	// Add your own service here
 )
