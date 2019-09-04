@@ -76,7 +76,7 @@ func (h *VersionsHandler) doListVersions(w http.ResponseWriter, r *http.Request,
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
 
-	_, status, err := readPropfind(r.Body)
+	pf, status, err := readPropfind(r.Body)
 	if err != nil {
 		log.Error().Err(err).Msg("error reading propfind request")
 		w.WriteHeader(status)
@@ -166,7 +166,12 @@ func (h *VersionsHandler) doListVersions(w http.ResponseWriter, r *http.Request,
 		infos = append(infos, vi)
 	}
 
-	propRes, err := s.formatPropfind(ctx, infos)
+	// <d:getlastmodified>Thu, 29 Aug 2019 15:22:34 GMT</d:getlastmodified>
+	// <d:getcontentlength>7</d:getcontentlength>
+	// <d:resourcetype/>
+	// <d:getetag>fdd850ceb59bf839e8174a99c699fbae</d:getetag>
+	// <d:getcontenttype>text/markdown</d:getcontenttype>
+	propRes, err := s.formatPropfind(ctx, &pf, infos)
 	if err != nil {
 		log.Error().Err(err).Msg("error formatting propfind")
 		w.WriteHeader(http.StatusInternalServerError)
