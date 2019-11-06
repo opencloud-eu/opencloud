@@ -33,6 +33,7 @@ func init() {
 type strategy struct{}
 
 // New returns a new auth strategy that checks for basic auth.
+// See https://tools.ietf.org/html/rfc7617
 func New(m map[string]interface{}) (auth.CredentialStrategy, error) {
 	return &strategy{}, nil
 }
@@ -40,9 +41,16 @@ func New(m map[string]interface{}) (auth.CredentialStrategy, error) {
 func (s *strategy) GetCredentials(w http.ResponseWriter, r *http.Request) (*auth.Credentials, error) {
 	id, secret, ok := r.BasicAuth()
 	if !ok {
-		// TODO make realm configurable
-		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, r.Host))
 		return nil, fmt.Errorf("no basic auth provided")
 	}
-	return &auth.Credentials{ClientID: id, ClientSecret: secret}, nil
+	return &auth.Credentials{Type: "basic", ClientID: id, ClientSecret: secret}, nil
+}
+
+func (s *strategy) AddWWWAuthenticate(w http.ResponseWriter, r *http.Request, realm string) {
+	// TODO read realm from forwarded header?
+	if realm == "" {
+		// fall back to hostname if not configured
+		realm = r.Host
+	}
+	w.Header().Add("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, realm))
 }
