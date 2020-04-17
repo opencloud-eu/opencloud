@@ -22,8 +22,10 @@ import (
 	"context"
 	"encoding/json"
 	"io/ioutil"
+	"strings"
 
-	ocmauthorizer "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	"github.com/cs3org/reva/pkg/errtypes"
 	"github.com/cs3org/reva/pkg/ocm/provider"
 	"github.com/cs3org/reva/pkg/ocm/provider/authorizer/registry"
@@ -47,7 +49,7 @@ func New(m map[string]interface{}) (provider.Authorizer, error) {
 	if err != nil {
 		return nil, err
 	}
-	providers := []*ocmauthorizer.ProviderInfo{}
+	providers := []*ocmprovider.ProviderInfo{}
 	err = json.Unmarshal(f, &providers)
 	if err != nil {
 		return nil, err
@@ -64,14 +66,33 @@ type config struct {
 }
 
 type authorizer struct {
-	providers []*ocmauthorizer.ProviderInfo
+	providers []*ocmprovider.ProviderInfo
 }
 
-func (a *authorizer) IsProviderAllowed(ctx context.Context, domain string) error {
-	for _, u := range a.providers {
-		if u.Domain == domain {
+func (a *authorizer) GetInfoByDomain(ctx context.Context, domain string) (*ocmprovider.ProviderInfo, error) {
+	for _, p := range a.providers {
+		if p.Domain == domain {
+			return p, nil
+		}
+	}
+	return nil, errtypes.NotFound(domain)
+}
+
+func (a *authorizer) IsProviderAllowed(ctx context.Context, user *userpb.User) error {
+	domainSplit := strings.Split(user.Mail, "@")
+	if len(domainSplit) != 2 {
+		return errtypes.NotSupported("Email " + user.Mail)
+	}
+
+	for _, p := range a.providers {
+		if p.Domain == domainSplit[1] {
 			return nil
 		}
 	}
-	return errtypes.NotFound(domain)
+
+	return errtypes.NotFound(domainSplit[1])
+}
+
+func (a *authorizer) ListAllProviders(ctx context.Context) ([]*ocmprovider.ProviderInfo, error) {
+	return a.providers, nil
 }
