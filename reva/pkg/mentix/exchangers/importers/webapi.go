@@ -31,28 +31,28 @@ type WebAPIImporter struct {
 }
 
 // Activate activates the importer.
-func (exporter *WebAPIImporter) Activate(conf *config.Configuration, log *zerolog.Logger) error {
-	if err := exporter.BaseRequestImporter.Activate(conf, log); err != nil {
+func (importer *WebAPIImporter) Activate(conf *config.Configuration, log *zerolog.Logger) error {
+	if err := importer.BaseRequestImporter.Activate(conf, log); err != nil {
 		return err
 	}
 
 	// Store WebAPI specifics
-	exporter.SetEndpoint(conf.Importers.WebAPI.Endpoint)
-	exporter.SetEnabledConnectors(conf.Importers.WebAPI.EnabledConnectors)
+	importer.SetEndpoint(conf.Importers.WebAPI.Endpoint, conf.Importers.WebAPI.IsProtected)
+	importer.SetEnabledConnectors(conf.Importers.WebAPI.EnabledConnectors)
 
-	exporter.registerSiteActionHandler = webapi.HandleRegisterSiteQuery
-	exporter.unregisterSiteActionHandler = webapi.HandleUnregisterSiteQuery
+	importer.registerSiteActionHandler = webapi.HandleRegisterSiteQuery
+	importer.unregisterSiteActionHandler = webapi.HandleUnregisterSiteQuery
 
 	return nil
 }
 
 // GetID returns the ID of the importer.
-func (exporter *WebAPIImporter) GetID() string {
+func (importer *WebAPIImporter) GetID() string {
 	return config.ImporterIDWebAPI
 }
 
 // GetName returns the display name of the importer.
-func (exporter *WebAPIImporter) GetName() string {
+func (importer *WebAPIImporter) GetName() string {
 	return "WebAPI"
 }
 
