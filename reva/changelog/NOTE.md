@@ -1,55 +1,80 @@
-Changelog for reva 1.6.0 (2021-02-16)
+Changelog for reva 1.7.0 (2021-04-19)
 =======================================
 
-The following sections list the changes in reva 1.6.0 relevant to
+The following sections list the changes in reva 1.7.0 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
- * Fix #1425: Align href URL encoding with oc10
- * Fix #1461: Fix public link webdav permissions
+ * Fix #1619: Fixes for enabling file sharing in EOS
+ * Fix #1576: Fix etag changing only once a second
+ * Fix #1634: Mentix site authorization status changes
+ * Fix #1625: Make local file connector more error tolerant
+ * Fix #1526: Fix webdav file versions endpoint bugs
  * Fix #1457: Cloning of internal mesh data lost some values
- * Fix #1429: Purge non-empty dirs from trash-bin
- * Fix #1408: Get error status from trash-bin response
- * Enh #1451: Render additional share with in ocs sharing api
- * Enh #1424: We categorized the list of expected failures
- * Enh #1434: CERNBox REST driver for groupprovider service
- * Enh #1400: Checksum support
- * Enh #1431: Update npm packages to fix vulnerabilities
- * Enh #1415: Indicate in EOS containers that TUS is not supported
- * Enh #1402: Parse EOS sys ACLs to generate CS3 resource permissions
- * Enh #1477: Set quota when creating home directory in EOS
- * Enh #1416: Use updated etag of home directory even if it is cached
- * Enh #1478: Enhance error handling for grappa REST drivers
- * Enh #1453: Add functionality to share resources with groups
- * Enh #99: Add stubs and manager for groupprovider service
- * Enh #1462: Hash public share passwords
- * Enh #1464: LDAP driver for the groupprovider service
- * Enh #1430: Capture non-deterministic behavior on storages
- * Enh #1456: Fetch user groups in OIDC and LDAP backend
- * Enh #1429: Add s3ng storage driver, storing blobs in a s3-compatible blobstore
- * Enh #1467: Align default location for xrdcopy binary
+ * Fix #1597: Check for ENOTDIR on readlink error
+ * Fix #1636: Skip file check for OCM data transfers
+ * Fix #1552: Fix a bunch of trashbin related issues
+ * Fix #1: Bump meshdirectory-web to 1.0.2
+ * Chg #1562: Modularize api token management in GRAPPA drivers
+ * Chg #1452: Separate blobs from metadata in the ocis storage driver
+ * Enh #1514: Add grpc test suite for the storage provider
+ * Enh #1466: Add integration tests for the s3ng driver
+ * Enh #1521: Clarify expected failures
+ * Enh #1624: Add wrappers for EOS and EOS Home storage drivers
+ * Enh #1563: Implement cs3.sharing.collaboration.v1beta1.Share.ShareType
+ * Enh #1411: Make InsecureSkipVerify configurable
+ * Enh #1106: Make command to run litmus tests
+ * Enh #1502: Bump meshdirectory-web to v1.0.4
+ * Enh #1502: New MeshDirectory HTTP service UI frontend with project branding
+ * Enh #1405: Quota querying and tree accounting
+ * Enh #1527: Add FindAcceptedUsers method to OCM Invite API
+ * Enh #1149: Add CLI Commands for OCM invitation workflow
+ * Enh #1629: Implement checksums in the owncloud storage
+ * Enh #1528: Port drone pipeline definition to starlark
+ * Enh #110: Add signature authentication for public links
+ * Enh #1495: SQL driver for the publicshare service
+ * Enh #1588: Make the additional info attribute for shares configurable
+ * Enh #1595: Add site account registration panel
+ * Enh #1506: Site Accounts service for API keys
+ * Enh #116: Enhance storage registry with virtual views and regular expressions
+ * Enh #1513: Add stubs for storage spaces manipulation
 
 Details
 -------
 
- * Bugfix #1425: Align href URL encoding with oc10
+ * Bugfix #1619: Fixes for enabling file sharing in EOS
 
-   We now use the same percent encoding for URLs in WebDAV href properties as ownCloud 10.
+   https://github.com/cs3org/reva/pull/1619
 
-   https://github.com/owncloud/ocis/issues/1120
-   https://github.com/owncloud/ocis/issues/1296
-   https://github.com/owncloud/ocis/issues/1307
-   https://github.com/cs3org/reva/pull/1425
-   https://github.com/cs3org/reva/pull/1472
+ * Bugfix #1576: Fix etag changing only once a second
 
- * Bugfix #1461: Fix public link webdav permissions
+   We fixed a problem with the owncloud storage driver only considering the mtime with a second
+   resolution for the etag calculation.
 
-   We now correctly render `oc:permissions` on the root collection of a publicly shared folder
-   when it has more than read permissions.
+   https://github.com/cs3org/reva/pull/1576
 
-   https://github.com/cs3org/reva/pull/1461
+ * Bugfix #1634: Mentix site authorization status changes
+
+   If a site changes its authorization status, Mentix did not update its internal data to reflect
+   this change. This PR fixes this issue.
+
+   https://github.com/cs3org/reva/pull/1634
+
+ * Bugfix #1625: Make local file connector more error tolerant
+
+   The local file connector caused Reva to throw an exception if the local file for storing site
+   data couldn't be loaded. This PR changes this behavior so that only a warning is logged.
+
+   https://github.com/cs3org/reva/pull/1625
+
+ * Bugfix #1526: Fix webdav file versions endpoint bugs
+
+   Etag and error code related bugs have been fixed for the webdav file versions endpoint and
+   removed from the expected failures file.
+
+   https://github.com/cs3org/reva/pull/1526
 
  * Bugfix #1457: Cloning of internal mesh data lost some values
 
@@ -58,138 +83,220 @@ Details
 
    https://github.com/cs3org/reva/pull/1457
 
- * Bugfix #1429: Purge non-empty dirs from trash-bin
+ * Bugfix #1597: Check for ENOTDIR on readlink error
 
-   This wasn't possible before if the directory was not empty
+   The deconstructed storage driver now handles ENOTDIR errors when `node.Child()` is called
+   for a path containing a path segment that is actually a file.
 
-   https://github.com/cs3org/reva/pull/1429
+   https://github.com/owncloud/ocis/issues/1239
+   https://github.com/cs3org/reva/pull/1597
 
- * Bugfix #1408: Get error status from trash-bin response
+ * Bugfix #1636: Skip file check for OCM data transfers
 
-   Previously the status code was gathered from the wrong response.
+   https://github.com/cs3org/reva/pull/1636
 
-   https://github.com/cs3org/reva/pull/1408
+ * Bugfix #1552: Fix a bunch of trashbin related issues
 
- * Enhancement #1451: Render additional share with in ocs sharing api
+   Fixed these issues:
 
-   Recipients can now be distinguished by their email, which is rendered as additional info in the
-   ocs api for share and file owners as well as share recipients.
+   - Complete: Deletion time in trash bin shows a wrong date - Complete: shared trash status code -
+   Partly: invalid webdav responses for unauthorized requests. - Partly: href in trashbin
+   PROPFIND response is wrong
 
-   https://github.com/owncloud/ocis/issues/1190
-   https://github.com/cs3org/reva/pull/1451
+   Complete means there are no expected failures left. Partly means there are some scenarios
+   left.
 
- * Enhancement #1424: We categorized the list of expected failures
+   https://github.com/cs3org/reva/pull/1552
 
-   We categorized all expected failures into _File_ (Basic file management like up and download,
-   move, copy, properties, trash, versions and chunking), _Sync_ (Synchronization features
-   like etag propagation, setting mtime and locking files), _Share_ (File and sync features in a
-   shared scenario), _User management_ (User and group management features) and _Other_ (API,
-   search, favorites, config, capabilities, not existing endpoints, CORS and others). The
-   [Review and fix the tests that have sharing step to work with
-   ocis](https://github.com/owncloud/core/issues/38006) reference has been removed, as we
-   now have the sharing category
+ * Bugfix #1: Bump meshdirectory-web to 1.0.2
 
-   https://github.com/owncloud/core/issues/38006
-   https://github.com/cs3org/reva/pull/1424
+   Updated meshdirectory-web mod to version 1.0.2 that contains fixes for OCM invite API links
+   generation.
 
- * Enhancement #1434: CERNBox REST driver for groupprovider service
+   https://github.com/sciencemesh/meshdirectory-web/pull/1
 
-   https://github.com/cs3org/reva/pull/1434
+ * Change #1562: Modularize api token management in GRAPPA drivers
 
- * Enhancement #1400: Checksum support
+   This PR moves the duplicated api token management methods into a seperate utils package
 
-   We now support checksums on file uploads and PROPFIND results. On uploads, the ocdav service
-   now forwards the `OC-Checksum` (and the similar TUS `Upload-Checksum`) header to the storage
-   provider. We added an internal http status code that allows storage drivers to return checksum
-   errors. On PROPFINDs, ocdav now renders the `<oc:checksum>` header in a bug compatible way for
-   oc10 backward compatibility with existing clients. Finally, GET and HEAD requests now return
-   the `OC-Checksum` header.
+   https://github.com/cs3org/reva/issues/1562
 
-   https://github.com/owncloud/ocis/issues/1291
-   https://github.com/owncloud/ocis/issues/1316
-   https://github.com/cs3org/reva/pull/1400
-   https://github.com/owncloud/core/pull/38304
+ * Change #1452: Separate blobs from metadata in the ocis storage driver
 
- * Enhancement #1431: Update npm packages to fix vulnerabilities
+   We changed the ocis storage driver to keep the file content separate from the metadata by
+   storing the blobs in a separate directory. This allows for using a different (potentially
+   faster) storage for the metadata.
 
-   https://github.com/cs3org/reva/pull/1431
+   **Note** This change makes existing ocis storages incompatible with the new code.
 
- * Enhancement #1415: Indicate in EOS containers that TUS is not supported
+   We also streamlined the ocis and the s3ng drivers so that most of the code is shared between them.
 
-   The OCDAV propfind response previously hardcoded the TUS headers due to which clients such as
-   phoenix used the TUS protocol for uploads, which EOS doesn't support. Now we pass this property
-   as an opaque entry in the containers metadata.
+   https://github.com/cs3org/reva/pull/1452
 
-   https://github.com/cs3org/reva/pull/1415
+ * Enhancement #1514: Add grpc test suite for the storage provider
 
- * Enhancement #1402: Parse EOS sys ACLs to generate CS3 resource permissions
+   A new test suite has been added which tests the grpc interface to the storage provider. It
+   currently runs against the ocis and the owncloud storage drivers.
 
-   https://github.com/cs3org/reva/pull/1402
+   https://github.com/cs3org/reva/pull/1514
 
- * Enhancement #1477: Set quota when creating home directory in EOS
+ * Enhancement #1466: Add integration tests for the s3ng driver
 
-   https://github.com/cs3org/reva/pull/1477
+   We extended the integration test suite to also run all tests against the s3ng driver.
 
- * Enhancement #1416: Use updated etag of home directory even if it is cached
+   https://github.com/cs3org/reva/pull/1466
 
-   We cache the home directory and shares folder etags as calculating these is an expensive
-   process. But if these directories were updated after the previously calculated etag was
-   cached, we can ignore this calculation and directly return the new one.
+ * Enhancement #1521: Clarify expected failures
 
-   https://github.com/cs3org/reva/pull/1416
+   Some features, while covered by the ownCloud 10 acceptance tests, will not be implmented for
+   now: - blacklisted / ignored files, because ocis/reva don't need to blacklist `.htaccess`
+   files - `OC-LazyOps` support was [removed from the
+   clients](https://github.com/owncloud/client/pull/8398). We are thinking about [a state
+   machine for uploads to properly solve that scenario and also list the state of files in progress
+   in the web ui](https://github.com/owncloud/ocis/issues/214). The expected failures
+   files now have a dedicated _Won't fix_ section for these items.
 
- * Enhancement #1478: Enhance error handling for grappa REST drivers
+   https://github.com/owncloud/ocis/issues/214
+   https://github.com/cs3org/reva/pull/1521
+   https://github.com/owncloud/client/pull/8398
 
-   https://github.com/cs3org/reva/pull/1478
+ * Enhancement #1624: Add wrappers for EOS and EOS Home storage drivers
 
- * Enhancement #1453: Add functionality to share resources with groups
+   For CERNBox, we need the mount ID to be configured according to the owner of a resource. Setting
+   this in the storageprovider means having different instances of this service to cater to
+   different users, which does not scale. This driver forms a wrapper around the EOS driver and
+   sets the mount ID according to a configurable mapping based on the owner of the resource.
 
-   https://github.com/cs3org/reva/pull/1453
+   https://github.com/cs3org/reva/pull/1624
 
- * Enhancement #99: Add stubs and manager for groupprovider service
+ * Enhancement #1563: Implement cs3.sharing.collaboration.v1beta1.Share.ShareType
 
-   Recently, there was a separation of concerns with regard to users and groups in CS3APIs. This PR
-   adds the required stubs and drivers for the group manager.
+   Interface method Share() in pkg/ocm/share/share.go now has a share type parameter.
 
-   https://github.com/cs3org/cs3apis/pull/99
-   https://github.com/cs3org/cs3apis/pull/102
-   https://github.com/cs3org/reva/pull/1358
+   https://github.com/cs3org/reva/pull/1563
 
- * Enhancement #1462: Hash public share passwords
+ * Enhancement #1411: Make InsecureSkipVerify configurable
 
-   The share passwords were only base64 encoded. Added hashing using bcrypt with configurable
-   hash cost.
+   Add `InsecureSkipVerify` field to `metrics.Config` struct and update examples to include
+   it.
 
-   https://github.com/cs3org/reva/pull/1462
+   https://github.com/cs3org/reva/issues/1411
 
- * Enhancement #1464: LDAP driver for the groupprovider service
+ * Enhancement #1106: Make command to run litmus tests
 
-   https://github.com/cs3org/reva/pull/1464
+   This updates adds an extra make command to run litmus tests via make. `make litmus-test`
+   executes the tests.
 
- * Enhancement #1430: Capture non-deterministic behavior on storages
+   https://github.com/cs3org/reva/issues/1106
+   https://github.com/cs3org/reva/pull/1543
 
-   As a developer creating/maintaining a storage driver I want to be able to validate the
-   atomicity of all my storage driver operations. * Test for: Start 2 uploads, pause the first one,
-   let the second one finish first, resume the first one at some point in time. Both uploads should
-   finish. Needs to result in 2 versions, last finished is the most recent version. * Test for:
-   Start 2 MKCOL requests with the same path, one needs to fail.
+ * Enhancement #1502: Bump meshdirectory-web to v1.0.4
 
-   https://github.com/cs3org/reva/pull/1430
+   Updated meshdirectory-web version to v.1.0.4 bringing multiple UX improvements in provider
+   list and map.
 
- * Enhancement #1456: Fetch user groups in OIDC and LDAP backend
+   https://github.com/cs3org/reva/issues/1502
+   https://github.com/sciencemesh/meshdirectory-web/pull/2
+   https://github.com/sciencemesh/meshdirectory-web/pull/3
 
-   https://github.com/cs3org/reva/pull/1456
+ * Enhancement #1502: New MeshDirectory HTTP service UI frontend with project branding
 
- * Enhancement #1429: Add s3ng storage driver, storing blobs in a s3-compatible blobstore
+   We replaced the temporary version of web frontend of the mesh directory http service with a new
+   redesigned & branded one. Because the new version is a more complex Vue SPA that contains image,
+   css and other assets, it is now served from a binary package distribution that was generated
+   using the [github.com/rakyll/statik](https://github.com/rakyll/statik) package. The
+   `http.services.meshdirectory.static` config option was obsoleted by this change.
 
-   We added a new storage driver (s3ng) which stores the file metadata on a local filesystem
-   (reusing the decomposed filesystem of the ocis driver) and the actual content as blobs in any
-   s3-compatible blobstore.
+   https://github.com/cs3org/reva/issues/1502
 
-   https://github.com/cs3org/reva/pull/1429
+ * Enhancement #1405: Quota querying and tree accounting
 
- * Enhancement #1467: Align default location for xrdcopy binary
+   The ocs api now returns the user quota for the users home storage. Furthermore, the ocis storage
+   driver now reads the quota from the extended attributes of the user home or root node and
+   implements tree size accounting. Finally, ocdav PROPFINDS now handle the
+   `DAV:quota-used-bytes` and `DAV:quote-available-bytes` properties.
 
-   https://github.com/cs3org/reva/pull/1467
+   https://github.com/cs3org/reva/pull/1405
+   https://github.com/cs3org/reva/pull/1491
+
+ * Enhancement #1527: Add FindAcceptedUsers method to OCM Invite API
+
+   https://github.com/cs3org/reva/pull/1527
+
+ * Enhancement #1149: Add CLI Commands for OCM invitation workflow
+
+   This adds a couple of CLI commands, `ocm-invite-generate` and `ocm-invite-forward` to
+   generate and forward ocm invitation tokens respectively.
+
+   https://github.com/cs3org/reva/issues/1149
+
+ * Enhancement #1629: Implement checksums in the owncloud storage
+
+   Implemented checksums in the owncloud storage driver.
+
+   https://github.com/cs3org/reva/pull/1629
+
+ * Enhancement #1528: Port drone pipeline definition to starlark
+
+   Having the pipeline definition as a starlark script instead of plain yaml greatly improves the
+   flexibility and allows for removing lots of duplicated definitions.
+
+   https://github.com/cs3org/reva/pull/1528
+
+ * Enhancement #110: Add signature authentication for public links
+
+   Implemented signature authentication for public links in addition to the existing password
+   authentication. This allows web clients to efficiently download files from password
+   protected public shares.
+
+   https://github.com/cs3org/cs3apis/issues/110
+   https://github.com/cs3org/reva/pull/1590
+
+ * Enhancement #1495: SQL driver for the publicshare service
+
+   https://github.com/cs3org/reva/pull/1495
+
+ * Enhancement #1588: Make the additional info attribute for shares configurable
+
+   AdditionalInfoAttribute can be configured via the `additional_info_attribute` key in the
+   form of a Go template string. If not explicitly set, the default value is `{{.Mail}}`
+
+   https://github.com/cs3org/reva/pull/1588
+
+ * Enhancement #1595: Add site account registration panel
+
+   This PR adds a site account registration panel to the site accounts service. It also removes
+   site registration from the xcloud metrics driver.
+
+   https://github.com/cs3org/reva/pull/1595
+
+ * Enhancement #1506: Site Accounts service for API keys
+
+   This update adds a new service to Reva that handles site accounts creation and management.
+   Registered sites can be assigned an API key through a simple web interface which is also part of
+   this service. This API key can then be used to identify a user and his/her associated (vendor or
+   partner) site.
+
+   Furthermore, Mentix was extended to make use of this new service. This way, all sites now have a
+   stable and unique site ID that not only avoids ID collisions but also introduces a new layer of
+   security (i.e., sites can only be modified or removed using the correct API key).
+
+   https://github.com/cs3org/reva/pull/1506
+
+ * Enhancement #116: Enhance storage registry with virtual views and regular expressions
+
+   Add the functionality to the storage registry service to handle user requests for references
+   which can span across multiple storage providers, particularly useful for cases where
+   directories are sharded across providers or virtual views are expected.
+
+   https://github.com/cs3org/cs3apis/pull/116
+   https://github.com/cs3org/reva/pull/1570
+
+ * Enhancement #1513: Add stubs for storage spaces manipulation
+
+   This PR adds stubs for the storage space CRUD methods in the storageprovider service and makes
+   the expired shares janitor configureable in the publicshares SQL driver.
+
+   https://github.com/cs3org/reva/pull/1513
 
 
