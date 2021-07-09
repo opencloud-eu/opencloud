@@ -1,103 +1,164 @@
-Changelog for reva 1.9.0 (2021-06-23)
+Changelog for reva 1.9.1 (2021-07-09)
 =======================================
 
-The following sections list the changes in reva 1.9.0 relevant to
+The following sections list the changes in reva 1.9.1 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
- * Fix #1815: Drone CI - patch the 'store-dev-release' job to fix malformed requests
- * Fix #1765: 'golang:alpine' as base image & CGO_ENABLED just for the CLI
- * Chg #1721: Absolute and relative references
- * Enh #1810: Add arbitrary metadata support to EOS
- * Enh #1774: Add user ID cache warmup to EOS storage driver
- * Enh #1471: EOEGrpc progress. Logging discipline and error handling
- * Enh #1811: Harden public shares signing
- * Enh #1793: Remove the user id from the trashbin key
- * Enh #1795: Increase trashbin restore API compatibility
- * Enh #1516: Use UidNumber and GidNumber fields in User objects
- * Enh #1820: Tag v1.9.0
+ * Fix #1843: Correct Dockerfile path for the reva CLI and alpine3.13 as builder
+ * Fix #1835: Cleanup owncloudsql driver
+ * Fix #1868: Minor fixes to the grpc/http plugin: checksum, url escaping
+ * Fix #1885: Fix template in eoshomewrapper to use context user rather than resource
+ * Fix #1833: Properly handle name collisions for deletes in the owncloud driver
+ * Fix #1874: Use the original file mtime during upload
+ * Fix #1854: Add the uid/gid to the url for eos
+ * Fix #1848: Fill in missing gid/uid number with nobody
+ * Fix #1831: Make the ocm-provider endpoint in the ocmd service unprotected
+ * Fix #1808: Use empty array in OCS Notifications endpoints
+ * Fix #1825: Raise max grpc message size
+ * Fix #1828: Send a proper XML header with error messages
+ * Chg #1828: Remove the oidc provider in order to upgrad mattn/go-sqlite3 to v1.14.7
+ * Enh #1834: Add API key to Mentix GOCDB connector
+ * Enh #1855: Minor optimization in parsing EOS ACLs
+ * Enh #1873: Update the EOS image tag to be for revad-eos image
+ * Enh #1802: Introduce list spaces
+ * Enh #1849: Add readonly interceptor
+ * Enh #1875: Simplify resource comparison
+ * Enh #1827: Support trashbin sub paths in the recycle API
 
 Details
 -------
 
- * Bugfix #1815: Drone CI - patch the 'store-dev-release' job to fix malformed requests
+ * Bugfix #1843: Correct Dockerfile path for the reva CLI and alpine3.13 as builder
 
-   Replace the backquotes that were used for the date component of the URL with the
-   POSIX-confirmant command substitution '$()'.
+   This was introduced on https://github.com/cs3org/reva/commit/117adad while porting the
+   configuration on .drone.yml to starlark.
 
-   https://github.com/cs3org/reva/pull/1815
+   Force golang:alpine3.13 as base image to prevent errors from Make when running on Docker
+   <20.10 as it happens on Drone
+   ref.https://gitlab.alpinelinux.org/alpine/aports/-/issues/12396
 
- * Bugfix #1765: 'golang:alpine' as base image & CGO_ENABLED just for the CLI
+   https://github.com/cs3org/reva/pull/1843
+   https://github.com/cs3org/reva/pull/1844
+   https://github.com/cs3org/reva/pull/1847
 
-   Some of the dependencies used by revad need CGO to be enabled in order to work. We also need to
-   install the 'mime-types' in alpine to correctly detect them on the storage-providers.
+ * Bugfix #1835: Cleanup owncloudsql driver
 
-   The CGO_ENABLED=0 flag was added to the docker build flags so that it will produce a static
-   build. This allows usage of the 'scratch' image for reduction of the docker image size (e.g. the
-   reva cli).
+   Use `owncloudsql` string when returning errors and removed copyMD as it does not need to copy
+   metadata from files.
 
-   https://github.com/cs3org/reva/issues/1765
-   https://github.com/cs3org/reva/pull/1766
-   https://github.com/cs3org/reva/pull/1797
+   https://github.com/cs3org/reva/pull/1835
 
- * Change #1721: Absolute and relative references
+ * Bugfix #1868: Minor fixes to the grpc/http plugin: checksum, url escaping
 
-   We unified the `Reference_Id` end `Reference_Path` types to a combined `Reference` that
-   contains both: - a `resource_id` property that can identify a node using a `storage_id` and an
-   `opaque_id` - a `path` property that can be used to represent absolute paths as well as paths
-   relative to the id based properties. While this is a breaking change it allows passing both:
-   absolute as well as relative references.
+   https://github.com/cs3org/reva/pull/1868
 
-   https://github.com/cs3org/reva/pull/1721
+ * Bugfix #1885: Fix template in eoshomewrapper to use context user rather than resource
 
- * Enhancement #1810: Add arbitrary metadata support to EOS
+   https://github.com/cs3org/reva/pull/1885
 
-   https://github.com/cs3org/reva/pull/1810
+ * Bugfix #1833: Properly handle name collisions for deletes in the owncloud driver
 
- * Enhancement #1774: Add user ID cache warmup to EOS storage driver
+   In the owncloud storage driver when we delete a file we append the deletion time to the file name.
+   If two fast consecutive deletes happened, the deletion time would be the same and if the two
+   files had the same name we ended up with only one file in the trashbin.
 
-   https://github.com/cs3org/reva/pull/1774
+   https://github.com/cs3org/reva/pull/1833
 
- * Enhancement #1471: EOEGrpc progress. Logging discipline and error handling
+ * Bugfix #1874: Use the original file mtime during upload
 
-   https://github.com/cs3org/reva/pull/1471
+   The decomposedfs was not using the original file mtime during uploads.
 
- * Enhancement #1811: Harden public shares signing
+   https://github.com/cs3org/reva/pull/1874
 
-   Makes golangci-lint happy as well
+ * Bugfix #1854: Add the uid/gid to the url for eos
 
-   https://github.com/cs3org/reva/pull/1811
+   https://github.com/cs3org/reva/pull/1854
 
- * Enhancement #1793: Remove the user id from the trashbin key
+ * Bugfix #1848: Fill in missing gid/uid number with nobody
 
-   We don't want to use the users uuid outside of the backend so I removed the id from the trashbin
-   file key.
+   When an LDAP server does not provide numeric uid or gid properties for a user we now fall back to a
+   configurable `nobody` id (default 99).
 
-   https://github.com/cs3org/reva/pull/1793
+   https://github.com/cs3org/reva/pull/1848
 
- * Enhancement #1795: Increase trashbin restore API compatibility
+ * Bugfix #1831: Make the ocm-provider endpoint in the ocmd service unprotected
 
-   * The precondition were not checked before doing a trashbin restore in the ownCloud dav API.
-   Without the checks the API would behave differently compared to the oC10 API. * The restore
-   response was missing HTTP headers like `ETag` * Update the name when restoring the file from
-   trashbin to a new target name
+   https://github.com/cs3org/reva/issues/1751
+   https://github.com/cs3org/reva/pull/1831
 
-   https://github.com/cs3org/reva/pull/1795
+ * Bugfix #1808: Use empty array in OCS Notifications endpoints
 
- * Enhancement #1516: Use UidNumber and GidNumber fields in User objects
+   https://github.com/cs3org/reva/pull/1808
 
-   Update instances where CS3API's `User` objects are created and used to use `GidNumber`, and
-   `UidNumber` fields instead of storing them in `Opaque` map.
+ * Bugfix #1825: Raise max grpc message size
 
-   https://github.com/cs3org/reva/issues/1516
+   As a workaround for listing larger folder we raised the `MaxCallRecvMsgSize` to 10MB. This
+   should be enough for ~15k files. The proper fix is implementing ListContainerStream in the
+   gateway, but we needed a way to test the web ui with larger collections.
 
- * Enhancement #1820: Tag v1.9.0
+   https://github.com/cs3org/reva/pull/1825
 
-   Bump release number to v1.9.0 as it contains breaking changes related to changing the
-   reference type.
+ * Bugfix #1828: Send a proper XML header with error messages
 
-   https://github.com/cs3org/reva/pull/1820
+   https://github.com/cs3org/reva/pull/1828
+
+ * Change #1828: Remove the oidc provider in order to upgrad mattn/go-sqlite3 to v1.14.7
+
+   In order to upgrade mattn/go-sqlite3 to v1.14.7, the odic provider service is removed, which
+   is possible because it is not used anymore
+
+   https://github.com/cs3org/reva/pull/1828
+   https://github.com/owncloud/ocis/pull/2209
+
+ * Enhancement #1834: Add API key to Mentix GOCDB connector
+
+   The PI (programmatic interface) of the GOCDB will soon require an API key; this PR adds the
+   ability to configure this key in Mentix.
+
+   https://github.com/cs3org/reva/pull/1834
+
+ * Enhancement #1855: Minor optimization in parsing EOS ACLs
+
+   https://github.com/cs3org/reva/pull/1855
+
+ * Enhancement #1873: Update the EOS image tag to be for revad-eos image
+
+   https://github.com/cs3org/reva/pull/1873
+
+ * Enhancement #1802: Introduce list spaces
+
+   The ListStorageSpaces call now allows listing all user homes and shared resources using a
+   storage space id. The gateway will forward requests to a specific storage provider when a
+   filter by id is given. Otherwise it will query all storage providers. Results will be
+   deduplicated. Currently, only the decomposed fs storage driver implements the necessary
+   logic to demonstrate the implmentation. A new `/dav/spaces` WebDAV endpoint to directly
+   access a storage space is introduced in a separate PR.
+
+   https://github.com/cs3org/reva/pull/1802
+   https://github.com/cs3org/reva/pull/1803
+
+ * Enhancement #1849: Add readonly interceptor
+
+   The readonly interceptor could be used to configure a storageprovider in readonly mode. This
+   could be handy in some migration scenarios.
+
+   https://github.com/cs3org/reva/pull/1849
+
+ * Enhancement #1875: Simplify resource comparison
+
+   We replaced ResourceEqual with ResourceIDEqual where possible.
+
+   https://github.com/cs3org/reva/pull/1875
+
+ * Enhancement #1827: Support trashbin sub paths in the recycle API
+
+   The recycle API could only act on the root items of the trashbin. Meaning if you delete a deep
+   tree, you couldn't restore just one file from that tree but you had to restore the whole tree. Now
+   listing, restoring and purging work also for sub paths in the trashbin.
+
+   https://github.com/cs3org/reva/pull/1827
 
 
