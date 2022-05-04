@@ -1,172 +1,426 @@
-Changelog for reva 2.2.0 (2022-04-12)
+Changelog for reva 2.3.0 (2022-05-02)
 =======================================
 
-The following sections list the changes in reva 2.2.0 relevant to
+The following sections list the changes in reva 2.3.0 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
- * Fix #3373: Fix the permissions attribute in propfind responses
- * Fix #2721: Fix locking and public link scope checker to make the WOPI server work
- * Fix #2668: Minor cleanup
- * Fix #2692: Ensure that the host in the ocs config endpoint has no protocol
- * Fix #2709: Decomposed FS: return precondition failed if already locked
- * Chg #2687: Allow link with no or edit permission
- * Chg #2658: Small clean up of the ocdav code
- * Enh #2691: Decomposed FS: return a reference to the parent
- * Enh #2708: Rework LDAP configuration of user and group providers
- * Enh #2665: Add embeddable ocdav go micro service
- * Enh #2715: Introduced quicklinks
- * Enh #3370: Enable all spaces members to list public shares
- * Enh #3370: Enable space members to list shares inside the space
- * Enh #2717: Add definitions for user and group events
+ * Fix #2693: Support editnew actions from MS Office
+ * Fix #2588: Dockerfile.revad-ceph to use the right base image
+ * Fix #2499: Removed check DenyGrant in resource permission
+ * Fix #2285: Accept new userid idp format
+ * Fix #2802: Fix the resource id handling for space shares
+ * Fix #2800: Fix spaceid parsing in spaces trashbin API
+ * Fix #2608: Respect the tracing_service_name config variable
+ * Fix #2742: Use exact match in login filter
+ * Fix #2759: Made uid, gid claims parsing more robust in OIDC auth provider
+ * Fix #2788: Return the correct file IDs on public link resources
+ * Fix #2322: Use RFC3339 for parsing dates
+ * Fix #2784: Disable storageprovider cache for the share jail
+ * Fix #2555: Fix site accounts endpoints
+ * Fix #2675: Updates Makefile according to latest go standards
+ * Fix #2572: Wait for nats server on middleware start
+ * Chg #2735: Avoid user enumeration
+ * Chg #2737: Bump go-cs3api
+ * Chg #2763: Change the oCIS and S3NG  storage driver blob store layout
+ * Chg #2596: Remove hash from public link urls
+ * Chg #2785: Implement workaround for chi.RegisterMethod
+ * Chg #2559: Do not encode webDAV ids to base64
+ * Chg #2740: Rename oc10 share manager driver
+ * Chg #2561: Merge oidcmapping auth manager into oidc
+ * Enh #2698: Make capabilities endpoint public, authenticate users is present
+ * Enh #2515: Enabling tracing by default if not explicitly disabled
+ * Enh #2686: Features for favorites xattrs in EOS, cache for scope expansion
+ * Enh #2494: Use sys ACLs for file permissions
+ * Enh #2522: Introduce events
+ * Enh #2811: Add event for created directories
+ * Enh #2798: Add additional fields to events to enable search
+ * Enh #2790: Fake providerids so API stays stable after beta
+ * Enh #2685: Enable federated account access
+ * Enh #1787: Add support for HTTP TPC
+ * Enh #2799: Add flag to enable unrestriced listing of spaces
+ * Enh #2560: Mentix PromSD extensions
+ * Enh #2741: Meta path for user
+ * Enh #2613: Externalize custom mime types configuration for storage providers
+ * Enh #2163: Nextcloud-based share manager for pkg/ocm/share
+ * Enh #2696: Preferences driver refactor and cbox sql implementation
+ * Enh #2052: New CS3API datatx methods
+ * Enh #2743: Add capability for public link single file edit
+ * Enh #2738: Site accounts site-global settings
+ * Enh #2672: Further Site Accounts improvements
+ * Enh #2549: Site accounts improvements
+ * Enh #2795: Add feature flags "projects" and "share_jail" to spaces capability
+ * Enh #2514: Reuse ocs role objects in other drivers
+ * Enh #2781: In memory user provider
+ * Enh #2752: Refactor the rest user and group provider drivers
 
 Details
 -------
 
- * Bugfix #3373: Fix the permissions attribute in propfind responses
+ * Bugfix #2693: Support editnew actions from MS Office
 
-   Fixed the permissions that are returned when doing a propfind on a project space.
+   This fixes the incorrect behavior when creating new xlsx and pptx files, as MS Office supports
+   the editnew action and it must be used for newly created files instead of the normal edit action.
 
-   https://github.com/owncloud/ocis/issues/3373
-   https://github.com/cs3org/reva/pull/2713
+   https://github.com/cs3org/reva/pull/2693
 
- * Bugfix #2721: Fix locking and public link scope checker to make the WOPI server work
+ * Bugfix #2588: Dockerfile.revad-ceph to use the right base image
 
-   We've fixed the locking implementation to use the CS3api instead of the temporary opaque
-   values. We've fixed the scope checker on public links to allow the OpenInApp actions.
+   In Aug2021 https://hub.docker.com/r/ceph/daemon-base was moved to quay.ceph.io and the
+   builds for this image were failing for some weeks after January.
 
-   These fixes have been done to use the cs3org/wopiserver with REVA edge.
+   https://github.com/cs3org/reva/pull/2588
 
-   https://github.com/cs3org/reva/pull/2721
+ * Bugfix #2499: Removed check DenyGrant in resource permission
 
- * Bugfix #2668: Minor cleanup
+   When adding a denial permission
 
-   - The `chunk_folder` config option is unused - Prevent a panic when looking up spaces
+   https://github.com/cs3org/reva/pull/2499
 
-   https://github.com/cs3org/reva/pull/2668
+ * Bugfix #2285: Accept new userid idp format
 
- * Bugfix #2692: Ensure that the host in the ocs config endpoint has no protocol
+   The format for userid idp [changed](https://github.com/cs3org/cs3apis/pull/159) and
+   this broke [the ocmd
+   tutorial](https://reva.link/docs/tutorials/share-tutorial/#5-1-4-create-the-share)
+   This PR makes the provider authorizer interceptor accept both the old and the new string
+   format.
 
-   We've fixed the host info in the ocs config endpoint so that it has no protocol, as ownCloud 10
-   doesn't have it.
+   https://github.com/cs3org/reva/issues/2285
+   https://github.com/cs3org/reva/issues/2285
+   See
+   and
 
-   https://github.com/cs3org/reva/pull/2692
-   https://github.com/owncloud/ocis/pull/3113
+ * Bugfix #2802: Fix the resource id handling for space shares
 
- * Bugfix #2709: Decomposed FS: return precondition failed if already locked
+   Adapt the space shares to the new id format.
 
-   We've fixed the return code from permission denied to precondition failed if a user tries to
-   lock an already locked file.
+   https://github.com/cs3org/reva/pull/2802
 
-   https://github.com/cs3org/reva/pull/2709
+ * Bugfix #2800: Fix spaceid parsing in spaces trashbin API
 
- * Change #2687: Allow link with no or edit permission
+   Added proper space id parsing to the spaces trashbin API endpoint.
 
-   Allow the creation of links with no permissions. These can be used to navigate to a file that a
-   user has access to. Allow setting edit permission on single file links (create and delete are
-   still blocked) Introduce endpoint to get information about a given token
+   https://github.com/cs3org/reva/pull/2800
 
-   https://github.com/cs3org/reva/pull/2687
+ * Bugfix #2608: Respect the tracing_service_name config variable
 
- * Change #2658: Small clean up of the ocdav code
+   https://github.com/cs3org/reva/pull/2608
 
-   Cleaned up the ocdav code to make it more readable and in one case a bit faster.
+ * Bugfix #2742: Use exact match in login filter
 
-   https://github.com/cs3org/reva/pull/2658
+   After the recent config changes the auth-provider was accidently using a substring match for
+   the login filter. It's no fixed to use an exact match.
 
- * Enhancement #2691: Decomposed FS: return a reference to the parent
+   https://github.com/cs3org/reva/pull/2742
 
-   We've implemented the changes from cs3org/cs3apis#167 in the DecomposedFS, so that a stat on a
-   resource always includes a reference to the parent of the resource.
+ * Bugfix #2759: Made uid, gid claims parsing more robust in OIDC auth provider
 
-   https://github.com/cs3org/reva/pull/2691
+   This fix makes sure the uid and gid claims are defined at init time, and that the necessary
+   typecasts are performed correctly when authenticating users. A comment was added that in case
+   the uid/gid claims are missing AND that no mapping takes place, a user entity is returned with
+   uid = gid = 0.
 
- * Enhancement #2708: Rework LDAP configuration of user and group providers
+   https://github.com/cs3org/reva/pull/2759
 
-   We reworked to LDAP configuration of the LDAP user and group provider to share a common
-   configuration scheme. Additionally the LDAP configuration no longer relies on templating
-   LDAP filters in the configuration which is error prone and can be confusing. Additionally the
-   providers are now somewhat more flexible about the group membership schema. Instead of only
-   supporting RFC2307 (posixGroup) style groups. It's now possible to also use standard LDAP
-   groups (groupOfName/groupOfUniqueNames) which track group membership by DN instead of
-   username (the behaviour is switched automatically depending on the group_objectclass
-   setting).
+ * Bugfix #2788: Return the correct file IDs on public link resources
 
-   The new LDAP configuration basically looks this:
+   Resources in public shares should return the real resourceids from the storage of the owner.
 
-   ```ini [grpc.services.userprovider.drivers.ldap] uri="ldaps://localhost:636"
-   insecure=true user_base_dn="ou=testusers,dc=owncloud,dc=com"
-   group_base_dn="ou=testgroups,dc=owncloud,dc=com" user_filter=""
-   user_objectclass="posixAccount" group_filter="" group_objectclass="posixGroup"
-   bind_username="cn=admin,dc=owncloud,dc=com" bind_password="admin"
-   idp="http://localhost:20080"
+   https://github.com/cs3org/reva/pull/2788
 
-   [grpc.services.userprovider.drivers.ldap.user_schema] id="entryuuid"
-   displayName="displayName" userName="cn"
+ * Bugfix #2322: Use RFC3339 for parsing dates
 
-   [grpc.services.userprovider.drivers.ldap.group_schema] id="entryuuid"
-   displayName="cn" groupName="cn" member="memberUID" ```
+   We have used the RFC3339 format for parsing dates to be consistent with oC Web.
 
-   `uri` defines the LDAP URI of the destination Server
+   https://github.com/cs3org/reva/issues/2322
+   https://github.com/cs3org/reva/pull/2744
 
-   `insecure` allows to disable TLS Certifictate Validation (for development setups)
+ * Bugfix #2784: Disable storageprovider cache for the share jail
 
-   `user_base_dn`/`group_base_dn` define the search bases for users and groups
+   The share jail should not be cached in the provider cache because it is a virtual collection of
+   resources from different storage providers.
 
-   `user_filter`/`group_filter` allow to define additional LDAP filter of users and groups.
-   This could be e.g. `(objectclass=owncloud)` to match for an additional objectclass.
+   https://github.com/cs3org/reva/pull/2784
 
-   `user_objectclass`/`group_objectclass` define the main objectclass of Users and Groups.
-   These are used to construct the LDAP filters
+ * Bugfix #2555: Fix site accounts endpoints
 
-   `bind_username`/`bind_password` contain the authentication information for the LDAP
-   connections
+   This PR fixes small bugs in the site accounts endpoints.
 
-   The `user_schema` and `group_schema` sections define the mapping from CS3 user/group
-   attributes to LDAP Attributes
+   https://github.com/cs3org/reva/pull/2555
 
-   https://github.com/cs3org/reva/issues/2122
-   https://github.com/cs3org/reva/issues/2124
-   https://github.com/cs3org/reva/pull/2708
+ * Bugfix #2675: Updates Makefile according to latest go standards
 
- * Enhancement #2665: Add embeddable ocdav go micro service
+   Earlier, we were using go get to install packages. Now, we are using go install to install
+   packages
 
-   The new `pkg/micro/ocdav` package implements a go micro compatible version of the ocdav
-   service.
+   https://github.com/cs3org/reva/issues/2675
+   https://github.com/cs3org/reva/pull/2747
 
-   https://github.com/cs3org/reva/pull/2665
+ * Bugfix #2572: Wait for nats server on middleware start
 
- * Enhancement #2715: Introduced quicklinks
+   Use a retry mechanism to connect to the nats server when it is not ready yet
 
-   We now support Quicklinks. When creating a link with flag "quicklink=true", no new link will be
-   created when a link already exists.
+   https://github.com/cs3org/reva/pull/2572
 
-   https://github.com/cs3org/reva/pull/2715
+ * Change #2735: Avoid user enumeration
 
- * Enhancement #3370: Enable all spaces members to list public shares
+   Sending PROPFIND requests to `../files/admin` did return a different response than sending
+   the same request to `../files/notexists`. This allowed enumerating users. This response was
+   changed to be the same always
 
-   Enhanced the json and cs3 public share manager so that it lists shares in spaces for all members.
+   https://github.com/cs3org/reva/pull/2735
 
-   https://github.com/owncloud/ocis/issues/3370
-   https://github.com/cs3org/reva/pull/2697
+ * Change #2737: Bump go-cs3api
 
- * Enhancement #3370: Enable space members to list shares inside the space
+   Bumped version of the go-cs3api
 
-   If there are shared resources in a space then all members are allowed to see those shares. The
-   json share manager was enhanced to check if the user is allowed to see a share by checking the
-   grants on a resource.
+   https://github.com/cs3org/reva/pull/2737
 
-   https://github.com/owncloud/ocis/issues/3370
-   https://github.com/cs3org/reva/pull/2674
-   https://github.com/cs3org/reva/pull/2710
+ * Change #2763: Change the oCIS and S3NG  storage driver blob store layout
 
- * Enhancement #2717: Add definitions for user and group events
+   We've optimized the oCIS and S3NG storage driver blob store layout.
 
-   Enhance the events package with definitions for user and group events.
+   For the oCIS storage driver, blobs will now be stored inside the folder of a space, next to the
+   nodes. This allows admins to easily archive, backup and restore spaces as a whole with UNIX
+   tooling. We also moved from a single folder for blobs to multiple folders for blobs, to make the
+   filesystem interactions more performant for large numbers of files.
 
-   https://github.com/cs3org/reva/pull/2717
-   https://github.com/cs3org/reva/pull/2724
+   The previous layout on disk looked like this:
+
+   ```markdown |-- spaces | |-- .. | | |-- .. | |-- xx | |-- xxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx <-
+   partitioned space id | |-- nodes | |-- .. | |-- xx | |-- xx | |-- xx | |-- xx | |--
+   -xxxx-xxxx-xxxx-xxxxxxxxxxxx <- partitioned node id |-- blobs |-- .. |--
+   xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx <- blob id ```
+
+   Now it looks like this:
+
+   ```markdown |-- spaces | |-- .. | | |-- .. |-- xx |-- xxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx <-
+   partitioned space id |-- nodes | |-- .. | |-- xx | |-- xx | |-- xx | |-- xx | |--
+   -xxxx-xxxx-xxxx-xxxxxxxxxxxx <- partitioned node id |-- blobs |-- .. |-- xx |-- xx |-- xx |-- xx
+   |-- -xxxx-xxxx-xxxx-xxxxxxxxxxxx <- partitioned blob id ```
+
+   For the S3NG storage driver, blobs will now be prefixed with the space id and also a part of the
+   blob id will be used as prefix. This creates a better prefix partitioning and mitigates S3 api
+   performance drops for large buckets
+   (https://aws.amazon.com/de/premiumsupport/knowledge-center/s3-prefix-nested-folders-difference/).
+
+   The previous S3 bucket (blobs only looked like this):
+
+   ```markdown |-- .. |-- xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx <- blob id ```
+
+   Now it looks like this:
+
+   ```markdown |-- .. |-- xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx <- space id |-- .. |-- xx |-- xx
+   |-- xx |-- xx |-- -xxxx-xxxx-xxxx-xxxxxxxxxxxx <- partitioned blob id ```
+
+   https://github.com/owncloud/ocis/issues/3557
+   https://github.com/cs3org/reva/pull/2763
+
+ * Change #2596: Remove hash from public link urls
+
+   Public link urls do not contain the hash anymore, this is needed to support the ocis and web
+   history mode.
+
+   https://github.com/cs3org/reva/pull/2596
+   https://github.com/owncloud/ocis/pull/3109
+   https://github.com/owncloud/web/pull/6363
+
+ * Change #2785: Implement workaround for chi.RegisterMethod
+
+   Implemented a workaround for `chi.RegisterMethod` because of a concurrent map read write
+   issue. This needs to be fixed upstream in go-chi.
+
+   https://github.com/cs3org/reva/pull/2785
+
+ * Change #2559: Do not encode webDAV ids to base64
+
+   We removed the base64 encoding of the IDs and use the format <storageID>!<opaqueID> with a `!`
+   delimiter. As a reserved delimiter it is URL safe. The IDs will be XML and JSON encoded as
+   necessary.
+
+   https://github.com/cs3org/reva/pull/2559
+
+ * Change #2740: Rename oc10 share manager driver
+
+   We aligned the oc10 SQL share manager driver name with all other owncloud spacific SQL drivers
+   by renaming the package `pkg/share/manager/sql` to `pkg/share/manager/owncloudsql` and
+   changing the name from `oc10-sql` to `owncloudsql`.
+
+   https://github.com/cs3org/reva/pull/2740
+
+ * Change #2561: Merge oidcmapping auth manager into oidc
+
+   The oidcmapping auth manager was created as a separate package to ease testing. As it has now
+   been tested also as a pure OIDC auth provider without mapping, and as the code is largely
+   refactored, it makes sense to merge it back so to maintain a single OIDC manager.
+
+   https://github.com/cs3org/reva/pull/2561
+
+ * Enhancement #2698: Make capabilities endpoint public, authenticate users is present
+
+   https://github.com/cs3org/reva/pull/2698
+
+ * Enhancement #2515: Enabling tracing by default if not explicitly disabled
+
+   https://github.com/cs3org/reva/pull/2515
+
+ * Enhancement #2686: Features for favorites xattrs in EOS, cache for scope expansion
+
+   https://github.com/cs3org/reva/pull/2686
+
+ * Enhancement #2494: Use sys ACLs for file permissions
+
+   https://github.com/cs3org/reva/pull/2494
+
+ * Enhancement #2522: Introduce events
+
+   This will introduce events into the system. Events are a simple way to bring information from
+   one service to another. Read `pkg/events/example` and subfolders for more information
+
+   https://github.com/cs3org/reva/pull/2522
+
+ * Enhancement #2811: Add event for created directories
+
+   We added another event for created directories.
+
+   https://github.com/cs3org/reva/pull/2811
+
+ * Enhancement #2798: Add additional fields to events to enable search
+
+   https://github.com/cs3org/reva/pull/2798
+
+ * Enhancement #2790: Fake providerids so API stays stable after beta
+
+   To support the stativ registry, we need to accept providerids This fakes the ids so the API can
+   stay stable
+
+   https://github.com/cs3org/reva/pull/2790
+
+ * Enhancement #2685: Enable federated account access
+
+   https://github.com/cs3org/reva/pull/2685
+
+ * Enhancement #1787: Add support for HTTP TPC
+
+   We have added support for HTTP Third Party Copy. This allows remote data transfers between
+   storages managed by either two different reva servers, or a reva server and a Grid
+   (WLCG/ESCAPE) site server.
+
+   Such remote transfers are expected to be driven by
+   [GFAL](https://cern.ch/dmc-docs/gfal2/gfal2.html), the underlying library used by
+   [FTS](https://cern.ch/fts), and [Rucio](https://rucio.cern.ch).
+
+   In addition, the oidcmapping package has been refactored to support the standard OIDC use
+   cases as well when no mapping is defined.
+
+   https://github.com/cs3org/reva/issues/1787
+   https://github.com/cs3org/reva/pull/2007
+
+ * Enhancement #2799: Add flag to enable unrestriced listing of spaces
+
+   Listing spaces now only returns all spaces when the user has the permissions and it was
+   explicitly requested. The default will only return the spaces the current user has access to.
+
+   https://github.com/cs3org/reva/pull/2799
+
+ * Enhancement #2560: Mentix PromSD extensions
+
+   The Mentix Prometheus SD scrape targets are now split into one file per service type, making
+   health checks configuration easier. Furthermore, the local file connector for mesh data and
+   the site registration endpoint have been dropped, as they aren't needed anymore.
+
+   https://github.com/cs3org/reva/pull/2560
+
+ * Enhancement #2741: Meta path for user
+
+   We've added support for requesting the `meta-path-for-user` via a propfind to the
+   `dav/meta/<id>` endpoint.
+
+   https://github.com/cs3org/reva/pull/2741
+   https://github.com/cs3org/reva/pull/2793
+   https://doc.owncloud.com/server/next/developer_manual/webdav_api/meta.html
+
+ * Enhancement #2613: Externalize custom mime types configuration for storage providers
+
+   Added ability to configure custom mime types in an external JSON file, such that it can be reused
+   when many storage providers are deployed at the same time.
+
+   https://github.com/cs3org/reva/pull/2613
+
+ * Enhancement #2163: Nextcloud-based share manager for pkg/ocm/share
+
+   Note that pkg/ocm/share is very similar to pkg/share, but it deals with cs3/sharing/ocm
+   whereas pkg/share deals with cs3/sharing/collaboration
+
+   https://github.com/cs3org/reva/pull/2163
+
+ * Enhancement #2696: Preferences driver refactor and cbox sql implementation
+
+   This PR uses the updated CS3APIs which accepts a namespace in addition to a single string key to
+   recognize a user preference. It also refactors the GRPC service to support multiple drivers
+   and adds the cbox SQL implementation.
+
+   https://github.com/cs3org/reva/pull/2696
+
+ * Enhancement #2052: New CS3API datatx methods
+
+   CS3 datatx pull model methods: PullTransfer, RetryTransfer, ListTransfers Method
+   CreateTransfer removed.
+
+   https://github.com/cs3org/reva/pull/2052
+
+ * Enhancement #2743: Add capability for public link single file edit
+
+   It is now possible to share a single file by link with edit permissions. Therefore we need a
+   public share capability to enable that feature in the clients. At the same time we improved the
+   WebDAV permissions for public links.
+
+   https://github.com/cs3org/reva/pull/2743
+
+ * Enhancement #2738: Site accounts site-global settings
+
+   This PR extends the site accounts service by adding site-global settings. These are used to
+   store test user credentials that are in return used by our BBE port to perform CS3API-specific
+   health checks.
+
+   https://github.com/cs3org/reva/pull/2738
+
+ * Enhancement #2672: Further Site Accounts improvements
+
+   Yet another PR to update the site accounts (and Mentix): New default site ID; Include service
+   type in alerts; Naming unified; Remove obsolete stuff.
+
+   https://github.com/cs3org/reva/pull/2672
+
+ * Enhancement #2549: Site accounts improvements
+
+   This PR improves the site accounts: - Removed/hid API key stuff - Added quick links to the main
+   panel - Made alert notifications mandatory
+
+   https://github.com/cs3org/reva/pull/2549
+
+ * Enhancement #2795: Add feature flags "projects" and "share_jail" to spaces capability
+
+   https://github.com/cs3org/reva/pull/2795
+
+ * Enhancement #2514: Reuse ocs role objects in other drivers
+
+   https://github.com/cs3org/reva/pull/2514
+
+ * Enhancement #2781: In memory user provider
+
+   We added an in memory implementation for the user provider that reads the users from the
+   mapstructure passed in.
+
+   https://github.com/cs3org/reva/pull/2781
+
+ * Enhancement #2752: Refactor the rest user and group provider drivers
+
+   We now maintain our own cache for all user and group data, and periodically refresh it. A redis
+   server now becomes a necessary dependency, whereas it was optional previously.
+
+   https://github.com/cs3org/reva/pull/2752
 
 
