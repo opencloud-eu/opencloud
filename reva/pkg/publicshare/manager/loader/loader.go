@@ -23,5 +23,6 @@ import (
 	_ "github.com/cs3org/reva/v2/pkg/publicshare/manager/cs3"
 	_ "github.com/cs3org/reva/v2/pkg/publicshare/manager/json"
 	_ "github.com/cs3org/reva/v2/pkg/publicshare/manager/memory"
+	_ "github.com/cs3org/reva/v2/pkg/publicshare/manager/owncloudsql"
 	// Add your own here
 )
