@@ -1,23 +1,36 @@
-Changelog for reva 2.13.1 (2023-05-03)
+Changelog for reva 2.13.2 (2023-05-08)
 =======================================
 
-The following sections list the changes in reva 2.13.1 relevant to
+The following sections list the changes in reva 2.13.2 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #3843: Allow scope check to impersonate space owners
+*   Fix #3845: Fix propagation
+*   Fix #3856: Fix response code
+*   Fix #3857: Fix trashbin purge
 
 Details
 -------
 
-*   Bugfix #3843: Allow scope check to impersonate space owners
+*   Bugfix #3845: Fix propagation
 
-   The publicshare scope check now fakes a user to mint an access token when impersonating a user of
-   type `SPACE_OWNER` which is used for project spaces. This fixes downloading archives from
-   public link shares in project spaces.
+   Fix propagation in concurrency scenarios
 
-   https://github.com/owncloud/ocis/issues/5229
-   https://github.com/cs3org/reva/pull/3843
+   https://github.com/cs3org/reva/pull/3845
+
+*   Bugfix #3856: Fix response code
+
+   The DeleteStorageSpace method response code has been changed
+
+   https://github.com/cs3org/reva/pull/3856
+
+*   Bugfix #3857: Fix trashbin purge
+
+   We have fixed a nil-pointer-exception, when purging files from the trashbin that do not have a
+   parent (any more)
+
+   https://github.com/owncloud/ocis/issues/6245
+   https://github.com/cs3org/reva/pull/3857
 
