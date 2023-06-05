@@ -1,99 +1,165 @@
-Changelog for reva 2.13.3 (2023-05-17)
+Changelog for reva 2.14.0 (2023-06-05)
 =======================================
 
-The following sections list the changes in reva 2.13.3 relevant to
+The following sections list the changes in reva 2.14.0 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #3890: Bring back public link sharing of project space roots
-*   Fix #3888: We fixed a bug that unnecessarily fetched all members of a group
-*   Fix #3886: Decomposedfs no longer deadlocks when cache is disabled
-*   Fix #3892: Fix public links
-*   Fix #3876: Remove go-micro/store/redis specific workaround
-*   Fix #3889: Update space root mtime when changing space metadata
-*   Fix #3836: Fix spaceID in the decomposedFS
-*   Fix #3867: Restore last version after positive result
-*   Fix #3849: Prevent sharing space roots and personal spaces
-*   Enh #3865: Remove unneccessary code from gateway
-*   Enh #3895: Add missing expiry date to shares
+*   Fix #3919: We added missing timestamps to events
+*   Fix #3911: Clean IDCache properly
+*   Fix #3896: Do not lose old revisions when overwriting a file during copy
+*   Fix #3918: Dont enumerate users
+*   Fix #3902: Do not try to use the cache for empty node
+*   Fix #3877: Empty exact list while searching for a sharee
+*   Fix #3906: Fix preflight requests
+*   Fix #3934: Fix the space editor permissions
+*   Fix #3899: Harden uploads
+*   Fix #3917: Prevent last space manager from leaving
+*   Fix #3866: Fix public link lookup performance
+*   Fix #3904: Improve performance of directory listings
+*   Enh #3893: Cleanup Space Delete permissions
+*   Enh #3894: Fix err when the user share the locked file
+*   Enh #3913: Introduce FullTextSearch Capability
+*   Enh #3898: Add Graph User capabilities
+*   Enh #3496: Add otlp tracing exporter
+*   Enh #3922: Rename permissions
 
 Details
 -------
 
-*   Bugfix #3890: Bring back public link sharing of project space roots
+*   Bugfix #3919: We added missing timestamps to events
 
-   We reenabled sharing of project space roots
+   We added missing timestamps to events
 
-   https://github.com/cs3org/reva/pull/3890
+   https://github.com/owncloud/ocis/issues/3753
+   https://github.com/cs3org/reva/pull/3919
 
-*   Bugfix #3888: We fixed a bug that unnecessarily fetched all members of a group
+*   Bugfix #3911: Clean IDCache properly
 
-   Adding or removing groups to spaces is now done without retrieving all group members
+   Decomposedfs' subpackage `tree` uses an idCache to avoid reading too often from disc. In case
+   of a `move` or `delete` this cache was properly cleaned, but when renaming a file (= move with
+   same parent) the cache wasn't cleaned. This lead to strange behaviour when uploading files
+   with the same name and renaming them
 
-   https://github.com/cs3org/reva/pull/3888
+   https://github.com/cs3org/reva/pull/3911
+   https://github.com/cs3org/reva/pull/3903
 
-*   Bugfix #3886: Decomposedfs no longer deadlocks when cache is disabled
+*   Bugfix #3896: Do not lose old revisions when overwriting a file during copy
 
-   We now pass a Reader for the locked file to lower level functions so metadata can be read without
-   aquiring a new file lock.
+   We no longer delete-and-upload targets of copy operations but rather add a new version with the
+   source content.
 
-   https://github.com/cs3org/reva/pull/3886
+   This makes "overwrite when copying" behave the same as "overwrite when uploading".
 
-*   Bugfix #3892: Fix public links
+   Overwriting when moving a file still deletes the old file (moves it into the trash) and replaces
+   the whole file including the revisions of the source file.
 
-   Public links would not work when not send on the root level. Reason was wrong path matching. Also
-   fixes a critical bug that was unfound before
+   https://github.com/cs3org/reva/pull/3896
 
-   https://github.com/cs3org/reva/pull/3892
+*   Bugfix #3918: Dont enumerate users
 
-*   Bugfix #3876: Remove go-micro/store/redis specific workaround
+   Fixes a user enumeration via DELETE share endpoint
 
-   We submitted an upstream fix for an issue in the go-micro/store redis plugin. Which allowed us
-   to remove a redis specific workaround from the reva storage cache implementation.
+   https://github.com/cs3org/reva/pull/3918
+   https://github.com/cs3org/reva/pull/3916
 
-   https://github.com/cs3org/reva/pull/3876
+*   Bugfix #3902: Do not try to use the cache for empty node
 
-*   Bugfix #3889: Update space root mtime when changing space metadata
+   We fixed a problem where nodes that did not have an ID set were still trying to use the cache for
+   their metadata resulting in clashing cache keys.
 
-   We fixed a problem where space mtimes were not updated when their metadata changed, resulting
-   in changes not being picked up by other services like search.
+   https://github.com/cs3org/reva/pull/3902
 
-   https://github.com/owncloud/ocis/issues/6289
-   https://github.com/cs3org/reva/pull/3889
+*   Bugfix #3877: Empty exact list while searching for a sharee
 
-*   Bugfix #3836: Fix spaceID in the decomposedFS
+   We fixed a bug in the sharing api, it always returns an empty exact list while searching for a
+   sharee
 
-   We returned the wrong spaceID within ``storageSpaceFromNode``. This was fixed and the
-   storageprovider ID handling refactored.
+   https://github.com/owncloud/ocis/issues/4265
+   https://github.com/cs3org/reva/pull/3877
 
-   https://github.com/cs3org/reva/pull/3836
+*   Bugfix #3906: Fix preflight requests
 
-*   Bugfix #3867: Restore last version after positive result
+   The datagateway now correctly overwrites the preconfigured CORS related headers with the
+   headers returned by a dataprovider.
 
-   We fixed a bug in the copy routine that prevented restoring of a previous version after
-   post-processing (e.g. virus scanning)
+   https://github.com/cs3org/reva/pull/3906
 
-   https://github.com/owncloud/enterprise/issues/5709
-   https://github.com/cs3org/reva/pull/3867
+*   Bugfix #3934: Fix the space editor permissions
 
-*   Bugfix #3849: Prevent sharing space roots and personal spaces
+   We fixed the permissions of a space editor which accidentally granted the permission to purge
+   the trash bin.
 
-   We fixed a problem where sharing space roots or adding members to a personal space was possible.
+   https://github.com/cs3org/reva/pull/3934
 
-   https://github.com/cs3org/reva/pull/3849
+*   Bugfix #3899: Harden uploads
 
-*   Enhancement #3865: Remove unneccessary code from gateway
+   Uploads now check response headers for a file id and omit a subsequent stat request which might
+   land on a storage provider that does not yet see the new file due to latency, eg. when NFS caches
+   direntries.
 
-   Delete unused removeReference code from gateway
+   https://github.com/cs3org/reva/pull/3899
 
-   https://github.com/cs3org/reva/pull/3865
+*   Bugfix #3917: Prevent last space manager from leaving
 
-*   Enhancement #3895: Add missing expiry date to shares
+   It should not be possible for the last remaining space manager to change his role or get changed
+   by others.
 
-   We have added expiry dates to the shares
+   https://github.com/cs3org/reva/pull/3917
 
-   https://github.com/owncloud/ocis/issues/5442
-   https://github.com/cs3org/reva/pull/3895
+*   Bugfix #3866: Fix public link lookup performance
+
+   Fix inefficient path based space lookup for public links
+
+   https://github.com/cs3org/reva/pull/3866
+
+*   Bugfix #3904: Improve performance of directory listings
+
+   We improved the performance of directory listing by rendering the propfind XML concurrently.
+
+   https://github.com/cs3org/reva/pull/3904
+
+*   Enhancement #3893: Cleanup Space Delete permissions
+
+   Space Delete and Disable permissions ("Drive.ReadWriteEnabled", "delete-all-spaces",
+   "delete-all-home-spaces") were overlapping and not clear differentiatable. The new logic
+   is as follows: - "Drive.ReadWriteEnabled" allows enabling or disabling a project space -
+   "delete-all-home-spaces" allows deleting personal spaces of users - "delete-all-spaces"
+   allows deleting a project space - Space Mangers can still disable/enable a drive
+
+   https://github.com/cs3org/reva/pull/3893
+
+*   Enhancement #3894: Fix err when the user share the locked file
+
+   Fix unexpected behavior when the user try to share the locked file
+
+   https://github.com/owncloud/ocis/issues/6197
+   https://github.com/cs3org/reva/pull/3894
+
+*   Enhancement #3913: Introduce FullTextSearch Capability
+
+   Add a capability that shows if fulltextsearch is supported by the server
+
+   https://github.com/cs3org/reva/pull/3913
+
+*   Enhancement #3898: Add Graph User capabilities
+
+   Add capabilities to show if user can be created or deleted and if they can change their password
+   on self service
+
+   https://github.com/cs3org/reva/pull/3898
+
+*   Enhancement #3496: Add otlp tracing exporter
+
+   We can now use `tracing_exporter=otlp` to send traces using the otlp exporter.
+
+   https://github.com/cs3org/reva/pull/3496
+
+*   Enhancement #3922: Rename permissions
+
+   Rename permissions to be consistent and future proof
+
+   https://github.com/cs3org/reva/pull/3922
 
