@@ -1,402 +1,251 @@
-Changelog for reva 2.15.0 (2023-07-17)
+Changelog for reva 2.16.0 (2023-08-21)
 =======================================
 
-The following sections list the changes in reva 2.15.0 relevant to
+The following sections list the changes in reva 2.16.0 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #4004: Add path to public link POST
-*   Fix #3993: Add token to LinkAccessedEvent
-*   Fix #4007: Close archive writer properly
-*   Fix #3982: Fixed couple of smaller space lookup issues
-*   Fix #3963: Treesize interger overflows
-*   Fix #3943: When removing metadata always use correct database and table
-*   Fix #4003: Don't connect ldap on startup
-*   Fix #3978: Decomposedfs no longer os.Stats when reading node metadata
-*   Fix #3959: Drop unnecessary stat
-*   Fix #4032: Temporarily exclude ceph-iscsi when building revad-ceph image
-*   Fix #4042: Fix writing 0 byte msgpack metadata
-*   Fix #3948: Handle the bad request status
-*   Fix #3970: Fix enforce-password issue
-*   Fix #4057: Properly handle not-found errors when getting a public share
-*   Fix #4048: Fix messagepack propagation
-*   Fix #4056: Fix destroys data destination when moving issue
-*   Fix #4012: Fix mtime if 0 size file uploaded
-*   Fix #3955: Fix panic
-*   Fix #3977: Prevent direct access to trash items
-*   Fix #3933: Concurrently invalidate mtime cache in jsoncs3 share manager
-*   Fix #3985: Reduce jsoncs3 lock congestion
-*   Fix #3960: Add trace span details
-*   Fix #3951: Link context in metadata client
-*   Fix #4010: Omit spaceroot when archiving
-*   Fix #3950: Use plain otel tracing in metadata client
-*   Fix #3975: Decomposedfs now resolves the parent without an os.Stat
-*   Fix #4047: Publish events synchrously
-*   Fix #4039: Restart Postprocessing
-*   Chg #3947: Bump golangci-lint to 1.51.2
-*   Chg #3945: Revert golangci-lint back to 1.50.1
-*   Enh #4060: We added a go-micro based app-provider registry
-*   Enh #4013: Add new WebDAV permissions
-*   Enh #3966: Add space metadata to ocs shares list
-*   Enh #3987: Cache space indexes
-*   Enh #3953: Client selector pool
-*   Enh #3973: More logging for metadata propagation
-*   Enh #4059: Improve space index performance
-*   Enh #3994: Load matching spaces concurrently
-*   Enh #4049: Do not invalidate filemetadata cache early
-*   Enh #4040: Allow to use external trace provider in micro service
-*   Enh #4019: Allow to use external trace provider
-*   Enh #4045: Log error message in grpc interceptor
-*   Enh #3989: Parallelization of jsoncs3 operations
-*   Enh #3941: Adding tracing for jsoncs3
-*   Enh #3965: ResumePostprocessing Event
-*   Enh #3809: Trace decomposedfs syscalls
-*   Enh #4067: Trace upload progress
-*   Enh #3887: Trace requests through datagateway
-*   Enh #3981: We have updated the UserFeatureChangedEvent to reflect value changes
-*   Enh #4052: Update go-ldap to v3.4.5
-*   Enh #4065: Upload directly to dataprovider
-*   Enh #4046: Use correct tracer name
-*   Enh #3986: Allow disabling wopi chat
+*   Fix #4051: Set treesize when creating a storage space
+*   Fix #4093: Fix the error handling
+*   Fix #4111: Return already exists error when child already exists
+*   Fix #4086: Fix ocs status code for not enough permission response
+*   Fix #4101: Make the jsoncs3 share manager indexes more robust
+*   Fix #4099: Fix logging upload errors
+*   Fix #4078: Fix the default document language for OnlyOffice
+*   Fix #4082: Fix propfind permissions
+*   Fix #4100: S3ng include md5 checksum on put
+*   Fix #4096: Fix the user shares list
+*   Fix #4076: Fix WebDAV permissions for space managers
+*   Fix #4117: Fix jsoncs3 atomic persistence
+*   Fix #4081: Propagate sizeDiff
+*   Fix #4091: Register WebDAV HTTP methods with chi
+*   Fix #4107: Return lock when requested
+*   Fix #4075: Revert 4065 - bypass proxy on upload
+*   Enh #4089: Async propagation (experimental)
+*   Enh #4074: Allow configuring the max size of grpc messages
+*   Enh #4083: Allow for rolling back migrations
+*   Enh #4014: En-/Disable DEPTH:inifinity in PROPFIND
+*   Enh #4072: Allow to specify a shutdown timeout
+*   Enh #4103: Add .oform mimetype
+*   Enh #4098: Allow naming nats connections
+*   Enh #4085: Add registry refresh
+*   Enh #4097: Remove app ticker logs
+*   Enh #4090: Add Capability for sse
+*   Enh #4110: Tracing events propgation
 
 Details
 -------
 
-*   Bugfix #4004: Add path to public link POST
+*   Bugfix #4051: Set treesize when creating a storage space
 
-   When POSTing a public link, the response would not contain the complete path to the resource.
-   This is fixed now.
+   We now explicitly set the treesize metadata to zero when creating a new storage space. This
+   prevents empty treesize values for spaces with out any data.
 
-   https://github.com/cs3org/reva/pull/4004
+   https://github.com/cs3org/reva/pull/4051
 
-*   Bugfix #3993: Add token to LinkAccessedEvent
+*   Bugfix #4093: Fix the error handling
 
-   We added the link token to the LinkAccessedEvent
+   Fix the error handling and prevent the nil pointer error
 
-   https://github.com/owncloud/ocis/issues/3753
-   https://github.com/cs3org/reva/pull/3993
+   https://github.com/owncloud/ocis/issues/6929
+   https://github.com/cs3org/reva/pull/4093
 
-*   Bugfix #4007: Close archive writer properly
+*   Bugfix #4111: Return already exists error when child already exists
 
-   When running into max size error (or random other error) the archiver would not close the
-   writer. Only it success case it would. This resulted in broken archives on the client. We now
-   `defer` the writer close.
+   Prevents two concurrent requests from creating the same file
 
-   https://github.com/cs3org/reva/pull/4007
+   https://github.com/cs3org/reva/pull/4111
 
-*   Bugfix #3982: Fixed couple of smaller space lookup issues
+*   Bugfix #4086: Fix ocs status code for not enough permission response
 
-   https://github.com/cs3org/reva/pull/3982
+   Request to re-share a resource or update a share by a user who does not have enough permission on
+   the resource returned a 404 status code. This is fixed and a 403 status code is returned instead.
 
-*   Bugfix #3963: Treesize interger overflows
+   https://github.com/owncloud/ocis/issues/6670
+   https://github.com/cs3org/reva/pull/4086
 
-   Reading the treesize was parsing the string value as a signed integer while setting the
-   treesize used unsigned integers this could cause failures (out of range errors) when reading
-   very large treesizes.
+*   Bugfix #4101: Make the jsoncs3 share manager indexes more robust
 
-   https://github.com/cs3org/reva/pull/3963
+   We fixed a problem where the jsoncs3 share manager indexes could get out of sync.
 
-*   Bugfix #3943: When removing metadata always use correct database and table
+   https://github.com/cs3org/reva/pull/4101
 
-   https://github.com/cs3org/reva/pull/3943
+*   Bugfix #4099: Fix logging upload errors
 
-*   Bugfix #4003: Don't connect ldap on startup
+   We fixed a problem where problems with uploading blobs to the blobstore weren't logged.
 
-   This leads to misleading error messages. Instead connect on first request.
+   https://github.com/cs3org/reva/pull/4099
 
-   https://github.com/cs3org/reva/pull/4003
+*   Bugfix #4078: Fix the default document language for OnlyOffice
 
-*   Bugfix #3978: Decomposedfs no longer os.Stats when reading node metadata
+   Fix the default document language for OnlyOffice
 
-   https://github.com/cs3org/reva/pull/3978
+   https://github.com/owncloud/enterprise/issues/5807
+   https://github.com/cs3org/reva/pull/4078
 
-*   Bugfix #3959: Drop unnecessary stat
+*   Bugfix #4082: Fix propfind permissions
 
-   https://github.com/cs3org/reva/pull/3959
+   Propfinds permissions field would always contain the permissions of the requested resource,
+   even for its children This is fixed.
 
-*   Bugfix #4032: Temporarily exclude ceph-iscsi when building revad-ceph image
+   https://github.com/cs3org/reva/pull/4082
 
-   Due to `Package ceph-iscsi-3.6-1.el8.noarch.rpm is not signed` error when building the
-   revad-ceph docker image, the package `ceph-iscsi` has been excluded from the dnf update. It
-   will be included again once the pkg will be signed again.
+*   Bugfix #4100: S3ng include md5 checksum on put
 
-   https://github.com/cs3org/reva/pull/4032
+   We've fixed the S3 put operation of the S3ng storage to include a md5 checksum.
 
-*   Bugfix #4042: Fix writing 0 byte msgpack metadata
+   This md5 checksum is needed when a bucket has a retention period configured (see
+   https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
 
-   File metadata is now written atomically to be more resilient during timeouts
+   https://github.com/cs3org/reva/pull/4100
 
-   https://github.com/cs3org/reva/pull/4042
-   https://github.com/cs3org/reva/pull/4034
-   https://github.com/cs3org/reva/pull/4033
+*   Bugfix #4096: Fix the user shares list
 
-*   Bugfix #3948: Handle the bad request status
+   Filter out a share if ShareWith is not found because the user or group already deleted
 
-   Handle the bad request status for the CreateStorageSpace function
+   https://github.com/owncloud/ocis/issues/6730
+   https://github.com/cs3org/reva/pull/4096
 
-   https://github.com/cs3org/reva/pull/3948
+*   Bugfix #4076: Fix WebDAV permissions for space managers
 
-*   Bugfix #3970: Fix enforce-password issue
+   Sub shares of a space were shown as incoming shares for space manager incorrectly.
 
-   Fix updating public share without password when enforce-password is enabled
+   https://github.com/cs3org/reva/pull/4076
 
-   https://github.com/owncloud/ocis/issues/6476
-   https://github.com/cs3org/reva/pull/3970
+*   Bugfix #4117: Fix jsoncs3 atomic persistence
 
-*   Bugfix #4057: Properly handle not-found errors when getting a public share
+   The jsoncs3 share manager now uses etags instead of mtimes to determine when metadata needs to
+   be updated. As a precondtition we had to change decomposedfs as well: to consistently
+   calculate the etag for the file content we now store the mtime in the metadata and use the
+   metadata lock for atomicity.
 
-   We fixed a problem where not-found errors caused a hard error instead of a proper RPC error
-   state.
+   https://github.com/cs3org/reva/pull/4117
 
-   https://github.com/cs3org/reva/pull/4057
+*   Bugfix #4081: Propagate sizeDiff
 
-*   Bugfix #4048: Fix messagepack propagation
+   When postprocessing failed the sizeDiff would not be propagated correctly. This is fixed
 
-   We cannot read from the lockfile. The data is in the metadata file.
+   https://github.com/cs3org/reva/pull/4081
 
-   https://github.com/cs3org/reva/pull/4048
+*   Bugfix #4091: Register WebDAV HTTP methods with chi
 
-*   Bugfix #4056: Fix destroys data destination when moving issue
+   We now correctly register the WebDAV methods with chi during init.
 
-   Fix moving a file and providing the fileID of the destination destroys data
+   https://github.com/owncloud/ocis/issues/6924
+   https://github.com/cs3org/reva/pull/4091
 
-   https://github.com/owncloud/ocis/issues/6739
-   https://github.com/cs3org/reva/pull/4056
+*   Bugfix #4107: Return lock when requested
 
-*   Bugfix #4012: Fix mtime if 0 size file uploaded
+   We did not explictly return the lock when it was requested. This lead to the lock only being
+   included when no other metadata was requested. We fixed it by explictly returning the lock when
+   requested.
 
-   Fix mtime if 0 size file uploaded
+   https://github.com/cs3org/reva/pull/4107
 
-   https://github.com/owncloud/ocis/issues/1248
-   https://github.com/cs3org/reva/pull/4012
+*   Bugfix #4075: Revert 4065 - bypass proxy on upload
 
-*   Bugfix #3955: Fix panic
+   We have reverted PR #4065 to bypass proxy on upload, because it caused issues with oCis.
 
-   https://github.com/cs3org/reva/pull/3955
-
-*   Bugfix #3977: Prevent direct access to trash items
-
-   Decomposedfs now prevents direct access to trash items
-
-   https://github.com/cs3org/reva/pull/3977
-
-*   Bugfix #3933: Concurrently invalidate mtime cache in jsoncs3 share manager
-
-   https://github.com/cs3org/reva/pull/3933
-
-*   Bugfix #3985: Reduce jsoncs3 lock congestion
-
-   We changed the locking strategy in the jsoncs3 share manager to cause less lock congestion
-   increasing the performance in certain scenarios.
-
-   https://github.com/cs3org/reva/pull/3985
-   https://github.com/cs3org/reva/pull/3964
-
-*   Bugfix #3960: Add trace span details
-
-   https://github.com/cs3org/reva/pull/3960
-
-*   Bugfix #3951: Link context in metadata client
-
-   We now disconnect the existing outgoing grpc metadata when making calls in the metadata
-   client. To keep track of related spans we link the two contexts.
-
-   https://github.com/cs3org/reva/pull/3951
-
-*   Bugfix #4010: Omit spaceroot when archiving
-
-   When archiving a space there was an empty folder named `.` added. This was because of the
-   spaceroot which was wrongly interpreted. We now omit the space root when creating an archive.
-
-   https://github.com/cs3org/reva/pull/4010
-   https://github.com/cs3org/reva/pull/3999
-
-*   Bugfix #3950: Use plain otel tracing in metadata client
-
-   In some cases there was no tracer provider in the context. Since the otel tracing has settled we
-   will fix problems by moving to the recommended best practices. A good starting point is
-   https://lightstep.com/blog/opentelemetry-go-all-you-need-to-know
-
-   https://github.com/cs3org/reva/pull/3950
-
-*   Bugfix #3975: Decomposedfs now resolves the parent without an os.Stat
-
-   https://github.com/cs3org/reva/pull/3975
-
-*   Bugfix #4047: Publish events synchrously
-
-   Async publishing can lead to loss of events under some circumstances
-
-   https://github.com/cs3org/reva/pull/4047
-
-*   Bugfix #4039: Restart Postprocessing
-
-   Resend the `BytesReady` event if instructed.
-
-   https://github.com/cs3org/reva/pull/4039
-
-*   Change #3947: Bump golangci-lint to 1.51.2
-
-   The 1.50.1 release had memory issues with go1.20
-
-   https://github.com/cs3org/reva/pull/3947
-
-*   Change #3945: Revert golangci-lint back to 1.50.1
-
-   https://github.com/cs3org/reva/pull/3945
-
-*   Enhancement #4060: We added a go-micro based app-provider registry
-
-   We added a dynamic go-micro based app-provider registry with a dynamic TTL
-
-   https://github.com/owncloud/ocis/issues/3832
-   https://github.com/cs3org/reva/pull/4060
-
-*   Enhancement #4013: Add new WebDAV permissions
-
-   We added the permission "PurgeRecycle" to the WebDAV permissions list. I is represented by the
-   capital letter `P`.
-
-   https://github.com/cs3org/reva/pull/4013
-
-*   Enhancement #3966: Add space metadata to ocs shares list
-
-   We needed to add the space ID and the space alias of the original space to the share metadata when
-   we are listing shares. This is needed to directly navigate to the originating space location.
-
-   https://github.com/cs3org/reva/pull/3966
-
-*   Enhancement #3987: Cache space indexes
-
-   Decomposedfs now caches the different space indexes in memory which greatly improves the
-   performance of ListStorageSpaces on slow storages.
-
-   https://github.com/cs3org/reva/pull/3987
-
-*   Enhancement #3953: Client selector pool
-
-   Add the ability to use iterable client pools for the grpc service communication, the
-   underlying grpc client and connection is fetched randomly from the available services.
-
-   https://github.com/cs3org/reva/pull/3953
-   https://github.com/cs3org/reva/pull/3939
-
-*   Enhancement #3973: More logging for metadata propagation
-
-   In order to detect possible issues with the treesize propagation we made the logging a bit more
-   verbose.
-
-   https://github.com/cs3org/reva/pull/3973
-
-*   Enhancement #4059: Improve space index performance
-
-   The directory tree based decomposedfs space indexes have been replaced with messagepack base
-   indexes which improves performance when reading the index, especially on slow storages.
-
-   https://github.com/cs3org/reva/pull/4059
-   https://github.com/cs3org/reva/pull/4058
-   https://github.com/cs3org/reva/pull/3995
-
-*   Enhancement #3994: Load matching spaces concurrently
-
-   Matching spaces in a ListStorageSpace call are now loaded concurrently which reduces the
-   response time.
-
-   https://github.com/cs3org/reva/pull/3994
-
-*   Enhancement #4049: Do not invalidate filemetadata cache early
-
-   We can postpone overwriting the cache until the metadata has ben written to disk. This prevents
-   other requests trying to read metadata from having to wait for a readlock for the metadata file.
-
-   https://github.com/cs3org/reva/pull/4049
-
-*   Enhancement #4040: Allow to use external trace provider in micro service
-
-   Allow injecting of external trace provider in the micro service instead of forcing the
-   initialisation of an internal one.
-
-   https://github.com/cs3org/reva/pull/4040
-
-*   Enhancement #4019: Allow to use external trace provider
-
-   Allow injecting of external trace provider instead of forcing the initialisation of an
-   internal one.
-
-   https://github.com/cs3org/reva/pull/4019
-
-*   Enhancement #4045: Log error message in grpc interceptor
-
-   The grpc log interceptor now logs the actual error message
-
-   https://github.com/cs3org/reva/pull/4045
-
-*   Enhancement #3989: Parallelization of jsoncs3 operations
-
-   Run removeShare and share create storage operations in parallel.
-
-   https://github.com/cs3org/reva/pull/3989
-
-*   Enhancement #3941: Adding tracing for jsoncs3
-
-   https://github.com/cs3org/reva/pull/3941
-
-*   Enhancement #3965: ResumePostprocessing Event
-
-   Add a new event: `ResumePostprocessing`. It can be emitted to repair broken postprocessing
-
-   https://github.com/cs3org/reva/pull/3965
-
-*   Enhancement #3809: Trace decomposedfs syscalls
-
-   To investigate performance characteristics of the underlying storage when the system is
-   under load we wrapped the related syscalls in decomposedfs with trace spans.
-
-   https://github.com/cs3org/reva/pull/3809
-
-*   Enhancement #4067: Trace upload progress
-
-   https://github.com/cs3org/reva/pull/4067
-
-*   Enhancement #3887: Trace requests through datagateway
-
-   The datagateway now forwards tracing headers.
-
-   https://github.com/cs3org/reva/pull/3887
-
-*   Enhancement #3981: We have updated the UserFeatureChangedEvent to reflect value changes
-
-   A UserFeatureChanged Event can now contain an old and a new value to reflect value changes in
-   audit logs.
-
-   https://github.com/owncloud/ocis/issues/3753
-   https://github.com/cs3org/reva/pull/3981
-
-*   Enhancement #4052: Update go-ldap to v3.4.5
-
-   Updated go-ldap/ldap/v3 to the latest upstream release to get back to a released version (we
-   were targeting a specific bugfix commit previously)
-
-   https://github.com/cs3org/reva/pull/4052
-
-*   Enhancement #4065: Upload directly to dataprovider
-
-   The ocdav service can now bypass the datagateway if it is configured with a transfer secret.
-   This prevents unnecessary roundtrips and halves the network traffic during uploads for the
-   proxy.
-
-   https://github.com/owncloud/ocis/issues/6296
+   https://github.com/cs3org/reva/pull/4075
    https://github.com/cs3org/reva/pull/4065
 
-*   Enhancement #4046: Use correct tracer name
+*   Enhancement #4089: Async propagation (experimental)
 
-   https://github.com/cs3org/reva/pull/4046
+   Decomposedfs can now be configured to propagate treetime/treesize changes asynchronously.
 
-*   Enhancement #3986: Allow disabling wopi chat
+   https://github.com/cs3org/reva/pull/4089
+   https://github.com/cs3org/reva/pull/4070
 
-   Allow disabling the chat in wopi (support for onlyoffice only)
+*   Enhancement #4074: Allow configuring the max size of grpc messages
 
-   https://github.com/cs3org/reva/pull/3986
+   We added a possibility to make the max size of grpc messsages configurable. It is only
+   configurable via envvar `OCIS_GRPC_MAX_RECEIVED_MESSAGE_SIZE` . It is recommended to use
+   this envvar only temporarily.
+
+   https://github.com/cs3org/reva/pull/4074
+
+*   Enhancement #4083: Allow for rolling back migrations
+
+   The decomposedfs now supports rolling back migrations (starting with 0004). It also got a
+   Migrations() method which returns the list of migrations incl. their states.
+
+   https://github.com/cs3org/reva/pull/4083
+
+*   Enhancement #4014: En-/Disable DEPTH:inifinity in PROPFIND
+
+   We have added the ability to en-/disable DEPTH:infinitiy in PROPFIND requests for spaces
+
+   https://github.com/owncloud/ocis/issues/4188
+   https://github.com/cs3org/reva/pull/4014
+
+*   Enhancement #4072: Allow to specify a shutdown timeout
+
+   When setting `graceful_shutdown_timeout` revad will try to shutdown in a graceful manner
+   when receiving an INT or TERM signal (similar to how it already behaves on SIGQUIT). This allows
+   ongoing operations to complete before exiting.
+
+   If the shutdown didn't finish before `graceful_shutdown_timeout` seconds the process will
+   exit with an error code (1).
+
+   https://github.com/cs3org/reva/pull/4072
+
+*   Enhancement #4103: Add .oform mimetype
+
+   We switched to a local list of mimetypes and added support for the .oform file extension.
+
+   https://github.com/cs3org/reva/pull/4103
+   https://github.com/cs3org/reva/pull/4092
+
+*   Enhancement #4098: Allow naming nats connections
+
+   Bump go-micro and use new `Name` option to pass a connection name
+
+   https://github.com/cs3org/reva/pull/4098
+
+*   Enhancement #4085: Add registry refresh
+
+   We have added registry auto-refresh and made it configurable
+
+   https://github.com/owncloud/ocis/issues/6793
+   https://github.com/owncloud/ocis/issues/3832
+   https://github.com/cs3org/reva/pull/4085
+   https://github.com/owncloud/ocis/pull/6910
+
+*   Enhancement #4097: Remove app ticker logs
+
+   https://github.com/cs3org/reva/pull/4097
+   Logs
+   would
+   show
+   regardless
+   of
+   log
+   level
+   as
+   there
+   is
+   no
+   configuration
+   done
+   beforehand.
+   We
+   remove
+   the
+   logs
+   for
+   now.
+
+*   Enhancement #4090: Add Capability for sse
+
+   Add a capability for server sent events
+
+   https://github.com/cs3org/reva/pull/4090
+
+*   Enhancement #4110: Tracing events propgation
+
+   Tracing information will now be propagated via events
+
+   https://github.com/cs3org/reva/pull/4110
 
