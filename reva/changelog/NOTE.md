@@ -1,123 +1,135 @@
-Changelog for reva 2.25.0 (2024-09-30)
+Changelog for reva 2.26.0 (2024-10-21)
 =======================================
 
-The following sections list the changes in reva 2.25.0 relevant to
+The following sections list the changes in reva 2.26.0 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #4854: Added ShareUpdate activity
-*   Fix #4865: Better response codes for app new endpoint
-*   Fix #4858: Better response codes for app new endpoint
-*   Fix #4867: Fix remaining space calculation for S3 blobstore
-*   Fix #4852: Populate public link user correctly
-*   Fix #4859: Fixed the collaboration service registration
-*   Fix #4835: Fix sharejail stat id
-*   Fix #4856: Fix time conversion
-*   Fix #4851: Use gateway selector in sciencemesh
-*   Fix #4850: Write upload session info atomically
-*   Enh #4866: Unit test the json ocm invite manager
-*   Enh #4847: Add IsVersion to UploadReadyEvent
-*   Enh #4868: Improve metadata client errors
-*   Enh #4848: Add trashbin support to posixfs alongside other improvements
+*   Fix #4880: Kept historical resource naming in activity
+*   Fix #4874: Fix rename activity
+*   Fix #4881: Log levels
+*   Fix #4884: Fix OCM upload crush
+*   Fix #4872: Return 409 conflict when a file was already created
+*   Fix #4887: Fix ShareCache concurrency panic
+*   Fix #4876: Fix share jail mountpoint parent id
+*   Fix #4879: Fix trash-bin propfind panic
+*   Fix #4888: Fix upload session bugs
+*   Fix #4560: Always select next before making CS3 calls for propfinds
+*   Enh #4893: Bump dependencies and go to 1.22.8
+*   Enh #4890: Bump golangci-lint to 1.61.0
+*   Enh #4886: Add new Mimetype ggp
+*   Enh #4809: Implement OCM well-known endpoint
+*   Enh #4889: Improve posixfs stability and performance
+*   Enh #4882: Indicate template conversion capabilties on apps
 
 Details
 -------
 
-*   Bugfix #4854: Added ShareUpdate activity
+*   Bugfix #4880: Kept historical resource naming in activity
 
-   Added the ShareUpdate activity in the space context.
+   Kept historical resource naming after renaming in activity for shares and public links.
 
-   https://github.com/owncloud/ocis/issues/10011
-   https://github.com/cs3org/reva/pull/4854
+   https://github.com/owncloud/ocis/issues/10210
+   https://github.com/cs3org/reva/pull/4880
 
-*   Bugfix #4865: Better response codes for app new endpoint
+*   Bugfix #4874: Fix rename activity
 
-   We fixed the response codes for the app new endpoint. Permission denied is now backing the
-   request.
+   We fixed the activity when file with file-id gives move activity instead of rename.
 
-   https://github.com/cs3org/reva/pull/4865
+   https://github.com/owncloud/ocis/issues/9744
+   https://github.com/cs3org/reva/pull/4874
 
-*   Bugfix #4858: Better response codes for app new endpoint
+*   Bugfix #4881: Log levels
 
-   We fixed the response codes for the app new endpoint.
+   We changed the following log levels:
 
-   https://github.com/cs3org/reva/pull/4858
+   - `ERROR` to `DEBUG` in `internal/grpc/services/usershareprovider` when getting received
+   shares
 
-*   Bugfix #4867: Fix remaining space calculation for S3 blobstore
+   https://github.com/cs3org/reva/pull/4881
 
-   The calculation of the remaining space in the S3 blobstore was incorrectly using the remaining
-   space of the local disk instead.
+*   Bugfix #4884: Fix OCM upload crush
 
-   https://github.com/cs3org/reva/pull/4867
+   We fixed an issue where a federated instance crashed when uploading a file to a remote folder.
+   Fixed the cleanup blob and meta of the uploaded files.
 
-*   Bugfix #4852: Populate public link user correctly
+   https://github.com/cs3org/reva/pull/4884
 
-   When authenticating via public link, always add the `public` user instead of the link owner
+*   Bugfix #4872: Return 409 conflict when a file was already created
 
-   https://github.com/cs3org/reva/pull/4852
+   We now return the correct 409 conflict status code when a file was already created by another
+   upload.
 
-*   Bugfix #4859: Fixed the collaboration service registration
+   https://github.com/cs3org/reva/pull/4872
 
-   Fixed an issue when the collaboration service registers apps also for binary and unknown mime
-   types.
+*   Bugfix #4887: Fix ShareCache concurrency panic
 
-   https://github.com/owncloud/ocis/issues/10086
-   https://github.com/cs3org/reva/pull/4859
+   We fixed an issue where concurrently read and write operations led to a panic in the ShareCache.
 
-*   Bugfix #4835: Fix sharejail stat id
+   https://github.com/cs3org/reva/pull/4887
 
-   Stating a share jail mountpoint now returns the same resourceid as in the directory listing of
-   the share jail root.
+*   Bugfix #4876: Fix share jail mountpoint parent id
+
+   Stating a share jail mountpoint now returns the share jail root as the parent id.
 
    https://github.com/owncloud/ocis/issues/9933
-   https://github.com/cs3org/reva/pull/4835
+   https://github.com/cs3org/reva/pull/4876
 
-*   Bugfix #4856: Fix time conversion
+*   Bugfix #4879: Fix trash-bin propfind panic
 
-   We fixed a nil pointer in a time conversion
+   We fixed an issue where a trash-bin `propfind` request panicked due to a failed and therefore
+   `nil` resource reference lookup.
 
-   https://github.com/cs3org/reva/pull/4856
+   https://github.com/cs3org/reva/pull/4879
 
-*   Bugfix #4851: Use gateway selector in sciencemesh
+*   Bugfix #4888: Fix upload session bugs
 
-   We now use a selector to get fresh ip addresses when running ocis in a kubernetes clustern.
+   We fixed an issue that caused a panic when we could not open a file to calculate checksums.
+   Furthermore, we now delete the upload session .lock file on cleanup.
 
-   https://github.com/cs3org/reva/pull/4851
+   https://github.com/cs3org/reva/pull/4888
 
-*   Bugfix #4850: Write upload session info atomically
+*   Bugfix #4560: Always select next before making CS3 calls for propfinds
 
-   We now use a lock and atomic write on upload session metadata to prevent empty reads. A virus scan
-   event might cause the file to be truncated and then a finished event might try to read the file,
-   just getting an empty string.
+   We now select the next client more often to spread out load
 
-   https://github.com/cs3org/reva/pull/4850
+   https://github.com/cs3org/reva/pull/4560
 
-*   Enhancement #4866: Unit test the json ocm invite manager
+*   Enhancement #4893: Bump dependencies and go to 1.22.8
 
-   We added unit tests for the json ocm invite manager
+   https://github.com/cs3org/reva/pull/4893
 
-   https://github.com/cs3org/reva/pull/4866
+*   Enhancement #4890: Bump golangci-lint to 1.61.0
 
-*   Enhancement #4847: Add IsVersion to UploadReadyEvent
+   https://github.com/cs3org/reva/pull/4890
 
-   Adds an IsVersion flag indicating that this upload is a version of an existing file
+*   Enhancement #4886: Add new Mimetype ggp
 
-   https://github.com/cs3org/reva/pull/4847
+   Adds a new mimetype application/vnd.geogebra.pinboard (ggp) to the app-registry
 
-*   Enhancement #4868: Improve metadata client errors
+   https://github.com/cs3org/reva/pull/4886
 
-   We now return a more descripive error message when the metadata client cannot create a space
-   because it already exists.
+*   Enhancement #4809: Implement OCM well-known endpoint
 
-   https://github.com/cs3org/reva/pull/4868
+   The `wellknown` service now implements the `/.well-known/ocm` endpoint for OCM discovery.
+   The unused endpoints for openid connect and webfinger have been removed. This aligns the
+   wellknown implementation with the master branch.
 
-*   Enhancement #4848: Add trashbin support to posixfs alongside other improvements
+   https://github.com/cs3org/reva/pull/4809
 
-   We added support for trashbins to posixfs. Posixfs also saw a number of other improvement,
-   bugfixes and optimizations.
+*   Enhancement #4889: Improve posixfs stability and performance
 
-   https://github.com/cs3org/reva/pull/4848
-   https://github.com/cs3org/reva/pull/4779
+   The posixfs storage driver saw a number of bugfixes and optimizations.
+
+   https://github.com/cs3org/reva/pull/4889
+   https://github.com/cs3org/reva/pull/4877
+
+*   Enhancement #4882: Indicate template conversion capabilties on apps
+
+   We added information to the available app providers to indicate which mimetypes can be used for
+   template conversion.
+
+   https://github.com/cs3org/reva/pull/4882
 
