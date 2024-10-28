@@ -1,20 +1,20 @@
-Changelog for reva 2.26.1 (2024-10-25)
+Changelog for reva 2.26.2 (2024-10-28)
 =======================================
 
-The following sections list the changes in reva 2.26.1 relevant to
+The following sections list the changes in reva 2.26.2 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Enh #4897: Fix remaining quota calculation
+*   Fix #4902: Fix quota calculation
 
 Details
 -------
 
-*   Enhancement #4897: Fix remaining quota calculation
+*   Bugfix #4902: Fix quota calculation
 
-   Remaining quota should only be total - used and not take disk space into account.
+   Quota would show "exceeded" when remaining quota was 0 because total was 0.
 
-   https://github.com/cs3org/reva/pull/4897
+   https://github.com/cs3org/reva/pull/4902
 
