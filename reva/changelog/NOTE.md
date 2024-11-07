@@ -1,38 +1,29 @@
-Changelog for reva 2.26.3 (2024-11-06)
+Changelog for reva 2.26.4 (2024-11-07)
 =======================================
 
-The following sections list the changes in reva 2.26.3 relevant to
+The following sections list the changes in reva 2.26.4 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #4908: Add checksum to OCM storageprovider responses
-*   Enh #4910: Bump cs3api
-*   Enh #4909: Bump cs3api
-*   Enh #4906: Bump cs3api
+*   Fix #4917: Fix 0-byte file uploads
+*   Fix #4918: Fix app templates
 
 Details
 -------
 
-*   Bugfix #4908: Add checksum to OCM storageprovider responses
+*   Bugfix #4917: Fix 0-byte file uploads
 
-   When the remote instance of the OCM storage provider returns file checksums in its PROPFIND
-   responses we're now passing them through to in Stat responses. This allows e.g. the oCIS
-   thumbnailer to work with ocm shares.
+   We fixed an issue where 0-byte files upload did not return the Location header.
 
-   https://github.com/owncloud/ocis/issues/10272
-   https://github.com/cs3org/reva/pull/4908
+   https://github.com/owncloud/ocis/issues/10469
+   https://github.com/cs3org/reva/pull/4917
 
-*   Enhancement #4910: Bump cs3api
+*   Bugfix #4918: Fix app templates
 
-   https://github.com/cs3org/reva/pull/4910
+   We fixed the app templates by using the product name of the providerinfo instead of the provider
+   name.
 
-*   Enhancement #4909: Bump cs3api
-
-   https://github.com/cs3org/reva/pull/4909
-
-*   Enhancement #4906: Bump cs3api
-
-   https://github.com/cs3org/reva/pull/4906
+   https://github.com/cs3org/reva/pull/4918
 
