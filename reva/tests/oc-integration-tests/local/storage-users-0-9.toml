@@ -26,7 +26,7 @@ expose_data_server = true
 data_server_url = "http://localhost:11001/data"
 
 [grpc.services.storageprovider.drivers.ocis]
-root = "/var/tmp/reva/data-0-9"
+root = "/tmp/reva/data-0-9"
 treetime_accounting = true
 treesize_accounting = true
 permissionssvc = "localhost:10000"
@@ -37,10 +37,10 @@ address = "0.0.0.0:11001"
 
 [http.services.dataprovider]
 driver = "ocis"
-temp_folder = "/var/tmp/reva/tmp"
+temp_folder = "/tmp/reva/tmp"
 
 [http.services.dataprovider.drivers.ocis]
-root = "/var/tmp/reva/data-0-9"
+root = "/tmp/reva/data-0-9"
 treetime_accounting = true
 treesize_accounting = true
 permissionssvc = "localhost:10000"
