@@ -1,45 +1,66 @@
-Changelog for reva 2.27.0 (2024-12-12)
+Changelog for reva 2.27.1 (2025-01-09)
 =======================================
 
-The following sections list the changes in reva 2.27.0 relevant to
+The following sections list the changes in reva 2.27.1 relevant to
 reva users. The changes are ordered by importance.
 
 Summary
 -------
 
-*   Fix #4985: Drop unneeded session locks
-*   Fix #5000: Fix ceph build
-*   Fix #4989: Deleting OCM share also updates storageprovider
-*   Enh #4998: Emit event when an ocm share is received
-*   Enh #4996: Get rid of some cases of unstructured logging
+*   Fix #5033: Fix ocm wildcards
+*   Fix #5031: Allow to accepted invite after it was once deleted
+*   Fix #5026: Delete Blobs when Space is deleted
+*   Enh #5025: Allow wildcards in OCM domains
+*   Enh #5023: Notification feature toggle
+*   Enh #4990: Allow locking via ocm
+*   Enh #5032: Add SendEmailsEvent
 
 Details
 -------
 
-*   Bugfix #4985: Drop unneeded session locks
+*   Bugfix #5033: Fix ocm wildcards
 
-   We no longer lock session metadada files, as they are already written atomically.
+   Ocm wildcards were not working properly. We now overwrite the wildcard values with the actual
+   domain.
 
-   https://github.com/cs3org/reva/pull/4985
+   https://github.com/cs3org/reva/pull/5033
 
-*   Bugfix #5000: Fix ceph build
+*   Bugfix #5031: Allow to accepted invite after it was once deleted
 
-   https://github.com/cs3org/reva/pull/5000
+   Allowed to accepted invite even after it was once deleted on the invite receiver or invite
+   creation side.
 
-*   Bugfix #4989: Deleting OCM share also updates storageprovider
+   https://github.com/owncloud/ocis/issues/10813
+   https://github.com/cs3org/reva/pull/5031
 
-   When remvoving an OCM share we're now also removing the related grant from the storage
-   provider.
+*   Bugfix #5026: Delete Blobs when Space is deleted
 
-   https://github.com/owncloud/ocis/issues/10262
-   https://github.com/cs3org/reva/pull/4989
+   Delete all blobs of a space when the space is deleted.
 
-*   Enhancement #4998: Emit event when an ocm share is received
+   https://github.com/cs3org/reva/pull/5026
 
-   https://github.com/owncloud/ocis/issues/10718
-   https://github.com/cs3org/reva/pull/4998
+*   Enhancement #5025: Allow wildcards in OCM domains
 
-*   Enhancement #4996: Get rid of some cases of unstructured logging
+   When verifiying domains, allow wildcards in the domain name. This will not work when using
+   `verify-request-hostname`
 
-   https://github.com/cs3org/reva/pull/4996
+   https://github.com/cs3org/reva/pull/5025
+
+*   Enhancement #5023: Notification feature toggle
+
+   Adds a feature toggle for the notification settings.
+
+   https://github.com/cs3org/reva/pull/5023
+
+*   Enhancement #4990: Allow locking via ocm
+
+   Implement locking endpoints so files can be locked and unlocked via ocm.
+
+   https://github.com/cs3org/reva/pull/4990
+
+*   Enhancement #5032: Add SendEmailsEvent
+
+   Adds SendEmailsEvent that is used to trigger the sending of group emails.
+
+   https://github.com/cs3org/reva/pull/5032
 
