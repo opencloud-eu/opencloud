@@ -46,77 +46,14 @@ import (
 // We can add a background process to move old revisions to a slower storage
 // and replace the revision file with a symbolic link in the future, if necessary.
 
-// ListRevisions lists the revisions of the given resource
 func (fs *Decomposedfs) ListRevisions(ctx context.Context, ref *provider.Reference) (revisions []*provider.FileVersion, err error) {
-	_, span := tracer.Start(ctx, "ListRevisions")
-	defer span.End()
-	var n *node.Node
-	if n, err = fs.lu.NodeFromResource(ctx, ref); err != nil {
-		return
-	}
-	if !n.Exists {
-		err = errtypes.NotFound(filepath.Join(n.ParentID, n.Name))
-		return
-	}
-
-	rp, err := fs.p.AssemblePermissions(ctx, n)
-	switch {
-	case err != nil:
-		return nil, err
-	case !rp.ListFileVersions:
-		f, _ := storagespace.FormatReference(ref)
-		if rp.Stat {
-			return nil, errtypes.PermissionDenied(f)
-		}
-		return nil, errtypes.NotFound(f)
-	}
-
-	revisions = []*provider.FileVersion{}
-	np := n.InternalPath()
-	if items, err := filepath.Glob(np + node.RevisionIDDelimiter + "*"); err == nil {
-		for i := range items {
-			if fs.lu.MetadataBackend().IsMetaFile(items[i]) || strings.HasSuffix(items[i], ".mlock") {
-				continue
-			}
-
-			if fi, err := os.Stat(items[i]); err == nil {
-				parts := strings.SplitN(fi.Name(), node.RevisionIDDelimiter, 2)
-				if len(parts) != 2 {
-					appctx.GetLogger(ctx).Error().Err(err).Str("name", fi.Name()).Msg("invalid revision name, skipping")
-					continue
-				}
-				mtime := fi.ModTime()
-				rev := &provider.FileVersion{
-					Key:   n.ID + node.RevisionIDDelimiter + parts[1],
-					Mtime: uint64(mtime.Unix()),
-				}
-				_, blobSize, err := fs.lu.ReadBlobIDAndSizeAttr(ctx, items[i], nil)
-				if err != nil {
-					appctx.GetLogger(ctx).Error().Err(err).Str("name", fi.Name()).Msg("error reading blobsize xattr, using 0")
-				}
-				rev.Size = uint64(blobSize)
-				etag, err := node.CalculateEtag(n.ID, mtime)
-				if err != nil {
-					return nil, errors.Wrapf(err, "error calculating etag")
-				}
-				rev.Etag = etag
-				revisions = append(revisions, rev)
-			}
-		}
-	}
-	// maybe we need to sort the list by key
-	/*
-		sort.Slice(revisions, func(i, j int) bool {
-			return revisions[i].Key > revisions[j].Key
-		})
-	*/
-
-	return
+	return fs.tp.ListRevisions(ctx, ref)
 }
 
 // DownloadRevision returns a reader for the specified revision
 // FIXME the CS3 api should explicitly allow initiating revision and trash download, a related issue is https://github.com/cs3org/reva/issues/1813
 func (fs *Decomposedfs) DownloadRevision(ctx context.Context, ref *provider.Reference, revisionKey string, openReaderFunc func(md *provider.ResourceInfo) bool) (*provider.ResourceInfo, io.ReadCloser, error) {
+	fs.tp.DownloadRevision(ctx, ref, revisionKey, openReaderFunc)
 	_, span := tracer.Start(ctx, "DownloadRevision")
 	defer span.End()
 	log := appctx.GetLogger(ctx)
