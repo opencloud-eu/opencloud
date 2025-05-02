@@ -270,8 +270,8 @@ type GuestLinkAuth struct {
 
 // ClaimSpaceManagement holds the configuration for claim managed spaces
 type ClaimSpaceManagement struct {
-	Enabled bool     `yaml:"enabled" env:"OC_CLAIMMANAGEDSPACES_ENABLED" desc:"Enables space management through OIDC claims" introductionVersion:"%%NEXT%%"`
-	Claim   string   `yaml:"claim" env:"OC_CLAIMMANAGEDSPACES_CLAIMNAME" desc:"The name of the claim used for space management" introductionVersion:"%%NEXT%%"`
-	Regexp  string   `yaml:"regexp" env:"OC_CLAIMMANAGEDSPACES_REGEXP" desc:"The regular expression that extracts spaceid and role from a claim" introductionVersion:"%%NEXT%%"`
-	Mapping []string `yaml:"mapping" env:"OC_CLAIMMANAGEDSPACES_MAPPING" desc:"(Optional) Mapping of oidc roles to OpenCloud space roles. Example: 'oidcroleA:viewer,oidcroleB:manager'" introductionVersion:"%%NEXT%%"`
+	Enabled bool     `yaml:"enabled" env:"OC_CLAIM_MANAGED_SPACES_ENABLED" desc:"Enables space management through OIDC claims." introductionVersion:"%%NEXT%%"`
+	Claim   string   `yaml:"claim" env:"OC_CLAIM_MANAGED_SPACES_CLAIMNAME" desc:"The name of the claim used for space management." introductionVersion:"%%NEXT%%"`
+	Regexp  string   `yaml:"regexp" env:"OC_CLAIM_MANAGED_SPACES_REGEXP" desc:"The regular expression that extracts spaceid and role from a claim." introductionVersion:"%%NEXT%%"`
+	Mapping []string `yaml:"mapping" env:"OC_CLAIM_MANAGED_SPACES_MAPPING" desc:"(Optional) Mapping of oidc roles to OpenCloud space roles. Example: 'oidcroleA:viewer,oidcroleB:manager'" introductionVersion:"%%NEXT%%"`
 }
