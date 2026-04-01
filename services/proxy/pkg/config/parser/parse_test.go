@@ -137,6 +137,66 @@ func TestValidateOIDCAudiences(t *testing.T) {
 	}
 }
 
+func TestValidateDefaults(t *testing.T) {
+	require.NoError(t, parser.Validate(validProxyConfig()))
+}
+
+func TestValidateClaimExpressions(t *testing.T) {
+	settings := []struct {
+		envVar string
+		set    func(cfg *config.Config, expr string)
+	}{
+		{envVar: "PROXY_USER_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.UserOIDCClaim = expr }},
+		{envVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) {
+			cfg.RoleAssignment.Driver = "oidc"
+			cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = expr
+		}},
+		{envVar: "PROXY_TENANT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.TenantOIDCClaim = expr }},
+	}
+	tests := []struct {
+		name    string
+		expr    string
+		wantErr bool
+	}{
+		{name: "plain", expr: "roles"},
+		{name: "nested", expr: "realm_access.roles"},
+		{name: "quoted", expr: `"sub.roles"`},
+		{name: "quoted with colon", expr: `"cognito:groups"`},
+		{name: "backslash-escaped dot", expr: `sub\.roles`, wantErr: true},
+		{name: "unquoted colon", expr: "cognito:groups", wantErr: true},
+		{name: "unquoted URL", expr: "https://example.com/roles", wantErr: true},
+	}
+	for _, s := range settings {
+		for _, tt := range tests {
+			t.Run(s.envVar+"/"+tt.name, func(t *testing.T) {
+				cfg := validProxyConfig()
+				s.set(cfg, tt.expr)
+				err := parser.Validate(cfg)
+				if tt.wantErr {
+					require.ErrorContains(t, err, s.envVar)
+					require.ErrorContains(t, err, cfg.Service.Name)
+					require.ErrorContains(t, err, "SyntaxError")
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		}
+	}
+
+	t.Run("invalid role claim is ignored with the default driver", func(t *testing.T) {
+		cfg := validProxyConfig()
+		cfg.RoleAssignment.Driver = "default"
+		cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = `sub\.roles`
+		require.NoError(t, parser.Validate(cfg))
+	})
+
+	t.Run("empty tenant claim", func(t *testing.T) {
+		cfg := validProxyConfig()
+		cfg.TenantOIDCClaim = ""
+		require.NoError(t, parser.Validate(cfg))
+	})
+}
+
 func validProxyConfig() *config.Config {
 	cfg := defaults.FullDefaultConfig()
 	cfg.MachineAuthAPIKey = "test-machine-key"

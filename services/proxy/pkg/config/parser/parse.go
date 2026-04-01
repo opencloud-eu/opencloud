@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	jmespath "github.com/jmespath-community/go-jmespath"
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
@@ -74,6 +75,22 @@ func Validate(cfg *config.Config) error {
 		return fmt.Errorf("invalid PROXY_TRUSTED_PROXIES in service %s: %w", cfg.Service.Name, err)
 	}
 
+	if cfg.UserOIDCClaim != "" {
+		if err := validateClaimExpression(cfg.UserOIDCClaim, "PROXY_USER_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+	if cfg.RoleAssignment.Driver == "oidc" {
+		if err := validateClaimExpression(cfg.RoleAssignment.OIDCRoleMapper.RoleClaim, "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+	if cfg.TenantOIDCClaim != "" {
+		if err := validateClaimExpression(cfg.TenantOIDCClaim, "PROXY_TENANT_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+
 	if cfg.ServiceAccount.ServiceAccountID == "" {
 		return shared.MissingServiceAccountID(cfg.Service.Name)
 	}
@@ -86,5 +103,13 @@ func Validate(cfg *config.Config) error {
 		return shared.MissingURLSigningSecret(cfg.Service.Name)
 	}
 
+	return nil
+}
+
+// validateClaimExpression checks that expr is a valid JMESPath expression.
+func validateClaimExpression(expr, envVar, service string) error {
+	if _, err := jmespath.Compile(expr); err != nil {
+		return fmt.Errorf("invalid JMESPath expression '%s' for %s in service %s (keys with special characters must be quoted, e.g. '\"sub.roles\"'): %w", expr, envVar, service, err)
+	}
 	return nil
 }
