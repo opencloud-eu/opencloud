@@ -167,7 +167,9 @@ func TestBackchannelLogoutIsIndependentOfNotifications(t *testing.T) {
 
 func TestBackchannelLogoutPublishesEvent(t *testing.T) {
 	idp := newLogoutTestIDP(t)
+	idp.userinfoExtra = map[string]any{"identity": map[string]any{"username": "alice"}}
 	env := newLogoutTestEnv(idp, false)
+	env.handler.Config.UserOIDCClaim = "identity.username"
 	publisher := &logoutTestPublisher{}
 	users := &backendmocks.UserBackend{}
 	users.On("GetUserByClaims", mock.Anything, "username", "alice").

@@ -15,6 +15,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
+	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 )
 
@@ -188,9 +189,9 @@ func (s *StaticRouteHandler) userForClaimKey(ctx context.Context, claimKey strin
 		return nil, fmt.Errorf("failed to unmarshal claims: %w", err)
 	}
 
-	oidcClaim, ok := cached.Claims[s.Config.UserOIDCClaim].(string)
-	if !ok {
-		return nil, fmt.Errorf("failed to get claim %w", err)
+	oidcClaim, err := oidc.ReadStringClaim(s.Config.UserOIDCClaim, cached.Claims)
+	if err != nil {
+		return nil, fmt.Errorf("failed to extract user claim: %w", err)
 	}
 
 	user, _, err := s.UserProvider.GetUserByClaims(ctx, s.Config.UserCS3Claim, oidcClaim)

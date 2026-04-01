@@ -51,6 +51,17 @@ func TestExtractRolesString(t *testing.T) {
 	}
 }
 
+func TestExtractRolesEmptyString(t *testing.T) {
+	claims := map[string]any{"roles": ""}
+	roles, err := extractRoles("roles", claims)
+	if err == nil {
+		t.Fatal("expected an error for an empty role claim")
+	}
+	if len(roles) != 0 {
+		t.Fatalf("expected no roles for an empty role claim, got %v", roles)
+	}
+}
+
 func TestExtractRolesPathArray(t *testing.T) {
 	byt := []byte(`{"sub":{"roles":["a","b"]}}`)
 
@@ -99,7 +110,8 @@ func TestExtractEscapedRolesPathString(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	roles, err := extractRoles("sub\\.roles", claims)
+	// JMESPath uses quoted identifiers to access keys containing dots
+	roles, err := extractRoles(`"sub.roles"`, claims)
 	if err != nil {
 		t.Fatal(err)
 	}
