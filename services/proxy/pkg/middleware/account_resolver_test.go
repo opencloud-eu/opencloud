@@ -103,18 +103,25 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 	tests := []struct {
 		name      string
 		oidcClaim string
-		// comment describing what the claim exercises
-		desc string
+		wantToken bool
 	}{
 		{
-			name:      "escaped dot treated as literal key",
-			oidcClaim: "li\\.un",
-			desc:      "li\\.un escapes the dot so the claim is looked up as the literal key \"li.un\"",
+			// JMESPath quoted identifier syntax accesses keys containing dots
+			name:      "quoted identifier is the literal key",
+			oidcClaim: `"li.un"`,
+			wantToken: true,
 		},
 		{
-			name:      "dotted path falls back to literal key",
+			// li.un is a nested path in JMESPath, there is no fallback to the literal key "li.un"
+			name:      "dotted path does not fall back to literal key",
 			oidcClaim: "li.un",
-			desc:      "li.un is first tried as a nested path; when \"un\" is absent under \"li\", it falls back to the literal key \"li.un\"",
+			wantToken: false,
+		},
+		{
+			// escaping the dot with a backslash is not valid JMESPath
+			name:      "backslash-escaped dot is not supported",
+			oidcClaim: "li\\.un",
+			wantToken: false,
 		},
 	}
 
@@ -133,8 +140,13 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 			sut.ServeHTTP(rw, req)
 
 			token := req.Header.Get(revactx.TokenHeader)
-			assert.NotEmpty(t, token)
-			assert.Contains(t, token, "eyJ")
+			if tc.wantToken {
+				assert.NotEmpty(t, token)
+				assert.Contains(t, token, "eyJ")
+			} else {
+				assert.Empty(t, token)
+				assert.Equal(t, http.StatusInternalServerError, rw.Code)
+			}
 		})
 	}
 }
