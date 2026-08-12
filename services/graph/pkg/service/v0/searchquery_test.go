@@ -440,16 +440,6 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		Expect(aggs[1].Metric.Value).To(BeNil(), "no value, not zero")
 	})
 
-	ginkgo.DescribeTable("answers a property it does not evaluate with 501 instead of ignoring it",
-		func(fragment, property string) {
-			rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(fragment))
-			Expect(rr.Code).To(Equal(http.StatusNotImplemented), rr.Body.String())
-			Expect(rr.Body.String()).To(ContainSubstring("notSupported"))
-			Expect(rr.Body.String()).To(ContainSubstring(property))
-		},
-		ginkgo.Entry("sortProperties", `"sortProperties": [{"name": "name"}]`, "sortProperties"),
-	)
-
 	ginkgo.It("rejects more than 5 requests with 400", func() {
 		one := `{"entityTypes": ["driveItem"], "query": {"queryString": "a"}}`
 		body := `{"requests": [` + strings.Repeat(one+",", 5) + one + `]}`
@@ -480,6 +470,24 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		Expect(hitsContainer(rr).Aggregations[0].Buckets[0].Token).To(Equal(`"ǂǂ7534707275"`))
 		Expect(captured().GetAggregationFilters()[0].GetField()).To(Equal("location"))
 		Expect(captured().GetAggregationFilters()[0].GetTerms()).To(Equal([]string{"u4pru"}))
+	})
+
+	ginkgo.It("forwards sortProperties to the search service as order_by", func() {
+		g, captured := graphWithSearchAnswer(&searchsvc.SearchResponse{})
+		rr := postSearchQuery(g, searchQueryBody(`"sortProperties": [{"name": "photo.takenDateTime", "isDescending": true}, {"name": "name"}]`))
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+		Expect(captured().GetOrderBy()).To(HaveLen(2))
+		Expect(captured().GetOrderBy()[0].GetName()).To(Equal("photo.takenDateTime"))
+		Expect(captured().GetOrderBy()[0].GetIsDescending()).To(BeTrue())
+		Expect(captured().GetOrderBy()[1].GetName()).To(Equal("name"))
+		Expect(captured().GetOrderBy()[1].GetIsDescending()).To(BeFalse())
+	})
+
+	ginkgo.It("rejects sorting by an unsupported field with 400", func() {
+		rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(`"sortProperties": [{"name": "photo.iso"}]`))
+		Expect(rr.Code).To(Equal(http.StatusBadRequest), rr.Body.String())
+		Expect(rr.Body.String()).To(ContainSubstring("photo.iso"))
 	})
 
 	ginkgo.It("rejects an $expand it does not know with 400", func() {
