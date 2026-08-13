@@ -136,8 +136,8 @@ importers:
         specifier: 5.0.1
         version: 5.0.1
       mini-css-extract-plugin:
-        specifier: 2.9.2
-        version: 2.9.2(webpack@5.105.2(postcss@8.5.31))
+        specifier: 2.10.2
+        version: 2.10.2(webpack@5.105.2(postcss@8.5.31))
       pnp-webpack-plugin:
         specifier: 1.7.0
         version: 1.7.0(typescript@6.0.3)
@@ -3996,8 +3996,8 @@ packages:
       prop-types: ^15.0.0
       react: ^0.14.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
-  mini-css-extract-plugin@2.9.2:
-    resolution: {integrity: sha512-GJuACcS//jtq4kCtd5ii/M0SZf7OZRH+BxdqXZHaJfb8TJiVl+NgQRPwiYt2EuqeSkNydn/7vP+bcE27C5mb9w==}
+  mini-css-extract-plugin@2.10.2:
+    resolution: {integrity: sha512-AOSS0IdEB95ayVkxn5oGzNQwqAi2J0Jb/kKm43t7H73s8+f5873g0yuj0PNvK4dO75mu5DHg4nlgp4k6Kga8eg==}
     engines: {node: '>= 12.13.0'}
     peerDependencies:
       webpack: ^5.0.0
@@ -9839,7 +9839,7 @@ snapshots:
       react: 17.0.2
       tiny-warning: 1.0.3
 
-  mini-css-extract-plugin@2.9.2(webpack@5.105.2(postcss@8.5.31)):
+  mini-css-extract-plugin@2.10.2(webpack@5.105.2(postcss@8.5.31)):
     dependencies:
       schema-utils: 4.8.1(webpack@5.105.2(postcss@8.5.31))
       tapable: 2.3.3
