@@ -24,7 +24,7 @@ import (
 // OIDCClient used to mock the oidc client during tests
 type OIDCClient interface {
 	UserInfo(ctx context.Context, ts oauth2.TokenSource) (*UserInfo, error)
-	VerifyAccessToken(ctx context.Context, token string) (RegClaimsWithSID, jwt.MapClaims, error)
+	VerifyAccessToken(ctx context.Context, token string) (AccessTokenClaims, error)
 	VerifyLogoutToken(ctx context.Context, token string) (*LogoutToken, error)
 }
 
@@ -41,11 +41,6 @@ type KeySet interface {
 	// If VerifySignature makes HTTP requests to verify the token, it's expected to
 	// use any HTTP client associated with the context through ClientContext.
 	VerifySignature(ctx context.Context, jwt string) (payload []byte, err error)
-}
-
-type RegClaimsWithSID struct {
-	SessionID string `json:"sid"`
-	jwt.RegisteredClaims
 }
 
 type oidcClient struct {
@@ -280,29 +275,29 @@ func (c *oidcClient) UserInfo(ctx context.Context, tokenSource oauth2.TokenSourc
 	}, nil
 }
 
-func (c *oidcClient) VerifyAccessToken(ctx context.Context, token string) (RegClaimsWithSID, jwt.MapClaims, error) {
+// VerifyAccessToken verifies the access token and returns its claims. Without
+// verification, or if it fails, there are no claims.
+func (c *oidcClient) VerifyAccessToken(ctx context.Context, token string) (AccessTokenClaims, error) {
 	if err := c.lookupWellKnownOpenidConfiguration(ctx); err != nil {
-		return RegClaimsWithSID{}, jwt.MapClaims{}, err
+		return AccessTokenClaims{}, err
 	}
 	switch c.accessTokenVerifyMethod {
 	case config.AccessTokenVerificationJWT:
 		return c.verifyAccessTokenJWT(token)
 	case config.AccessTokenVerificationNone:
 		c.Logger.Debug().Msg("Access Token verification disabled")
-		return RegClaimsWithSID{}, jwt.MapClaims{}, nil
+		return AccessTokenClaims{}, nil
 	default:
 		c.Logger.Error().Str("access_token_verify_method", c.accessTokenVerifyMethod).Msg("Unknown Access Token verification setting")
-		return RegClaimsWithSID{}, jwt.MapClaims{}, errors.New("unknown Access Token Verification method")
+		return AccessTokenClaims{}, errors.New("unknown Access Token Verification method")
 	}
 }
 
 // verifyAccessTokenJWT tries to parse and verify the access token as a JWT.
-func (c *oidcClient) verifyAccessTokenJWT(token string) (RegClaimsWithSID, jwt.MapClaims, error) {
-	var claims RegClaimsWithSID
-	mapClaims := jwt.MapClaims{}
+func (c *oidcClient) verifyAccessTokenJWT(token string) (AccessTokenClaims, error) {
 	jwks := c.getKeyfunc()
 	if jwks == nil {
-		return claims, mapClaims, errors.New("error initializing jwks keyfunc")
+		return AccessTokenClaims{}, errors.New("error initializing jwks keyfunc")
 	}
 
 	issuer := c.issuer
@@ -312,19 +307,15 @@ func (c *oidcClient) verifyAccessTokenJWT(token string) (RegClaimsWithSID, jwt.M
 		issuer = c.provider.AccessTokenIssuer
 	}
 
+	claims := AccessTokenClaims{}
 	_, err := jwt.ParseWithClaims(token, &claims, jwks.Keyfunc, jwt.WithIssuer(issuer), jwt.WithAudience(c.accessTokenAudiences...))
 	if err != nil {
-		return claims, mapClaims, err
+		// claims of a token that failed verification must not be used
+		return AccessTokenClaims{}, err
 	}
-	_, _, err = new(jwt.Parser).ParseUnverified(token, mapClaims)
-	// TODO: decode mapClaims to sth readable
-	c.Logger.Debug().Interface("access token", &claims).Msg("parsed access token")
-	if err != nil {
-		c.Logger.Info().Err(err).Msg("Failed to parse/verify the access token.")
-		return claims, mapClaims, err
-	}
+	c.Logger.Debug().Interface("access token", claims).Msg("parsed access token")
 
-	return claims, mapClaims, nil
+	return claims, nil
 }
 
 func (c *oidcClient) VerifyLogoutToken(ctx context.Context, rawToken string) (*LogoutToken, error) {
