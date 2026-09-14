@@ -107,18 +107,30 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		}
 	}
 
-	aClaims, claims, err := m.oidcClient.VerifyAccessToken(req.Context(), token)
+	tokenClaims, err := m.oidcClient.VerifyAccessToken(req.Context(), token)
 	if err != nil {
 		return nil, false, errors.Wrap(err, "failed to verify access token")
 	}
 
-	m.warnAboutLifetime(aClaims)
+	// Logout checks and the cache expiry rely on what the IDP signed. These
+	// values are read before the userinfo is merged into the claims below, as
+	// the userinfo may overwrite their keys.
+	signed, err := signedValuesOf(tokenClaims)
+	if err != nil {
+		return nil, false, errors.Wrap(err, "failed to read access token claims")
+	}
+	claims = tokenClaims
+	if claims == nil {
+		claims = map[string]any{}
+	}
+
+	m.warnAboutLifetime(signed)
 
 	issuedAt := int64(0)
-	if aClaims.IssuedAt != nil {
-		issuedAt = aClaims.IssuedAt.Unix()
+	if signed.issuedAt != nil {
+		issuedAt = signed.issuedAt.Unix()
 	}
-	if err := m.verifyNotLoggedOut(aClaims.Subject, aClaims.SessionID, issuedAt); err != nil {
+	if err := m.verifyNotLoggedOut(signed.subject, signed.sessionID, issuedAt); err != nil {
 		if !m.canFallBackToUserInfo(err) {
 			return nil, false, err
 		}
@@ -142,14 +154,14 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		}
 	}
 
-	expiration := m.extractExpiration(aClaims)
+	expiration := m.extractExpiration(signed)
 	// always set an exp claim
 	claims["exp"] = expiration.Unix()
 
 	d, err := msgpack.Marshal(bcl.TokenRecord{
 		Claims:    claims,
-		Subject:   aClaims.Subject,
-		SessionID: aClaims.SessionID,
+		Subject:   signed.subject,
+		SessionID: signed.sessionID,
 		IssuedAt:  issuedAt,
 	})
 	if err != nil {
@@ -175,10 +187,10 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		// ok: {key: "subject."}
 		// ok: {key: "subject.sessionId"}
 		// fail: {key: "."}
-		subjectSessionKey, err := bcl.NewKey(aClaims.Subject, aClaims.SessionID)
+		subjectSessionKey, err := bcl.NewKey(signed.subject, signed.sessionID)
 		switch {
 		// fails if the verify method is set to `none`, in that case the oidc client verification returns
-		// an empty oidcclient.RegClaimsWithSID but no err.
+		// empty oidc.AccessTokenClaims but no err.
 		//
 		// revisit once:
 		//   - Authelia OpenID Connect Back-Channel Logout 1.0 is implemented,
@@ -207,6 +219,30 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 	return claims, true, nil
 }
 
+// signedValues are the claims of the verified access token that the logout
+// checks and the cache expiry rely on.
+type signedValues struct {
+	subject   string
+	sessionID string
+	issuedAt  *jwt.NumericDate
+	expiresAt *jwt.NumericDate
+}
+
+func signedValuesOf(claims oidc.AccessTokenClaims) (signedValues, error) {
+	var err error
+	signed := signedValues{sessionID: claims.SessionID()}
+	if signed.subject, err = claims.GetSubject(); err != nil {
+		return signedValues{}, err
+	}
+	if signed.issuedAt, err = claims.GetIssuedAt(); err != nil {
+		return signedValues{}, err
+	}
+	if signed.expiresAt, err = claims.GetExpirationTime(); err != nil {
+		return signedValues{}, err
+	}
+	return signed, nil
+}
+
 // verifyNotLoggedOut returns an error for a token that is covered by a backchannel
 // logout, and for a token whose markers cannot be read.
 func (m *OIDCAuthenticator) verifyNotLoggedOut(subject, session string, issuedAt int64) error {
@@ -227,20 +263,20 @@ func (m *OIDCAuthenticator) canFallBackToUserInfo(err error) bool {
 // warnAboutLifetime logs a warning for JWT access tokens that can outlive the
 // logout markers. Markers are only kept for the maximum lifetime, so a
 // longer-lived token could become valid again after its marker has expired.
-func (m *OIDCAuthenticator) warnAboutLifetime(aClaims oidc.RegClaimsWithSID) {
+func (m *OIDCAuthenticator) warnAboutLifetime(signed signedValues) {
 	if m.logoutMarkers == nil || m.maxAccessTokenLifetime <= 0 || m.AccessTokenVerifyMethod != config.AccessTokenVerificationJWT {
 		return
 	}
-	if aClaims.ExpiresAt == nil {
+	if signed.expiresAt == nil {
 		m.Logger.Warn().Msg("access token has no expiration, a backchannel logout might not cover it for its whole lifetime")
 		return
 	}
 
 	start := m.TimeFunc()
-	if aClaims.IssuedAt != nil {
-		start = aClaims.IssuedAt.Time
+	if signed.issuedAt != nil {
+		start = signed.issuedAt.Time
 	}
-	if lifetime := aClaims.ExpiresAt.Sub(start); lifetime > m.maxAccessTokenLifetime {
+	if lifetime := signed.expiresAt.Sub(start); lifetime > m.maxAccessTokenLifetime {
 		m.Logger.Warn().
 			Str("lifetime", lifetime.String()).
 			Str("max_lifetime", m.maxAccessTokenLifetime.String()).
@@ -251,11 +287,11 @@ func (m *OIDCAuthenticator) warnAboutLifetime(aClaims oidc.RegClaimsWithSID) {
 // extractExpiration tries to extract the expriration time from the access token
 // If the access token does not have an exp claim it will fallback to the configured
 // default expiration
-func (m OIDCAuthenticator) extractExpiration(aClaims oidc.RegClaimsWithSID) time.Time {
+func (m OIDCAuthenticator) extractExpiration(signed signedValues) time.Time {
 	defaultExpiration := time.Now().Add(m.DefaultTokenCacheTTL)
-	if aClaims.ExpiresAt != nil {
-		m.Logger.Debug().Str("exp", aClaims.ExpiresAt.String()).Msg("Expiration Time from access_token")
-		return aClaims.ExpiresAt.Time
+	if signed.expiresAt != nil {
+		m.Logger.Debug().Str("exp", signed.expiresAt.String()).Msg("Expiration Time from access_token")
+		return signed.expiresAt.Time
 	}
 	return defaultExpiration
 }

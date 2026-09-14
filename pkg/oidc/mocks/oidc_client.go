@@ -7,7 +7,6 @@ package mocks
 import (
 	"context"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	mock "github.com/stretchr/testify/mock"
 	"golang.org/x/oauth2"
@@ -109,37 +108,31 @@ func (_c *OIDCClient_UserInfo_Call) RunAndReturn(run func(ctx context.Context, t
 }
 
 // VerifyAccessToken provides a mock function for the type OIDCClient
-func (_mock *OIDCClient) VerifyAccessToken(ctx context.Context, token string) (oidc.RegClaimsWithSID, jwt.MapClaims, error) {
+func (_mock *OIDCClient) VerifyAccessToken(ctx context.Context, token string) (oidc.AccessTokenClaims, error) {
 	ret := _mock.Called(ctx, token)
 
 	if len(ret) == 0 {
 		panic("no return value specified for VerifyAccessToken")
 	}
 
-	var r0 oidc.RegClaimsWithSID
-	var r1 jwt.MapClaims
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (oidc.RegClaimsWithSID, jwt.MapClaims, error)); ok {
+	var r0 oidc.AccessTokenClaims
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (oidc.AccessTokenClaims, error)); ok {
 		return returnFunc(ctx, token)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) oidc.RegClaimsWithSID); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) oidc.AccessTokenClaims); ok {
 		r0 = returnFunc(ctx, token)
 	} else {
-		r0 = ret.Get(0).(oidc.RegClaimsWithSID)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) jwt.MapClaims); ok {
-		r1 = returnFunc(ctx, token)
-	} else {
-		if ret.Get(1) != nil {
-			r1 = ret.Get(1).(jwt.MapClaims)
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(oidc.AccessTokenClaims)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, string) error); ok {
-		r2 = returnFunc(ctx, token)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, token)
 	} else {
-		r2 = ret.Error(2)
+		r1 = ret.Error(1)
 	}
-	return r0, r1, r2
+	return r0, r1
 }
 
 // OIDCClient_VerifyAccessToken_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'VerifyAccessToken'
@@ -172,12 +165,12 @@ func (_c *OIDCClient_VerifyAccessToken_Call) Run(run func(ctx context.Context, t
 	return _c
 }
 
-func (_c *OIDCClient_VerifyAccessToken_Call) Return(regClaimsWithSID oidc.RegClaimsWithSID, mapClaims jwt.MapClaims, err error) *OIDCClient_VerifyAccessToken_Call {
-	_c.Call.Return(regClaimsWithSID, mapClaims, err)
+func (_c *OIDCClient_VerifyAccessToken_Call) Return(accessTokenClaims oidc.AccessTokenClaims, err error) *OIDCClient_VerifyAccessToken_Call {
+	_c.Call.Return(accessTokenClaims, err)
 	return _c
 }
 
-func (_c *OIDCClient_VerifyAccessToken_Call) RunAndReturn(run func(ctx context.Context, token string) (oidc.RegClaimsWithSID, jwt.MapClaims, error)) *OIDCClient_VerifyAccessToken_Call {
+func (_c *OIDCClient_VerifyAccessToken_Call) RunAndReturn(run func(ctx context.Context, token string) (oidc.AccessTokenClaims, error)) *OIDCClient_VerifyAccessToken_Call {
 	_c.Call.Return(run)
 	return _c
 }

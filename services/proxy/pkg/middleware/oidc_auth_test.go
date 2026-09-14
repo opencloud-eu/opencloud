@@ -22,12 +22,7 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 
 	oc := oidcmocks.OIDCClient{}
 	oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-		oidc.RegClaimsWithSID{
-			SessionID: "a-session-id",
-			RegisteredClaims: jwt.RegisteredClaims{
-				ExpiresAt: jwt.NewNumericDate(time.Unix(1147483647, 0)),
-			},
-		}, jwt.MapClaims{
+		oidc.AccessTokenClaims{
 			"sid": "a-session-id",
 			"exp": 1147483647,
 		},
@@ -121,7 +116,7 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 
 		BeforeEach(func() {
 			expiredAuthenticator.oidcClient.(*oidcmocks.OIDCClient).On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-				oidc.RegClaimsWithSID{}, jwt.MapClaims{}, jwt.ErrTokenExpired,
+				oidc.AccessTokenClaims{}, jwt.ErrTokenExpired,
 			)
 		})
 
@@ -158,7 +153,7 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 
 		BeforeEach(func() {
 			failingAuthenticator.oidcClient.(*oidcmocks.OIDCClient).On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-				oidc.RegClaimsWithSID{}, jwt.MapClaims{}, jwt.ErrTokenMalformed,
+				oidc.AccessTokenClaims{}, jwt.ErrTokenMalformed,
 			)
 		})
 

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vmihailenco/msgpack/v5"
@@ -26,14 +25,9 @@ func TestOIDCCacheTokenVerification(t *testing.T) {
 		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
 			client := &oidcmocks.OIDCClient{}
 			expiresAt := time.Now().Add(time.Hour)
-			claims := jwt.MapClaims{"sub": "alice", "exp": expiresAt.Unix()}
+			claims := oidc.AccessTokenClaims{"sub": "alice", "sid": "session", "exp": expiresAt.Unix()}
 			if !cached {
-				client.On("VerifyAccessToken", mock.Anything, "token").Return(oidc.RegClaimsWithSID{
-					SessionID: "session",
-					RegisteredClaims: jwt.RegisteredClaims{
-						Subject: "alice", ExpiresAt: jwt.NewNumericDate(expiresAt),
-					},
-				}, claims, nil).Once()
+				client.On("VerifyAccessToken", mock.Anything, "token").Return(claims, nil).Once()
 			}
 			cache := store.NewMemoryStore()
 			if cached {
