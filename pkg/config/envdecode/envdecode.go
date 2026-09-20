@@ -50,6 +50,21 @@ type Decoder interface {
 // will return an error on Decode if there is an error while parsing.
 // If everything must be strict, consider using StrictDecode instead.
 //
+// Every field can also be read from a file, for example to keep secrets
+// out of the environment: if its environment variable `XYZ` is not set, but
+// `XYZ_FILE` is, then `XYZ_FILE` is the path to a file that contains the value.
+// For example, store the access key in a file and set
+// `AWS_SECRET_ACCESS_KEY_FILE` to its path, instead of setting
+// `AWS_SECRET_ACCESS_KEY` to the key itself.
+//
+//   - Newlines at the end of the file are ignored.
+//   - If both are set, `XYZ` takes precedence and `XYZ_FILE` is ignored.
+//   - It is an error if `XYZ_FILE` is empty or the file can't be read.
+//   - If `XYZ_FILE` is itself declared in an `env` tag, it is an independent
+//     variable and never provides the value of `XYZ`.
+//   - If a tag has several names, this applies to each of them, and the last
+//     one that is set, directly or by file, wins.
+//
 // All primitive types are supported, including bool, floating point,
 // signed and unsigned integers, and string.  Boolean and numeric
 // types are decoded using the standard strconv Parse functions for
@@ -59,7 +74,7 @@ type Decoder interface {
 // url.Parse() function. Slices are supported for all above mentioned
 // primitive types. Semicolon is used as delimiter in environment variables.
 func Decode(target any) error {
-	nFields, err := decode(target, false)
+	nFields, err := decode(target, false, nil)
 	if err != nil {
 		return err
 	}
@@ -76,7 +91,7 @@ func Decode(target any) error {
 // StrictDecode is similar to Decode except all fields will have an implicit
 // ",strict" on all fields.
 func StrictDecode(target any) error {
-	nFields, err := decode(target, true)
+	nFields, err := decode(target, true, nil)
 	if err != nil {
 		return err
 	}
@@ -90,7 +105,9 @@ func StrictDecode(target any) error {
 	return nil
 }
 
-func decode(target any, strict bool) (int, error) {
+// decode decodes environment variables into target. declared has the names of all environment
+// variables of the whole config, it is nil for the root call, which collects them.
+func decode(target any, strict bool, declared map[string]bool) (int, error) {
 	s := reflect.ValueOf(target)
 	if s.Kind() != reflect.Ptr || s.IsNil() {
 		return 0, ErrInvalidTarget
@@ -99,6 +116,11 @@ func decode(target any, strict bool) (int, error) {
 	s = s.Elem()
 	if s.Kind() != reflect.Struct {
 		return 0, ErrInvalidTarget
+	}
+
+	if declared == nil {
+		declared = map[string]bool{}
+		collectEnvVars(s, declared)
 	}
 
 	t := s.Type()
@@ -129,7 +151,7 @@ func decode(target any, strict bool) (int, error) {
 				break
 			}
 
-			n, err := decode(ss, strict)
+			n, err := decode(ss, strict, declared)
 			if err != nil {
 				return 0, err
 			}
@@ -153,6 +175,22 @@ func decode(target any, strict bool) (int, error) {
 		for _, override := range overrides {
 			if v, set := os.LookupEnv(override); set {
 				env = v
+				envSet = true
+				// setting the value directly in the environment has precedence (over reading from file)
+				continue
+			}
+			// try environment variable suffixed with `_FILE`: interpret as file containing the value
+			fileEnvVariable := override + "_FILE"
+			if declared[fileEnvVariable] {
+				// a separate parameter with its own semantics, not the file variant of this one
+				continue
+			}
+			value, set, err := readFileEnv(fileEnvVariable)
+			if err != nil {
+				return 0, err
+			}
+			if set {
+				env = value
 				envSet = true
 			}
 		}
@@ -211,6 +249,61 @@ func decode(target any, strict bool) (int, error) {
 	}
 
 	return setFieldCount, nil
+}
+
+// collectEnvVars adds the names of all environment variables declared in the env tags of
+// the struct s and its nested structs to names.
+func collectEnvVars(s reflect.Value, names map[string]bool) {
+	t := s.Type()
+	for i := 0; i < s.NumField(); i++ {
+		f := s.Field(i)
+
+		switch f.Kind() {
+		case reflect.Ptr:
+			if f.Elem().Kind() != reflect.Struct {
+				break
+			}
+
+			f = f.Elem()
+			fallthrough
+
+		case reflect.Struct:
+			if !f.Addr().CanInterface() {
+				continue
+			}
+
+			collectEnvVars(f, names)
+		}
+
+		if !f.CanSet() {
+			continue
+		}
+
+		tag := t.Field(i).Tag.Get("env")
+		if tag == "" {
+			continue
+		}
+
+		parts := strings.Split(tag, ",")
+		overrides := strings.Split(parts[0], `;`)
+		for _, override := range overrides {
+			names[override] = true
+		}
+	}
+}
+
+func readFileEnv(fileEnvVariable string) (string, bool, error) {
+	if file, set := os.LookupEnv(fileEnvVariable); set {
+		if file == "" {
+			return "", true, fmt.Errorf("no file provided: %s=", fileEnvVariable)
+		}
+		content, err := os.ReadFile(file) // #nosec G304 -- The path is operator-provided via `*_FILE` environment variable // nosemgrep
+		if err != nil {
+			return "", true, fmt.Errorf("failed to read file: %s=\"%s\" (%w)", fileEnvVariable, file, err)
+		}
+		return strings.TrimRight(string(content), "\r\n"), true, nil
+	}
+	return "", false, nil
 }
 
 func decodeSlice(f *reflect.Value, env string) error {
