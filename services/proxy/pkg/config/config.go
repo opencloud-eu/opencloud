@@ -21,9 +21,10 @@ type Config struct {
 
 	ClientIP ClientIP `yaml:"client_ip"`
 
-	Reva          *shared.Reva          `yaml:"reva"`
-	GRPCClientTLS *shared.GRPCClientTLS `yaml:"grpc_client_tls"`
-	GrpcClient    client.Client         `yaml:"-"`
+	Reva              *shared.Reva              `yaml:"reva"`
+	GRPCClientTLS     *shared.GRPCClientTLS     `yaml:"grpc_client_tls"`
+	GRPCClientOptions *shared.GRPCClientOptions `yaml:"grpc_client_options"`
+	GrpcClient        client.Client             `yaml:"-"`
 
 	RoleQuotas                    map[string]uint64   `yaml:"role_quotas"`
 	Policies                      []Policy            `yaml:"policies"`
