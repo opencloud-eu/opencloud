@@ -269,7 +269,7 @@ func (n *storeregistry) storeOptions(opts registry.Options) []store.Option {
 
 	natsOptions := nats.GetDefaultOptions()
 	natsOptions.Name = generators.GenerateConnectionName(serviceName, generators.NTypeRegistry)
-	natsOptions.User, natsOptions.Password = getAuth()
+	natsOptions.User, natsOptions.Password = getAuth(opts)
 	natsOptions.ReconnectedCB = n.reconnected
 	natsOptions.ClosedCB = func(c *nats.Conn) {
 		if _, ok := n.retired.LoadAndDelete(c); ok {
@@ -288,6 +288,9 @@ func (n *storeregistry) storeOptions(opts registry.Options) []store.Option {
 	return storeoptions
 }
 
-func getAuth() (string, string) {
+func getAuth(opts registry.Options) (string, string) {
+	if a, ok := opts.Context.Value(authKey{}).(auth); ok {
+		return a.username, a.password
+	}
 	return os.Getenv(_registryUsernameEnv), os.Getenv(_registryPasswordEnv)
 }
