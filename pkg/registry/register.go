@@ -21,7 +21,7 @@ func RegisterService(ctx context.Context, logger log.Logger, service *mRegistry.
 
 	rOpts := []mRegistry.RegisterOption{mRegistry.RegisterTTL(GetRegisterTTL())}
 	if err := registry.Register(service, rOpts...); err != nil {
-		return fmt.Errorf("registration error for external service %v: %w", service.Name, err)
+		return fmt.Errorf("registration error for external service %v (registry addresses %v): %w", service.Name, registry.Options().Addrs, err)
 	}
 
 	t := time.NewTicker(GetRegisterInterval())
