@@ -251,3 +251,4 @@ The search service exposes the following prometheus metrics at `<debug_endpoint>
 | `opencloud_search_search_duration_seconds` | Histogram | Duration of search operations in seconds | `status` |
 | `opencloud_search_index_duration_seconds` | Histogram | Duration of indexing operations in seconds | `status` |
 | `opencloud_search_engine_panics_total` | Counter | Number of panics recovered from the search engine, the index may be stale afterwards | `op` |
+| `opencloud_search_bleve_async_errors_total` | Counter | Number of errors reported by the background goroutines of the bleve index | `source`, `err_type` |
