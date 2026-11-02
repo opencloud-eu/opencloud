@@ -531,7 +531,7 @@ func (b HybridBackend) Purge(ctx context.Context, n MetadataNode) error {
 }
 
 // InvalidateCache drops the cached metadata of a node, so that the next read goes to disk
-func (b HybridBackend) InvalidateCache(n MetadataNode) error {
+func (b HybridBackend) InvalidateCache(_ context.Context, n MetadataNode) error {
 	return b.metaCache.RemoveMetadata(b.cacheKey(n))
 }
 
