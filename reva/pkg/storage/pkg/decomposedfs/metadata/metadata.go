@@ -75,6 +75,9 @@ type Backend interface {
 
 	Lock(n MetadataNode) (UnlockFunc, error)
 	Purge(ctx context.Context, n MetadataNode) error
+	// InvalidateCache drops the cached metadata of a node, so that the next read
+	// goes to disk. It does not change the metadata on disk.
+	InvalidateCache(n MetadataNode) error
 	Rename(oldNode, newNode MetadataNode) error
 	MetadataPath(n MetadataNode) string
 	LockfilePath(n MetadataNode) string
@@ -138,6 +141,9 @@ func (NullBackend) IsMetaFile(path string) bool { return false }
 
 // Purge purges the data of a given path from any cache that might hold it
 func (NullBackend) Purge(_ context.Context, n MetadataNode) error { return errUnconfiguredError }
+
+// InvalidateCache drops the cached metadata of a node
+func (NullBackend) InvalidateCache(n MetadataNode) error { return errUnconfiguredError }
 
 // Rename moves the data for a given path to a new path
 func (NullBackend) Rename(oldNode, newNode MetadataNode) error { return errUnconfiguredError }
