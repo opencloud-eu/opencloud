@@ -15,11 +15,18 @@ import (
 
 var _ search.BatchOperator = (*Batch)(nil) // ensure Batch implements BatchOperator
 
+// maxBatchBytes caps the document data a batch collects before it is pushed.
+// bleve analyzes a whole batch in memory before writing it, and with term
+// vectors that costs more than ten times the text, so a document count alone
+// does not bound memory once documents carry extracted content.
+const maxBatchBytes = 16 * 1024 * 1024
+
 type Batch struct {
-	batch *bleve.Batch
-	index bleve.Index
-	size  int
-	log   log.Logger
+	batch    *bleve.Batch
+	index    bleve.Index
+	size     int
+	maxBytes uint64
+	log      log.Logger
 }
 
 func NewBatch(index bleve.Index, size int) (*Batch, error) {
@@ -28,16 +35,29 @@ func NewBatch(index bleve.Index, size int) (*Batch, error) {
 	}
 
 	return &Batch{
-		batch: index.NewBatch(),
-		index: index,
-		size:  size,
+		batch:    index.NewBatch(),
+		index:    index,
+		size:     size,
+		maxBytes: maxBatchBytes,
 	}, nil
 }
 
 func (b *Batch) Upsert(id string, r search.Resource) error {
 	return b.withSizeLimit(func() error {
-		return b.batch.Index(id, r)
+		return b.indexResource(id, &r)
 	})
+}
+
+// indexResource appends r to the batch under id
+func (b *Batch) indexResource(id string, r *search.Resource) error {
+	// push first if r would overflow the batch, so a batch holds at most
+	// maxBytes or a single larger document
+	if b.batch.Size() > 0 && b.batch.TotalDocsSize()+uint64(len(r.Content)) > b.maxBytes {
+		if err := b.Push(); err != nil {
+			return err
+		}
+	}
+	return b.batch.Index(id, r)
 }
 
 func (b *Batch) Move(id string, parentID string, targetPath string) error {
@@ -68,10 +88,10 @@ func (b *Batch) Move(id string, parentID string, targetPath string) error {
 		}
 
 		for _, resource := range resources {
-			if err := b.batch.Index(resource.ID, resource); err != nil {
+			if err := b.indexResource(resource.ID, resource); err != nil {
 				return err
 			}
-			if b.batch.Size() >= b.size {
+			if b.full() {
 				if err := b.Push(); err != nil {
 					return err
 				}
@@ -90,10 +110,10 @@ func (b *Batch) Delete(id string) error {
 		}
 
 		for _, resource := range affectedResources {
-			if err := b.batch.Index(resource.ID, resource); err != nil {
+			if err := b.indexResource(resource.ID, resource); err != nil {
 				return err
 			}
-			if b.batch.Size() >= b.size {
+			if b.full() {
 				if err := b.Push(); err != nil {
 					return err
 				}
@@ -112,10 +132,10 @@ func (b *Batch) Restore(id string) error {
 		}
 
 		for _, resource := range affectedResources {
-			if err := b.batch.Index(resource.ID, resource); err != nil {
+			if err := b.indexResource(resource.ID, resource); err != nil {
 				return err
 			}
-			if b.batch.Size() >= b.size {
+			if b.full() {
 				if err := b.Push(); err != nil {
 					return err
 				}
@@ -160,7 +180,7 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 
 		for _, resource := range affectResources {
 			b.batch.Delete(resource.ID)
-			if b.batch.Size() >= b.size {
+			if b.full() {
 				if err := b.Push(); err != nil {
 					return err
 				}
@@ -169,6 +189,11 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 
 		return nil
 	})
+}
+
+// full reports whether the batch holds enough documents or enough data to be pushed
+func (b *Batch) full() bool {
+	return b.batch.Size() >= b.size || b.batch.TotalDocsSize() >= b.maxBytes
 }
 
 func (b *Batch) Push() error {
@@ -190,7 +215,7 @@ func (b *Batch) withSizeLimit(f func() error) error {
 		return err
 	}
 
-	if b.batch.Size() >= b.size {
+	if b.full() {
 		return b.Push()
 	}
 
