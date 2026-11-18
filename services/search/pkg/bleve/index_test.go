@@ -1,6 +1,7 @@
 package bleve_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/bleve"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	searchmapping "github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
@@ -189,6 +191,23 @@ var _ = Describe("NewIndex", func() {
 		Expect(err).To(MatchError(searchmapping.ErrManualActionRequired))
 	})
 
+	It("refuses an unknown content analyzer before it opens the index", func() {
+		// the open index holds the file lock: opening it again would time out
+		idx, _, err := bleve.NewIndex(root, log.NopLogger())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(idx.Close)
+
+		_, _, err = bleve.NewIndex(root, log.NopLogger(), bleve.WithContentAnalyzer("french"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown content analyzer "french"`)))
+	})
+
+	It("refuses another content analyzer", func() {
+		buildIndex(codeMapping(), nil)
+
+		_, _, err := bleve.NewIndex(root, log.NopLogger(), bleve.WithContentAnalyzer("german"))
+		Expect(err).To(MatchError(searchmapping.ErrManualActionRequired))
+	})
+
 	It("refuses on a changed analyzer definition", func() {
 		old := codeMapping()
 		Expect(old.CustomAnalysis.Analyzers).To(HaveKey(searchmapping.WordsAnalyzer))
@@ -211,6 +230,39 @@ var _ = Describe("NewMapping", func() {
 		impl, ok := m.(*bleveMapping.IndexMappingImpl)
 		Expect(ok).To(BeTrue())
 		Expect(impl.Validate()).To(Succeed())
+	})
+
+	It("keeps the default mapping with the words content analyzer", func() {
+		defaultMapping, err := bleve.NewMapping()
+		Expect(err).ToNot(HaveOccurred())
+		m, err := bleve.NewMapping(bleve.WithContentAnalyzer("words"))
+		Expect(err).ToNot(HaveOccurred())
+		defaultB, err := json.Marshal(defaultMapping)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(json.Marshal(m)).To(MatchJSON(defaultB))
+	})
+
+	It("refuses an unknown content analyzer", func() {
+		_, err := bleve.NewMapping(bleve.WithContentAnalyzer("french"))
+		Expect(err).To(MatchError(ContainSubstring(`unknown content analyzer "french"`)))
+	})
+
+	It("finds another form of a word in the contents with german only", func() {
+		for analyzer, matches := range map[string]int{"words": 0, "german": 1} {
+			m, err := bleve.NewMapping(bleve.WithContentAnalyzer(analyzer))
+			Expect(err).ToNot(HaveOccurred())
+			idx, err := bleveSearch.NewMemOnly(m)
+			Expect(err).ToNot(HaveOccurred())
+			backend := bleve.NewBackend(idx, log.NopLogger())
+			doc := search.Resource{ID: "1$2!3", RootID: "1$2!2", Path: "./a.txt", Document: content.Document{Name: "a.txt", Content: "Die Verträge"}}
+			Expect(backend.Upsert(doc.ID, doc)).To(Succeed())
+
+			query, err := search.ParseQuery("content:Vertrag")
+			Expect(err).ToNot(HaveOccurred())
+			resp, err := backend.Search(context.Background(), &search.IndexQuery{Query: query})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.Matches).To(HaveLen(matches), analyzer)
+		}
 	})
 
 	// A diff here means existing indexes will classify as breaking (schema or
