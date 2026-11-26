@@ -160,6 +160,7 @@ The following settings must be set:
 Additionally, the following optional settings can be set:
 
 *   `SEARCH_EXTRACTOR_TIKA_CLEAN_STOP_WORDS=true` (default: `true`): ignore stop words like `I`, `you`, `the` during content extraction.
+*   `SEARCH_CONTENT_EXTRACTION_TEXT_LIMIT=16777216` (default: 16 MiB): only the first this many bytes of the text Tika extracts from a file are indexed, the rest is not searchable. Indexing needs many times the size of the text in memory, and a file Tika takes for text when it is not, such as an unknown binary format, can turn into far more text than the file size suggests. `0` indexes all of it.
 
 ## Manually Trigger Re-Indexing a Space
 
