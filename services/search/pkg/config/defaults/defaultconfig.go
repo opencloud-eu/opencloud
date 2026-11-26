@@ -64,6 +64,7 @@ func DefaultConfig() *config.Config {
 			AckWait:          1 * time.Minute,
 		},
 		ContentExtractionSizeLimit: 20 * 1024 * 1024, // Limit content extraction to <20MB files by default
+		ContentExtractionTextLimit: 16 * 1024 * 1024, // as much text as one index batch holds
 		BatchSize:                  50,
 	}
 }
