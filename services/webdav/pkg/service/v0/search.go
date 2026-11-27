@@ -127,11 +127,11 @@ func searchErrorResponse(err error) *errResponse {
 	return errInternalError("could not get search results")
 }
 
-// searchRequestOf maps the search element of the report: limit -1 is no
-// limit, 0 the default, offset skips leading matches of the merged list.
+// searchRequestOf maps the search element of the report: limit 0 is the
+// default, offset skips leading matches of the merged list.
 func searchRequestOf(search reportSearchFilesSearch) (*searchsvc.SearchRequest, error) {
-	if search.Limit < -1 {
-		return nil, fmt.Errorf("limit must be -1, 0 or positive")
+	if search.Limit < 0 {
+		return nil, fmt.Errorf("limit must not be negative")
 	}
 	if search.Offset < 0 {
 		return nil, fmt.Errorf("offset must not be negative")
