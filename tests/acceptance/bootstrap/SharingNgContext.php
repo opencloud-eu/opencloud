@@ -551,6 +551,10 @@ class SharingNgContext implements Context {
 		if (!isset($shareInfo['sharee'], $shareInfo['shareType'])) {
 			return;
 		}
+		// a share with the role Denied gives no access: it never shows up for the sharee
+		if (\strcasecmp($shareInfo['permissionsRole'] ?? '', 'Denied') === 0) {
+			return;
+		}
 		$shareIds = \array_column($this->featureContext->getJsonDecodedResponse($response)['value'] ?? [], 'id');
 		$sharees = \array_map('trim', \explode(',', $shareInfo['sharee']));
 		$shareTypes = \array_map('trim', \explode(',', $shareInfo['shareType']));
