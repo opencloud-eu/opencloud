@@ -320,7 +320,7 @@ var _ = Describe("WarmupIDCache", func() {
 	})
 })
 
-var _ = Describe("WarmupIDCache with a space path template that starts with an action", func() {
+var _ = Describe("WarmupIDCache with an action between a fixed directory and the space root", func() {
 	var (
 		env       *posixhelpers.TestEnv
 		spaceRoot string
@@ -329,12 +329,12 @@ var _ = Describe("WarmupIDCache with a space path template that starts with an a
 	BeforeEach(func() {
 		var err error
 		env, err = posixhelpers.NewTestEnv(map[string]interface{}{
-			"generalspacepath_template": "{{.SpaceType}}/{{.SpaceId}}",
+			"generalspacepath_template": "spaces/{{.SpaceType}}/{{.SpaceId}}",
 		})
 		Expect(err).ToNot(HaveOccurred())
 		space, err := env.CreateTestStorageSpace("project", nil)
 		Expect(err).ToNot(HaveOccurred())
-		spaceRoot = filepath.Join(env.Root, "project", space.SpaceId)
+		spaceRoot = filepath.Join(env.Root, "spaces", "project", space.SpaceId)
 		Expect(spaceRoot).To(BeADirectory())
 	})
 
@@ -358,10 +358,12 @@ var _ = Describe("WarmupIDCache with a space path template that starts with an a
 			_, err = xattr.Get(filepath.Join(spaceRoot, p), "user.oc.id")
 			Expect(err).To(HaveOccurred(), p)
 		}
-		// the space root keeps its name and the directory above it is not a node
+		// the space root keeps its name and the directories above it are not nodes
 		Expect(xattr.Get(spaceRoot, "user.oc.name")).To(Equal(name))
-		_, err = xattr.Get(filepath.Join(env.Root, "project"), "user.oc.id")
-		Expect(err).To(HaveOccurred())
+		for _, p := range []string{"spaces", "spaces/project"} {
+			_, err = xattr.Get(filepath.Join(env.Root, p), "user.oc.id")
+			Expect(err).To(HaveOccurred(), p)
+		}
 		// file1 of the test env (1234 bytes) and test.txt (11 bytes), without the trash
 		Expect(xattr.Get(spaceRoot, "user.oc.treesize")).To(Equal([]byte("1245")))
 	})

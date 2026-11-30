@@ -19,12 +19,24 @@
 package options
 
 import (
+	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
+	dfslookup "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup"
 	decomposedoptions "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/pkg/errors"
 )
+
+// ErrDeprecatedSpacePathTemplate is returned by ValidateSpacePathTemplates for
+// a template that starts with an action. Every directory in the storage root
+// is then a space root, e.g. a lost+found or a .snapshot directory. This
+// becomes an error with the next major release.
+var ErrDeprecatedSpacePathTemplate = errors.New("space path templates that start with an action are deprecated, start them with a fixed directory")
 
 type Options struct {
 	decomposedoptions.Options
@@ -93,4 +105,30 @@ func New(m map[string]interface{}) (*Options, error) {
 	o.Options = *do
 
 	return o, nil
+}
+
+// ValidateSpacePathTemplates checks that the space path templates start with
+// a fixed directory that is not used by the storage itself. It returns an
+// error that wraps ErrDeprecatedSpacePathTemplate if a template starts with an
+// action, the storage still works with it.
+func (o *Options) ValidateSpacePathTemplates() error {
+	reserved := map[string]bool{dfslookup.IndexesDir: true, propagator.ChangesDir: true, "..": true}
+	if rel, err := filepath.Rel(o.Root, o.UploadDirectory); err == nil && rel != "." {
+		reserved[strings.Split(filepath.ToSlash(rel), "/")[0]] = true
+	}
+	var deprecated error
+	for _, tpl := range []string{o.PersonalSpacePathTemplate, o.GeneralSpacePathTemplate} {
+		if tpl == "" {
+			continue
+		}
+		// Glob turns a segment with an action into *, and escapes a literal *
+		first := strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/")[0]
+		switch {
+		case first == "*":
+			deprecated = fmt.Errorf("%w: %q", ErrDeprecatedSpacePathTemplate, tpl)
+		case reserved[first]:
+			return fmt.Errorf("space path template %q must not start with the storage directory %q", tpl, first)
+		}
+	}
+	return deprecated
 }

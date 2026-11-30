@@ -57,7 +57,13 @@ func NewIgnorer(options *options.Options, log *zerolog.Logger) *Ignorer {
 		if tpl == "" {
 			continue
 		}
-		i.templates = append(i.templates, strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/"))
+		segments := strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/")
+		if segments[0] == "*" {
+			// deprecated, see options.ErrDeprecatedSpacePathTemplate: like
+			// before, every directory in the storage root is a space root
+			segments = []string{"*"}
+		}
+		i.templates = append(i.templates, segments)
 	}
 	return i
 }

@@ -63,12 +63,12 @@ var _ = Describe("Ignore", func() {
 		Entry("does not match trash substring matches", filepath.Join("/storage", "users", "user1", lookup.TrashDir+"a"), false),
 	)
 
-	Describe("with space path templates that start with an action", func() {
+	Describe("with actions between a fixed directory and the space root", func() {
 		var templated = ignore.NewIgnorer(&options.Options{
 			Options: decomposedoptions.Options{
 				Root:                      "/storage",
 				PersonalSpacePathTemplate: "personal/{{.User.Username}}",
-				GeneralSpacePathTemplate:  "{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}",
+				GeneralSpacePathTemplate:  "spaces/{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}",
 				UploadDirectory:           "/storage/uploads",
 			},
 		}, &logger)
@@ -77,18 +77,18 @@ var _ = Describe("Ignore", func() {
 			func(path string, want bool) {
 				Expect(templated.IsIgnored(path)).To(Equal(want))
 			},
-			Entry("matches the directory above the spaces", "/storage/project", true),
-			Entry("matches a directory between the root and the spaces", "/storage/project/Team", true),
-			Entry("matches a space root", "/storage/project/Team/id1", true),
+			Entry("matches the directory above the spaces", "/storage/spaces/project", true),
+			Entry("matches a directory between the root and the spaces", "/storage/spaces/project/Team", true),
+			Entry("matches a space root", "/storage/spaces/project/Team/id1", true),
 			Entry("matches a personal space root", "/storage/personal/alice", true),
-			Entry("matches trash in a space", "/storage/project/Team/id1/"+lookup.TrashDir+"/a", true),
-			Entry("matches metadata in a space", "/storage/project/Team/id1/"+lookup.MetadataDir, true),
+			Entry("matches trash in a space", "/storage/spaces/project/Team/id1/"+lookup.TrashDir+"/a", true),
+			Entry("matches metadata in a space", "/storage/spaces/project/Team/id1/"+lookup.MetadataDir, true),
 			Entry("matches temporary files in a space", "/storage/personal/alice/"+blobstore.TMPDir+"/a", true),
-			Entry("does not match user content in a space", "/storage/project/Team/id1/a.txt", false),
-			Entry("does not match a trash dir below a space root", "/storage/project/Team/id1/a/"+lookup.TrashDir, false),
-			Entry("matches a space root renamed for purging", "/storage/project/Team/"+lookup.PurgeDirPrefix+"id1-x", true),
-			Entry("matches content of a space renamed for purging", "/storage/project/Team/"+lookup.PurgeDirPrefix+"id1-x/a/b", true),
-			Entry("does not match the purge prefix in a space", "/storage/project/Team/id1/"+lookup.PurgeDirPrefix+"a/b", false),
+			Entry("does not match user content in a space", "/storage/spaces/project/Team/id1/a.txt", false),
+			Entry("does not match a trash dir below a space root", "/storage/spaces/project/Team/id1/a/"+lookup.TrashDir, false),
+			Entry("matches a space root renamed for purging", "/storage/spaces/project/Team/"+lookup.PurgeDirPrefix+"id1-x", true),
+			Entry("matches content of a space renamed for purging", "/storage/spaces/project/Team/"+lookup.PurgeDirPrefix+"id1-x/a/b", true),
+			Entry("does not match the purge prefix in a space", "/storage/spaces/project/Team/id1/"+lookup.PurgeDirPrefix+"a/b", false),
 		)
 
 		DescribeTable("IsRootPath and IsSpaceRoot",
@@ -97,14 +97,17 @@ var _ = Describe("Ignore", func() {
 				Expect(templated.IsSpaceRoot(path)).To(Equal(spaceRoot))
 			},
 			Entry("storage root", "/storage", true, false),
-			Entry("space type directory", "/storage/project", true, false),
-			Entry("space name directory", "/storage/project/Team", true, false),
-			Entry("project space root", "/storage/project/Team/id1", false, true),
+			Entry("fixed directory", "/storage/spaces", true, false),
+			Entry("space type directory", "/storage/spaces/project", true, false),
+			Entry("space name directory", "/storage/spaces/project/Team", true, false),
+			Entry("project space root", "/storage/spaces/project/Team/id1", false, true),
 			Entry("personal space root", "/storage/personal/alice", false, true),
-			Entry("space content", "/storage/project/Team/id1/a", false, false),
+			Entry("space content", "/storage/spaces/project/Team/id1/a", false, false),
 			Entry("indexes", filepath.Join("/storage", lookup.IndexesDir), false, false),
 			Entry("index content", filepath.Join("/storage", lookup.IndexesDir, "by-type", "a"), false, false),
 			Entry("uploads", "/storage/uploads/a/b", false, false),
+			Entry("other directory in the root", "/storage/.snapshot", false, false),
+			Entry("directory in another directory in the root", "/storage/.snapshot/daily", false, false),
 		)
 	})
 
@@ -121,21 +124,21 @@ var _ = Describe("Ignore", func() {
 		}
 
 		It("does not treat content of a space as a space root of another template", func() {
-			i := newIgnorer("/storage", "users/{{.User.Id.OpaqueId}}", "{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}")
-			Expect(i.IsSpaceRoot("/storage/users/alice")).To(BeTrue())
-			Expect(i.IsIgnored("/storage/users/alice/report.txt")).To(BeFalse())
-			Expect(i.IsIgnored("/storage/users/alice/docs/report.txt")).To(BeFalse())
-			Expect(i.IsSpaceRoot("/storage/project/Team/id1")).To(BeTrue())
+			i := newIgnorer("/storage", "spaces/personal/{{.User.Id.OpaqueId}}", "spaces/{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}")
+			Expect(i.IsSpaceRoot("/storage/spaces/personal/alice")).To(BeTrue())
+			Expect(i.IsIgnored("/storage/spaces/personal/alice/report.txt")).To(BeFalse())
+			Expect(i.IsIgnored("/storage/spaces/personal/alice/docs/report.txt")).To(BeFalse())
+			Expect(i.IsSpaceRoot("/storage/spaces/project/Team/id1")).To(BeTrue())
 		})
 
 		It("prefers the template with more literal segments", func() {
-			i := newIgnorer("/storage", "users/{{.User.Id.OpaqueId}}", "{{.SpaceId}}")
-			Expect(i.IsRootPath("/storage/users")).To(BeTrue())
-			Expect(i.IsSpaceRoot("/storage/users")).To(BeFalse())
-			Expect(i.IsSpaceRoot("/storage/users/alice")).To(BeTrue())
-			Expect(i.IsIgnored("/storage/users/alice/" + lookup.TrashDir)).To(BeTrue())
-			Expect(i.IsSpaceRoot("/storage/id1")).To(BeTrue())
-			Expect(i.IsIgnored("/storage/id1/a.txt")).To(BeFalse())
+			i := newIgnorer("/storage", "spaces/users/{{.User.Id.OpaqueId}}", "spaces/{{.SpaceId}}")
+			Expect(i.IsRootPath("/storage/spaces/users")).To(BeTrue())
+			Expect(i.IsSpaceRoot("/storage/spaces/users")).To(BeFalse())
+			Expect(i.IsSpaceRoot("/storage/spaces/users/alice")).To(BeTrue())
+			Expect(i.IsIgnored("/storage/spaces/users/alice/" + lookup.TrashDir)).To(BeTrue())
+			Expect(i.IsSpaceRoot("/storage/spaces/id1")).To(BeTrue())
+			Expect(i.IsIgnored("/storage/spaces/id1/a.txt")).To(BeFalse())
 		})
 
 		It("ignores the internal directories of a space with text after the action", func() {
@@ -161,23 +164,24 @@ var _ = Describe("Ignore", func() {
 
 		It("finds the space roots on disk", func() {
 			root := GinkgoT().TempDir()
-			for _, dir := range []string{"users/alice", "project/Team/id1", "project/Other/id2", lookup.IndexesDir + "/by-type/x"} {
+			for _, dir := range []string{"users/alice", "spaces/project/Team/id1", "spaces/project/Other/id2", lookup.IndexesDir + "/by-type/x", ".snapshot/daily/x"} {
 				Expect(os.MkdirAll(filepath.Join(root, dir), 0o700)).To(Succeed())
 			}
 			Expect(os.WriteFile(filepath.Join(root, ".DS_Store"), nil, 0o600)).To(Succeed())
-			i := newIgnorer(root, "users/{{.User.Id.OpaqueId}}", "{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}")
+			Expect(os.WriteFile(filepath.Join(root, "spaces", ".DS_Store"), nil, 0o600)).To(Succeed())
+			i := newIgnorer(root, "users/{{.User.Id.OpaqueId}}", "spaces/{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}")
 			Expect(i.SpaceRoots()).To(ConsistOf(
 				filepath.Join(root, "users/alice"),
-				filepath.Join(root, "project/Team/id1"),
-				filepath.Join(root, "project/Other/id2"),
+				filepath.Join(root, "spaces/project/Team/id1"),
+				filepath.Join(root, "spaces/project/Other/id2"),
 			))
 
 			if os.Geteuid() == 0 {
 				return
 			}
 			// only a wildcard matches project, so it is skipped
-			Expect(os.Chmod(filepath.Join(root, "project"), 0o000)).To(Succeed())
-			DeferCleanup(os.Chmod, filepath.Join(root, "project"), os.FileMode(0o700))
+			Expect(os.Chmod(filepath.Join(root, "spaces/project"), 0o000)).To(Succeed())
+			DeferCleanup(os.Chmod, filepath.Join(root, "spaces/project"), os.FileMode(0o700))
 			Expect(i.SpaceRoots()).To(ConsistOf(filepath.Join(root, "users/alice")))
 
 			// the template names users, so it must be readable
@@ -185,6 +189,37 @@ var _ = Describe("Ignore", func() {
 			DeferCleanup(os.Chmod, filepath.Join(root, "users"), os.FileMode(0o700))
 			_, err := i.SpaceRoots()
 			Expect(err).To(HaveOccurred())
+		})
+	})
+	Describe("with a deprecated template that starts with an action", func() {
+		var deprecated = ignore.NewIgnorer(&options.Options{
+			Options: decomposedoptions.Options{
+				Root:                      "/storage",
+				PersonalSpacePathTemplate: "users/{{.User.Id.OpaqueId}}",
+				GeneralSpacePathTemplate:  "{{.SpaceType}}/{{.SpaceId}}",
+				UploadDirectory:           "/storage/uploads",
+			},
+		}, &logger)
+
+		DescribeTable("IsRootPath and IsSpaceRoot",
+			func(path string, rootPath, spaceRoot bool) {
+				Expect(deprecated.IsRootPath(path)).To(Equal(rootPath))
+				Expect(deprecated.IsSpaceRoot(path)).To(Equal(spaceRoot))
+			},
+			Entry("storage root", "/storage", true, false),
+			Entry("directory in the root", "/storage/project", false, true),
+			Entry("other directory in the root", "/storage/.snapshot", false, true),
+			Entry("directory below a directory in the root", "/storage/project/id1", false, false),
+			Entry("fixed directory of the other template", "/storage/users", true, false),
+			Entry("personal space root", "/storage/users/alice", false, true),
+			Entry("indexes", filepath.Join("/storage", lookup.IndexesDir), false, false),
+			Entry("changes", filepath.Join("/storage", propagator.ChangesDir), false, false),
+			Entry("uploads", "/storage/uploads", false, false),
+		)
+
+		It("ignores a directory in the root renamed for purging", func() {
+			Expect(deprecated.IsPurging("/storage/" + lookup.PurgeDirPrefix + "id1-x/a")).To(BeTrue())
+			Expect(deprecated.IsPurging("/storage/project/" + lookup.PurgeDirPrefix + "id1-x")).To(BeFalse())
 		})
 	})
 })

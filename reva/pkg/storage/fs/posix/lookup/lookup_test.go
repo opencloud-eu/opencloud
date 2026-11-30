@@ -140,6 +140,6 @@ var _ = Describe("GenerateSpaceID", func() {
 		Expect(err).To(BeAssignableToTypeOf(errtypes.AlreadyExists("")))
 	},
 		Entry("to another directory", "users/moved/{{.User.Username}}"),
-		Entry("to one with the space type", "{{.SpaceType}}/{{.User.Username}}"),
+		Entry("to one with the space type", "spaces/{{.SpaceType}}/{{.User.Username}}"),
 	)
 })
