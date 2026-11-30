@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"path"
 	"time"
@@ -374,9 +373,6 @@ func (g BaseGraphService) listPublicShares(ctx context.Context, filters []*link.
 
 func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares []*collaboration.Share, driveItems driveItemsByResourceID) (driveItemsByResourceID, error) {
 	errg, ctx := errgroup.WithContext(ctx)
-	// The workers only read items that existed before this call. Give them a snapshot,
-	// because the results loop below writes to driveItems while they are running.
-	existingItems := maps.Clone(driveItems)
 
 	// group shares by resource id
 	sharesByResource := make(map[string][]*collaboration.Share)
@@ -387,24 +383,23 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 	type resourceShares struct {
 		ResourceID *storageprovider.ResourceId
 		Shares     []*collaboration.Share
+		// Item is the drive item we already have for this resource, nil if there is none
+		Item *libregraph.DriveItem
 	}
 
 	work := make(chan resourceShares, len(shares))
 	results := make(chan *libregraph.DriveItem, len(shares))
 
-	// Distribute work
-	errg.Go(func() error {
-		defer close(work)
-
-		for _, shares := range sharesByResource {
-			select {
-			case work <- resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+	// Distribute work. We look up the drive items we already have before the workers
+	// start, so that only this goroutine reads or writes driveItems.
+	for _, shares := range sharesByResource {
+		rs := resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}
+		if item, ok := driveItems[storagespace.FormatResourceID(rs.ResourceID)]; ok {
+			rs.Item = &item
 		}
-		return nil
-	})
+		work <- rs // does not block, work has room for every resource
+	}
+	close(work)
 
 	// Spawn workers that'll concurrently work the queue
 	numWorkers := g.config.MaxConcurrency
@@ -414,16 +409,14 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for sharesByResource := range work {
-				resIDStr := storagespace.FormatResourceID(sharesByResource.ResourceID)
-				// check if we already have the drive item in the map
-				item, ok := existingItems[resIDStr]
-				if !ok {
+				item := sharesByResource.Item
+				if item == nil {
 					itemptr, err := g.getDriveItem(ctx, &storageprovider.Reference{ResourceId: sharesByResource.ResourceID})
 					if err != nil {
 						g.logger.Debug().Err(err).Str("storage", sharesByResource.ResourceID.StorageId).Str("space", sharesByResource.ResourceID.SpaceId).Str("node", sharesByResource.ResourceID.OpaqueId).Msg("could not stat resource, skipping")
 						continue
 					}
-					item = *itemptr
+					item = itemptr
 				}
 
 				var condition string
@@ -452,7 +445,7 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 				}
 
 				select {
-				case results <- &item:
+				case results <- item:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
@@ -479,9 +472,6 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 
 func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares []*ocm.Share, driveItems driveItemsByResourceID) (driveItemsByResourceID, error) {
 	errg, ctx := errgroup.WithContext(ctx)
-	// The workers only read items that existed before this call. Give them a snapshot,
-	// because the results loop below writes to driveItems while they are running.
-	existingItems := maps.Clone(driveItems)
 
 	// group shares by resource id
 	sharesByResource := make(map[string][]*ocm.Share)
@@ -492,24 +482,23 @@ func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares [
 	type resourceShares struct {
 		ResourceID *storageprovider.ResourceId
 		Shares     []*ocm.Share
+		// Item is the drive item we already have for this resource, nil if there is none
+		Item *libregraph.DriveItem
 	}
 
 	work := make(chan resourceShares, len(shares))
 	results := make(chan *libregraph.DriveItem, len(shares))
 
-	// Distribute work
-	errg.Go(func() error {
-		defer close(work)
-
-		for _, shares := range sharesByResource {
-			select {
-			case work <- resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+	// Distribute work. We look up the drive items we already have before the workers
+	// start, so that only this goroutine reads or writes driveItems.
+	for _, shares := range sharesByResource {
+		rs := resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}
+		if item, ok := driveItems[storagespace.FormatResourceID(rs.ResourceID)]; ok {
+			rs.Item = &item
 		}
-		return nil
-	})
+		work <- rs // does not block, work has room for every resource
+	}
+	close(work)
 
 	// Spawn workers that'll concurrently work the queue
 	numWorkers := g.config.MaxConcurrency
@@ -519,15 +508,14 @@ func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares [
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for sharesByResource := range work {
-				resIDStr := storagespace.FormatResourceID(sharesByResource.ResourceID)
-				item, ok := existingItems[resIDStr]
-				if !ok {
+				item := sharesByResource.Item
+				if item == nil {
 					itemptr, err := g.getDriveItem(ctx, &storageprovider.Reference{ResourceId: sharesByResource.ResourceID})
 					if err != nil {
 						g.logger.Debug().Err(err).Interface("Share", sharesByResource.ResourceID).Msg("could not stat ocm share, skipping")
 						continue
 					}
-					item = *itemptr
+					item = itemptr
 				}
 
 				var condition string
@@ -555,7 +543,7 @@ func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares [
 				}
 
 				select {
-				case results <- &item:
+				case results <- item:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
@@ -741,9 +729,6 @@ func (g BaseGraphService) cs3OCMShareToPermission(ctx context.Context, share *oc
 
 func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, shares []*link.PublicShare, driveItems driveItemsByResourceID) (driveItemsByResourceID, error) {
 	errg, ctx := errgroup.WithContext(ctx)
-	// The workers only read items that existed before this call. Give them a snapshot,
-	// because the results loop below writes to driveItems while they are running.
-	existingItems := maps.Clone(driveItems)
 
 	// group shares by resource id
 	sharesByResource := make(map[string][]*link.PublicShare)
@@ -754,24 +739,23 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 	type resourceShares struct {
 		ResourceID *storageprovider.ResourceId
 		Shares     []*link.PublicShare
+		// Item is the drive item we already have for this resource, nil if there is none
+		Item *libregraph.DriveItem
 	}
 
 	work := make(chan resourceShares, len(shares))
 	results := make(chan *libregraph.DriveItem, len(shares))
 
-	// Distribute work
-	errg.Go(func() error {
-		defer close(work)
-
-		for _, shares := range sharesByResource {
-			select {
-			case work <- resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+	// Distribute work. We look up the drive items we already have before the workers
+	// start, so that only this goroutine reads or writes driveItems.
+	for _, shares := range sharesByResource {
+		rs := resourceShares{ResourceID: shares[0].GetResourceId(), Shares: shares}
+		if item, ok := driveItems[storagespace.FormatResourceID(rs.ResourceID)]; ok {
+			rs.Item = &item
 		}
-		return nil
-	})
+		work <- rs // does not block, work has room for every resource
+	}
+	close(work)
 
 	// Spawn workers that'll concurrently work the queue
 	numWorkers := g.config.MaxConcurrency
@@ -781,15 +765,14 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for sharesByResource := range work {
-				resIDStr := storagespace.FormatResourceID(sharesByResource.ResourceID)
-				item, ok := existingItems[resIDStr]
-				if !ok {
+				item := sharesByResource.Item
+				if item == nil {
 					itemptr, err := g.getDriveItem(ctx, &storageprovider.Reference{ResourceId: sharesByResource.ResourceID})
 					if err != nil {
 						g.logger.Debug().Err(err).Interface("Share", sharesByResource.ResourceID).Msg("could not stat share, skipping")
 						continue
 					}
-					item = *itemptr
+					item = itemptr
 				}
 				for _, share := range sharesByResource.Shares {
 
@@ -806,7 +789,7 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 				}
 
 				select {
-				case results <- &item:
+				case results <- item:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
