@@ -138,12 +138,12 @@
         "contentLength": {
           "type": "string",
           "format": "uint64",
-          "title": "Content-Length of the request body, 0 if unknown"
+          "title": "Content-Length of the request body, unset if unknown (e.g. chunked transfer encoding)"
         },
         "uploadLength": {
           "type": "string",
           "format": "uint64",
-          "title": "TUS Upload-Length header, the declared total size of an upload, 0 if absent"
+          "title": "TUS Upload-Length header, the declared total size of an upload, unset if absent"
         }
       }
     },

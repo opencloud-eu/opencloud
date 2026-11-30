@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"go-micro.dev/v4/client"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	pMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/policies/v0"
 	policiesPG "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/policies/v0"
@@ -115,15 +116,18 @@ func TestPolicies_EvaluationEnvironment_RequestLengths(t *testing.T) {
 		name                  string
 		method                string
 		body                  string
+		chunked               bool
 		uploadLength          string
-		expectedContentLength uint64
-		expectedUploadLength  uint64
+		expectedContentLength *uint64
+		expectedUploadLength  *uint64
 	}{
-		{name: "tus creation", method: http.MethodPost, uploadLength: "20000000000", expectedUploadLength: 20000000000},
-		{name: "put", method: http.MethodPut, body: "some content", expectedContentLength: 12},
-		{name: "patch", method: http.MethodPatch, body: "a chunk", expectedContentLength: 7},
-		{name: "invalid upload length", method: http.MethodPost, uploadLength: "-1"},
-		{name: "no lengths", method: http.MethodGet},
+		{name: "tus creation", method: http.MethodPost, uploadLength: "20000000000", expectedContentLength: proto.Uint64(0), expectedUploadLength: proto.Uint64(20000000000)},
+		{name: "put", method: http.MethodPut, body: "some content", expectedContentLength: proto.Uint64(12)},
+		{name: "empty put", method: http.MethodPut, expectedContentLength: proto.Uint64(0)},
+		{name: "chunked put", method: http.MethodPut, body: "some content", chunked: true},
+		{name: "patch", method: http.MethodPatch, body: "a chunk", expectedContentLength: proto.Uint64(7)},
+		{name: "invalid upload length", method: http.MethodPost, uploadLength: "-1", expectedContentLength: proto.Uint64(0)},
+		{name: "no body", method: http.MethodGet, expectedContentLength: proto.Uint64(0)},
 	}
 
 	for _, tt := range tests {
@@ -145,6 +149,10 @@ func TestPolicies_EvaluationEnvironment_RequestLengths(t *testing.T) {
 				body = strings.NewReader(tt.body)
 			}
 			request := httptest.NewRequest(tt.method, "/remote.php/dav/spaces/some-space-id/file.txt", body)
+			if tt.chunked {
+				request.ContentLength = -1
+				request.TransferEncoding = []string{"chunked"}
+			}
 			if tt.uploadLength != "" {
 				request.Header.Set(net.HeaderUploadLength, tt.uploadLength)
 			}

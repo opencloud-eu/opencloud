@@ -16,6 +16,7 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
 	"github.com/opencloud-eu/reva/v2/pkg/storagespace"
@@ -74,11 +75,12 @@ func Policies(qs string, opts ...Option) func(next http.Handler) http.Handler {
 			}
 
 			// the declared lengths allow policies to reject uploads before the data is transferred
-			if r.ContentLength > 0 {
-				req.Environment.Request.ContentLength = uint64(r.ContentLength)
+			// a length of -1 means unknown, e.g. chunked transfer encoding, so the field stays unset
+			if r.ContentLength >= 0 {
+				req.Environment.Request.ContentLength = proto.Uint64(uint64(r.ContentLength))
 			}
 			if uploadLength, err := strconv.ParseUint(r.Header.Get(net.HeaderUploadLength), 10, 64); err == nil {
-				req.Environment.Request.UploadLength = uploadLength
+				req.Environment.Request.UploadLength = proto.Uint64(uploadLength)
 			}
 
 			resource := &pMessage.Resource{}

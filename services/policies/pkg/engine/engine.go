@@ -40,10 +40,11 @@ type Resource struct {
 type Request struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
-	// ContentLength is the length of the request body, 0 if unknown.
-	ContentLength uint64 `json:"content_length"`
-	// UploadLength is the total size of an upload as declared by the TUS Upload-Length header, 0 if absent.
-	UploadLength uint64 `json:"upload_length"`
+	// ContentLength is the length of the request body, nil if unknown (e.g. chunked transfer encoding).
+	// It is left out of the policy input then, so policies can tell an unknown length from an empty body.
+	ContentLength *uint64 `json:"content_length,omitempty"`
+	// UploadLength is the total size of an upload as declared by the TUS Upload-Length header, nil if absent.
+	UploadLength *uint64 `json:"upload_length,omitempty"`
 }
 
 // Environment contains every data that is needed to decide if the request should pass or not
@@ -68,8 +69,10 @@ func NewEnvironmentFromPB(pEnv *v0.Environment) (Environment, error) {
 	}
 
 	// protojson encodes uint64 as strings with camelCase keys, so copy the lengths explicitly
-	env.Request.ContentLength = pEnv.GetRequest().GetContentLength()
-	env.Request.UploadLength = pEnv.GetRequest().GetUploadLength()
+	if pReq := pEnv.GetRequest(); pReq != nil {
+		env.Request.ContentLength = pReq.ContentLength
+		env.Request.UploadLength = pReq.UploadLength
+	}
 
 	switch pEnv.Stage {
 	case v0.Stage_STAGE_HTTP:

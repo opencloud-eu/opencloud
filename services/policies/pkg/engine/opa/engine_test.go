@@ -19,6 +19,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/engine"
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/engine/opa"
+	"google.golang.org/protobuf/proto"
 )
 
 var _ = Describe("engine", func() {
@@ -151,8 +152,28 @@ var _ = Describe("engine", func() {
 			}
 		})
 
-		It("compares the request lengths as numbers", func() {
-			e, _ := newEngine("package size\n\nimport future.keywords.if\n\ndefault granted := true\n\ngranted = false if {\n    input.request.upload_length > 10737418240\n}\n\ngranted = false if {\n    input.request.method == [\"PUT\", \"PATCH\"][_]\n    input.request.content_length > 10737418240\n}\n")
+		It("compares the request lengths as numbers and detects unknown lengths", func() {
+			e, _ := newEngine(`package size
+
+import future.keywords.if
+import future.keywords.in
+
+default granted := true
+
+granted = false if {
+    input.request.upload_length > 10737418240
+}
+
+granted = false if {
+    input.request.method in ["PUT", "PATCH"]
+    input.request.content_length > 10737418240
+}
+
+granted = false if {
+    input.request.method == "PUT"
+    not "content_length" in object.keys(input.request)
+}
+`)
 
 			for _, tc := range []struct {
 				name    string
@@ -160,11 +181,14 @@ var _ = Describe("engine", func() {
 				want    bool
 			}{
 				{"no lengths", engine.Request{Method: "POST"}, true},
-				{"tus creation below limit", engine.Request{Method: "POST", UploadLength: 10737418240}, true},
-				{"tus creation above limit", engine.Request{Method: "POST", UploadLength: 20000000000}, false},
-				{"put above limit", engine.Request{Method: "PUT", ContentLength: 20000000000}, false},
-				{"patch above limit", engine.Request{Method: "PATCH", ContentLength: 20000000000}, false},
-				{"patch below limit", engine.Request{Method: "PATCH", ContentLength: 104857600}, true},
+				{"tus creation below limit", engine.Request{Method: "POST", ContentLength: proto.Uint64(0), UploadLength: proto.Uint64(10737418240)}, true},
+				{"tus creation above limit", engine.Request{Method: "POST", ContentLength: proto.Uint64(0), UploadLength: proto.Uint64(20000000000)}, false},
+				{"put above limit", engine.Request{Method: "PUT", ContentLength: proto.Uint64(20000000000)}, false},
+				{"empty put", engine.Request{Method: "PUT", ContentLength: proto.Uint64(0)}, true},
+				{"put with unknown length", engine.Request{Method: "PUT"}, false},
+				{"patch above limit", engine.Request{Method: "PATCH", ContentLength: proto.Uint64(20000000000)}, false},
+				{"patch below limit", engine.Request{Method: "PATCH", ContentLength: proto.Uint64(104857600)}, true},
+				{"patch with unknown length", engine.Request{Method: "PATCH"}, true},
 			} {
 				granted, err := e.Evaluate(context.Background(), "data.size.granted", engine.Environment{
 					Request: tc.request,
