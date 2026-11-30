@@ -220,7 +220,7 @@ granted = false if {
 
 Some WebDAV clients stream uploads with chunked transfer encoding, so such a rule rejects their uploads. A PATCH does not need it, the TUS server does not accept more data than the declared `Upload-Length`.
 
-This is only an early check. The TUS concatenation extension can merge several smaller uploads into one file, so the actual file size has to be checked in postprocessing using `input.resource.size`.
+This is only an early check based on what the client declares. To check the actual size of the file that was written, use `input.resource.size` in postprocessing.
 
 ## Rego Extensions
 
