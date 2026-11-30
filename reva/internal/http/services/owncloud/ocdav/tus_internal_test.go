@@ -191,4 +191,84 @@ var _ = Describe("handleTusPost", func() {
 			Expect(initiated.GetIfNotExist()).To(BeTrue())
 		})
 	})
+
+	Describe("If-Match", func() {
+		var (
+			client    *mocks.GatewayAPIClient
+			initiated *provider.InitiateFileUploadRequest
+		)
+
+		BeforeEach(func() {
+			initiated = nil
+			client = &mocks.GatewayAPIClient{}
+			s.gatewaySelector = gatewayStub{client: client}
+			client.On("TouchFile", mock.Anything, mock.Anything).Return(&provider.TouchFileResponse{
+				Status: status.NewOK(context.Background()),
+			}, nil)
+			client.On("InitiateFileUpload", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				initiated = args.Get(1).(*provider.InitiateFileUploadRequest)
+			}).Return(&gateway.InitiateFileUploadResponse{
+				Status:    status.NewOK(context.Background()),
+				Protocols: []*gateway.FileUploadProtocol{{Protocol: "tus", UploadEndpoint: "http://data/upload"}},
+			}, nil)
+		})
+
+		post := func(ifMatch, length string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			r.Header.Set(net.HeaderTusResumable, "1.0.0")
+			r.Header.Set(net.HeaderUploadLength, length)
+			r.Header.Set(net.HeaderIfMatch, ifMatch)
+			rec := httptest.NewRecorder()
+
+			meta := map[string]string{"filename": "c.txt"}
+			s.handleTusPost(context.Background(), rec, r, meta, &provider.Reference{Path: "/c.txt"}, zerolog.Nop())
+			return rec
+		}
+
+		existing := func() {
+			client.On("Stat", mock.Anything, mock.Anything).Return(&provider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_FILE, Etag: `"etag"`},
+			}, nil)
+		}
+		missing := func() {
+			client.On("Stat", mock.Anything, mock.Anything).Return(&provider.StatResponse{
+				Status: status.NewNotFound(context.Background(), "not found"),
+			}, nil)
+		}
+
+		It("refuses to create a missing file", func() {
+			missing()
+			Expect(post(`"abc"`, "1").Code).To(Equal(http.StatusPreconditionFailed))
+			client.AssertNotCalled(GinkgoT(), "InitiateFileUpload", mock.Anything, mock.Anything)
+		})
+
+		It("refuses to create a missing empty file", func() {
+			missing()
+			Expect(post(`"abc"`, "0").Code).To(Equal(http.StatusPreconditionFailed))
+			client.AssertNotCalled(GinkgoT(), "TouchFile", mock.Anything, mock.Anything)
+		})
+
+		It("refuses * for a missing file", func() {
+			missing()
+			Expect(post("*", "1").Code).To(Equal(http.StatusPreconditionFailed))
+		})
+
+		It("accepts * for an existing file", func() {
+			existing()
+			Expect(post("*", "1").Code).To(Equal(http.StatusCreated))
+			Expect(initiated.GetIfMatch()).To(Equal("*"))
+		})
+
+		It("passes a matching etag on to the storage, which checks it again when the upload is finished", func() {
+			existing()
+			Expect(post(`"etag"`, "1").Code).To(Equal(http.StatusCreated))
+			Expect(initiated.GetIfMatch()).To(Equal(`"etag"`))
+		})
+
+		It("refuses another etag", func() {
+			existing()
+			Expect(post(`"abc"`, "1").Code).To(Equal(http.StatusPreconditionFailed))
+		})
+	})
 })

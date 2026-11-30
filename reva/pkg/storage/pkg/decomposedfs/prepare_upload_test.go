@@ -791,6 +791,19 @@ var _ = Describe("PrepareUpload", func() {
 			})
 		})
 
+		Context("IfMatch=* on existing node", func() {
+			It("proceeds normally", func() {
+				info := storage.UploadInfo{
+					NodeExisted: true,
+					Size:        5,
+					IfMatch:     "*",
+				}
+				result, err := env.Fs.PrepareUpload(env.Ctx, ref, "session-match", info)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result).ToNot(BeNil())
+			})
+		})
+
 		Context("IfNoneMatch=* on existing node", func() {
 			It("returns Aborted", func() {
 				info := storage.UploadInfo{

@@ -353,8 +353,13 @@ func (s *Service) InitiateFileDownload(ctx context.Context, req *provider.Initia
 	}, nil
 }
 
+// validateIfMatch checks an If-Match condition, see RFC 9110, section 13.1.1:
+// * matches any existing file, an etag only the file with that etag
 func validateIfMatch(ifMatch string, info *provider.ResourceInfo) bool {
-	return ifMatch == info.GetEtag()
+	if info == nil {
+		return false
+	}
+	return ifMatch == "*" || ifMatch == info.GetEtag()
 }
 
 func validateIfUnmodifiedSince(ifUnmodifiedSince *typesv1beta1.Timestamp, info *provider.ResourceInfo) bool {
