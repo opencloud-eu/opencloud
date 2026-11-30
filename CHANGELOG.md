@@ -8,6 +8,7 @@
 
 ### 📈 Enhancement
 
+- feat(policies): pass request lengths to the proxy policies [[#3903](https://github.com/opencloud-eu/opencloud/pull/3903)]
 - feat(clientlog): send item-metadata-changed over SSE [[#3779](https://github.com/opencloud-eu/opencloud/pull/3779)]
 - [full-ci] chore: bump reva to 04b14c99507e [[#4159](https://github.com/opencloud-eu/opencloud/pull/4159)]
 - feat(search): graph search query endpoint with aggregations [[#3211](https://github.com/opencloud-eu/opencloud/pull/3211)]
