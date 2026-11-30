@@ -148,7 +148,7 @@ func TestUploadWithColdMetadataCache(t *testing.T) {
 		stacks := make([]byte, 1<<20)
 		t.Fatalf("overwrite blocked with a cold metadata cache:\n%s", stacks[:runtime.Stack(stacks, true)])
 	}
-	got, err := os.ReadFile(filepath.Join(env.Root, "users", env.Owner.Username, "probe.txt"))
+	got, err := os.ReadFile(probe.InternalPath())
 	if err != nil || !bytes.Equal(got, content) {
 		t.Fatalf("content = %q, error = %v", got, err)
 	}

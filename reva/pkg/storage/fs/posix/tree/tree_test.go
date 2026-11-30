@@ -278,9 +278,11 @@ var _ = Describe("Watching tree", func() {
 				})
 
 				It("keeps the cache when the mtime on disk did not change", func() {
+					n, err := env.Lookup.NodeFromResource(env.Ctx, refs[0])
+					Expect(err).ToNot(HaveOccurred())
 					Expect(xattr.Set(path, prefixes.BlobsizeAttr, []byte("99"))).To(Succeed())
 					// close_write without a change
-					f, err := os.OpenFile(path, os.O_WRONLY, 0600)
+					f, err := os.OpenFile(n.InternalPath(), os.O_WRONLY, 0600)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(f.Close()).To(Succeed())
 
