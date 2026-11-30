@@ -182,8 +182,16 @@ func resolveCSPConfigFiles(locations []string) ([]string, error) {
 	return files, nil
 }
 
+// SecurityOptions are the settings of the Security middleware.
+type SecurityOptions struct {
+	// ForceStrictTransportSecurity sends the Strict-Transport-Security header
+	// also on responses to plain HTTP requests, for setups where a reverse
+	// proxy in front of the proxy service terminates HTTPS.
+	ForceStrictTransportSecurity bool
+}
+
 // Security is a middleware to apply security relevant http headers like CSP.
-func Security(cspConfig *config.CSP) func(h http.Handler) http.Handler {
+func Security(cspConfig *config.CSP, opts SecurityOptions) func(h http.Handler) http.Handler {
 	cspBuilder := cspbuilder.Builder{
 		Directives: cspConfig.Directives,
 	}
@@ -198,6 +206,7 @@ func Security(cspConfig *config.CSP) func(h http.Handler) http.Handler {
 		STSSeconds:                   315360000,
 		STSIncludeSubdomains:         true,
 		STSPreload:                   true,
+		ForceSTSHeader:               opts.ForceStrictTransportSecurity,
 		PermittedCrossDomainPolicies: "none",
 		RobotTag:                     "none",
 	})

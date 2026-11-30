@@ -302,6 +302,8 @@ Enabling this check is strongly recommended for production deployments.
 
 Check `PROXY_TRUSTED_PROXIES` as described in [Trusted Reverse Proxies](#trusted-reverse-proxies) if your reverse proxy is not in a private network.
 
+If a reverse proxy terminates HTTPS in front of OpenCloud, make sure that the `Strict-Transport-Security` header is sent, see [Strict Transport Security](#strict-transport-security).
+
 ### Trusted Reverse Proxies
 
 Behind a reverse proxy, the proxy service sees the address of the reverse proxy, the address of the client comes in the `X-Forwarded-For` header. Any client can send this header, so the proxy service only uses it when the request comes from a trusted reverse proxy. The client address is used in the access log and in the audit log.
@@ -320,6 +322,23 @@ Change the setting in these cases:
 The proxy service passes the client address on to the other services in `X-Forwarded-For` and, if set, in the header from `PROXY_CLIENT_IP_HEADER`.
 
 `OC_TRUSTED_PROXIES` and `OC_CLIENT_IP_HEADER` set both values for the proxy and the collaboration service.
+
+### Strict Transport Security
+
+The [`Strict-Transport-Security` (HSTS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) header tells browsers to use only HTTPS for OpenCloud and its subdomains from then on, also when a user types a plain `http://` address or follows such a link. The proxy service sends it as `max-age=315360000; includeSubDomains; preload`. By default, it only sends it on responses to HTTPS requests: the standard, [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797), says that servers must not send it over plain HTTP ([section 7.2](https://www.rfc-editor.org/rfc/rfc6797#section-7.2)), and that browsers must ignore it there ([section 8.1](https://www.rfc-editor.org/rfc/rfc6797#section-8.1)).
+
+Behind a reverse proxy that terminates HTTPS, with `PROXY_TLS=false`, the proxy service only receives plain HTTP requests from the reverse proxy and therefore never sends the header. There are two ways to send it anyway:
+
+-   Set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY=true`: the proxy service then sends the header on every response, and the reverse proxy passes it on to the browser over HTTPS. A client that reaches the proxy service directly over plain HTTP gets the header too, which does no harm: browsers ignore it there.
+-   Let the reverse proxy add the header itself, e.g. with `add_header Strict-Transport-Security "max-age=315360000; includeSubDomains; preload" always;` in nginx. Use this if you need other values than the ones above: the proxy service always sends these.
+
+Use one of them, not both, so that the response doesn't carry the header twice. Some reverse proxies and ingress controllers already send it by default: check yours before you set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY`.
+
+The values of the header have long-lasting effects:
+
+-   `max-age=315360000`: browsers that received the header keep using only HTTPS for ten years, even if you remove the header later.
+-   `includeSubDomains`: this applies to all subdomains of the OpenCloud domain too. Make sure that every service on them is reachable over HTTPS.
+-   `preload`: the domain agrees to be added to the [HSTS preload list](https://hstspreload.org/) that browsers ship with, so that they use only HTTPS for it even on the first visit. Only a main domain (e.g. `example.com`) can be added, when someone submits it, and only if it sends the header itself: this matters if OpenCloud runs on the main domain rather than on a subdomain like `cloud.example.com`. The list then covers all subdomains of the main domain, including internal ones, and removing a domain from it again is slow.
 
 ### Content Security Policy
 

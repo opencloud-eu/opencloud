@@ -464,7 +464,9 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		// rewrite Location headers in TUS responses to signed datagateway urls
 		middleware.NewDataGatewayMiddleware("/data", cfg.TransferSecret, cfg.TransferTimeout).Handler,
 
-		middleware.Security(cspConfig),
+		middleware.Security(cspConfig, middleware.SecurityOptions{
+			ForceStrictTransportSecurity: cfg.HTTP.ForceStrictTransportSecurity,
+		}),
 
 		// 3. Routing & Authentication
 		router.Middleware(serviceSelector, cfg.PolicySelector, cfg.Policies, metrics.RoutingFailed, logger),
