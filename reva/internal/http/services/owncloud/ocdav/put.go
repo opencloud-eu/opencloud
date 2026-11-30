@@ -275,12 +275,16 @@ func (s *svc) handlePut(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		utils.AppendPlainToOpaque(opaque, net.HeaderUploadChecksum, strings.ToLower(cparts[0])+" "+cparts[1])
 	}
 
+	createOnly := isCreateOnly(r)
 	uReq := &provider.InitiateFileUploadRequest{
 		Ref:    ref,
 		Opaque: opaque,
 		LockId: requestLock(r),
 	}
-	if ifMatch := r.Header.Get(net.HeaderIfMatch); ifMatch != "" {
+	switch ifMatch := r.Header.Get(net.HeaderIfMatch); {
+	case createOnly:
+		uReq.Options = &provider.InitiateFileUploadRequest_IfNotExist{IfNotExist: true}
+	case ifMatch != "":
 		uReq.Options = &provider.InitiateFileUploadRequest_IfMatch{IfMatch: ifMatch}
 	}
 
@@ -325,6 +329,12 @@ func (s *svc) handlePut(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			errors.HandleWebdavError(&log, w, b, err)
 		case rpc.Code_CODE_ABORTED:
 			w.WriteHeader(http.StatusPreconditionFailed)
+		case rpc.Code_CODE_ALREADY_EXISTS:
+			if createOnly {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			errors.HandleErrorStatus(&log, w, uRes.Status)
 		case rpc.Code_CODE_FAILED_PRECONDITION:
 			w.WriteHeader(http.StatusConflict)
 		default:
@@ -447,6 +457,12 @@ func checkPreconditions(w http.ResponseWriter, r *http.Request, log zerolog.Logg
 		}
 	}
 	return true
+}
+
+// isCreateOnly reports whether the client only wants to create the file and not
+// overwrite an existing one (If-None-Match: *, RFC 9110 section 13.1.2)
+func isCreateOnly(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get(net.HeaderIfNoneMatch)) == "*"
 }
 
 func getContentLength(r *http.Request) (int64, error) {
