@@ -11,20 +11,19 @@ use Behat\Gherkin\Node\TableNode;
 use Behat\Step\Then;
 use PHPUnit\Framework\Assert;
 use TestHelpers\BehatHelper;
+use TestHelpers\OcConfigHelper;
 
 require_once 'bootstrap.php';
 
 /**
  * Checks the records of the audit log.
  *
- * The audit service writes every record as one line of JSON to stdout. The server's output goes
- * into the file AUDIT_RECORDS_FILE; lines that are not an audit record, e.g. log lines, are
- * skipped. Only the records written after the scenario started count.
+ * The audit service writes every record as one line of JSON to stdout. The ocwrapper keeps these
+ * lines and returns them on GET /audit. They are cleared when a scenario starts, so only the
+ * records of the scenario count.
  */
 class AuditContext implements Context {
 	private FeatureContext $featureContext;
-	private string $recordsFile;
-	private int $scenarioStart = 0;
 
 	// the audit service writes a record shortly after the request, the steps wait that long for it
 	private const WAIT_SECONDS = 10;
@@ -40,13 +39,12 @@ class AuditContext implements Context {
 	 */
 	public function before(BeforeScenarioScope $scope): void {
 		$this->featureContext = BehatHelper::getContext($scope, $scope->getEnvironment(), 'FeatureContext');
-		$this->recordsFile = (string)\getenv('AUDIT_RECORDS_FILE');
-		Assert::assertNotEmpty(
-			$this->recordsFile,
-			'AUDIT_RECORDS_FILE must name the file the server writes its output to'
+		$response = OcConfigHelper::clearAuditRecords();
+		Assert::assertSame(
+			200,
+			$response->getStatusCode(),
+			'could not clear the audit records of the ocwrapper: ' . $response->getBody()
 		);
-		\clearstatcache(true, $this->recordsFile);
-		$this->scenarioStart = \is_file($this->recordsFile) ? (int)\filesize($this->recordsFile) : 0;
 	}
 
 	/**
@@ -55,19 +53,19 @@ class AuditContext implements Context {
 	 * @return array<int, array<string, mixed>>
 	 */
 	private function records(): array {
-		\clearstatcache(true, $this->recordsFile);
-		if (!\is_file($this->recordsFile)) {
-			return [];
-		}
-		$content = (string)\file_get_contents($this->recordsFile, false, null, $this->scenarioStart);
-		$records = [];
-		foreach (\explode("\n", $content) as $line) {
-			$record = \json_decode($line, true);
-			if (\is_array($record) && isset($record['event.name'], $record['schema_version'])) {
-				$records[] = $record;
-			}
-		}
-		return $records;
+		$response = OcConfigHelper::getAuditRecords();
+		Assert::assertSame(
+			200,
+			$response->getStatusCode(),
+			'could not get the audit records from the ocwrapper: ' . $response->getBody()
+		);
+		$records = \json_decode((string)$response->getBody(), true);
+		return \array_values(
+			\array_filter(
+				\is_array($records) ? $records : [],
+				fn ($record) => \is_array($record) && isset($record['event.name'], $record['schema_version'])
+			)
+		);
 	}
 
 	/**
