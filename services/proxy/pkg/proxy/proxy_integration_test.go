@@ -12,6 +12,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"go-micro.dev/v4/selector"
 )
@@ -226,5 +227,35 @@ func testConfig(policy []config.Policy) *config.Config {
 		Policies:       policy,
 		OIDC:           config.OIDC{},
 		PolicySelector: nil,
+	}
+}
+
+func TestProxyLeavesXSSProtectionToTheSecurityMiddleware(t *testing.T) {
+	conf := []config.Policy{withPolicy("opencloud", withRoutes{{
+		Type:     config.PrefixRoute,
+		Endpoint: "/idp",
+		Backend:  "http://idp.example.com"},
+	})}
+	sel := selector.NewSelector(selector.Registry(registry.GetRegistry()))
+	rt := router.Middleware(sel, nil, conf, func(_ *http.Request) {}, log.NewLogger())
+	rp := newTestProxy(testConfig(conf), func(_ *http.Request) *http.Response {
+		// the built-in IDP sets its own value
+		header := make(http.Header)
+		header.Set("X-XSS-Protection", "1; mode=block")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewBufferString(`OK`)),
+			Header:     header,
+		}
+	})
+	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
+	handler := middleware.Security(cspConfig, middleware.SecurityOptions{})(rt(rp))
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "https://example.com/idp/page", nil))
+
+	// Values, not Get: a second value from the backend must not be added
+	if got := rr.Result().Header.Values("X-XSS-Protection"); len(got) != 1 || got[0] != "0" {
+		t.Errorf("X-XSS-Protection should be exactly [0], got %v", got)
 	}
 }

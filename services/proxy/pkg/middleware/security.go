@@ -196,10 +196,15 @@ func Security(cspConfig *config.CSP, opts SecurityOptions) func(h http.Handler) 
 		Directives: cspConfig.Directives,
 	}
 
+	// CustomBrowserXssValue "0" turns off the XSS filter of old browsers that
+	// still have one: it is on by default there, and can make otherwise safe
+	// pages vulnerable. Current browsers have none, and the recommended
+	// protection against XSS is the CSP. See
+	// https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#x-xss-protection
 	secureMiddleware := secure.New(secure.Options{
-		BrowserXssFilter:             true,
 		ContentSecurityPolicy:        cspBuilder.MustBuild(),
 		ContentTypeNosniff:           true,
+		CustomBrowserXssValue:        "0",
 		CustomFrameOptionsValue:      "SAMEORIGIN",
 		FrameDeny:                    true,
 		ReferrerPolicy:               "strict-origin-when-cross-origin",

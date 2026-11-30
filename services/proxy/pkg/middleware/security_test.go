@@ -72,6 +72,22 @@ func TestSecurityStrictTransportSecurity(t *testing.T) {
 	}
 }
 
+func TestSecurityXSSProtection(t *testing.T) {
+	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := Security(cspConfig, SecurityOptions{})(next)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://cloud.example.com/", nil))
+
+	assert.Equal(t, rec.Code, http.StatusOK)
+	// "0", not left out: without the header, old browsers that still have an
+	// XSS filter turn it on, and the filter can make safe pages vulnerable
+	assert.DeepEqual(t, rec.Header().Values("X-XSS-Protection"), []string{"0"})
+}
+
 func TestLoadCSPConfig(t *testing.T) {
 	// setup test env
 	presetYaml := `
