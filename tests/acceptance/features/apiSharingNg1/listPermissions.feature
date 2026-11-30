@@ -52,7 +52,6 @@ Feature: List a sharing permissions
       | sharee          | Carol        |
       | shareType       | user         |
       | permissionsRole | Viewer       |
-    And user "Brian" has a share "textfile.txt" synced
     When user "Brian" gets permissions list of shared resource "textfile.txt" using the Graph API
     Then the HTTP status code should be "200"
     And the permissions list of the response should contain a grant for user "Carol"
@@ -307,7 +306,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8352
+  @issue-8352
   Scenario Outline: sharer lists permissions of a shared project space
     Given using spaces DAV path
     And user "Brian" has been created with default attributes
@@ -584,7 +583,7 @@ Feature: List a sharing permissions
       | Space Editor     |
       | Manager          |
 
-  @issues-8331
+  @issue-8331
   Scenario: user lists permissions of a file in personal space
     Given user "Alice" has uploaded file with content "hello world" to "/textfile0.txt"
     When user "Alice" gets permissions list for file "textfile0.txt" of the space "Personal" using the Graph API
@@ -681,7 +680,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8331
+  @issue-8331
   Scenario: user lists permissions of a folder in project space
     Given using spaces DAV path
     And the administrator has assigned the role "Admin" to user "Alice" using the Graph API
@@ -804,7 +803,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8331
+  @issue-8331
   Scenario: user lists permissions of a file in project space
     Given using spaces DAV path
     And the administrator has assigned the role "Admin" to user "Alice" using the Graph API
@@ -904,7 +903,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8331
+  @issue-8331
   Scenario: user sends share invitation with all allowed roles for a file
     Given user "Alice" has uploaded file with content "hello text" to "textfile.txt"
     And user "Brian" has been created with default attributes
@@ -916,7 +915,7 @@ Feature: List a sharing permissions
       | sharee       | Brian        |
       | shareType    | user         |
 
-  @issues-8331
+  @issue-8331
   Scenario: user sends share invitation with all allowed roles for a folder
     Given user "Alice" has created folder "folder"
     And user "Brian" has been created with default attributes
@@ -928,7 +927,7 @@ Feature: List a sharing permissions
       | sharee       | Brian    |
       | shareType    | user     |
 
-  @issues-8351
+  @issue-8351
   Scenario: user lists permissions of a project space using root endpoint
     Given using spaces DAV path
     And the administrator has assigned the role "Space Admin" to user "Alice" using the Graph API
@@ -1266,7 +1265,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8331
+  @issue-8331
   Scenario: user sends share invitation with all allowed roles for a folder in project space
     Given using spaces DAV path
     And the administrator has assigned the role "Admin" to user "Alice" using the Graph API
@@ -1792,7 +1791,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8428
+  @issue-8428
   Scenario: user lists permissions of a shared folder in personal space
     Given user "Brian" has been created with default attributes
     And user "Alice" has created folder "folder"
@@ -1802,7 +1801,6 @@ Feature: List a sharing permissions
       | sharee          | Brian    |
       | shareType       | user     |
       | permissionsRole | Viewer   |
-    And user "Brian" has a share "folder" synced
     And user "Alice" has created the following resource link share:
       | resource        | folder   |
       | space           | Personal |
@@ -1897,7 +1895,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8428
+  @issue-8428
   Scenario: user lists permissions of a shared file in personal space
     Given user "Brian" has been created with default attributes
     And user "Alice" has uploaded file with content "hello world" to "/textfile0.txt"
@@ -1907,7 +1905,6 @@ Feature: List a sharing permissions
       | sharee          | Brian         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Brian" has a share "textfile0.txt" synced
     And user "Alice" has created the following resource link share:
       | resource        | textfile0.txt |
       | space           | Personal      |
@@ -1998,7 +1995,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8428
+  @issue-8428
   Scenario: user lists permissions of a shared folder in project space
     Given using spaces DAV path
     And user "Brian" has been created with default attributes
@@ -2011,7 +2008,6 @@ Feature: List a sharing permissions
       | sharee          | Brian     |
       | shareType       | user      |
       | permissionsRole | Viewer    |
-    And user "Brian" has a share "folder" synced
     And user "Alice" has created the following resource link share:
       | resource        | folder    |
       | space           | new-space |
@@ -2106,7 +2102,7 @@ Feature: List a sharing permissions
       }
       """
 
-  @issues-8428
+  @issue-8428
   Scenario: user lists permissions of a shared file in project space
     Given using spaces DAV path
     And user "Brian" has been created with default attributes
@@ -2119,7 +2115,6 @@ Feature: List a sharing permissions
       | sharee          | Brian         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Brian" has a share "textfile0.txt" synced
     And user "Alice" has created the following resource link share:
       | resource        | textfile0.txt |
       | space           | new-space     |

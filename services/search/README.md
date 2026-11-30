@@ -128,6 +128,14 @@ The quotes only decide what the value is. Whether a character takes part in the 
 
 Empty turns it off. The service checks the template at startup.
 
+## Paging and counts
+
+Matches are ordered by score, matches of the same score by their id. Pages are therefore stable as long as the index does not change. Between two requests a write can change scores and shift offsets, so a match can show up on two pages or on none. On OpenSearch every search of a user goes to the same shard copies, because replicas may score a document differently.
+
+How deep a search pages depends on the engine. Bleve has no limit. OpenSearch answers up to `index.max_result_window` matches of a space, 10000 by default, and rejects an offset and page size that reach beyond it as a bad request. The setting can be raised on the index, at the cost of memory per request on the OpenSearch nodes.
+
+The total and the aggregation buckets count a resource once per way it reaches the user. A file in a folder that was shared twice with the user, or in a project space the user is a member of and also received a share from, is counted once per share or space and listed as often.
+
 ## Content analysis / Extraction
 
 The search service supports the following content extraction methods:
@@ -197,6 +205,18 @@ opencloud search index --all-spaces --force-rescan
 ```
 
 The command connects to the service's gRPC address (`SEARCH_GRPC_ADDR`) unless `--endpoint` is given, with the TLS mode set in `OC_GRPC_CLIENT_TLS_MODE`. With `on`, the server certificate is verified against that address, so if `SEARCH_GRPC_ADDR` is a bind address such as `0.0.0.0:9220`, pass `--endpoint` with a host name the certificate is valid for.
+
+## Optimizing the Index
+
+Every write adds segments to the Bleve index, which the service merges in the background. After a large reindex, many segments can remain, and each search has to read all of them. The `optimize` command merges them into one without indexing anything again:
+
+```shell
+opencloud search optimize
+```
+
+The index stays searchable and writable while it is optimized. The command returns once the merge is done. Pressing Ctrl+C stops the merge; if a background merge is running at that moment, the command stops once that one is done. A merge that fails, for example because the disk is full, is retried by Bleve until it succeeds, so the command does not return; Ctrl+C ends it. It takes the same `--endpoint` and `--insecure` flags as `index`.
+
+The command applies to Bleve only. OpenSearch merges its segments according to the merge policy of the cluster, so the command reports it as not supported there.
 
 ## Metrics
 

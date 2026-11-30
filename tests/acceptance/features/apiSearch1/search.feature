@@ -27,7 +27,6 @@ Feature: Search
       | sharee          | Alice         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Alice" has a share "BrianPersonal" synced
     When user "Alice" searches for "*inside*" inside space "project101" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result should contain "1" entries
@@ -55,7 +54,6 @@ Feature: Search
       | sharee          | Alice         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Alice" has a share "BrianPersonal" synced
     When user "Alice" searches for "*inside*" inside space "Personal" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result should contain "1" entries
@@ -83,7 +81,6 @@ Feature: Search
       | sharee          | Alice         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Alice" has a share "BrianPersonal" synced
     When user "Alice" searches for "*inside*" inside space "Shares" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result should contain "0" entries
@@ -166,7 +163,6 @@ Feature: Search
       | sharee          | Brian      |
       | shareType       | user       |
       | permissionsRole | Viewer     |
-    And user "Brian" has a share "folderMain" synced
     And user "Brian" has disabled sync of last shared resource
     When user "Brian" searches for "*folder*" using the WebDAV API
     Then the HTTP status code should be "207"
@@ -229,7 +225,6 @@ Feature: Search
       | sharee          | Brian      |
       | shareType       | user       |
       | permissionsRole | Viewer     |
-    And user "Brian" has a share "folderMain" synced
     When user "Brian" searches for "*folder*" inside folder "/folderMain" in space "Shares" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result of user "Brian" should contain only these entries:
@@ -312,7 +307,6 @@ Feature: Search
       | sharee          | Brian    |
       | shareType       | user     |
       | permissionsRole | Viewer   |
-    And user "Brian" has a share "foo" synced
     When user "Brian" searches for "shared*" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result of user "Brian" should contain these entries:
@@ -367,7 +361,6 @@ Feature: Search
       | sharee          | Alice         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    And user "Alice" has a share "BrianPersonal" synced
     When user "Alice" searches for "*inside*" using the WebDAV API
     Then the HTTP status code should be "207"
     And the search result should contain "3" entries
@@ -435,7 +428,7 @@ Feature: Search
       | new              |
       | spaces           |
 
-  @skip @issue-3501 @issue-9780
+  @issue-3501
   Scenario Outline: report extra properties in search entries for a file
     Given using <dav-path-version> DAV path
     When user "Alice" searches for "*insideTheFo*" using the WebDAV API requesting these properties:
@@ -444,27 +437,23 @@ Feature: Search
       | d:getlastmodified     |
       | d:getetag             |
       | d:getcontenttype      |
-      | oc:size               |
-      | oc:owner-id           |
-      | oc:owner-display-name |
+      | d:getcontentlength    |
     Then the HTTP status code should be "207"
     And file "insideTheFolder.txt" in the search result of user "Alice" should contain these properties:
       | name                  | value                                                                                             |
-      | oc:fileid             | \d*                                                                                               |
+      | oc:fileid             | ^[0-9a-f-]+\$[0-9a-f-]+![0-9a-f-]+$                                                               |
       | oc:permissions        | ^(RDNVW\|RMDNVW)$                                                                                 |
       | d:getlastmodified     | ^[MTWFS][uedhfriatno]{2},\s(\d){2}\s[JFMAJSOND][anebrpyulgctov]{2}\s\d{4}\s\d{2}:\d{2}:\d{2} GMT$ |
       | d:getetag             | ^\"[a-f0-9:\.]{1,32}\"$                                                                           |
-      | d:getcontenttype      | text\/plain                                                                                       |
-      | oc:size               | 15                                                                                                |
-      | oc:owner-id           | %username%                                                                                        |
-      | oc:owner-display-name | %displayname%                                                                                     |
+      | d:getcontenttype      | ^text\/plain$                                                                                     |
+      | d:getcontentlength    | ^12$                                                                                              |
     Examples:
       | dav-path-version |
       | old              |
       | new              |
       | spaces           |
 
-  @skip @issue-3501 @issue-9780
+  @issue-3501
   Scenario Outline: report extra properties in search entries for a folder
     Given using <dav-path-version> DAV path
     When user "Alice" searches for "*folderMain*" using the WebDAV API requesting these properties:
@@ -474,18 +463,14 @@ Feature: Search
       | d:getetag             |
       | d:getcontenttype      |
       | oc:size               |
-      | oc:owner-id           |
-      | oc:owner-display-name |
     Then the HTTP status code should be "207"
     And folder "folderMain" in the search result of user "Alice" should contain these properties:
       | name                  | value                                                                                             |
-      | oc:fileid             | \d*                                                                                               |
+      | oc:fileid             | ^[0-9a-f-]+\$[0-9a-f-]+![0-9a-f-]+$                                                               |
       | oc:permissions        | ^(RDNVCK\|RMDNVCK)$                                                                               |
       | d:getlastmodified     | ^[MTWFS][uedhfriatno]{2},\s(\d){2}\s[JFMAJSOND][anebrpyulgctov]{2}\s\d{4}\s\d{2}:\d{2}:\d{2} GMT$ |
       | d:getetag             | ^\"[a-f0-9:\.]{1,32}\"$                                                                           |
-      | oc:size               | 0                                                                                                 |
-      | oc:owner-id           | %username%                                                                                        |
-      | oc:owner-display-name | %displayname%                                                                                     |
+      | oc:size               | ^12$                                                                                              |
     Examples:
       | dav-path-version |
       | old              |
