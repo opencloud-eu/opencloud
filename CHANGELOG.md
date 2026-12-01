@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-11-30
+## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-01
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -8,6 +8,7 @@
 
 ### 📈 Enhancement
 
+- chore(graph): log the resource and the tags in AssignTags [[#4156](https://github.com/opencloud-eu/opencloud/pull/4156)]
 - feat(policies): pass request lengths to the proxy policies [[#3903](https://github.com/opencloud-eu/opencloud/pull/3903)]
 - feat(clientlog): send item-metadata-changed over SSE [[#3779](https://github.com/opencloud-eu/opencloud/pull/3779)]
 - [full-ci] chore: bump reva to 04b14c99507e [[#4159](https://github.com/opencloud-eu/opencloud/pull/4159)]
