@@ -179,32 +179,27 @@ func (s *Service) OpenInApp(
 
 // getAppUrl will get the appURL that should be used based on the extension
 // and the provided view mode.
-// "view" urls will be chosen first, then if the view mode is "read/write",
-// "edit" urls will be prioritized. Note that "view" url might be returned for
-// "read/write" view mode if no "edit" url is found.
+// If the view mode is "read/write", the "edit" url is used. Otherwise, and if
+// there is no "edit" url, the "view" url is used.
 func (s *Service) getAppUrl(fileExt string, viewMode appproviderv1beta1.ViewMode) string {
-	// prioritize view action if possible
+	// If read/write mode has been requested, prioritize edit action.
+	if viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+		if editAppURL := s.appURLs.GetAppURLFor("edit", fileExt); editAppURL != "" {
+			return editAppURL
+		}
+	}
+
 	appURL := s.appURLs.GetAppURLFor("view", fileExt)
 
-	if strings.ToLower(s.config.App.Product) == "collabora" {
-		// collabora provides only one action per extension. usual options
-		// are "view" (checked above), "edit" or "view_comment" (this last one
+	if appURL == "" && strings.ToLower(s.config.App.Product) == "collabora" {
+		// collabora might provide only one action per extension, which is
+		// "view" (checked above), "edit" or "view_comment" (this last one
 		// is exclusive of collabora)
-		if appURL == "" {
-			if editURL := s.appURLs.GetAppURLFor("edit", fileExt); editURL != "" {
-				return editURL
-			}
-			if commentURL := s.appURLs.GetAppURLFor("view_comment", fileExt); commentURL != "" {
-				return commentURL
-			}
+		if editURL := s.appURLs.GetAppURLFor("edit", fileExt); editURL != "" {
+			return editURL
 		}
-	} else {
-		// If not collabora, there might be an edit action for the extension.
-		// If read/write mode has been requested, prioritize edit action.
-		if viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
-			if editAppURL := s.appURLs.GetAppURLFor("edit", fileExt); editAppURL != "" {
-				appURL = editAppURL
-			}
+		if commentURL := s.appURLs.GetAppURLFor("view_comment", fileExt); commentURL != "" {
+			return commentURL
 		}
 	}
 
