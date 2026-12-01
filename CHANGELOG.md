@@ -67,6 +67,8 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/spf13/pflag from 1.0.10 to 1.1.0 [[#3915](https://github.com/opencloud-eu/opencloud/pull/3915)]
+- build(deps): bump golang.org/x/oauth2 from 0.37.0 to 0.38.0 [[#3965](https://github.com/opencloud-eu/opencloud/pull/3965)]
 - [full-ci] build: bump reva to the ocm share permission fixes [[#4065](https://github.com/opencloud-eu/opencloud/pull/4065)]
 
 ## [9.2.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.2.0) - 2026-11-17
