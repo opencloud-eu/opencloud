@@ -43,14 +43,17 @@ type RaftNode interface {
 	LoadLastSnapshot() (uint64, []byte, error)
 	InstallSnapshot(snap []byte, force bool) error
 	CreateSnapshotCheckpoint(force bool) (RaftNodeCheckpoint, error)
-	SendSnapshot(snap []byte) error
+	SendSnapshot(term uint64, snap []byte) error
+	LegacySendSnapshot(snap []byte) error
 	NeedSnapshot() bool
+	SnapshotInCurrentTerm() bool
 	SendHeartbeat()
 	Applied(index uint64) (entries uint64, bytes uint64)
 	Processed(index uint64, applied uint64) (entries uint64, bytes uint64)
 	State() RaftState
 	Size() (entries, bytes uint64)
 	Progress() (index, commit, applied uint64)
+	LogDrained(term uint64) (bool, error)
 	Leader() bool
 	LeaderSince() *time.Time
 	Quorum() bool
@@ -63,6 +66,7 @@ type RaftNode interface {
 	StepDown(preferred ...string) error
 	SetObserver(isObserver bool)
 	IsObserver() bool
+	SetScaleUp(scaleUp bool)
 	Campaign() error
 	CampaignImmediately() error
 	ID() string
@@ -70,7 +74,9 @@ type RaftNode interface {
 	Peers() []*Peer
 	PeerNames() []string
 	VotingPeerNames() []string
-	LastHeardFromPeer(peer string) time.Time
+	LastHeardFromFollower(peer string) time.Time
+	IsFollowerCaughtUp(peer string) bool
+	LearnerProgress(peer string) (index uint64, since time.Time)
 	ProposeAddPeer(peer string) error
 	ProposeRemovePeer(peer string) error
 	EvictPeers(peers []string) ([]string, error)
@@ -186,7 +192,7 @@ type raft struct {
 	peers map[string]*lps // Other peers in the Raft group
 
 	removed  map[string]time.Time           // Peers that were removed from the group
-	observed map[string]time.Time           // Peers not in our peer set that we've heard from, only for managed groups
+	observed map[string]*lps                // Peers not in our peer set that we've heard from, only for managed groups
 	acks     map[uint64]map[string]struct{} // Append entry responses/acks, map of entry index -> peer ID
 	pae      map[uint64]*appendEntry        // Pending append entries
 	paeBytes uint64                         // Total byte size of the pending append entries in pae
@@ -197,6 +203,8 @@ type raft struct {
 	active time.Time   // Last activity time, i.e. for heartbeats
 	llqrt  time.Time   // Last quorum lost time
 	lsut   time.Time   // Last scale-up time
+	nlt    time.Time   // No leader time, since when we've been without a leader
+	lgt    time.Time   // Leader grace time, since when we're healthy while the leader changes
 
 	term      uint64 // The current vote term
 	pterm     uint64 // Previous term from the last snapshot
@@ -205,6 +213,7 @@ type raft struct {
 	processed uint64 // Index of the most recently processed commit
 	applied   uint64 // Index of the most recently applied commit
 	papplied  uint64 // First sequence of our log, matches when we last installed a snapshot.
+	sterm     uint64 // Term in which we last installed or sent a snapshot
 
 	membChange *membChange // Uncommitted membership change entry at a specific log index.
 
@@ -239,10 +248,20 @@ type raft struct {
 	wtv []byte // Term and vote to be written
 	wps []byte // Peer state to be written
 
+	cf      *os.File // Commit file, only if the commit is persisted
+	csync   bool     // Sync the commit file after writing it
+	scommit uint64   // Commit a restart recovers from the stored log and snapshot alone
+	wcommit uint64   // Commit last written to the commit file
+
 	catchup  *catchupState               // For when we need to catch up as a follower.
 	progress map[string]*ipQueue[uint64] // For leader or server catching up a follower.
 
 	hcommit uint64 // The commit at the time that applies were paused
+	hcterm  uint64 // Term in which hcindex was recorded
+	hcindex uint64 // Leader's last index when we first heard from it in hcterm, must be processed to be healthy
+
+	snapsub *subscription // Receives a newer leader snapshot while paused
+	snapreq time.Time     // When we last requested a newer leader snapshot while paused
 
 	prop  *ipQueue[*proposedEntry]       // Proposals
 	entry *ipQueue[*appendEntry]         // Append entries
@@ -258,8 +277,8 @@ type raft struct {
 	maybeLeader  bool // The group had a preferred leader. And is maybe already acting as leader prior to scale up.
 	paused       bool // Whether or not applies are paused
 	observer     bool // The node is observing, i.e. not able to become leader
-	initializing bool // The node is new, and "empty log" checks can be temporarily relaxed.
-	scaleUp      bool // The node is part of a scale up, puts us in observer mode until the log contains data.
+	initializing bool // The node is new to a brand-new group, "empty log" checks can be temporarily relaxed.
+	scaleUp      bool // The node is a scale up peer that's not a member yet, observer until the leader adds it.
 	deleted      bool // If the node was deleted.
 	snapshotting bool // Snapshot is in progress.
 	quorumPaused bool // Pause replication and quorum participation to prevent log growth during slow applies.
@@ -295,6 +314,8 @@ type catchupState struct {
 type lps struct {
 	ts time.Time // Last timestamp
 	li uint64    // Last index replicated
+	ci uint64    // Index the follower must reach to be caught up
+	fs time.Time // First timestamp, when we started tracking a learner
 }
 
 type membChange struct {
@@ -315,6 +336,7 @@ const (
 	observerModeIntervalDefault     = 48 * time.Hour
 	peerRemoveTimeoutDefault        = 5 * time.Minute
 	rescueQuorumTimeoutDefault      = 5 * time.Minute
+	leaderlessHealthyDefault        = time.Minute
 )
 
 var (
@@ -329,6 +351,7 @@ var (
 	observerModeInterval = observerModeIntervalDefault
 	peerRemoveTimeout    = peerRemoveTimeoutDefault
 	rescueQuorumTimeout  = rescueQuorumTimeoutDefault
+	leaderlessHealthy    = leaderlessHealthyDefault
 )
 
 type RaftConfig struct {
@@ -344,10 +367,16 @@ type RaftConfig struct {
 	// we know to protect against data loss.
 	Recovering bool
 
-	// ScaleUp identifies the Raft peer set is being scaled up.
+	// ScaleUp identifies this peer is being added to an existing group.
 	// We need to protect against losing state due to the new peers starting with an empty log.
-	// Therefore, these empty servers can't try to become leader until they at least have _some_ state.
+	// Therefore, these empty servers can't try to become leader until the leader adds them, and vote as empty until they at least have _some_ state.
 	ScaleUp bool
+
+	// PersistCommit writes the commit to disk, so a restart doesn't apply less than was already applied.
+	PersistCommit bool
+
+	// SyncCommit syncs the persisted commit to disk, used with SyncAlways.
+	SyncCommit bool
 
 	// NewTransport creates the transport used for Raft node communication.
 	// This is mainly for tests to inject a custom transport.
@@ -477,8 +506,10 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 	s.mu.RUnlock()
 
 	qpfx := fmt.Sprintf("[ACC:%s] RAFT '%s' ", accName, cfg.Name)
+	now := time.Now()
 	n := &raft{
-		created:  time.Now(),
+		created:  now,
+		nlt:      now,
 		id:       hash[:idLen],
 		group:    cfg.Name,
 		sd:       cfg.Store,
@@ -502,6 +533,7 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 		accName:  accName,
 		leadc:    make(chan leadChange, 1),
 		observer: cfg.Observer,
+		scaleUp:  cfg.ScaleUp,
 	}
 
 	if cfg.NewTransport != nil {
@@ -562,6 +594,15 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 		return nil, fmt.Errorf("could not create snapshots directory - %v", err)
 	}
 
+	// The persisted commit is only a floor for the replay below.
+	if _, ok := n.wal.(*memStore); !ok && cfg.PersistCommit {
+		n.csync = cfg.SyncCommit
+		if err := n.openCommitFile(); err != nil {
+			n.shutdown()
+			return nil, err
+		}
+	}
+
 	truncateAndErr := func(index uint64) {
 		if err := n.wal.Truncate(index); err != nil {
 			n.setWriteErr(err)
@@ -602,7 +643,8 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 					break
 				}
 				n.pterm, n.pindex = ae.pterm, ae.pindex
-				if ae.commit > 0 && ae.commit > n.commit {
+				// A learner never commits, see votingMemberLocked.
+				if ae.commit > 0 && ae.commit > n.commit && n.votingMemberLocked() {
 					n.commit = ae.commit
 				}
 			}
@@ -629,6 +671,29 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 		}
 	}
 
+	// A commit learned after the last entry was stored is only in the commit file.
+	if n.cf != nil {
+		n.Lock()
+		n.scommit = max(n.scommit, n.commit)
+		if n.votingMemberLocked() {
+			if n.paused {
+				// Applies resume in run(), which then also persists the commit.
+				n.hcommit = max(n.hcommit, min(n.wcommit, n.pindex))
+			} else {
+				for index := n.commit + 1; index <= min(n.wcommit, n.pindex); index++ {
+					if err := n.applyCommit(index); err != nil {
+						break
+					}
+				}
+				// Don't keep a commit beyond what we could apply, those entries may still be replaced.
+				if n.commit < n.wcommit {
+					n.writeCommitIndexLocked(n.commit)
+				}
+			}
+		}
+		n.Unlock()
+	}
+
 	n.debug("Started (cluster size %d, quorum %d)", n.csz, n.qn)
 
 	// Check if we need to start in observer mode due to lame duck status.
@@ -646,15 +711,9 @@ func (s *Server) initRaftNode(accName string, cfg *RaftConfig, labels pprofLabel
 	n.resetElectionTimeout()
 	n.llqrt = time.Now()
 
-	// If our log is empty, and we're initializing, relax the "empty log" checks temporarily.
-	if !cfg.Recovering && n.pindex == 0 {
+	if n.pindex == 0 && !cfg.Recovering && !cfg.ScaleUp {
+		// Only a brand-new group relaxes the empty log checks, a scale up peer's data lives elsewhere.
 		n.initializing = true
-		// If we're scaling up and our log is empty, must put ourselves into observer
-		// and wait for data from the leader.
-		if !cfg.Observer && cfg.ScaleUp {
-			n.scaleUp = true
-			n.setObserverLocked(true, extUndetermined)
-		}
 	}
 	n.Unlock()
 
@@ -674,7 +733,12 @@ func (s *Server) startRaftNode(accName string, cfg *RaftConfig, labels pprofLabe
 
 	// Start the run goroutine for the Raft state machine.
 	n.wg.Add(1)
-	s.startGoRoutine(n.run, labels)
+	if !s.startGoRoutine(n.run, labels) {
+		// Shutting down, the run goroutine will not release the node.
+		n.shutdown()
+		n.releaseResources()
+		n.wg.Done()
+	}
 
 	return n, nil
 }
@@ -850,13 +914,19 @@ func (s *Server) reloadDebugRaftNodes(debug bool) {
 		return
 	}
 	s.rnMu.RLock()
+	nodes := make([]*raft, 0, len(s.raftNodes))
 	for _, ni := range s.raftNodes {
-		n := ni.(*raft)
+		nodes = append(nodes, ni.(*raft))
+	}
+	s.rnMu.RUnlock()
+
+	// Don't hold rnMu while taking a node's lock, a node exiting its run
+	// goroutine holds its lock while it unregisters itself.
+	for _, n := range nodes {
 		n.Lock()
 		n.dflag = debug
 		n.Unlock()
 	}
-	s.rnMu.RUnlock()
 }
 
 // Requests that all Raft nodes on this server step down and place them into
@@ -1354,7 +1424,7 @@ func (n *raft) RescueQuorum(qn int) (prev, cur int, err error) {
 	if n.leader != noLeader {
 		return prev, 0, errRescueLeaderKnown
 	}
-	if n.observer || n.peers[n.id] == nil {
+	if n.observer || n.scaleUp || n.peers[n.id] == nil {
 		return prev, 0, errRescueNotVoting
 	}
 	// Refuse to rescue a server with an empty log. It could never win an
@@ -1439,12 +1509,38 @@ func (n *raft) ResumeApply() {
 
 	n.debug("Resuming our apply channel")
 
+	// Newer leader snapshots are only requested while paused.
+	if n.snapsub != nil {
+		n.unsubscribe(n.snapsub)
+		n.snapsub = nil
+	}
+
 	// Reset before we start.
 	n.resetElectionTimeout()
 
+	// A leader snapshot installed while paused is applied first, replays continue after it.
+	if n.papplied > n.commit && n.votingMemberLocked() {
+		snap, err := n.loadLastSnapshot()
+		if err == nil && snap.lastIndex != n.papplied {
+			err = fmt.Errorf("snapshot index mismatch: %d != %d", snap.lastIndex, n.papplied)
+		}
+		if err != nil {
+			// The log was compacted up to the snapshot, start over.
+			n.warn("Could not load leader snapshot installed while paused, resetting: %v", err)
+			n.resetWAL()
+			n.cancelCatchup()
+			// Nothing left to replay.
+			n.hcommit = 0
+		} else {
+			n.commit = snap.lastIndex
+			n.apply.push(newCommittedEntry(n.commit, []*Entry{{EntrySnapshot, snap.data}}))
+		}
+	}
+
 	// Run catchup..
-	if n.hcommit > n.commit {
+	if n.hcommit > n.commit && n.votingMemberLocked() {
 		n.debug("Resuming %d replays", n.hcommit+1-n.commit)
+		n.persistCommitLocked(n.hcommit)
 		for index := n.commit + 1; index <= n.hcommit; index++ {
 			if err := n.applyCommit(index); err != nil {
 				n.warn("Got error on apply commit during replay: %v", err)
@@ -1463,6 +1559,14 @@ func (n *raft) ResumeApply() {
 			}
 		}
 	}
+
+	// Don't keep a commit beyond what we could apply, those entries may still be replaced.
+	if n.wcommit > n.pindex && n.commit < n.wcommit {
+		n.writeCommitIndexLocked(n.commit)
+	}
+
+	// Commits held while paused must be processed before being healthy again.
+	n.hcindex = max(n.hcindex, n.hcommit)
 
 	// Clear our paused state after we apply.
 	n.paused = false
@@ -1610,10 +1714,30 @@ func (n *raft) encodeSnapshot(snap *snapshot) []byte {
 	return buf[:wi]
 }
 
-// SendSnapshot will send the latest snapshot as a normal AE.
+// SendSnapshot will send the latest snapshot as a normal AE, if we're leader in the given term.
 // Should only be used when the upper layers know this is most recent.
-// Used when restoring streams, moving a stream from R1 to R>1, etc.
-func (n *raft) SendSnapshot(data []byte) error {
+// Used when restoring streams, and switching from local to replicated writes.
+func (n *raft) SendSnapshot(term uint64, data []byte) error {
+	n.Lock()
+	defer n.Unlock()
+	if state := n.State(); state != Leader || term != n.term {
+		n.debug("Snapshot not sent, not leader (state: %v, cterm: %d, term: %d)", state, n.term, term)
+		return errNotLeader
+	}
+	if werr := n.werr; werr != nil {
+		return werr
+	}
+	if err := n.sendAppendEntryLocked([]*Entry{{EntrySnapshot, data}}, false); err != nil {
+		return err
+	}
+	// Our state is snapshotted in the log in this term.
+	n.sterm = n.term
+	return nil
+}
+
+// LegacySendSnapshot will send the latest snapshot as a normal AE, without checking whether we're leader.
+// Only used for legacy scale ups without desired state, where a new node sends before it becomes leader.
+func (n *raft) LegacySendSnapshot(data []byte) error {
 	n.Lock()
 	defer n.Unlock()
 	// Don't check if we're leader before sending and storing, this is used on scaleup.
@@ -1670,8 +1794,13 @@ func (n *raft) installSnapshot(snap *snapshot) error {
 	if n.snapfile != _EMPTY_ && n.snapfile != sfile {
 		os.Remove(n.snapfile)
 	}
+	// A restart recovers the snapshot's index as a member.
+	if n.votingMemberLocked() {
+		n.scommit = max(n.scommit, snap.lastIndex)
+	}
 	// Remember our latest snapshot file.
 	n.snapfile = sfile
+	n.sterm = n.term
 	if _, err := n.wal.Compact(snap.lastIndex + 1); err != nil {
 		n.setWriteErrLocked(err)
 		return err
@@ -1927,6 +2056,13 @@ func (n *raft) NeedSnapshot() bool {
 	return n.snapfile == _EMPTY_ && n.applied > 0
 }
 
+// SnapshotInCurrentTerm returns whether we installed or sent a snapshot in the current term since starting.
+func (n *raft) SnapshotInCurrentTerm() bool {
+	n.RLock()
+	defer n.RUnlock()
+	return n.sterm > 0 && n.sterm == n.term
+}
+
 const (
 	snapshotsDir = "snapshots"
 	snapFileT    = "snap.%d.%d"
@@ -2001,9 +2137,6 @@ func (n *raft) setupLastSnapshot() error {
 	// Compact the WAL when we're done if needed.
 	n.pindex = snap.lastIndex
 	n.pterm = snap.lastTerm
-	// Explicitly only set commit, and not applied.
-	// Applied will move up when the snapshot is actually applied.
-	n.commit = snap.lastIndex
 	n.papplied = snap.lastIndex
 	// Restore the peerState
 	ps, err := decodePeerState(snap.peerstate)
@@ -2013,7 +2146,14 @@ func (n *raft) setupLastSnapshot() error {
 	n.processPeerState(ps)
 	n.extSt = ps.domainExt
 
-	n.apply.push(newCommittedEntry(n.commit, []*Entry{{EntrySnapshot, snap.data}}))
+	if n.votingMemberLocked() {
+		// Only set commit, applied moves up once the snapshot is applied.
+		n.commit = snap.lastIndex
+		n.apply.push(newCommittedEntry(n.commit, []*Entry{{EntrySnapshot, snap.data}}))
+	} else {
+		// Learner: installed but not applied until we are a member.
+		n.debug("Not a member of the group, not applying snapshot [%d:%d]", snap.lastTerm, snap.lastIndex)
+	}
 	if _, err := n.wal.Compact(snap.lastIndex + 1); err != nil {
 		n.setWriteErrLocked(err)
 		return err
@@ -2139,19 +2279,28 @@ func (n *raft) isCatchingUp() bool {
 // isCurrent is called from the healthchecks and returns true if we believe
 // that the upper layer is current with the Raft layer, i.e. that it has applied
 // all of the commits that we have given it.
-// Optionally we can also check whether or not we're making forward progress if we
-// aren't current, in which case this function may block for up to ~10ms to find out.
+// If healthy is set, we must instead have processed everything the leader had when
+// we first heard from it in this term. This allows lagging behind a bit under load.
+// If quiet is set, nothing is logged.
 // Lock should be held.
-func (n *raft) isCurrent(includeForwardProgress bool) bool {
+func (n *raft) isCurrent(healthy, quiet bool) bool {
+	debug, warn := n.debug, n.warn
+	if quiet {
+		debug, warn = func(string, ...any) {}, func(string, ...any) {}
+	}
+
 	// Check if we are closed.
 	if n.State() == Closed {
-		n.debug("Not current, node is closed")
+		debug("Not current, node is closed")
 		return false
 	}
 
+	// A learner only stores entries until the leader adds it to the peer set. It can't commit before then.
+	learner := healthy && !n.votingMemberLocked()
+
 	// Check whether we've made progress on any state, 0 is invalid so not healthy.
-	if n.commit == 0 {
-		n.debug("Not current, no commits")
+	if n.commit == 0 && !learner {
+		debug("Not current, no commits")
 		return false
 	}
 
@@ -2159,70 +2308,115 @@ func (n *raft) isCurrent(includeForwardProgress bool) bool {
 	// was cleared.
 	clearBehindState := func() {
 		if n.hcbehind {
-			n.warn("Health check OK, no longer falling behind")
+			warn("Health check OK, no longer falling behind")
 			n.hcbehind = false
 		}
 	}
 
 	// Make sure we are the leader or we know we have heard from the leader recently.
 	if n.State() == Leader {
+		// A new leader is only healthy once it processed all entries from prior terms.
+		if healthy && !n.leaderState.Load() {
+			debug("Not current, leader still processing prior terms")
+			return false
+		}
 		clearBehindState()
 		return true
 	}
 
 	// Check to see that we have heard from the current leader lately.
 	if n.leader != noLeader && n.leader != n.id && n.catchup == nil {
-		okInterval := hbInterval * 2
+		// A leader only sends a heartbeat after a full idle interval, so contact can be nearly two intervals apart.
+		// Allow for an extra interval of delay, so a current follower doesn't flap.
+		okInterval := hbInterval * 3
 		if ps := n.peers[n.leader]; ps == nil || time.Since(ps.ts) > okInterval {
-			n.debug("Not current, no recent leader contact")
+			debug("Not current, no recent leader contact")
 			return false
 		}
 	}
 	if cs := n.catchup; cs != nil {
 		// We're actively catching up, can't mark current even if commit==applied.
-		n.debug("Not current, still catching up pindex=%d, cindex=%d", n.pindex, cs.cindex)
+		debug("Not current, still catching up pindex=%d, cindex=%d", n.pindex, cs.cindex)
 		return false
 	}
 
 	if n.paused && n.hcommit > n.commit {
 		// We're currently paused, waiting to be resumed to apply pending commits.
-		n.debug("Not current, waiting to resume applies commit=%d, hcommit=%d", n.commit, n.hcommit)
+		debug("Not current, waiting to resume applies commit=%d, hcommit=%d", n.commit, n.hcommit)
 		return false
 	}
 
-	if n.commit == n.applied {
+	if !healthy {
 		// At this point if we are current, we can return saying so.
+		if n.commit == n.applied {
+			clearBehindState()
+			return true
+		}
+		return false
+	}
+
+	// Already logged when quorum was paused.
+	// Only checked with a leader, since nothing resumes the quorum without one.
+	if n.quorumPaused && n.leader != noLeader {
+		debug("Not current, quorum paused commit=%d, applied=%d", n.commit, n.applied)
+		return false
+	}
+
+	// We were healthy right before the leader changed.
+	// Only skips waiting for a new leader and for reaching its index.
+	if time.Since(n.lgt) < hbInterval*2 {
 		clearBehindState()
 		return true
-	} else if !includeForwardProgress {
-		// Otherwise, if we aren't allowed to include forward progress
-		// (i.e. we are checking "current" instead of "healthy") then
-		// give up now.
+	}
+
+	if n.leader == noLeader {
+		// Don't block forever if the group can't elect a leader.
+		// It may need this server to be healthy before the other servers are restarted.
+		if time.Since(n.nlt) < leaderlessHealthy {
+			debug("Not current, no leader")
+			return false
+		}
+		// Then we can only check against what we know locally.
+		if n.processed >= n.commit {
+			clearBehindState()
+			return true
+		}
 		return false
 	}
 
-	// Otherwise, wait for a short period of time and see if we are making any
-	// forward progress.
-	if startDelta := n.commit - n.applied; startDelta > 0 {
-		for i := 0; i < 10; i++ { // 10ms, in 1ms increments
-			n.Unlock()
-			time.Sleep(time.Millisecond)
-			n.Lock()
-			if n.State() == Closed {
-				n.debug("Node closed during health check, returning not current")
-				return false
-			}
-			if n.commit-n.applied < startDelta {
-				// The gap is getting smaller, so we're making forward progress.
-				clearBehindState()
-				return true
-			}
-		}
+	// Should be up to date enough with the leader.
+	if n.hcterm != n.term {
+		debug("Not current, no append entry from the leader in this term")
+		return false
 	}
+	// A learner can only have stored up to the leader's index.
+	progress := n.processed
+	if learner {
+		progress = n.pindex
+	}
+	if progress < n.hcindex {
+		n.hcbehind = true
+		warn("Falling behind in health check, processed %d < leader index %d", progress, n.hcindex)
+		return false
+	}
+	clearBehindState()
+	return true
+}
 
-	n.hcbehind = true
-	n.warn("Falling behind in health check, commit %d != applied %d", n.commit, n.applied)
-	return false
+// startLeaderChangeGrace keeps us healthy for a short while if we were healthy right before the leader changes.
+// Must be called before raising the term, since being healthy requires the leader's index of our term.
+// Lock should be held.
+func (n *raft) startLeaderChangeGrace() {
+	// Not when healthy due to a previous grace period, or the fallback for having no leader.
+	if time.Since(n.lgt) < hbInterval*2 || n.leader == noLeader {
+		return
+	}
+	// Not an actual health check, so don't log or change whether we're falling behind.
+	hcbehind := n.hcbehind
+	if n.isCurrent(true, true) {
+		n.lgt = time.Now()
+	}
+	n.hcbehind = hcbehind
 }
 
 // Current returns if we are the leader for our group or an up to date follower.
@@ -2232,17 +2426,17 @@ func (n *raft) Current() bool {
 	}
 	n.Lock()
 	defer n.Unlock()
-	return n.isCurrent(false)
+	return n.isCurrent(false, false)
 }
 
-// Healthy returns if we are the leader for our group and nearly up-to-date.
+// Healthy returns if we are the leader for our group or a follower that's caught up.
 func (n *raft) Healthy() bool {
 	if n == nil {
 		return false
 	}
 	n.Lock()
 	defer n.Unlock()
-	return n.isCurrent(true)
+	return n.isCurrent(true, false)
 }
 
 // HadPreviousLeader indicates if this group ever had a leader.
@@ -2321,26 +2515,37 @@ func (n *raft) StepDown(preferred ...string) error {
 		var isHealthy bool
 		if ps, ok := n.peers[maybeLeader]; ok {
 			si, ok := n.s.nodeToInfo.Load(maybeLeader)
-			isHealthy = ok && !si.(nodeInfo).offline && time.Since(ps.ts) < hbInterval*3
+			isHealthy = ok && !si.(nodeInfo).offline && withinLiveWindow(ps.ts)
 		}
 		if !isHealthy {
 			maybeLeader = noLeader
 		}
 	}
 
-	// If we do not have a preferred at this point pick the first healthy one.
+	// If we do not have a preferred at this point pick a healthy one.
 	// Make sure not ourselves.
 	if maybeLeader == noLeader {
+		var fallback string
 		for peer, ps := range n.peers {
 			if peer == n.id {
 				continue
 			}
 			si, ok := n.s.nodeToInfo.Load(peer)
-			isHealthy := ok && !si.(nodeInfo).offline && time.Since(ps.ts) < hbInterval*3
-			if isHealthy {
+			isHealthy := ok && !si.(nodeInfo).offline && withinLiveWindow(ps.ts)
+			if !isHealthy {
+				continue
+			}
+			// Prefer a caught up peer. One we're still catching up is slower to take over.
+			if n.isFollowerCaughtUpLocked(peer) {
 				maybeLeader = peer
 				break
 			}
+			if fallback == noLeader {
+				fallback = peer
+			}
+		}
+		if maybeLeader == noLeader {
+			maybeLeader = fallback
 		}
 	}
 	n.Unlock()
@@ -2422,6 +2627,22 @@ func (n *raft) Progress() (index, commit, applied uint64) {
 	return n.pindex, n.commit, n.applied
 }
 
+// LogDrained returns whether everything proposed was committed and processed.
+// It errors if we're no longer the leader in the given term.
+func (n *raft) LogDrained(term uint64) (bool, error) {
+	n.RLock()
+	defer n.RUnlock()
+	// A follower can't tell whether proposals made as leader are still to be committed.
+	if n.State() != Leader || n.term != term {
+		return false, errNotLeader
+	}
+	if n.processed < n.commit {
+		return false, nil
+	}
+	// Popping moves proposals to in progress under the queue's lock, so check the queue first.
+	return n.prop.len() == 0 && n.prop.inProgress() == 0 && n.commit >= n.pindex, nil
+}
+
 // Size returns number of entries and total bytes for our WAL.
 func (n *raft) Size() (entries uint64, bytes uint64) {
 	n.RLock()
@@ -2467,7 +2688,7 @@ func (n *raft) Peers() []*Peer {
 		} else if id == n.leader {
 			// This peer is the leader, we don't know our lag, but we can report
 			// on whether we've seen the leader recently.
-			okInterval := hbInterval * 2
+			okInterval := hbInterval * 3
 			current = time.Since(ps.ts) <= okInterval
 		} else {
 			// The remaining condition is another follower that we're not in contact with.
@@ -2592,7 +2813,7 @@ func (n *raft) Reset() {
 
 	// Reset peer set to just ourselves; a new leader will fold us back into
 	// the cluster's membership view via processPeerState.
-	n.peers = map[string]*lps{n.id: {time.Time{}, 0}}
+	n.peers = map[string]*lps{n.id: {}}
 	n.removed = nil
 	n.adjustClusterSizeAndQuorum()
 
@@ -2747,6 +2968,11 @@ func (n *raft) run() {
 		if !ready {
 			select {
 			case <-s.quitCh:
+				n.shutdown()
+				n.releaseResources()
+				return
+			case <-n.quit:
+				n.releaseResources()
 				return
 			case <-time.After(100 * time.Millisecond):
 				s.RateLimitWarnf("Waiting for routing to be established...")
@@ -2779,6 +3005,13 @@ runner:
 
 	// If we've reached this point then we're shutting down, either because
 	// the server is stopping or because the Raft group is closing/closed.
+	n.releaseResources()
+}
+
+// releaseResources is called when the run goroutine exits, either because
+// the server is stopping or because the Raft group is closing/closed, or
+// instead of it when the run goroutine could not be started.
+func (n *raft) releaseResources() {
 	n.Lock()
 	defer n.Unlock()
 
@@ -2799,6 +3032,11 @@ runner:
 
 	if wal := n.wal; wal != nil {
 		wal.Stop()
+	}
+
+	// A late write fails and is ignored as we're closed.
+	if n.cf != nil {
+		n.cf.Close()
 	}
 
 	n.debug("Shutdown")
@@ -2827,10 +3065,11 @@ func (n *raft) electTimer() *time.Timer {
 	return n.elect
 }
 
+// IsObserver reports whether we're an observer, or a scale up peer observing until the leader adds us.
 func (n *raft) IsObserver() bool {
 	n.RLock()
 	defer n.RUnlock()
-	return n.observer
+	return n.observer || n.scaleUp
 }
 
 // Sets the state to observer only.
@@ -2842,6 +3081,28 @@ func (n *raft) setObserver(isObserver bool, extSt extensionState) {
 	n.Lock()
 	defer n.Unlock()
 	n.setObserverLocked(isObserver, extSt)
+}
+
+// SetScaleUp marks whether we're a scale up peer that observes until the leader adds us.
+func (n *raft) SetScaleUp(scaleUp bool) {
+	n.Lock()
+	defer n.Unlock()
+	n.setScaleUpLocked(scaleUp)
+}
+
+// Lock should be held.
+func (n *raft) setScaleUpLocked(scaleUp bool) {
+	if n.scaleUp == scaleUp {
+		return
+	}
+	n.scaleUp = scaleUp
+	if !scaleUp {
+		n.debug("Scale up complete")
+		// Skip the observer interval, unless we're still an observer for another reason.
+		if !n.observer {
+			n.resetElect(randElectionTimeout())
+		}
+	}
 }
 
 func (n *raft) setObserverLocked(isObserver bool, extSt extensionState) {
@@ -3199,15 +3460,18 @@ var arPool = sync.Pool{
 const (
 	idLen                  = 8
 	appendEntryResponseLen = 24 + 1
+	// A snapshot request leaves out the success flag, so older servers drop it as malformed.
+	snapshotRequestLen = appendEntryResponseLen - 1
 )
 
 // appendEntryResponse is our response to a received appendEntry.
 type appendEntryResponse struct {
-	term    uint64
-	index   uint64
-	peer    string
-	reply   string // internal usage.
-	success bool
+	term     uint64
+	index    uint64
+	peer     string
+	reply    string // internal usage.
+	success  bool
+	snapshot bool // Requests a snapshot past index from the leader, sent to reply.
 }
 
 // Create a new appendEntryResponse.
@@ -3215,7 +3479,7 @@ func newAppendEntryResponse(term, index uint64, peer string, success bool) *appe
 	ar := arPool.Get().(*appendEntryResponse)
 	ar.term, ar.index, ar.peer, ar.success = term, index, peer, success
 	// Always empty out.
-	ar.reply = _EMPTY_
+	ar.reply, ar.snapshot = _EMPTY_, false
 	return ar
 }
 
@@ -3230,6 +3494,9 @@ func (ar *appendEntryResponse) encode(b []byte) []byte {
 	le.PutUint64(buf[0:], ar.term)
 	le.PutUint64(buf[8:], ar.index)
 	copy(buf[16:16+idLen], ar.peer)
+	if ar.snapshot {
+		return buf[:snapshotRequestLen]
+	}
 	if ar.success {
 		buf[24] = 1
 	} else {
@@ -3242,11 +3509,12 @@ func (ar *appendEntryResponse) encode(b []byte) []byte {
 var peers sync.Map
 
 func decodeAppendEntryResponse(msg []byte) *appendEntryResponse {
-	if len(msg) != appendEntryResponseLen {
+	if len(msg) != appendEntryResponseLen && len(msg) != snapshotRequestLen {
 		return nil
 	}
 	le := binary.LittleEndian
 	ar := arPool.Get().(*appendEntryResponse)
+	ar.snapshot = len(msg) == snapshotRequestLen
 	ar.term = le.Uint64(msg[0:])
 	ar.index = le.Uint64(msg[8:])
 
@@ -3257,7 +3525,7 @@ func decodeAppendEntryResponse(msg []byte) *appendEntryResponse {
 		peers.Store(peer, peer)
 	}
 	ar.peer = peer.(string)
-	ar.success = msg[24] == 1
+	ar.success = !ar.snapshot && msg[24] == 1
 	return ar
 }
 
@@ -3365,9 +3633,19 @@ func (n *raft) addPeer(peer string) {
 	}
 
 	if _, ok := n.peers[peer]; !ok {
-		// We are not tracking this one automatically so we need
-		// to bump cluster size.
-		n.peers[peer] = &lps{time.Time{}, 0}
+		// We are not tracking this one automatically so we need to bump cluster size.
+		// A learner keeps its progress and last seen time as a member.
+		if ps := n.observed[peer]; ps != nil {
+			n.peers[peer] = ps
+		} else {
+			n.peers[peer] = &lps{}
+		}
+	}
+	if n.observed != nil {
+		delete(n.observed, peer)
+		if len(n.observed) == 0 {
+			n.observed = nil
+		}
 	}
 	// Adjust cluster size and quorum if needed.
 	n.adjustClusterSizeAndQuorum()
@@ -3379,10 +3657,14 @@ func (n *raft) addPeer(peer string) {
 // and adjusts cluster size and quorum accordingly.
 // Lock should be held.
 func (n *raft) removePeer(peer string) {
-	if n.removed == nil {
-		n.removed = map[string]time.Time{}
+	// Only unmanaged groups auto-add peers via trackPeer, so only they need
+	// to remember removals to prevent a removed peer from being re-added.
+	if !n.managed {
+		if n.removed == nil {
+			n.removed = map[string]time.Time{}
+		}
+		n.removed[peer] = time.Now()
 	}
-	n.removed[peer] = time.Now()
 
 	delete(n.peers, peer)
 	// Clear observed state if it was still lingering.
@@ -3419,33 +3701,20 @@ func (n *raft) sendMembershipChange(e *Entry) bool {
 		n.membChange = nil
 		return false
 	}
-	if e.Type == EntryRemovePeer {
-		n.membChange.prev = ps
-	}
-	err := n.sendAppendEntryLocked([]*Entry{e}, true)
-	if err != nil {
-		n.membChange = nil
-		return false
-	}
-
+	// Membership takes effect once stored, committing only makes it official.
+	// Applied before storing, so the entry commits under the new quorum.
 	if e.Type == EntryAddPeer {
-		// Track directly, but wait for commit to be official
-		if _, ok := n.peers[peer]; !ok {
-			n.peers[peer] = &lps{time.Time{}, 0}
-			n.adjustClusterSizeAndQuorum()
-		}
+		n.addPeer(peer)
+	} else {
+		n.membChange.prev = ps
+		n.removePeer(peer)
 	}
-
-	if e.Type == EntryRemovePeer {
-		// Track directly, but wait for commit to be official
-		if _, ok := n.peers[peer]; ok {
-			delete(n.peers, peer)
-			n.adjustClusterSizeAndQuorum()
+	if err := n.sendAppendEntryLocked([]*Entry{e}, true); err != nil {
+		// A WAL reset may have reverted it already.
+		if n.membChange != nil {
+			n.revertMembershipChange()
 		}
-		if n.qn <= 1 {
-			n.tryCommit(n.pindex)
-			return true
-		}
+		return false
 	}
 	return true
 }
@@ -3799,6 +4068,12 @@ func (n *raft) catchupFollower(ar *appendEntryResponse) {
 		q.push(n.pindex)
 	}
 
+	// The follower may have lost state, so only trust the index it reports now,
+	// and it's not caught up until it confirms everything we have.
+	if ps := n.progressLocked(ar.peer); ps != nil {
+		ps.li, ps.ci = ar.index, n.pindex
+	}
+
 	// Check to make sure we have this entry.
 	start := ar.index + 1
 	var state StreamState
@@ -3929,6 +4204,9 @@ func (n *raft) applyCommit(index uint64) error {
 	ae.buf = nil
 	var committed []*Entry
 
+	// Persist before the upper layer can apply it.
+	n.persistCommitLocked(index)
+
 	defer func() {
 		// Pass to the upper layers if we have normal entries. It is
 		// entirely possible that 'committed' might be an empty slice here,
@@ -3959,56 +4237,23 @@ func (n *raft) applyCommit(index uint64) error {
 				})
 			}
 		case EntryPeerState:
-			if n.State() != Leader {
-				if ps, err := decodePeerState(e.Data); err == nil {
-					n.processPeerState(ps)
-				}
-			}
-		case EntryAddPeer:
-			newPeer := string(e.Data)
-			// Skip applying a membership change that was reverted by peer eviction, only valid
-			// if we won the election; a follower must always apply what the leader committed.
-			if n.membChange == nil && n.State() == Leader {
-				n.debug("Skipping reverted membership change adding peer %q", newPeer)
-				continue
-			}
-			n.debug("Added peer %q", newPeer)
-
-			// Store our peer in our global peer map for all peers.
-			peers.LoadOrStore(newPeer, newPeer)
-
-			n.addPeer(newPeer)
-
-			// We pass these up as well.
-			committed = append(committed, e)
-
-			// We are done with this membership change
-			n.membChange = nil
-
-		case EntryRemovePeer:
+			// Took effect when stored, see processAppendEntry.
+		case EntryAddPeer, EntryRemovePeer:
 			peer := string(e.Data)
-			// Skip applying a membership change that was reverted by peer eviction, only valid
-			// if we won the election; a follower must always apply what the leader committed.
-			if n.membChange == nil && n.State() == Leader {
-				n.debug("Skipping reverted membership change removing peer %q", peer)
-				continue
-			}
-			n.debug("Removing peer %q", peer)
-
-			n.removePeer(peer)
-
-			// Remove from string intern map.
-			peers.Delete(peer)
+			// Membership took effect when stored, committing only makes it official.
+			n.debug("Committed membership change %s peer %q", e.Type, peer)
 
 			// We pass these up as well.
 			committed = append(committed, e)
 
 			// We are done with this membership change
-			n.membChange = nil
+			if n.membChange != nil && n.membChange.index == index {
+				n.membChange = nil
+			}
 
 			// If this is us and we are the leader signal the caller
-			// to attempt to stepdown.
-			if peer == n.id && n.State() == Leader {
+			// to attempt to stepdown, unless we're still a member.
+			if e.Type == EntryRemovePeer && peer == n.id && n.State() == Leader && n.peers[n.id] == nil {
 				return errNodeRemoved
 			}
 		}
@@ -4030,6 +4275,7 @@ func (n *raft) tryCommit(index uint64) (bool, error) {
 		return false, nil
 	}
 	// We have a quorum
+	n.persistCommitLocked(index)
 	for i := n.commit + 1; i <= index; i++ {
 		if err := n.applyCommit(i); err != nil {
 			if err != errNodeClosed && err != errNodeRemoved {
@@ -4053,9 +4299,14 @@ func (n *raft) trackResponse(ar *appendEntryResponse) bool {
 
 	ps := n.peers[ar.peer]
 
+	// A learner's progress in our term decides when it can be added.
+	lp := ps
+	if lp == nil && ar.term == n.term {
+		lp = n.observed[ar.peer]
+	}
 	// Update peer's last index.
-	if ps != nil && ar.index > ps.li {
-		ps.li = ar.index
+	if lp != nil && ar.index > lp.li {
+		lp.li = ar.index
 	}
 
 	// Ignore items already committed, or skip if this is not about an entry that matches our current term.
@@ -4140,27 +4391,27 @@ func (n *raft) trackPeer(peer string) error {
 	}
 	if ps := n.peers[peer]; ps != nil {
 		ps.ts = time.Now()
-		if n.observed != nil {
-			delete(n.observed, peer)
-			if len(n.observed) == 0 {
-				n.observed = nil
-			}
-		}
 	} else if n.managed {
 		// For managed groups the meta layer can assign peers before they've been
 		// added to our peer set. Track when we hear from them, so the upper layer
 		// can prefer adding peers that are demonstrably up.
 		if n.observed == nil {
-			n.observed = make(map[string]time.Time, 1)
+			n.observed = make(map[string]*lps, 1)
 		}
-		// On first contact, nudge the upper layer so it can check if this unblocks adding the peer.
-		if _, seen := n.observed[peer]; !seen && n.leaderState.Load() {
-			select {
-			case n.leadc <- leadChange{isLeader: true, term: n.term, nudge: true}:
-			default:
+		ps := n.observed[peer]
+		if ps == nil {
+			// A learner must reach what we have on first contact to be caught up.
+			ps = &lps{ci: n.pindex, fs: time.Now()}
+			n.observed[peer] = ps
+			// On first contact, nudge the upper layer so it can check if this unblocks adding the peer.
+			if n.leaderState.Load() {
+				select {
+				case n.leadc <- leadChange{isLeader: true, term: n.term, nudge: true}:
+				default:
+				}
 			}
 		}
-		n.observed[peer] = time.Now()
+		ps.ts = time.Now()
 	}
 	n.Unlock()
 
@@ -4170,36 +4421,112 @@ func (n *raft) trackPeer(peer string) error {
 	return nil
 }
 
-// LastHeardFromPeer returns when we last heard from the given peer, even if
+// votingMemberLocked reports whether we are a member.
+// A learner doesn't commit until its EntryAddPeer entry is stored.
+// Lock should be held.
+func (n *raft) votingMemberLocked() bool {
+	if !n.managed || n.peers[n.id] != nil {
+		return true
+	}
+	return n.membChange != nil && n.membChange.peer == n.id
+}
+
+// LastHeardFromFollower returns when we last heard from the given peer, even if
 // it's not in our peer set yet. Zero if we never heard from it. The upper
 // layer uses this to judge if a meta-assigned peer is up before adding it.
-func (n *raft) LastHeardFromPeer(peer string) time.Time {
+// Only known by the leader.
+func (n *raft) LastHeardFromFollower(peer string) time.Time {
 	n.RLock()
 	defer n.RUnlock()
-	if ps := n.peers[peer]; ps != nil {
+	if ps := n.progressLocked(peer); ps != nil {
 		return ps.ts
 	}
+	return time.Time{}
+}
+
+// LearnerProgress returns the last index a learner replicated, and since when we track it.
+// Zero if the peer isn't a learner we're tracking.
+// Only known by the leader.
+func (n *raft) LearnerProgress(peer string) (index uint64, since time.Time) {
+	n.RLock()
+	defer n.RUnlock()
+	if ps := n.observed[peer]; ps != nil && n.peers[peer] == nil {
+		return ps.li, ps.fs
+	}
+	return 0, time.Time{}
+}
+
+// progressLocked returns the state of a member, or of a learner if not a member.
+// Lock should be held.
+func (n *raft) progressLocked(peer string) *lps {
+	if ps := n.peers[peer]; ps != nil {
+		return ps
+	}
 	return n.observed[peer]
+}
+
+// IsFollowerCaughtUp returns whether we're not catching up this peer, it confirmed its last catchup,
+// and we have heard from it recently.
+// Only known by the leader.
+func (n *raft) IsFollowerCaughtUp(peer string) bool {
+	n.RLock()
+	defer n.RUnlock()
+	return n.isFollowerCaughtUpLocked(peer)
+}
+
+// Lock should be held.
+func (n *raft) isFollowerCaughtUpLocked(peer string) bool {
+	if peer == n.id {
+		return true
+	}
+	// Covers catchup that started before the peer was tracked.
+	if _, ok := n.progress[peer]; ok {
+		return false
+	}
+	// Requires an ack since becoming leader, so lagging voters don't count right after an election.
+	// A learner is caught up the same way as a member.
+	ps := n.progressLocked(peer)
+	return ps != nil && ps.li > 0 && ps.li >= ps.ci && withinLiveWindow(ps.ts)
+}
+
+// withinLiveWindow reports whether ts is recent enough for a peer to be considered live.
+func withinLiveWindow(ts time.Time) bool {
+	return !ts.IsZero() && time.Since(ts) <= hbInterval*3
 }
 
 func (n *raft) runAsCandidate() {
 	n.Lock()
 	// Drain old responses.
 	n.votes.drain()
+	// An empty log only wins on quorum while initializing or as the preferred peer, see processVoteRequest.
+	selfEmpty := n.pindex == 0 && !n.initializing && !n.maybeLeader
+	maybeLeader := n.maybeLeader
 	n.Unlock()
 
 	// Send out our request for votes.
 	n.requestVote()
 
 	// We vote for ourselves.
-	n.votes.push(&voteResponse{term: n.term, peer: n.ID(), granted: true})
+	n.votes.push(&voteResponse{term: n.term, peer: n.ID(), granted: true, empty: selfEmpty})
 
 	votes := map[string]struct{}{}
 	emptyVotes := map[string]struct{}{}
 
+	// The preferred peer of a new group re-sends its vote request, as peers may not have created their node yet.
+	var resendC <-chan time.Time
+	resendDelay := minCampaignTimeout
+	if maybeLeader {
+		resendC = time.After(resendDelay)
+	}
+
 	for n.State() == Candidate {
 		elect := n.electTimer()
 		select {
+		case <-resendC:
+			n.resendVoteRequest()
+			// Back off linearly, so a slow vote response triggers few duplicate requests.
+			resendDelay = min(resendDelay+minCampaignTimeout, maxCampaignTimeout)
+			resendC = time.After(resendDelay)
 		case <-n.entry.ch:
 			n.processAppendEntries()
 		case <-n.resp.ch:
@@ -4227,8 +4554,9 @@ func (n *raft) runAsCandidate() {
 			countVote := n.shouldCountVoteFromPeer(vresp.peer)
 			// While an unsafe quorum rescue is active (see RescueQuorum), grants
 			// from empty voters count toward quorum, but only if our own log is
-			// non-empty. Empty servers must never form quorum among themselves.
-			countEmpty := n.rescue != nil && n.pindex > 0
+			// non-empty. Empty servers must never form quorum among themselves,
+			// unless we're the preferred peer.
+			countEmpty := (n.rescue != nil && n.pindex > 0) || n.maybeLeader
 			n.RUnlock()
 
 			if vresp.granted && nterm == vresp.term {
@@ -4394,9 +4722,18 @@ func (n *raft) truncateWAL(term, index uint64) {
 			os.Remove(n.snapfile)
 			n.snapfile = _EMPTY_
 		}
+		// Truncating below our snapshot means it no longer backs our log.
+		if n.papplied > index {
+			n.papplied = 0
+		}
 		// Make sure to reset commit and applied if above
 		if n.commit > n.pindex {
 			n.commit = n.pindex
+		}
+		// Entries the stored commit relied on may be gone.
+		n.scommit = 0
+		if n.commit < n.wcommit {
+			n.writeCommitIndexLocked(n.commit)
 		}
 		if n.processed > n.commit {
 			n.processed = n.commit
@@ -4451,6 +4788,13 @@ func (n *raft) revertMembershipChange() {
 				n.removed = nil
 			}
 		}
+		// It may have been observed while removed, it's a member again.
+		if n.observed != nil {
+			delete(n.observed, peer)
+			if len(n.observed) == 0 {
+				n.observed = nil
+			}
+		}
 	} else {
 		// This was an addition, remove it.
 		delete(n.peers, peer)
@@ -4469,6 +4813,9 @@ func (n *raft) resetWAL() {
 // Lock should be held
 func (n *raft) updateLeader(newLeader string) {
 	wasLeader := n.leader == n.id
+	if newLeader == noLeader && n.hasleader.Load() {
+		n.nlt = time.Now()
+	}
 	n.leader = newLeader
 	n.hasleader.Store(newLeader != _EMPTY_)
 	if !n.pleader.Load() && newLeader != noLeader {
@@ -4489,8 +4836,8 @@ func (n *raft) updateLeader(newLeader string) {
 	// But if we're a follower we only track the leader, and reset all others.
 	if newLeader != n.id && !wasLeader {
 		for peer, ps := range n.peers {
-			// Always reset last replicated index.
-			ps.li = 0
+			// Always reset last replicated and catchup index.
+			ps.li, ps.ci = 0, 0
 			if peer == newLeader {
 				continue
 			}
@@ -4512,6 +4859,13 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 
 	// Just return if closed or we had previous write error.
 	if n.State() == Closed || n.werr != nil {
+		n.Unlock()
+		return
+	}
+
+	// A newer leader snapshot we requested while paused.
+	if sub != nil && sub == n.snapsub {
+		n.processSnapshotResponseLocked(ae)
 		n.Unlock()
 		return
 	}
@@ -4604,6 +4958,7 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 
 	// If this term is greater than ours.
 	if lterm > n.term {
+		n.startLeaderChangeGrace()
 		n.term = lterm
 		n.vote = noVote
 		if isNew {
@@ -4630,6 +4985,17 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 		return
 	}
 
+	// Remember the first leader index we see in this term, to process before being healthy.
+	// Only raised while catching up.
+	if isNew && (n.hcterm != n.term || catchingUp) {
+		n.hcterm, n.hcindex = n.term, ae.pindex
+		// Need to wait until all entries in this entry (and below) were applied.
+		// Unless it's a heartbeat, in which case it's just all entries below this one.
+		if ae.shouldStore() {
+			n.hcindex++
+		}
+	}
+
 	// Check state if we are catching up.
 	if catchingUp {
 		if cs := n.catchup; cs != nil && n.pterm >= cs.cterm && n.pindex >= cs.cindex {
@@ -4637,6 +5003,10 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 			n.cancelCatchup()
 			// Reset our notion of catching up.
 			catchingUp = false
+			// Caught up as a member, a scale up peer was added.
+			if n.peers[n.id] != nil {
+				n.setScaleUpLocked(false)
+			}
 		} else if isNew {
 			var ar *appendEntryResponse
 			var inbox string
@@ -4658,6 +5028,7 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 
 	if isNew && n.leader != ae.leader && n.State() == Follower {
 		n.debug("AppendEntry updating leader to %q", ae.leader)
+		n.lxfer = false
 		n.updateLeader(ae.leader)
 		n.writeTermVote()
 		n.resetElectionTimeout()
@@ -4676,13 +5047,18 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 	// This encourages the leader to sync us via a snapshot instead. We use max(applied, papplied) to avoid
 	// incorrectly triggering this pause immediately after receiving a snapshot.
 	applied := max(n.applied, n.papplied)
-	commit := max(n.commit, n.papplied)
+	// Commits held while applies are paused count too, they're replayed all at once on resume.
+	commit := max(n.commit, n.hcommit, n.papplied)
 	if sub != nil && (commit > applied || n.quorumPaused) {
 		diff := commit - applied
 		if n.quorumPaused {
 			if n.overrun(diff, paeWarnThreshold, paeWarnBytes) {
 				if catchingUp {
 					n.cancelCatchup()
+				}
+				// A newer snapshot lets us compact the held log and resume.
+				if isNew && n.paused {
+					n.requestSnapshotLocked(ae.reply)
 				}
 				n.Unlock()
 				return
@@ -4706,6 +5082,37 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 			n.Unlock()
 			return
 		}
+	}
+
+	// A learner's log is never compacted, so on overrun catch up from the snapshot again.
+	if sub != nil && !n.votingMemberLocked() && n.pindex > n.papplied &&
+		n.overrun(n.pindex-n.papplied, pauseQuorumThreshold, pauseQuorumBytes) {
+		var state StreamState
+		n.wal.FastState(&state)
+		n.warn("Learner overrun, truncating to snapshot %d and requesting catchup, WAL size %s", n.papplied, friendlyBytes(state.Bytes))
+		n.overrunCount++
+		n.cancelCatchup()
+		if snap, err := n.loadLastSnapshot(); err == nil && snap.lastIndex == n.papplied {
+			n.truncateWAL(snap.lastTerm, snap.lastIndex)
+		} else {
+			// No usable snapshot, start over.
+			if n.snapfile != _EMPTY_ {
+				os.Remove(n.snapfile)
+				n.snapfile = _EMPTY_
+			}
+			n.resetWAL()
+		}
+		// A catchup entry's reply is the progress inbox, the next new entry requests the catchup instead.
+		if !isNew {
+			n.Unlock()
+			return
+		}
+		inbox := n.createCatchup(ae)
+		ar := newAppendEntryResponse(n.pterm, n.pindex, n.id, false)
+		n.Unlock()
+		n.sendRPC(ae.reply, inbox, ar.encode(arbuf))
+		arPool.Put(ar)
+		return
 	}
 
 	if ae.pterm != n.pterm || ae.pindex != n.pindex {
@@ -4801,6 +5208,7 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 			}
 
 			if ps, err := decodePeerState(ae.entries[1].Data); err == nil {
+				// The snapshot's membership can be older than the log, scale up is only left once caught up.
 				n.processPeerState(ps)
 				// Also need to copy from client's buffer.
 				ae.entries[0].Data = copyBytes(ae.entries[0].Data)
@@ -4828,8 +5236,19 @@ func (n *raft) processAppendEntry(ae *appendEntry, sub *subscription) {
 			}
 			n.pindex = ae.pindex
 			n.pterm = ae.pterm
-			n.commit = ae.pindex
 			n.resetInitializing()
+
+			// Unset the membership change, it's already contained in the snapshot's peer state.
+			if n.membChange != nil && n.membChange.index <= ae.pindex {
+				n.membChange = nil
+			}
+			if !n.votingMemberLocked() {
+				// Learner: installed but not applied until we are a member.
+				n.debug("Not a member of the group, not applying leader snapshot [%d:%d]", ae.pterm, ae.pindex)
+				n.Unlock()
+				return
+			}
+			n.commit = ae.pindex
 
 			if !hadPreviousSnapshot {
 				// If the first snapshot we install is received from another server, then we immediately signal
@@ -4888,40 +5307,53 @@ CONTINUE:
 				// This is us. We need to check if we can become the leader.
 				if maybeLeader == n.id {
 					// If not an observer and not paused we are good to go.
-					if !n.observer && !n.paused {
+					if !n.observer && !n.scaleUp && !n.paused {
 						n.lxfer = true
 						n.xferCampaign()
 					} else if n.paused {
 						// Here we can become a leader but need to wait for resume of the apply queue.
 						n.lxfer = true
 					}
+				} else if !n.observer {
+					// Campaign early in case the successor is slow to take over.
+					// Randomized so followers don't split the vote.
+					n.resetElect(minElectionTimeout/4 + randCampaignTimeout())
+				}
+			}
+		case EntryPeerState:
+			// Membership takes effect when stored, not when committed.
+			if ps, err := decodePeerState(e.Data); err == nil {
+				n.processPeerState(ps)
+				// The leader's live membership naming us means we were added, a catchup or replay can be stale.
+				if isNew && n.peers[n.id] != nil {
+					n.setScaleUpLocked(false)
 				}
 			}
 		case EntryAddPeer:
 			// When receiving or restoring, mark membership as changing.
 			// Set to the index where this entry was stored (pindex is now this entry's index)
 			if newPeer := string(e.Data); len(newPeer) == idLen {
-				// Track directly, but wait for commit to be official
 				n.membChange = &membChange{index: n.pindex, peer: newPeer}
-				if _, ok := n.peers[newPeer]; !ok {
-					n.peers[newPeer] = &lps{time.Time{}, 0}
-				}
-				n.adjustClusterSizeAndQuorum()
 				// Store our peer in our global peer map for all peers.
 				peers.LoadOrStore(newPeer, newPeer)
+				n.addPeer(newPeer)
+				// Our own live add entry means we were added, a catchup can replay an add that was undone.
+				if isNew && newPeer == n.id {
+					n.setScaleUpLocked(false)
+				}
 			}
 		case EntryRemovePeer:
 			// When receiving or restoring, mark membership as changing.
 			// Set to the index where this entry was stored (pindex is now this entry's index)
 			if oldPeer := string(e.Data); len(oldPeer) == idLen {
-				// Track directly, but wait for commit to be official
 				ps, ok := n.peers[oldPeer]
 				if !ok {
-					ps = &lps{time.Time{}, 0}
+					ps = &lps{}
 				}
 				n.membChange = &membChange{index: n.pindex, peer: oldPeer, prev: ps}
-				delete(n.peers, oldPeer)
-				n.adjustClusterSizeAndQuorum()
+				n.removePeer(oldPeer)
+				// Remove from string intern map.
+				peers.Delete(oldPeer)
 			}
 		}
 	}
@@ -4930,19 +5362,65 @@ CONTINUE:
 	aeCommit := ae.commit
 	aeReply := ae.reply
 
+	// A replayed entry is stored, a restart recovers its commit again.
+	if sub == nil && n.votingMemberLocked() {
+		n.scommit = max(n.scommit, aeCommit)
+	}
+
 	// Apply anything we need here.
-	if aeCommit > n.commit {
-		// If we're catching up, we might need to signal that it's okay to potentially coalesce entries from here.
-		if catchingUp {
-			n.sendCatchupSignal()
+	if !n.votingMemberLocked() {
+		// Learner: store only, see votingMemberLocked.
+		if aeCommit > n.commit {
+			n.debug("Not a member of the group, not applying %d", aeCommit)
 		}
-		if n.paused {
-			n.hcommit = aeCommit
-			n.debug("Paused, not applying %d", aeCommit)
-		} else {
-			for index := n.commit + 1; index <= aeCommit; index++ {
-				if err := n.applyCommit(index); err != nil {
-					break
+	} else {
+		if n.managed && n.papplied > n.commit {
+			// A leader snapshot was installed while we were a learner, apply it first.
+			snap, err := n.loadLastSnapshot()
+			if err == nil && snap.lastIndex != n.papplied {
+				err = fmt.Errorf("snapshot index mismatch: %d != %d", snap.lastIndex, n.papplied)
+			}
+			if err != nil {
+				// The log was compacted up to the snapshot, start over.
+				n.warn("Could not load leader snapshot installed while not a member, requesting a new one: %v", err)
+				n.cancelCatchup()
+				if n.snapfile != _EMPTY_ {
+					os.Remove(n.snapfile)
+					n.snapfile = _EMPTY_
+				}
+				n.resetWAL()
+				inbox := n.createCatchup(ae)
+				ar := newAppendEntryResponse(0, 0, n.id, false)
+				n.Unlock()
+				n.sendRPC(aeReply, inbox, ar.encode(arbuf))
+				arPool.Put(ar)
+				return
+			}
+			n.debug("Applying leader snapshot [%d:%d] installed while not a member", snap.lastTerm, snap.lastIndex)
+			n.commit = snap.lastIndex
+			// Let the upper layer coalesce what follows.
+			n.sendCatchupSignal()
+			n.apply.push(newCommittedEntry(n.commit, []*Entry{{EntrySnapshot, snap.data}}))
+		}
+		if aeCommit > n.commit {
+			// If we're catching up, we might need to signal that it's okay to potentially coalesce entries from here.
+			if catchingUp {
+				n.sendCatchupSignal()
+			}
+			if n.paused {
+				n.hcommit = aeCommit
+				n.debug("Paused, not applying %d", aeCommit)
+				// Only once we hold more than paeDropThreshold or paeDropBytes past our snapshot.
+				// That's well below where quorum pauses.
+				if isNew && n.overrun(n.pindex-n.papplied, paeDropThreshold, paeDropBytes) {
+					n.requestSnapshotLocked(aeReply)
+				}
+			} else {
+				n.persistCommitLocked(aeCommit)
+				for index := n.commit + 1; index <= aeCommit; index++ {
+					if err := n.applyCommit(index); err != nil {
+						break
+					}
 				}
 			}
 		}
@@ -4966,14 +5444,9 @@ CONTINUE:
 }
 
 // resetInitializing resets the notion of initializing.
-// If we were scaling up, also leaves observer mode.
 // Lock should be held.
 func (n *raft) resetInitializing() {
 	n.initializing = false
-	if n.scaleUp {
-		n.scaleUp = false
-		n.setObserverLocked(false, extUndetermined)
-	}
 }
 
 // processPeerState is called when a peer state entry is received
@@ -4992,7 +5465,7 @@ func (n *raft) processPeerState(ps *peerState) {
 			n.peers[peer] = lp
 			delete(old, peer)
 		} else {
-			n.peers[peer] = &lps{time.Time{}, 0}
+			n.peers[peer] = &lps{}
 		}
 		// If we were on the removed list reverse that here.
 		if n.removed != nil {
@@ -5003,8 +5476,8 @@ func (n *raft) processPeerState(ps *peerState) {
 		}
 	}
 	// Any remaining old nodes are marked as removed, so they can't be
-	// re-added via automatic peer tracking.
-	if len(old) > 0 {
+	// re-added via automatic peer tracking, which only unmanaged groups do.
+	if len(old) > 0 && !n.managed {
 		if n.removed == nil {
 			n.removed = map[string]time.Time{}
 		}
@@ -5022,6 +5495,13 @@ func (n *raft) processPeerState(ps *peerState) {
 // whether they successfully committed the entry or not.
 func (n *raft) processAppendEntryResponse(ar *appendEntryResponse) {
 	n.trackPeer(ar.peer)
+
+	// A paused follower asks for a newer snapshot, this says nothing about its log.
+	if ar.snapshot {
+		n.processSnapshotRequest(ar)
+		arPool.Put(ar)
+		return
+	}
 
 	if ar.success {
 		// The remote node successfully committed the append entry.
@@ -5072,6 +5552,119 @@ func (n *raft) processAppendEntryResponse(ar *appendEntryResponse) {
 		n.Unlock()
 		// Either way, return back to pool.
 		arPool.Put(ar)
+	}
+}
+
+// requestSnapshotLocked asks the leader for a newer snapshot, so we can compact the log we hold while paused.
+// Lock should be held.
+func (n *raft) requestSnapshotLocked(reply string) {
+	if reply == _EMPTY_ || time.Since(n.snapreq) < snapshotRequestInterval {
+		return
+	}
+	if n.snapsub == nil {
+		sub, err := n.subscribe(n.newInbox(), n.handleAppendEntry)
+		if err != nil {
+			return
+		}
+		n.snapsub = sub
+	}
+	n.snapreq = time.Now()
+	ar := newAppendEntryResponse(n.term, n.papplied, n.id, false)
+	ar.snapshot = true
+	n.sendRPC(reply, string(n.snapsub.subject), ar.encode(nil))
+	arPool.Put(ar)
+}
+
+// processSnapshotResponseLocked installs a newer leader snapshot while applies are paused.
+// It only compacts our log, the snapshot is applied once we resume.
+// Lock should be held.
+func (n *raft) processSnapshotResponseLocked(ae *appendEntry) {
+	if !n.paused || len(ae.entries) != 2 || ae.entries[0].Type != EntrySnapshot || ae.entries[1].Type != EntryPeerState {
+		return
+	}
+	// Only replace entries not yet applied.
+	if ae.pindex <= max(n.commit, n.papplied) {
+		return
+	}
+	if ae.pindex <= n.pindex {
+		eae, err := n.loadEntry(ae.pindex)
+		if err != nil {
+			return
+		}
+		term, pterm, pindex := eae.term, eae.pterm, eae.pindex
+		eae.returnToPool()
+		if term != ae.pterm {
+			// Our held commits match the leader, so they can only differ if Raft's guarantees were broken.
+			if ae.pindex <= n.hcommit {
+				assert.Unreachable("Leader snapshot mismatches paused follower commits", map[string]any{
+					"n.accName": n.accName,
+					"n.group":   n.group,
+					"n.id":      n.id,
+					"n.pindex":  n.pindex,
+					"n.commit":  n.commit,
+					"n.hcommit": n.hcommit,
+					"ae.pterm":  ae.pterm,
+					"ae.pindex": ae.pindex,
+					"term":      term,
+				})
+				n.warn("Leader snapshot [%d:%d] mismatches our log term %d, ignoring", ae.pterm, ae.pindex, term)
+				return
+			}
+			// Our log holds an uncommitted suffix from an older leader, the snapshot replaces it.
+			n.debug("Leader snapshot [%d:%d] mismatches our log term %d, truncating", ae.pterm, ae.pindex, term)
+			n.truncateWAL(pterm, pindex)
+			if n.werr != nil {
+				return
+			}
+		}
+	}
+	// A snapshot past our log covers all of it, our log restarts at the snapshot.
+	pastLog := ae.pindex > n.pindex
+	if pastLog {
+		ps, err := decodePeerState(ae.entries[1].Data)
+		if err != nil {
+			n.warn("Could not parse snapshot peerstate correctly")
+			return
+		}
+		// The snapshot's membership is newer than our log.
+		n.processPeerState(ps)
+	}
+	snap := &snapshot{
+		lastTerm:  ae.pterm,
+		lastIndex: ae.pindex,
+		peerstate: ae.entries[1].Data,
+		data:      ae.entries[0].Data,
+	}
+	if err := n.installSnapshot(snap); err != nil {
+		n.warn("Error installing leader snapshot while paused: %v", err)
+		return
+	}
+	if pastLog {
+		// The leader catches us up from the snapshot.
+		n.pindex, n.pterm = ae.pindex, ae.pterm
+		// Any membership change was in our log, so it's contained in the snapshot's peer state.
+		n.membChange = nil
+	}
+	n.debug("Installed leader snapshot [%d:%d] while paused", ae.pterm, ae.pindex)
+}
+
+// processSnapshotRequest sends our latest snapshot to a paused follower if it's past their snapshot.
+// They only compact their log with it, and apply it once they resume.
+func (n *raft) processSnapshotRequest(ar *appendEntryResponse) {
+	n.Lock()
+	defer n.Unlock()
+	// Only respond with a snapshot if we have a new one for them.
+	if n.State() != Leader || ar.term != n.term || ar.reply == _EMPTY_ || n.papplied <= ar.index {
+		return
+	}
+	snap, err := n.loadLastSnapshot()
+	if err != nil {
+		return
+	}
+	ae := n.buildAppendEntry([]*Entry{{EntrySnapshot, snap.data}, {EntryPeerState, snap.peerstate}})
+	ae.pterm, ae.pindex = snap.lastTerm, snap.lastIndex
+	if encoding, err := ae.encode(nil); err == nil {
+		n.sendRPC(ar.reply, _EMPTY_, encoding)
 	}
 }
 
@@ -5127,12 +5720,19 @@ func (n *raft) storeToWAL(ae *appendEntry) error {
 	n.bytes += n.entryStoreSize(ae)
 	n.pterm = ae.term
 	n.pindex = seq
+	// A restart recovers the commit this entry carries as a member.
+	if n.votingMemberLocked() {
+		n.scommit = max(n.scommit, ae.commit)
+	}
 	return nil
 }
 
 const (
 	pauseQuorumThreshold = 100_000
 	pauseQuorumBytes     = 1 * 1024 * 1024 * 1024 // 1GB
+
+	// snapshotRequestInterval is how often a paused follower may ask for a newer leader snapshot.
+	snapshotRequestInterval = 2 * time.Second
 
 	paeDropThreshold = 20_000
 	paeDropBytes     = 256 * 1024 * 1024 // 256MB
@@ -5466,6 +6066,72 @@ func readPeerState(dios *diskIOSemaphore, sd string) (ps *peerState, err error) 
 }
 
 const (
+	commitFile = "commit.idx"
+	commitLen  = 8 + highwayhash.Size64 // uint64 + checksum
+)
+
+// openCommitFile opens the commit file and reads the commit it holds.
+func (n *raft) openCommitFile() error {
+	f, err := os.OpenFile(filepath.Join(n.sd, commitFile), os.O_RDWR|os.O_CREATE, defaultFilePerms)
+	if err != nil {
+		return err
+	}
+	var buf [commitLen]byte
+	if nr, _ := f.ReadAt(buf[:], 0); nr == len(buf) {
+		n.hh.Reset()
+		n.hh.Write(buf[:8])
+		var hb [highwayhash.Size64]byte
+		if bytes.Equal(buf[8:], n.hh.Sum(hb[:0])) {
+			n.wcommit = binary.LittleEndian.Uint64(buf[:])
+		} else {
+			// A corrupt commit is ignored, it's only a floor for the replay.
+			n.warn("Commit file corrupt, checksums did not match")
+		}
+	} else if nr > 0 {
+		n.warn("Commit file corrupt, too short")
+	}
+	n.cf = f
+	return nil
+}
+
+// persistCommitLocked makes a restart apply at least up to index, before it's applied.
+// Lock should be held.
+func (n *raft) persistCommitLocked(index uint64) {
+	// Entries we don't have may still be replaced.
+	index = min(index, n.pindex)
+	// Already covered by the commit file, or by the stored log and snapshot.
+	if index <= max(n.wcommit, n.scommit) {
+		return
+	}
+	n.writeCommitIndexLocked(index)
+}
+
+// writeCommitIndexLocked writes index to the commit file if it changed, syncing only with SyncCommit.
+// Lock should be held.
+func (n *raft) writeCommitIndexLocked(index uint64) {
+	if n.cf == nil || n.werr != nil || index == n.wcommit {
+		return
+	}
+	var buf [commitLen]byte
+	binary.LittleEndian.PutUint64(buf[:], index)
+	n.hh.Reset()
+	n.hh.Write(buf[:8])
+	n.hh.Sum(buf[:8])
+	_, err := n.cf.WriteAt(buf[:], 0)
+	if err == nil && n.csync {
+		err = n.cf.Sync()
+	}
+	if err != nil {
+		if !n.isClosed() {
+			n.setWriteErrLocked(err)
+			n.warn("Error writing commit file for %q: %v", n.group, err)
+		}
+		return
+	}
+	n.wcommit = index
+}
+
+const (
 	termVoteFile = "tav.idx"
 	termLen      = 8 // uint64
 	termVoteLen  = idLen + termLen
@@ -5672,16 +6338,18 @@ func (n *raft) processVoteRequest(vr *voteRequest) error {
 	}
 
 	// If this is a higher term go ahead and stepdown.
-	if vr.term > n.term {
+	newTerm := vr.term > n.term
+	if newTerm {
+		n.startLeaderChangeGrace()
 		if n.State() != Follower {
 			n.debug("Stepping down from %s, detected higher term: %d vs %d",
 				strings.ToLower(n.State().String()), vr.term, n.term)
 			n.stepdownLocked(noLeader)
 		}
 		n.cancelCatchup()
+		// Persisted below, with our vote if granted.
 		n.term = vr.term
 		n.vote = noVote
-		n.writeTermVote()
 		// Clear current Leader since it belonged to an old term.
 		n.updateLeader(noLeader)
 	}
@@ -5691,7 +6359,7 @@ func (n *raft) processVoteRequest(vr *voteRequest) error {
 
 	// If we have an empty log, but are initializing.
 	if voteOk && vresp.empty && n.initializing {
-		// Reset notion of having an empty log if we're voting during initialization/scale up.
+		// Reset notion of having an empty log if we're voting during initialization.
 		// Ensures they only need quorum, and not need to hear from all servers.
 		vresp.empty = false
 	}
@@ -5710,10 +6378,15 @@ func (n *raft) processVoteRequest(vr *voteRequest) error {
 			vresp.granted = true
 			n.resetElectionTimeout()
 		}
-	} else if n.vote == noVote && n.State() != Candidate {
-		// We have a more up-to-date log, and haven't voted yet.
-		// Start campaigning earlier, but only if not candidate already, as that would short-circuit us.
-		n.resetElect(randCampaignTimeout())
+	} else if newTerm {
+		// Persist the new term before responding.
+		n.writeTermVote()
+		if n.vote == noVote && n.State() != Candidate {
+			// We have a more up-to-date log, and haven't voted yet.
+			// Start campaigning earlier, but only if not candidate already, as that would short-circuit us.
+			// Only on a new term, as re-sent vote requests would otherwise keep postponing our campaign.
+			n.resetElect(randCampaignTimeout())
+		}
 	}
 
 	// Term might have changed, make sure response has the most current
@@ -5757,6 +6430,21 @@ func (n *raft) requestVote() {
 	n.debug("Sending out voteRequest %+v", vr)
 
 	// Now send it out.
+	n.sendRPC(subj, reply, vr.encode())
+}
+
+// resendVoteRequest re-sends the vote request for the current term, our self-vote is already persisted.
+func (n *raft) resendVoteRequest() {
+	n.RLock()
+	if n.State() != Candidate || n.vote != n.id {
+		n.RUnlock()
+		return
+	}
+	vr := voteRequest{n.term, n.pterm, n.pindex, n.id, _EMPTY_}
+	subj, reply := n.vsubj, n.vreply
+	n.RUnlock()
+
+	n.debug("Re-sending voteRequest %+v", vr)
 	n.sendRPC(subj, reply, vr.encode())
 }
 
@@ -5870,9 +6558,11 @@ func (n *raft) switchToFollowerLocked(leader string) {
 
 	n.debug("Switching to follower")
 
+	n.startLeaderChangeGrace()
 	n.aflr = 0
 	n.leaderState.Store(false)
 	n.leaderSince.Store(nil)
+	n.observed = nil
 	n.lxfer = false
 
 	// Reset acks, we can't assume acks from a previous term are still valid in another term.
@@ -5893,8 +6583,13 @@ func (n *raft) switchToCandidate() {
 
 	// If we are catching up or are in observer mode we can not switch.
 	// Avoid petitioning to become leader if we're behind on applies.
-	if n.observer || n.paused || n.processed < n.commit {
-		n.resetElect(minElectionTimeout / 4)
+	if n.observer || n.scaleUp || n.paused || n.processed < n.commit {
+		if n.lxfer {
+			// A transfer target retries quickly, before the other followers campaign.
+			n.resetElect(minCampaignTimeout)
+		} else {
+			n.resetElect(minElectionTimeout / 4)
+		}
 		return
 	}
 
@@ -5909,9 +6604,10 @@ func (n *raft) switchToCandidate() {
 		return
 	}
 
-	// For managed groups the meta layer can assign us before the group leader has
-	// added us to the peer set. Do not campaign while we're not a member ourselves.
-	if n.managed && n.peers[n.id] == nil {
+	// Do not campaign while we're not a member ourselves.
+	// For managed groups the meta layer can assign us before the group leader has added us.
+	// Otherwise, we were removed if our peer set is complete without us.
+	if n.peers[n.id] == nil && (n.managed || len(n.peers) >= n.csz) {
 		n.updateLeader(noLeader)
 		n.resetElect(minElectionTimeout)
 		return
@@ -5927,6 +6623,7 @@ func (n *raft) switchToCandidate() {
 		}
 	}
 	// Increment the term.
+	n.startLeaderChangeGrace()
 	n.term++
 	n.vote = noVote
 	// Reset quorum paused. If it was previously set, we checked above that we've applied all committed entries.
@@ -5947,8 +6644,14 @@ func (n *raft) switchToLeader() {
 	n.debug("Switching to leader")
 
 	n.lxfer = false
+	n.observed = nil
 	n.updateLeader(n.id)
 	n.switchState(Leader)
+
+	// A previous leader's bootstrap peer state may not have included us, and only we can add ourselves now.
+	if !n.managed && n.peers[n.id] == nil {
+		n.addPeer(n.id)
+	}
 
 	// To send out our initial peer state.
 	// In our implementation this is equivalent to sending a NOOP-entry upon becoming leader.
