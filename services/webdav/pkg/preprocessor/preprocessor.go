@@ -372,7 +372,7 @@ type Options struct {
 }
 
 func toTika(opts Options, mimeType string) FileConverter {
-	return TikaThumbnail{tikaURL: opts.Tika.URL, filename: opts.Filename, contentType: opts.Tika.ContentType(mimeType)}
+	return TikaThumbnail{tikaURL: opts.Tika.URL, preset: opts.Tika.Preset, filename: opts.Filename, contentType: opts.Tika.ContentType(mimeType)}
 }
 
 // ForType says what has to happen to a file of this type before the generator

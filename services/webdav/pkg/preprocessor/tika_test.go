@@ -72,7 +72,7 @@ var _ = Describe("TikaThumbnail", func() {
 			_, _ = w.Write(presetZip(map[string][]byte{"1.png": pngBytes()}))
 		}
 
-		img, err := TikaThumbnail{tikaURL: server.URL, filename: "shot.nef", contentType: "image/x-nikon-nef"}.Convert(bytes.NewReader([]byte("raw")))
+		img, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail", filename: "shot.nef", contentType: "image/x-nikon-nef"}.Convert(bytes.NewReader([]byte("raw")))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(img).ToNot(BeNil())
 		Expect(requests).To(HaveLen(1))
@@ -89,7 +89,7 @@ var _ = Describe("TikaThumbnail", func() {
 			}))
 		}
 
-		img, err := TikaThumbnail{tikaURL: server.URL, filename: "document.pdf"}.Convert(bytes.NewReader([]byte("pdf")))
+		img, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail", filename: "document.pdf"}.Convert(bytes.NewReader([]byte("pdf")))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(img).ToNot(BeNil())
 		Expect(img.ContentType).To(Equal("image/png"))
@@ -102,7 +102,7 @@ var _ = Describe("TikaThumbnail", func() {
 			_, _ = w.Write(presetZip(map[string][]byte{"thumbnail": pngBytes()}))
 		}
 
-		img, err := TikaThumbnail{tikaURL: server.URL}.Convert(bytes.NewReader([]byte("raw")))
+		img, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail"}.Convert(bytes.NewReader([]byte("raw")))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(img).ToNot(BeNil(), "the bytes name the type when the entry does not")
 	})
@@ -110,7 +110,7 @@ var _ = Describe("TikaThumbnail", func() {
 	It("reports a document without a thumbnail", func() {
 		thumbnail = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
 
-		_, err := TikaThumbnail{tikaURL: server.URL}.Convert(bytes.NewReader([]byte("zip")))
+		_, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail"}.Convert(bytes.NewReader([]byte("zip")))
 		Expect(err).To(MatchError(ErrNoThumbnail))
 	})
 
@@ -120,29 +120,37 @@ var _ = Describe("TikaThumbnail", func() {
 			_, _ = w.Write(presetZip(nil))
 		}
 
-		_, err := TikaThumbnail{tikaURL: server.URL}.Convert(bytes.NewReader([]byte("zip")))
+		_, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail"}.Convert(bytes.NewReader([]byte("zip")))
 		Expect(err).To(MatchError(ErrNoThumbnail))
 	})
 
 	It("reports a failing server", func() {
 		thumbnail = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
 
-		_, err := TikaThumbnail{tikaURL: server.URL}.Convert(bytes.NewReader([]byte("raw")))
+		_, err := TikaThumbnail{tikaURL: server.URL, preset: "thumbnail"}.Convert(bytes.NewReader([]byte("raw")))
 		Expect(err).To(MatchError(ContainSubstring("500")))
 	})
 
 	It("points at the preset activation when the route is missing", func() {
-		_, err := TikaThumbnail{tikaURL: server.URL + "/nowhere"}.Convert(bytes.NewReader([]byte("raw")))
+		_, err := TikaThumbnail{tikaURL: server.URL + "/nowhere", preset: "thumbnail"}.Convert(bytes.NewReader([]byte("raw")))
 		Expect(err).To(MatchError(ContainSubstring("404")))
 		Expect(err).To(MatchError(ContainSubstring("preset")), "a 404 means the catalog preset is not active")
+	})
+
+	It("calls the configured preset and names it when it is missing", func() {
+		_, err := TikaThumbnail{tikaURL: server.URL, preset: "previews"}.Convert(bytes.NewReader([]byte("raw")))
+		Expect(requests).To(HaveLen(1))
+		Expect(requests[0].URL.Path).To(Equal("/unpack/preset/previews"))
+		Expect(err).To(MatchError(ContainSubstring(`"previews" preset is not active`)))
+		Expect(err).To(MatchError(ContainSubstring("TIKA_PRESETS=previews")))
 	})
 })
 
 var _ = Describe("ForType with a Tika server", func() {
 	const tikaURL = "http://tika:9998"
-	named := thumbnail.NewTika(tikaURL, thumbnail.DefaultTikaTypes, nil)
-	everything := thumbnail.NewTika(tikaURL, []string{"*"}, nil)
-	off := thumbnail.NewTika("", thumbnail.DefaultTikaTypes, nil)
+	named := thumbnail.NewTika(tikaURL, "thumbnail", thumbnail.DefaultTikaTypes, nil)
+	everything := thumbnail.NewTika(tikaURL, "thumbnail", []string{"*"}, nil)
+	off := thumbnail.NewTika("", "thumbnail", thumbnail.DefaultTikaTypes, nil)
 
 	tika := BeAssignableToTypeOf(TikaThumbnail{})
 	generator := BeNil()
@@ -175,7 +183,7 @@ var _ = Describe("ForType with a Tika server", func() {
 	}
 
 	It("hands the mapped type to Tika", func() {
-		t := thumbnail.NewTika(tikaURL, []string{"application/pdf", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
+		t := thumbnail.NewTika(tikaURL, "thumbnail", []string{"application/pdf", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
 		Expect(ForType("image/x-nikon-nef", Options{Tika: t}).(TikaThumbnail).contentType).To(Equal("image/x-raw-nikon"))
 	})
 })
