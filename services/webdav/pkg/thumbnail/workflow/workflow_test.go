@@ -385,7 +385,7 @@ var _ = Describe("ThumbnailWorkflow", func() {
 
 			cached, err := testCache.Get(thumbnailStorageKey("cb56752477cae6405f85b131872c60d21b967c6a", "image/jpeg", 128, 128, "jpg", "fill"))
 			Expect(err).ToNot(HaveOccurred())
-			Expect(cached).To(Equal(thumbBytes))
+			Expect(cached.Data).To(Equal(thumbBytes))
 		})
 	})
 
@@ -848,13 +848,13 @@ var _ = Describe("ThumbnailWorkflow", func() {
 
 			cached, err := testCache.Get(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"))
 			Expect(err).ToNot(HaveOccurred())
-			Expect(cached).To(Equal(captured.data), "the cover art is kept as the source, not per size")
+			Expect(cached.Data).To(Equal(captured.data), "the cover art is kept as the source, not per size")
 		})
 
 		It("sends the kept source instead of extracting a second time", func() {
 			pngBytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "noise.png"))
 			Expect(err).ToNot(HaveOccurred())
-			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"), pngBytes)).To(Succeed())
+			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"), &thumbnail.Image{ContentType: "image/png", Data: pngBytes})).To(Succeed())
 
 			//the file itself is not an mp3: extracting it would fail, so what
 			//reaches the generator can only come from the cache
@@ -1058,7 +1058,7 @@ var _ = Describe("ThumbnailWorkflow", func() {
 	Describe("cache hit shortcut", func() {
 		It("should return cached thumbnail without calling generator or downloading the file", func() {
 			cachedThumb := []byte("cached-thumbnail")
-			err := testCache.Put(thumbnailStorageKey("cb56752477cae6405f85b131872c60d21b967c6a", "image/jpeg", 128, 128, "jpg", "fill"), cachedThumb)
+			err := testCache.Put(thumbnailStorageKey("cb56752477cae6405f85b131872c60d21b967c6a", "image/jpeg", 128, 128, "jpg", "fill"), &thumbnail.Image{ContentType: "image/jpeg", Data: cachedThumb})
 			Expect(err).ToNot(HaveOccurred())
 
 			// No download expectations are set up. If the workflow tried to
@@ -1347,7 +1347,7 @@ var _ = Describe("ThumbnailWorkflow", func() {
 
 			cached, err := testCache.Get(thumbnailStorageKey("5ba1b086d95a7e0fd8ff4323caee0c412ab07fc3", "image/jpeg", 64, 64, "jpg", "fill"))
 			Expect(err).ToNot(HaveOccurred())
-			Expect(cached).To(Equal(thumbBytes))
+			Expect(cached.Data).To(Equal(thumbBytes))
 		})
 
 		It("should handle pre-signed public links with signature and expiration", func() {
