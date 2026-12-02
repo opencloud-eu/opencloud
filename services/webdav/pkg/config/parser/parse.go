@@ -2,7 +2,6 @@ package parser
 
 import (
 	"errors"
-	"strings"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/config"
@@ -34,7 +33,7 @@ func ParseConfig(cfg *config.Config) error {
 }
 
 func Validate(cfg *config.Config) error {
-	if strings.TrimSpace(cfg.TikaThumbnailPreset) == "" {
+	if cfg.TikaThumbnailPreset == "" {
 		return errors.New("OC_TIKA_THUMBNAIL_PRESET must not be empty")
 	}
 	return nil

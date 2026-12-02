@@ -83,6 +83,8 @@ func Sanitize(cfg *config.Config) {
 		cfg.HTTP.Root = strings.TrimSuffix(cfg.HTTP.Root, "/")
 	}
 
+	cfg.TikaThumbnailPreset = strings.TrimSpace(cfg.TikaThumbnailPreset)
+
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here
 	if len(cfg.Thumbnails.Resolutions) == 1 && strings.Contains(cfg.Thumbnails.Resolutions[0], ",") {
