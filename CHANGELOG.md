@@ -1,13 +1,14 @@
 # Changelog
 
-## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-01
+## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-02
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @maki5, @micbar, @pbleser-oc, @v-scharf
+@AlexAndBear, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @maki5, @micbar, @pbleser-oc, @v-scharf, @zerox80
 
 ### 🐛 Bug Fixes
 
+- fix(proxy): reject tokens covered by a backchannel logout [[#3477](https://github.com/opencloud-eu/opencloud/pull/3477)]
 - fix(collaboration): use the edit action for Collabora in read/write mode [[#4178](https://github.com/opencloud-eu/opencloud/pull/4178)]
 - fix(graph): look up the user drive by id when the user is unknown [[#4151](https://github.com/opencloud-eu/opencloud/pull/4151)]
 - [full-ci] fix: audit log follow-ups from the review [[#4141](https://github.com/opencloud-eu/opencloud/pull/4141)]
