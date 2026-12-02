@@ -8,6 +8,7 @@
 
 ### 📈 Enhancement
 
+- feat(webdav): make the Tika thumbnail preset configurable [[#4189](https://github.com/opencloud-eu/opencloud/pull/4189)]
 - feat(webdav): extract thumbnails through Tika [[#3332](https://github.com/opencloud-eu/opencloud/pull/3332)]
 - feat(authguest): respond with pin true/false in renewal endpoint [[#3795](https://github.com/opencloud-eu/opencloud/pull/3795)]
 - chore(graph): log the resource and the tags in AssignTags [[#4156](https://github.com/opencloud-eu/opencloud/pull/4156)]
