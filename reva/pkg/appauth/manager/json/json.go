@@ -52,7 +52,7 @@ type config struct {
 }
 
 type jsonManager struct {
-	sync.Mutex
+	sync.RWMutex
 	config *config
 	// map[userid][password]AppPassword
 	passwords map[string]map[string]*apppb.AppPassword
@@ -74,6 +74,16 @@ func New(m map[string]interface{}) (appauth.Manager, error) {
 	}
 
 	manager.config = c
+
+	// Expired passwords can't be used anymore, but each one would still cost a
+	// hash comparison on every login of its user: drop them.
+	if manager.purgeExpired(uint64(time.Now().Unix())) {
+		// Every login with an app password writes the file too, so a file that
+		// can't be written would make them all fail later on.
+		if err := manager.save(); err != nil {
+			return nil, errors.Wrap(err, "error removing the expired application passwords")
+		}
+	}
 
 	return manager, nil
 }
@@ -130,6 +140,10 @@ func loadOrCreate(file string) (*jsonManager, error) {
 }
 
 func (mgr *jsonManager) GenerateAppPassword(ctx context.Context, scope map[string]*authpb.Scope, label string, expiration *typespb.Timestamp) (*apppb.AppPassword, error) {
+	if isExpired(expiration, uint64(time.Now().Unix())) {
+		return nil, errtypes.BadRequest("the expiration of an app password must be in the future")
+	}
+
 	token, err := password.Generate(mgr.config.TokenStrength, mgr.config.TokenStrength/2, 0, false, false)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating new token")
@@ -154,6 +168,8 @@ func (mgr *jsonManager) GenerateAppPassword(ctx context.Context, scope map[strin
 	mgr.Lock()
 	defer mgr.Unlock()
 
+	mgr.purgeExpiredOf(userID.String(), uint64(time.Now().Unix()))
+
 	// check if user has some previous password
 	if _, ok := mgr.passwords[userID.String()]; !ok {
 		mgr.passwords[userID.String()] = make(map[string]*apppb.AppPassword)
@@ -173,8 +189,8 @@ func (mgr *jsonManager) GenerateAppPassword(ctx context.Context, scope map[strin
 
 func (mgr *jsonManager) ListAppPasswords(ctx context.Context) ([]*apppb.AppPassword, error) {
 	userID := ctxpkg.ContextMustGetUser(ctx).GetId()
-	mgr.Lock()
-	defer mgr.Unlock()
+	mgr.RLock()
+	defer mgr.RUnlock()
 	appPasswords := make([]*apppb.AppPassword, 0, len(mgr.passwords[userID.String()]))
 	for _, pw := range mgr.passwords[userID.String()] {
 		appPasswords = append(appPasswords, pw)
@@ -207,34 +223,87 @@ func (mgr *jsonManager) InvalidateAppPassword(ctx context.Context, password stri
 }
 
 func (mgr *jsonManager) GetAppPassword(ctx context.Context, userID *userpb.UserId, password string) (*apppb.AppPassword, error) {
-	mgr.Lock()
-	defer mgr.Unlock()
-
-	appPassword, ok := mgr.passwords[userID.String()]
-	if !ok {
+	// Comparing a password with a hash is slow on purpose, so look for the
+	// matching password under the read lock only, and skip the expired ones
+	// without comparing them.
+	hash, found := mgr.findAppPassword(userID.String(), password)
+	if !found {
 		return nil, errtypes.NotFound("password not found")
 	}
 
-	for hash, pw := range appPassword {
-		err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
-		if err == nil {
-			// password found
-			if pw.Expiration != nil && pw.Expiration.Seconds != 0 && uint64(time.Now().Unix()) > pw.Expiration.Seconds {
-				// password expired
-				return nil, errtypes.NotFound("password not found")
-			}
-			// password not expired
-			// update last used time
-			pw.Utime = now()
-			if err := mgr.save(); err != nil {
-				return nil, errors.Wrap(err, "error saving file")
-			}
+	mgr.Lock()
+	defer mgr.Unlock()
 
-			return pw, nil
+	// The password may have been invalidated since the read lock was released.
+	pw, ok := mgr.passwords[userID.String()][hash]
+	if !ok {
+		return nil, errtypes.NotFound("password not found")
+	}
+	// update last used time
+	pw.Utime = now()
+	if err := mgr.save(); err != nil {
+		return nil, errors.Wrap(err, "error saving file")
+	}
+	return pw, nil
+}
+
+// findAppPassword returns the hash of the user's app password that matches
+// password and hasn't expired.
+func (mgr *jsonManager) findAppPassword(userID, password string) (string, bool) {
+	mgr.RLock()
+	defer mgr.RUnlock()
+
+	now := uint64(time.Now().Unix())
+	for hash, pw := range mgr.passwords[userID] {
+		if isExpired(pw.GetExpiration(), now) {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil {
+			return hash, true
 		}
 	}
+	return "", false
+}
 
-	return nil, errtypes.NotFound("password not found")
+// isExpired tells whether expiration is before now (in seconds since the
+// epoch). An app password without an expiration, or with 0, never expires.
+func isExpired(expiration *typespb.Timestamp, now uint64) bool {
+	seconds := expiration.GetSeconds()
+	return seconds != 0 && seconds < now
+}
+
+// purgeExpired removes the expired app passwords of all users and tells
+// whether there were any. The caller must hold the write lock, or be the only
+// one with access to the manager.
+func (mgr *jsonManager) purgeExpired(now uint64) bool {
+	purged := false
+	for userID := range mgr.passwords {
+		if mgr.purgeExpiredOf(userID, now) {
+			purged = true
+		}
+	}
+	return purged
+}
+
+// purgeExpiredOf removes the expired app passwords of one user and tells
+// whether there were any. The caller must hold the write lock.
+func (mgr *jsonManager) purgeExpiredOf(userID string, now uint64) bool {
+	passwords, ok := mgr.passwords[userID]
+	if !ok {
+		return false
+	}
+	purged := false
+	// Deleting from a map while ranging over it is safe in Go.
+	for hash, pw := range passwords {
+		if isExpired(pw.GetExpiration(), now) {
+			delete(passwords, hash)
+			purged = true
+		}
+	}
+	if len(passwords) == 0 {
+		delete(mgr.passwords, userID)
+	}
+	return purged
 }
 
 func now() *typespb.Timestamp {
