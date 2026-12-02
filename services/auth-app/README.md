@@ -16,6 +16,14 @@ for authentication when accessing the OpenCloud API endpoints. To
 be able to use an app token, one must first create a token. There are different
 options of creating a token.
 
+## Expiration
+
+Every app token expires at the time given when it is created: the `expiry` of the
+API or the `--expiration` of the CLI, both counted from the time of the request.
+The expiration must be in the future. An expired token can't be used for
+authentication anymore and is no longer listed. Expired tokens are deleted
+automatically, so they don't need to be deleted by hand.
+
 ## Important Security Note
 
 When using an external IDP for authentication, App Token are NOT invalidated
