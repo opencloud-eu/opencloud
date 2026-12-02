@@ -7,19 +7,14 @@ import (
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 )
 
-// newTika builds a Tika with the default preset, which these tests do not vary.
-func newTika(url string, mimeTypes, additional []string) thumbnail.Tika {
-	return thumbnail.NewTika(url, "thumbnail", mimeTypes, additional)
-}
-
 var _ = Describe("Tika", func() {
-	none := newTika("", thumbnail.DefaultTikaTypes, nil)
-	all := newTika("http://tika:9998", []string{"*"}, nil)
-	nothing := newTika("http://tika:9998", nil, nil)
-	some := newTika("http://tika:9998", []string{" Application/PDF ", "audio/mpeg", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
-	built := newTika("http://tika:9998", thumbnail.DefaultTikaTypes, nil)
-	extended := newTika("http://tika:9998", thumbnail.DefaultTikaTypes, []string{"application/zip", "image/heic"})
-	extendedAll := newTika("http://tika:9998", thumbnail.DefaultTikaTypes, []string{"*"})
+	none := thumbnail.NewTika("", "thumbnail", thumbnail.DefaultTikaTypes, nil)
+	all := thumbnail.NewTika("http://tika:9998", "thumbnail", []string{"*"}, nil)
+	nothing := thumbnail.NewTika("http://tika:9998", "thumbnail", nil, nil)
+	some := thumbnail.NewTika("http://tika:9998", "thumbnail", []string{" Application/PDF ", "audio/mpeg", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
+	built := thumbnail.NewTika("http://tika:9998", "thumbnail", thumbnail.DefaultTikaTypes, nil)
+	extended := thumbnail.NewTika("http://tika:9998", "thumbnail", thumbnail.DefaultTikaTypes, []string{"application/zip", "image/heic"})
+	extendedAll := thumbnail.NewTika("http://tika:9998", "thumbnail", thumbnail.DefaultTikaTypes, []string{"*"})
 
 	DescribeTable("Supports",
 		func(tika thumbnail.Tika, mimeType string, want bool) {

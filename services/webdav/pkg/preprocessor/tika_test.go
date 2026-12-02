@@ -16,11 +16,6 @@ import (
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 )
 
-// newTika builds a Tika with the default preset, which these tests do not vary.
-func newTika(url string, mimeTypes, additional []string) thumbnail.Tika {
-	return thumbnail.NewTika(url, "thumbnail", mimeTypes, additional)
-}
-
 // presetZip builds what /unpack/preset/thumbnail returns: the image the preset
 // selected, and whatever bookkeeping the package carries beside it.
 func presetZip(entries map[string][]byte) []byte {
@@ -153,9 +148,9 @@ var _ = Describe("TikaThumbnail", func() {
 
 var _ = Describe("ForType with a Tika server", func() {
 	const tikaURL = "http://tika:9998"
-	named := newTika(tikaURL, thumbnail.DefaultTikaTypes, nil)
-	everything := newTika(tikaURL, []string{"*"}, nil)
-	off := newTika("", thumbnail.DefaultTikaTypes, nil)
+	named := thumbnail.NewTika(tikaURL, "thumbnail", thumbnail.DefaultTikaTypes, nil)
+	everything := thumbnail.NewTika(tikaURL, "thumbnail", []string{"*"}, nil)
+	off := thumbnail.NewTika("", "thumbnail", thumbnail.DefaultTikaTypes, nil)
 
 	tika := BeAssignableToTypeOf(TikaThumbnail{})
 	generator := BeNil()
@@ -188,7 +183,7 @@ var _ = Describe("ForType with a Tika server", func() {
 	}
 
 	It("hands the mapped type to Tika", func() {
-		t := newTika(tikaURL, []string{"application/pdf", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
+		t := thumbnail.NewTika(tikaURL, "thumbnail", []string{"application/pdf", "image/x-nikon-nef:image/x-raw-nikon"}, nil)
 		Expect(ForType("image/x-nikon-nef", Options{Tika: t}).(TikaThumbnail).contentType).To(Equal("image/x-raw-nikon"))
 	})
 })
