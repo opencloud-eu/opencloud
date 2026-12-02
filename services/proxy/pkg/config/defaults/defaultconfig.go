@@ -226,16 +226,6 @@ func DefaultPolicies() []config.Policy {
 					Endpoint: "/remote.php/?preview=1",
 					Service:  "eu.opencloud.web.webdav",
 				},
-				// TODO the actual REPORT goes to /dav/files/{username}, which is user specific ... how would this work in a spaces world?
-				// TODO what paths are returned? the href contains the full path so it should be possible to return urls from other spaces?
-				// TODO or we allow a REPORT on /dav/spaces to search all spaces and /dav/space/{spaceid} to search a specific space
-				// send webdav REPORT requests to search service
-				{
-					Type:     config.RegexRoute,
-					Method:   "REPORT",
-					Endpoint: "(/remote.php)?/(web)?dav",
-					Service:  "eu.opencloud.web.webdav",
-				},
 				{
 					Type:     config.QueryRoute,
 					Endpoint: "/dav/?preview=1",

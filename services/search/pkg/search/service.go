@@ -564,13 +564,7 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		match.Entity.ShareRootName = rootName
 		match.Entity.RemoteItemId = remoteItemId
 		match.Entity.Highlights = SanitizeHighlights(match.Entity.GetHighlights())
-
-		isShared := match.GetEntity().GetRef().GetResourceId().GetSpaceId() == utils.ShareStorageSpaceID
-		isMountpoint := isShared && match.GetEntity().GetRef().GetPath() == "."
-		isDir := match.GetEntity().GetMimeType() == "httpd/unix-directory"
-		match.Entity.Permissions = convertToWebDAVPermissions(isShared, isMountpoint, isDir, permissions)
-		// allowedValues is the same effective permission set the WebDAV report's
-		// oc:permissions string projects, in libregraph action notation.
+		// the effective permission set of the caller, in libregraph action notation
 		match.Entity.PermissionsActionsAllowedValues = unifiedrole.CS3ResourcePermissionsToLibregraphActions(permissions)
 
 		matches = append(matches, match)

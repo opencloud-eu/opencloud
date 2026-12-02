@@ -4,7 +4,7 @@ The webdav service, like the [frontend](../frontend) service, provides a HTTP AP
 
 ## Endpoints Overview
 
-Currently, the webdav service handles request for two functionalities, which are `Thumbnails` and `Search`.
+Currently, the webdav service handles requests for `Thumbnails` only.
 
 ### Thumbnails
 
@@ -171,15 +171,13 @@ Reading them as a chain: a source type is mapped to the type its thumbnail is re
 
 The defaults return `image/png` for png, icon and windows binary sources, keep `image/gif` for a gif and return `image/jpeg` for everything else, so a client must read the response's `Content-Type` instead of assuming the type it got before.
 
-Previews can be switched off entirely with `OC_DISABLE_PREVIEWS`. Search keeps working, every thumbnail path answers `404`, and nothing here is read or checked: a typo in the resolutions, the cache backend or the type mapping surfaces when previews are switched back on, not before.
+Previews can be switched off entirely with `OC_DISABLE_PREVIEWS`. Every thumbnail path then answers `404`, and nothing here is read or checked: a typo in the resolutions, the cache backend or the type mapping surfaces when previews are switched back on, not before.
 
 In the single binary nothing has to be set: the generator URL defaults to the built-in thumbnails service. A deployment that runs the services in separate containers has to point `WEBDAV_THUMBNAILS_GENERATOR_URL` at its thumbnails service or at an imagor, because `127.0.0.1` does not reach it from there. [MIGRATION.md](MIGRATION.md) says what else an existing deployment has to change.
 
 ### Search
 
-The webdav service provides access to the search functionality. It offers multiple `REPORT` endpoints for getting search results.
-
-See the [search](https://github.com/opencloud-eu/opencloud/tree/main/services/search) service for more details about search functionality.
+The webdav service no longer offers search. Search moved to the Graph API (`POST /graph/v1beta1/search/query`), see the [search](../search) service for the query syntax.
 
 ## Scalability
 

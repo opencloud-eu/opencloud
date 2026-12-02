@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -12,10 +11,8 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/conversions"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/grants"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
@@ -253,52 +250,6 @@ func statResource(ctx context.Context, ref *provider.Reference, gatewaySelector 
 		logger.Error().Interface("res", res).Msg(err.Error())
 		return nil, err
 	}
-}
-
-// NOTE: this converts CS3 to WebDAV permissions
-// since conversions pkg is reva internal we have no other choice than to duplicate the logic
-func convertToWebDAVPermissions(isShared, isMountpoint, isDir bool, p *provider.ResourcePermissions) string {
-	if p == nil {
-		return ""
-	}
-	var b strings.Builder
-	if isShared {
-		fmt.Fprintf(&b, "S")
-	}
-	if p.GetListContainer() &&
-		p.GetListFileVersions() &&
-		p.GetListRecycle() &&
-		p.GetStat() &&
-		p.GetGetPath() &&
-		p.GetGetQuota() &&
-		p.GetInitiateFileDownload() {
-		fmt.Fprintf(&b, "R")
-	}
-	if isMountpoint {
-		fmt.Fprintf(&b, "M")
-	}
-	if p.GetDelete() {
-		fmt.Fprintf(&b, "D")
-	}
-	if p.GetInitiateFileUpload() &&
-		p.GetRestoreFileVersion() &&
-		p.GetRestoreRecycleItem() {
-		fmt.Fprintf(&b, "NV")
-		if !isDir {
-			fmt.Fprintf(&b, "W")
-		}
-	}
-	if isDir &&
-		p.GetListContainer() &&
-		p.GetStat() &&
-		p.GetCreateContainer() &&
-		p.GetInitiateFileUpload() {
-		fmt.Fprintf(&b, "CK")
-	}
-	if grants.PermissionsEqual(p, conversions.NewSecureViewerRole().CS3ResourcePermissions()) {
-		fmt.Fprintf(&b, "X")
-	}
-	return b.String()
 }
 
 // CompleteRootID completes a bare driveId ("storage$space") to the root
