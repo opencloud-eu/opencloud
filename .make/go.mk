@@ -17,6 +17,12 @@ SOURCES ?= $(shell find . -name "*.go" -type f -not -path "./node_modules/*")
 
 TAGS ?=
 
+# COVER=1 builds a binary that writes coverage counters to $GOCOVERDIR when it exits,
+# e.g. to measure the coverage of the acceptance tests
+ifdef COVER
+	COVER_FLAGS := -cover -coverpkg=$(OC_REPO)/...
+endif
+
 ifndef OUTPUT
 	ifneq ($(CI_COMMIT_TAG),)
 		OUTPUT ?= $(subst v,,$(CI_COMMIT_TAG))
@@ -99,7 +105,7 @@ build: $(BIN)/$(EXECUTABLE)
 build-debug: $(BIN)/$(EXECUTABLE)-debug
 
 $(BIN)/$(EXECUTABLE): $(SOURCES)
-	$(GOBUILD) -v -tags '$(TAGS)' -ldflags '$(LDFLAGS)' -o $@ ./cmd/$(NAME)
+	$(GOBUILD) -v -tags '$(TAGS)' -ldflags '$(LDFLAGS)' $(COVER_FLAGS) -o $@ ./cmd/$(NAME)
 
 $(BIN)/$(EXECUTABLE)-debug: $(SOURCES)
 	$(GOBUILD) -v -tags '$(TAGS)' -ldflags '$(DEBUG_LDFLAGS)' -gcflags '$(GCFLAGS)' -o $@ ./cmd/$(NAME)

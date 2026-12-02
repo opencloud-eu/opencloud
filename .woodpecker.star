@@ -64,8 +64,10 @@ dirs = {
     "bannedPasswordList": "tests/config/woodpecker/banned-password-list.txt",
     "ocmProviders": "tests/config/woodpecker/providers.json",
     "opencloudBinPath": "opencloud/bin",
-    "opencloudBin": "opencloud/bin/opencloud",
+    "opencloudBin": "opencloud/bin/opencloud",  # built with -cover, see build()
     "opencloudBinArtifact": "opencloud-binary-amd64",
+    "serverControl": "/woodpecker/src/github.com/%s/server-control" % repo_slug,
+    "acceptanceCoverage": "/woodpecker/src/github.com/%s/coverage/acceptance" % repo_slug,
 }
 
 # OpenCloud URLs
@@ -297,6 +299,7 @@ config = {
                 "OC_AUDIT_ENABLED": True,
                 "OC_ADD_RUN_SERVICES": "audit",
             },
+            "coverage": True,
         },
         "searchContent": {
             "suites": [
@@ -814,22 +817,7 @@ def testOpencloud(ctx):
                 "mv coverage.out unit.coverage.out",
             ],
         },
-        {
-            "name": "codacy-coverage",
-            "image": CODACY_COVERAGE_REPORTER,
-            "environment": {
-                "CODACY_API_TOKEN": {
-                    "from_secret": "codacy_api_token",
-                },
-                "CODACY_ORGANIZATION_PROVIDER": "gh",
-                "CODACY_USERNAME": "opencloud-eu",
-                "CODACY_PROJECT_NAME": "opencloud",
-            },
-            "commands": [
-                "/app/codacy-coverage-reporter report --force-coverage-parser go -r unit.coverage.out",
-            ],
-        },
-    ]
+    ] + codacyCoverageReport("unit.coverage.out")
 
     pipeline = {
         "name": "test-lint-unit",
@@ -1266,6 +1254,7 @@ def localApiTestPipeline(ctx):
         "enableWatchFs": False,
         "ldapNeeded": False,
         "openSearch": False,
+        "coverage": False,
     }
 
     if "localApiTests" in config:
@@ -1326,11 +1315,13 @@ def localApiTestPipeline(ctx):
                                          with_wrapper = True,
                                          tika_enabled = params["tikaNeeded"],
                                          watch_fs_enabled = run_with_watch_fs,
+                                         coverage = params["coverage"],
                                      ) +
                                      (opencloudServer(storage, deploy_type = "federation", extra_server_environment = params["extraServerEnvironment"], watch_fs_enabled = run_with_watch_fs) if params["federationServer"] else []) +
                                      ((wopiCollaborationService("fakeoffice") + wopiCollaborationService("collabora") + wopiCollaborationService("onlyoffice")) if params["collaborationServiceNeeded"] else []) +
                                      (openCloudHealthCheck("wopi", ["wopi-collabora:9304", "wopi-onlyoffice:9304", "wopi-fakeoffice:9304"]) if params["collaborationServiceNeeded"] else []) +
                                      localApiTest(params["suites"], storage, params["extraTestEnvironment"], run_with_remote_php) +
+                                     ((stopOpencloudServer() + acceptanceCoverage()) if params["coverage"] else []) +
                                      logRequests(),
                             "services": (emailService() if params["emailNeeded"] else []) +
                                         (clamavService() if params["antivirusNeeded"] else []) +
@@ -2382,7 +2373,7 @@ def notifyMatrixCheckSteps(ctx, depends_on):
         "name": "all-checks-finished",
         "skip_clone": True,
         "depends_on": depends_on,
-        "steps": [
+        "steps": codacyCoverageFinal() + [
             {
                 "name": "notify-matrix",
                 "image": OC_CI_GOLANG,
@@ -2427,7 +2418,19 @@ def notifyMatrixCheckSteps(ctx, depends_on):
 
     return result
 
-def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False):
+def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False, coverage = False):
+    """
+    Starts an OpenCloud server in a detached step.
+
+    Args:
+        coverage (bool): Let the server run until stopOpencloudServer() stops it
+            gracefully, so that it writes its coverage counters to
+            dirs["acceptanceCoverage"] (see acceptanceCoverage()), and its step ends
+            successfully instead of being killed with the workflow.
+
+    Returns:
+        list: The steps that start the server and wait for it.
+    """
     user = "0:0"
     container_name = OC_SERVER_NAME
     environment = {
@@ -2535,6 +2538,9 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     if watch_fs_enabled:
         environment["STORAGE_USERS_POSIX_WATCH_FS"] = True
 
+    if coverage:
+        environment["GOCOVERDIR"] = dirs["acceptanceCoverage"]
+
     for item in extra_server_environment:
         environment[item] = extra_server_environment[item]
 
@@ -2542,14 +2548,20 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         "env | sort",
     ]
     if with_wrapper:
-        server_commands += [
-            "make -C %s build" % dirs["ocWrapper"],
-            "%s/bin/ocwrapper serve --bin %s --url %s --admin-username admin --admin-password admin" % (dirs["ocWrapper"], dirs["opencloudBin"], environment["OC_URL"]),
-        ]
+        server_commands.append("make -C %s build" % dirs["ocWrapper"])
+        server_command = "%s/bin/ocwrapper serve --bin %s --url %s --admin-username admin --admin-password admin" % (dirs["ocWrapper"], dirs["opencloudBin"], environment["OC_URL"])
     else:
-        server_commands.append(
-            "%s server" % dirs["opencloudBin"],
+        server_command = "%s server" % dirs["opencloudBin"]
+
+    if coverage:
+        server_command = "bash %s/tests/config/woodpecker/run-opencloud-server.sh %s %s %s%s" % (
+            dirs["base"],
+            dirs["serverControl"],
+            container_name,
+            "--wrapper http://localhost:5200 " if with_wrapper else "",
+            server_command,
         )
+    server_commands.append(server_command)
 
     wait_for_opencloud = {
         "name": "wait-for-%s" % container_name,
@@ -2572,7 +2584,9 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
                 "user": user,
             },
         },
-        "commands": [
+        "commands": ([
+            "mkdir -p %s" % dirs["acceptanceCoverage"],
+        ] if coverage else []) + [
             "%s init --insecure true" % dirs["opencloudBin"],
             "cat $OC_CONFIG_DIR/opencloud.yaml",
             "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
@@ -2590,6 +2604,121 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         steps[1]["depends_on"] = depends_on
 
     return steps
+
+def stopOpencloudServer(container_name = OC_SERVER_NAME):
+    """
+    Stops an OpenCloud server gracefully and waits until it is stopped.
+
+    Only for a server started with opencloudServer(coverage = True).
+    Runs when the tests failed, too.
+
+    Args:
+        container_name (str): The name of the server's container.
+
+    Returns:
+        list: The step that stops the server.
+    """
+    return [{
+        "name": "stop-%s" % container_name,
+        "image": OC_CI_ALPINE,
+        "commands": [
+            "mkdir -p %s" % dirs["serverControl"],
+            "touch %s/%s.stop" % (dirs["serverControl"], container_name),
+            "timeout 120 sh -c 'until [ -f %s/%s.stopped ]; do sleep 1; done'" % (dirs["serverControl"], container_name),
+        ],
+        "when": {
+            "status": [
+                "success",
+                "failure",
+            ],
+        },
+    }]
+
+def acceptanceCoverage():
+    """
+    Sends the coverage of the acceptance tests to Codacy.
+
+    Converts the coverage counters that the servers wrote
+    (see opencloudServer(coverage = True)) into a report. Needs the servers
+    to be stopped first (see stopOpencloudServer()).
+
+    Returns:
+        list: The steps that create and send the report.
+    """
+    return [{
+        "name": "coverage-report",
+        "image": OC_CI_GOLANG,
+        "commands": [
+            "go tool covdata percent -i=%s" % dirs["acceptanceCoverage"],
+            "go tool covdata textfmt -i=%s -o acceptance.coverage.out" % dirs["acceptanceCoverage"],
+        ],
+        "when": {
+            "status": [
+                "success",
+                "failure",
+            ],
+        },
+    }] + codacyCoverageReport("acceptance.coverage.out", when_failed = True)
+
+def codacyCoverageEnvironment():
+    return {
+        "CODACY_API_TOKEN": {
+            "from_secret": "codacy_api_token",
+        },
+        "CODACY_ORGANIZATION_PROVIDER": "gh",
+        "CODACY_USERNAME": "opencloud-eu",
+        "CODACY_PROJECT_NAME": "opencloud",
+    }
+
+def codacyCoverageReport(report, when_failed = False):
+    """
+    Sends a Go coverage report to Codacy as one part of the coverage of the commit.
+
+    Codacy shows the coverage once codacyCoverageFinal() says that all parts are there.
+
+    Args:
+        report (str): The path of the report.
+        when_failed (bool): Send it when an earlier step failed, too.
+
+    Returns:
+        list: The step that sends the report.
+    """
+    step = {
+        "name": "codacy-coverage",
+        "image": CODACY_COVERAGE_REPORTER,
+        "environment": codacyCoverageEnvironment(),
+        "commands": [
+            "/app/codacy-coverage-reporter report --partial --commit-uuid $CI_COMMIT_SHA --force-coverage-parser go -r %s" % report,
+        ],
+    }
+    if when_failed:
+        step["when"] = {
+            "status": [
+                "success",
+                "failure",
+            ],
+        }
+    return [step]
+
+def codacyCoverageFinal():
+    """
+    Tells Codacy that all parts of the coverage of the commit were sent.
+
+    See codacyCoverageReport().
+
+    Returns:
+        list: The step that tells it.
+    """
+    return [{
+        "name": "codacy-coverage-final",
+        "image": CODACY_COVERAGE_REPORTER,
+        "environment": codacyCoverageEnvironment(),
+        "commands": [
+            # fails when no pipeline sent a part, e.g. when a pull request changes no Go code:
+            # that's no reason to fail the CI
+            "/app/codacy-coverage-reporter final --commit-uuid $CI_COMMIT_SHA || echo 'no coverage sent to Codacy'",
+        ],
+    }]
 
 def startOpenCloudService(service = None, name = None, environment = {}):
     """
@@ -2641,7 +2770,9 @@ def build():
             "name": "build",
             "image": OC_CI_GOLANG,
             "commands": [
-                "for i in $(seq 3); do make -C opencloud build && break || sleep 1; done",
+                # with -cover, so that the acceptance tests can measure their coverage (see opencloudServer(coverage = True)),
+                # the other tests just don't set $GOCOVERDIR
+                "for i in $(seq 3); do make -C opencloud build COVER=1 && break || sleep 1; done",
             ],
             "environment": CI_HTTP_PROXY_ENV,
         },
