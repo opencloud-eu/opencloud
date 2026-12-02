@@ -463,8 +463,10 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 	if w.cache != nil {
 		cached, err := w.cache.Get(cacheKey)
 		switch {
+		case err == nil && cached != nil:
+			return Thumbnail{Data: cached.Data, ContentType: outputType}, nil
 		case err == nil:
-			return Thumbnail{Data: cached, ContentType: outputType}, nil
+			// a thumbnail entry is never empty, so this one is made again
 		case !errors.Is(err, cache.ErrCacheMiss):
 			// a miss is the normal answer; anything else is the cache itself
 			// failing, and the thumbnail is made again without a word otherwise
@@ -509,7 +511,7 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 	}
 
 	if w.cache != nil {
-		if err := w.cache.Put(cacheKey, thumbBytes); err != nil {
+		if err := w.cache.Put(cacheKey, &thumbnail.Image{ContentType: outputType, Data: thumbBytes}); err != nil {
 			logger.Debug().Err(err).Msg("could not cache thumbnail")
 		}
 	}
@@ -546,13 +548,13 @@ func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta
 	if converter != nil && w.cache != nil {
 		sourceKey = sourceStorageKey(checksum, mimeType, converter.Name())
 		if cached, err := w.cache.Get(sourceKey); err == nil {
-			if len(cached) == 0 {
+			if cached == nil {
 				return nil, "", nil, ErrNoThumbnail
 			}
 
 			//the cache holds bytes, so the type comes from them: the generator
 			//sniffs them too, this only tells it what to expect
-			return bytes.NewReader(cached), http.DetectContentType(cached), func() {}, nil
+			return bytes.NewReader(cached.Data), http.DetectContentType(cached.Data), func() {}, nil
 		}
 	}
 
@@ -582,7 +584,7 @@ func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta
 		logger.Debug().Err(err).Msg("could not convert file to image")
 		return nil, "", nil, fmt.Errorf("%w: could not get image", ErrNotFound)
 	}
-	w.rememberSource(sourceKey, img.Data)
+	w.rememberSource(sourceKey, img)
 
 	return bytes.NewReader(img.Data), img.ContentType, func() {}, nil
 }
@@ -596,11 +598,11 @@ const maxCachedSourceBytes = 8 << 20
 // rememberSource keeps what an extractor made of a file, or the empty entry
 // that says it made nothing. An image too large to keep is simply not kept:
 // the extraction runs again next time, which costs time, not correctness.
-func (w *ThumbnailWorkflow) rememberSource(key string, data []byte) {
-	if w.cache == nil || len(data) > maxCachedSourceBytes {
+func (w *ThumbnailWorkflow) rememberSource(key string, img *thumbnail.Image) {
+	if w.cache == nil || (img != nil && len(img.Data) > maxCachedSourceBytes) {
 		return
 	}
-	_ = w.cache.Put(key, data)
+	_ = w.cache.Put(key, img)
 }
 
 // supportsMimeType reports whether a preview is attempted for the type: the

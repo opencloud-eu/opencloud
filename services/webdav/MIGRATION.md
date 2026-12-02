@@ -32,9 +32,7 @@ Nothing has to be set in the single binary. The URL may also point at a real
 | `THUMBNAILS_RESOLUTIONS` | `WEBDAV_THUMBNAILS_RESOLUTIONS` | a ladder of edge lengths, not a list of boxes |
 | `THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` | `OC_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` | read by webdav, the generator and graph (for space images), which have to agree; the old name still wins over the new one in all three, so drop it when setting the new one |
 | `THUMBNAILS_TXT_FONTMAP_FILE` | `WEBDAV_THUMBNAILS_TXT_FONTMAP_FILE` | webdav renders text before it posts |
-| `THUMBNAILS_FILESYSTEMSTORAGE_ROOT` | `WEBDAV_THUMBNAILS_CACHE_DIR` | the old name is the directory that holds `files/`, and the cache goes into `cache/` next to it; the new one is the directory itself |
-
-The thumbnail cache has to be reachable by the webdav container after the move.
+| `THUMBNAILS_FILESYSTEMSTORAGE_ROOT` | none | the cache is kept in NATS now (`WEBDAV_THUMBNAILS_CACHE_BACKEND`), not in a directory, so the old name is not read anymore |
 
 ### Settings that are gone
 
@@ -75,7 +73,6 @@ webdav:
     resolutions: ["16", "32", "2048"]
     max_input_image_file_size: 50MB
     txt_fontmap_file: /etc/opencloud/fontmap.json
-    cache_dir: /var/lib/opencloud/thumbnails/cache
 thumbnails:
   thumbnail:
     max_input_image_file_size: 50MB
@@ -98,12 +95,10 @@ source size instead. `fit-in` still never enlarges.
 
 The cache key covers the snapped box, the operation, the output format and the
 file's type, so the cache is cold after the update and fills again as previews are
-requested. It is kept in `$OC_BASE_DATA_PATH/thumbnails/cache` now. The thumbnails
-the previous version wrote to `$OC_BASE_DATA_PATH/thumbnails/files` are never read
-again, so that directory can be deleted. Where a volume is mounted at
-`thumbnails/files` itself rather than at its parent, `WEBDAV_THUMBNAILS_CACHE_DIR`
-has to point at that mount, or the cache is written next to the volume instead of
-onto it.
+requested. It is kept in a JetStream object store in NATS now, so a volume for it
+is no longer needed. Nothing under `$OC_BASE_DATA_PATH/thumbnails` is read again
+(neither `files/` of the thumbnails service nor `cache/` of earlier webdav
+versions), so that directory can be deleted.
 
 Which types a preview is announced and attempted for is one list for webdav, graph
 and the PROPFIND property, set through `OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES`. A type the

@@ -86,12 +86,16 @@ The webdav service caches the thumbnails it generates. Choose a backend with `WE
 
 | Backend          | Use case                                                                   |
 | ---------------- | -------------------------------------------------------------------------- |
-| `file` (default) | single instance, entries under `$OC_BASE_DATA_PATH/thumbnails/cache`, change with `WEBDAV_THUMBNAILS_CACHE_DIR` |
-| `s3`             | several instances behind a load balancer that share one cache              |
+| `nats` (default) | a JetStream object store, in the NATS built into OpenCloud unless `WEBDAV_THUMBNAILS_CACHE_STORE_NODES` names another one; shared by all instances on the same NATS |
+| `s3`             | an S3 bucket, for a cache outside NATS                                     |
 | `memory`         | bounded, drops its oldest entries first                                    |
 | `none`           | turns caching off on purpose                                               |
 
+`nats` keeps the thumbnails in the bucket `WEBDAV_THUMBNAILS_CACHE_STORE_DATABASE` (default `thumbnails`), which it creates when it is missing. Like the other services that keep data in NATS, webdav waits for NATS when it starts, logs a lost connection, and shuts down when the connection is closed for good. `file`, the default of earlier versions, is read as `nats`, and the directory the file cache used (`$OC_BASE_DATA_PATH/thumbnails`) is not read anymore and can be deleted.
+
 `s3` needs a bucket, a region and credentials. A service other than AWS also needs `WEBDAV_THUMBNAILS_CACHE_S3_ENDPOINT`, and it is always addressed over https. While previews are enabled, an unknown backend or an incomplete `s3` configuration fails at startup rather than running without a cache.
+
+Every entry keeps the type of its image next to its bytes: `nats` in a header on the object, `s3` as the object's `Content-Type`.
 
 ##### What Is Cached
 
@@ -103,7 +107,9 @@ A failed extraction (Tika unreachable, preset not active, a broken file) is not 
 
 ##### Expiry
 
-Entries never expire. A changed file gets new entries, because the key contains the file's checksum. An extractor that learns a new format, however, does not revisit files it has already answered for. After such an upgrade (a new Apache Tika release, for example), empty the cache (`WEBDAV_THUMBNAILS_CACHE_DIR`, or the bucket) so those files are asked again.
+With `nats`, `WEBDAV_THUMBNAILS_CACHE_TTL` drops an entry that long after it was made, and `WEBDAV_THUMBNAILS_CACHE_MAX_SIZE` bounds the bucket. A full bucket does not drop old entries to make room, it refuses new ones: those thumbnails are then made on every request until the TTL frees room, so set both together. Without them, and with the other backends, entries never expire.
+
+A changed file gets new entries, because the key contains the file's checksum. An extractor that learns a new format, however, does not revisit files it has already answered for. After such an upgrade (a new Apache Tika release, for example), empty the cache (the NATS or S3 bucket) so those files are asked again.
 
 #### Thumbnail Query String Parameters
 
@@ -183,4 +189,4 @@ See the [search](https://github.com/opencloud-eu/opencloud/tree/main/services/se
 
 ## Scalability
 
-The webdav service persists generated thumbnails to its thumbnail cache (file backend by default). When running multiple instances behind a load balancer, point `WEBDAV_THUMBNAILS_CACHE_BACKEND` at a shared `s3` bucket so all instances read and write the same cache; otherwise each instance keeps its own on-disk cache.
+The webdav service persists generated thumbnails to its thumbnail cache. The default `nats` backend is shared by all instances connected to the same NATS, so several instances behind a load balancer read and write one cache without further setup. `s3` is shared the same way.

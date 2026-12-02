@@ -48,10 +48,12 @@ func DefaultConfig() *config.Config {
 		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,
 
 		Thumbnails: config.Thumbnails{
-			GeneratorURL:     "http://127.0.0.1:9186",
-			GeneratorTimeout: "30s",
-			MaxInputFileSize: ocdefaults.ThumbnailsMaxInputImageFileSize,
-			CacheBackend:     "file",
+			GeneratorURL:       "http://127.0.0.1:9186",
+			GeneratorTimeout:   "30s",
+			MaxInputFileSize:   ocdefaults.ThumbnailsMaxInputImageFileSize,
+			CacheBackend:       "nats",
+			CacheStoreNodes:    []string{"127.0.0.1:9233"},
+			CacheStoreDatabase: "thumbnails",
 			Resolutions: []string{
 				"16", "32", "64", "128", "192", "256", "320", "384", "448",
 				"512", "640", "768", "1024", "1280", "1920", "2048",

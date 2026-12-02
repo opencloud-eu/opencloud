@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -192,17 +191,26 @@ func newThumbnailWorkflow(conf *config.Config, sourceTypes thumbnail.SourceTypes
 		conf.Thumbnails.CacheS3SecretKey,
 	)
 
-	// the new setting wins, the deprecated one is the fallback, and an empty
-	// result lets the cache use its own default directory. The old setting named
-	// the root the thumbnails service kept a files/ directory in. The cache goes
-	// next to it, not into it, because nothing in files/ is read again and that
-	// directory can then be deleted as a whole.
-	cacheDir := conf.Thumbnails.CacheDir
-	if cacheDir == "" && conf.Thumbnails.FilesystemStorageRoot != "" {
-		cacheDir = filepath.Join(conf.Thumbnails.FilesystemStorageRoot, "cache")
+	cacheMaxSize, err := generator.ParseMaxInputFileSize(conf.Thumbnails.CacheMaxSize)
+	if err != nil {
+		return nil, fmt.Errorf("parse thumbnail cache max size: %w", err)
+	}
+	natscfg := cache.NatsCacheConfig{
+		Nodes:                conf.Thumbnails.CacheStoreNodes,
+		Bucket:               conf.Thumbnails.CacheStoreDatabase,
+		AuthUsername:         conf.Thumbnails.CacheAuthUsername,
+		AuthPassword:         conf.Thumbnails.CacheAuthPassword,
+		EnableTLS:            conf.Thumbnails.CacheEnableTLS,
+		TLSInsecure:          conf.Thumbnails.CacheTLSInsecure,
+		TLSRootCACertificate: conf.Thumbnails.CacheTLSRootCACertificate,
+		TTL:                  conf.Thumbnails.CacheTTL,
+		MaxBytes:             int64(cacheMaxSize),
+	}
+	if conf.Thumbnails.CacheBackend == "file" {
+		logger.Warn().Msg("the file thumbnail cache is replaced by NATS, set WEBDAV_THUMBNAILS_CACHE_BACKEND to nats; the old cache directory can be deleted")
 	}
 
-	c, err := cache.NewThumbnailCache(conf.Thumbnails.CacheBackend, cacheDir, s3cfg)
+	c, err := cache.NewThumbnailCache(conf.Thumbnails.CacheBackend, natscfg, s3cfg, logger)
 	if err != nil {
 		return nil, err
 	}
