@@ -89,6 +89,9 @@ func Create(cfg *config.Config) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if expiry <= 0 {
+				return fmt.Errorf("the expiration must be positive, e.g. 72h")
+			}
 
 			appPassword, err := next.GenerateAppPassword(granteeCtx, &applicationsv1beta1.GenerateAppPasswordRequest{
 				TokenScope: scopes,

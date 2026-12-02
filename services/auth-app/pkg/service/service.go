@@ -101,6 +101,11 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error parsing expiry. Use e.g. 30m or 72h", http.StatusBadRequest)
 		return
 	}
+	if expiry <= 0 {
+		sublog.Info().Str("duration", q.Get("expiry")).Msg("expiry is not positive")
+		http.Error(w, "expiry must be positive. Use e.g. 30m or 72h", http.StatusBadRequest)
+		return
+	}
 
 	label := q.Get("label")
 	if label == "" {

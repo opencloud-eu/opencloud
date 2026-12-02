@@ -292,3 +292,17 @@ func TestHandleCreateLabel(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleCreateRefusesAnExpiryThatIsNotPositive(t *testing.T) {
+	for _, expiry := range []string{"0s", "-1h", "-30m"} {
+		t.Run(expiry, func(t *testing.T) {
+			// no app password is generated: the mock fails on any call
+			gwc := cs3mocks.NewGatewayAPIClient(t)
+
+			rec := httptest.NewRecorder()
+			newTestService(t, gwc, false).ServeHTTP(rec, newCreateRequest(t, "expiry="+expiry, userRoleID))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		})
+	}
+}
