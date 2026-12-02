@@ -1214,8 +1214,10 @@ type unreachableExtractions struct {
 	last    error
 }
 
+// err reports the outage as soon as one file could not be extracted because
+// tika or the file was out of reach. The error matches content.ErrUnreachable.
 func (u *unreachableExtractions) err() error {
-	if !u.tripped {
+	if u.files == 0 {
 		return nil
 	}
 	return fmt.Errorf("tika or the files were out of reach, %d files indexed by name only: %w", u.files, u.last)

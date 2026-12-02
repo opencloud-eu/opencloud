@@ -1,19 +1,21 @@
 package event
 
 import (
+	"errors"
 	"sync"
 	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 )
 
 // SpaceDebouncer debounces operations on spaces for a configurable amount of time
 type SpaceDebouncer struct {
 	after      time.Duration
 	timeout    time.Duration
-	f          func(id *provider.StorageSpaceId, force bool)
+	f          func(id *provider.StorageSpaceId, force bool) error
 	pending    map[string]*workItem
 	inProgress sync.Map
 
@@ -32,7 +34,7 @@ type workItem struct {
 type AckFunc func() error
 
 // NewSpaceDebouncer returns a new SpaceDebouncer instance
-func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provider.StorageSpaceId, force bool), logger log.Logger) *SpaceDebouncer {
+func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provider.StorageSpaceId, force bool) error, logger log.Logger) *SpaceDebouncer {
 	return &SpaceDebouncer{
 		after:      d,
 		timeout:    timeout,
@@ -45,8 +47,9 @@ func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provid
 
 // Debounce restarts the debounce timer for the given space. If force is set,
 // the scheduled run is a forced one. A pending run stays forced even if it is
-// debounced again without force.
-func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, force bool) {
+// debounced again without force. When the run fails because tika or the files
+// are unreachable, nack is called instead of ack so the event is redelivered.
+func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack AckFunc, force bool) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
@@ -83,8 +86,16 @@ func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, forc
 		}()
 		d.mutex.Unlock() // release the lock early to allow other goroutines to debounce
 
-		d.f(id, force)
+		err := d.f(id, force)
 		go func() {
+			if nack != nil && errors.Is(err, content.ErrUnreachable) {
+				d.log.Warn().Err(err).Msg("nacking event because tika or the files are unreachable")
+				nackErr := nack()
+				if nackErr != nil {
+					d.log.Error().Err(nackErr).Msg("error while nacking event")
+				}
+				return
+			}
 			if ack != nil {
 				if err := ack(); err != nil {
 					d.log.Error().Err(err).Msg("error while acknowledging event")

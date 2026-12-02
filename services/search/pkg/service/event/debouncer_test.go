@@ -1,6 +1,8 @@
 package event_test
 
 import (
+	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/service/event"
 )
 
@@ -25,30 +28,31 @@ var _ = Describe("SpaceDebouncer", func() {
 
 	BeforeEach(func() {
 		callCount = atomic.Int32{}
-		debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(id *sprovider.StorageSpaceId, _ bool) {
+		debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(id *sprovider.StorageSpaceId, _ bool) error {
 			if id.OpaqueId == "spaceid" {
 				callCount.Add(1)
 			}
+			return nil
 		}, log.NewLogger())
 	})
 
 	It("debounces", func() {
-		debouncer.Debounce(spaceid, nil, false)
-		debouncer.Debounce(spaceid, nil, false)
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 		Eventually(func() int {
 			return int(callCount.Load())
 		}, "200ms").Should(Equal(1))
 	})
 
 	It("works multiple times", func() {
-		debouncer.Debounce(spaceid, nil, false)
-		debouncer.Debounce(spaceid, nil, false)
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 		time.Sleep(100 * time.Millisecond)
 
-		debouncer.Debounce(spaceid, nil, false)
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 
 		Eventually(func() int {
 			return int(callCount.Load())
@@ -59,18 +63,19 @@ var _ = Describe("SpaceDebouncer", func() {
 		// runs block until released, so the first one is still in progress for
 		// as long as the test needs it, however slow the machine is
 		release := make(chan struct{})
-		debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 5*time.Second, func(id *sprovider.StorageSpaceId, _ bool) {
+		debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 5*time.Second, func(id *sprovider.StorageSpaceId, _ bool) error {
 			if id.OpaqueId == "spaceid" {
 				callCount.Add(1)
 			}
 			<-release
+			return nil
 		}, log.NewLogger())
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 		Eventually(func() int {
 			return int(callCount.Load())
 		}, "2000ms").Should(Equal(1))
 
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 		// shouldn't trigger as the other run is still in progress
 		Consistently(func() int {
 			return int(callCount.Load())
@@ -83,10 +88,11 @@ var _ = Describe("SpaceDebouncer", func() {
 	})
 
 	It("fires at the timeout even when continuously debounced", func() {
-		debouncer = event.NewSpaceDebouncer(100*time.Millisecond, 250*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) {
+		debouncer = event.NewSpaceDebouncer(100*time.Millisecond, 250*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) error {
 			if id.OpaqueId == "spaceid" {
 				callCount.Add(1)
 			}
+			return nil
 		}, log.NewLogger())
 
 		// Reset the debounce timer every 50ms (shorter than the 100ms debounce
@@ -95,11 +101,11 @@ var _ = Describe("SpaceDebouncer", func() {
 		// a Debounce call arriving right after the timeout fires would find
 		// pending empty and schedule a second workItem, breaking the assertion
 		// below that the work function is invoked exactly once.
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 		for i := 0; i < 4 && callCount.Load() == 0; i++ {
 			time.Sleep(50 * time.Millisecond)
 			if callCount.Load() == 0 {
-				debouncer.Debounce(spaceid, nil, false)
+				debouncer.Debounce(spaceid, nil, nil, false)
 			}
 		}
 
@@ -116,29 +122,31 @@ var _ = Describe("SpaceDebouncer", func() {
 	})
 
 	It("runs once when the debounce timer and the timeout are due together", func() {
-		debouncer = event.NewSpaceDebouncer(20*time.Millisecond, 20*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) {
+		debouncer = event.NewSpaceDebouncer(20*time.Millisecond, 20*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) error {
 			if id.OpaqueId == "spaceid" {
 				callCount.Add(1)
 			}
+			return nil
 		}, log.NewLogger())
 
 		for i := 0; i < 10; i++ {
 			callCount.Store(0)
-			debouncer.Debounce(spaceid, nil, false)
+			debouncer.Debounce(spaceid, nil, nil, false)
 			time.Sleep(60 * time.Millisecond)
 			Expect(int(callCount.Load())).To(Equal(1), "iteration %d", i)
 		}
 	})
 
 	It("doesn't run the timeout function if the work function has been called", func() {
-		debouncer = event.NewSpaceDebouncer(100*time.Millisecond, 250*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) {
+		debouncer = event.NewSpaceDebouncer(100*time.Millisecond, 250*time.Millisecond, func(id *sprovider.StorageSpaceId, _ bool) error {
 			if id.OpaqueId == "spaceid" {
 				callCount.Add(1)
 			}
+			return nil
 		}, log.NewLogger())
 
 		// Initial call to start the timers
-		debouncer.Debounce(spaceid, nil, false)
+		debouncer.Debounce(spaceid, nil, nil, false)
 
 		// Wait for the debounce timer to fire
 		Eventually(func() int {
@@ -157,7 +165,7 @@ var _ = Describe("SpaceDebouncer", func() {
 			return nil
 		}
 
-		debouncer.Debounce(spaceid, ackFunc, false)
+		debouncer.Debounce(spaceid, ackFunc, nil, false)
 
 		Eventually(func() int {
 			return int(callCount.Load())
@@ -181,12 +189,12 @@ var _ = Describe("SpaceDebouncer", func() {
 		}
 
 		// First call, sets up the trigger
-		debouncer.Debounce(spaceid, firstAckFunc, false)
+		debouncer.Debounce(spaceid, firstAckFunc, nil, false)
 		Expect(firstAckCalled.Load()).To(BeFalse())
 		Expect(secondAckCalled.Load()).To(BeFalse())
 
 		// Second call, should call its ack immediately
-		debouncer.Debounce(spaceid, secondAckFunc, false)
+		debouncer.Debounce(spaceid, secondAckFunc, nil, false)
 		Eventually(func() bool {
 			return secondAckCalled.Load()
 		}, "50ms").Should(BeTrue())
@@ -202,21 +210,95 @@ var _ = Describe("SpaceDebouncer", func() {
 		}, "200ms").Should(BeTrue())
 	})
 
+	Describe("nack", func() {
+		var (
+			ackCalled  atomic.Bool
+			nackCalled atomic.Bool
+			ackFunc    = func() error {
+				ackCalled.Store(true)
+				return nil
+			}
+			nackFunc = func() error {
+				nackCalled.Store(true)
+				return nil
+			}
+		)
+
+		BeforeEach(func() {
+			ackCalled = atomic.Bool{}
+			nackCalled = atomic.Bool{}
+		})
+
+		DescribeTable("acks or nacks the event depending on the result of the run",
+			func(result error, expectNack bool) {
+				debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(_ *sprovider.StorageSpaceId, _ bool) error {
+					callCount.Add(1)
+					return result
+				}, log.NewLogger())
+
+				debouncer.Debounce(spaceid, ackFunc, nackFunc, false)
+
+				Eventually(func() int {
+					return int(callCount.Load())
+				}, "200ms").Should(Equal(1))
+				Eventually(func() bool {
+					return ackCalled.Load() || nackCalled.Load()
+				}, "200ms").Should(BeTrue())
+				Expect(nackCalled.Load()).To(Equal(expectNack))
+				Expect(ackCalled.Load()).To(Equal(!expectNack))
+			},
+			Entry("acks when the run succeeds", nil, false),
+			Entry("acks when the run fails with another error", errors.New("boom"), false),
+			Entry("nacks when the run fails because tika or the file is unreachable", fmt.Errorf("%w: connection refused", content.ErrUnreachable), true),
+		)
+
+		It("acks, not nacks, an event that is coalesced into a pending run", func() {
+			debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(_ *sprovider.StorageSpaceId, _ bool) error {
+				callCount.Add(1)
+				return content.ErrUnreachable
+			}, log.NewLogger())
+
+			var secondAckCalled, secondNackCalled atomic.Bool
+			debouncer.Debounce(spaceid, nil, nil, false)
+			debouncer.Debounce(
+				spaceid,
+				func() error {
+					secondAckCalled.Store(true)
+					return nil
+				},
+				func() error {
+					secondNackCalled.Store(true)
+					return nil
+				},
+				false,
+			)
+
+			Eventually(func() bool {
+				return secondAckCalled.Load()
+			}, "50ms").Should(BeTrue())
+			Eventually(func() int {
+				return int(callCount.Load())
+			}, "200ms").Should(Equal(1))
+			Expect(secondNackCalled.Load()).To(BeFalse())
+		})
+	})
+
 	Describe("force", func() {
 		var forced atomic.Bool
 
 		BeforeEach(func() {
 			forced = atomic.Bool{}
-			debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(id *sprovider.StorageSpaceId, force bool) {
+			debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(id *sprovider.StorageSpaceId, force bool) error {
 				if id.OpaqueId == "spaceid" {
 					forced.Store(force)
 					callCount.Add(1)
 				}
+				return nil
 			}, log.NewLogger())
 		})
 
 		It("is not forced by default", func() {
-			debouncer.Debounce(spaceid, nil, false)
+			debouncer.Debounce(spaceid, nil, nil, false)
 			Eventually(func() int {
 				return int(callCount.Load())
 			}, "200ms").Should(Equal(1))
@@ -224,7 +306,7 @@ var _ = Describe("SpaceDebouncer", func() {
 		})
 
 		It("passes the force flag", func() {
-			debouncer.Debounce(spaceid, nil, true)
+			debouncer.Debounce(spaceid, nil, nil, true)
 			Eventually(func() int {
 				return int(callCount.Load())
 			}, "200ms").Should(Equal(1))
@@ -232,8 +314,8 @@ var _ = Describe("SpaceDebouncer", func() {
 		})
 
 		It("keeps a pending run forced when debounced again without force", func() {
-			debouncer.Debounce(spaceid, nil, true)
-			debouncer.Debounce(spaceid, nil, false)
+			debouncer.Debounce(spaceid, nil, nil, true)
+			debouncer.Debounce(spaceid, nil, nil, false)
 			Eventually(func() int {
 				return int(callCount.Load())
 			}, "200ms").Should(Equal(1))
@@ -241,8 +323,8 @@ var _ = Describe("SpaceDebouncer", func() {
 		})
 
 		It("upgrades a pending run to forced", func() {
-			debouncer.Debounce(spaceid, nil, false)
-			debouncer.Debounce(spaceid, nil, true)
+			debouncer.Debounce(spaceid, nil, nil, false)
+			debouncer.Debounce(spaceid, nil, nil, true)
 			Eventually(func() int {
 				return int(callCount.Load())
 			}, "200ms").Should(Equal(1))

@@ -316,7 +316,7 @@ var _ = Describe("Searchprovider", func() {
 				Expect(r.ExtractionFailure).To(BeNil())
 			})
 
-			It("indexes a file still out of reach by name without failing the walk", func() {
+			It("indexes a file still out of reach by name and reports it, even below the streak limit", func() {
 				files = []string{"gone.pdf", "report.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					if name == "gone.pdf" {
@@ -325,8 +325,11 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, nil
 				}
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(content.ErrUnreachable))
+				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
 				Expect(attempts).To(Equal(map[string]int{"gone.pdf": 6, "report.pdf": 1}))
+				Expect(upserted).To(HaveKey("storageid$spaceid!report.pdf"))
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
 			})
 

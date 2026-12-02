@@ -79,10 +79,12 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 		svc.events = append(svc.events, events.FileUploaded{})
 	}
 
-	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, func(id *provider.StorageSpaceId, force bool) {
-		if err := svc.index.IndexSpace(id, force); err != nil {
+	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, func(id *provider.StorageSpaceId, force bool) error {
+		err := svc.index.IndexSpace(id, force)
+		if err != nil {
 			svc.log.Error().Err(err).Interface("spaceID", id).Msg("error while indexing a space")
 		}
+		return err
 	}, svc.log)
 
 	return svc, nil
@@ -179,7 +181,7 @@ func (s Service) processEvent(e raw.Event) error {
 
 	debounce := func(id *provider.StorageSpaceId, force bool) {
 		ack = func() error { return nil }
-		s.indexSpaceDebouncer.Debounce(id, e.Ack, force)
+		s.indexSpaceDebouncer.Debounce(id, e.Ack, e.Nak, force)
 	}
 
 	var err error
