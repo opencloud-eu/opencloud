@@ -299,7 +299,6 @@ config = {
                 "OC_AUDIT_ENABLED": True,
                 "OC_ADD_RUN_SERVICES": "audit",
             },
-            "coverage": True,
         },
         "searchContent": {
             "suites": [
@@ -1254,7 +1253,8 @@ def localApiTestPipeline(ctx):
         "enableWatchFs": False,
         "ldapNeeded": False,
         "openSearch": False,
-        "coverage": False,
+        # measure the coverage of the tests, see opencloudServer(coverage = True)
+        "coverage": True,
     }
 
     if "localApiTests" in config:
@@ -1393,6 +1393,8 @@ def coreApiTestPipeline(ctx):
         "numberOfParts": 7,
         "skipExceptParts": [],
         "skip": False,
+        # measure the coverage of the tests, see opencloudServer(coverage = True)
+        "coverage": True,
     }
 
     pipelines = []
@@ -1437,6 +1439,7 @@ def coreApiTestPipeline(ctx):
                                          storage,
                                          with_wrapper = True,
                                          watch_fs_enabled = run_with_watch_fs,
+                                         coverage = params["coverage"],
                                      ) +
                                      coreApiTest(
                                          runPart,
@@ -1444,6 +1447,7 @@ def coreApiTestPipeline(ctx):
                                          run_with_remote_php,
                                          storage,
                                      ) +
+                                     ((stopOpencloudServer() + acceptanceCoverage()) if params["coverage"] else []) +
                                      logRequests(),
                             "services": redisForOCStorage(storage),
                             "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
