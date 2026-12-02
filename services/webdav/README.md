@@ -49,6 +49,8 @@ So `*` never sends an image to Tika. An image type that only Tika can read has t
 
 Set `OC_TIKA_URL` (or `WEBDAV_TIKA_URL`) to an Apache Tika server 4.2.0 or newer, started with `TIKA_PRESETS=thumbnail`. The webdav service calls `PUT /unpack/preset/thumbnail`, which only exists with that preset active.
 
+The preset is configurable with `OC_TIKA_THUMBNAIL_PRESET` (or `WEBDAV_TIKA_THUMBNAIL_PRESET`), `thumbnail` by default. The service then calls `PUT /unpack/preset/<name>`, so a preset of your own has to be active on the Tika server. It has to bring the same filter as the built-in one and unpack only the raster images Tika marks as `THUMBNAIL` or `RENDERING`, because the service takes the first image in the answer as the thumbnail. The preset must not be empty. After changing the preset, empty the thumbnail cache (see Expiry below).
+
 The Tika list starts from a default list: the formats a Tika release serves a thumbnail for, which are documents, ebooks, office and iWork files, GeoGebra, audio cover art and camera raws. It is configured with these variables:
 
 - `OC_TIKA_ADDITIONAL_THUMBNAIL_MIME_TYPES` adds to the default list. This is the usual way to send more to Tika, including `*` for every type that no other rule claims.
@@ -103,7 +105,7 @@ A failed extraction (Tika unreachable, preset not active, a broken file) is not 
 
 ##### Expiry
 
-Entries never expire. A changed file gets new entries, because the key contains the file's checksum. An extractor that learns a new format, however, does not revisit files it has already answered for. After such an upgrade (a new Apache Tika release, for example), empty the cache (`WEBDAV_THUMBNAILS_CACHE_DIR`, or the bucket) so those files are asked again.
+Entries never expire. A changed file gets new entries, because the key contains the file's checksum. An extractor that learns a new format, however, does not revisit files it has already answered for. After such an upgrade (a new Apache Tika release, for example), or after changing `OC_TIKA_THUMBNAIL_PRESET`, empty the cache (`WEBDAV_THUMBNAILS_CACHE_DIR`, or the bucket) so those files are asked again.
 
 #### Thumbnail Query String Parameters
 

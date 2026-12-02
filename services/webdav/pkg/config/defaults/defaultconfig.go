@@ -45,6 +45,7 @@ func DefaultConfig() *config.Config {
 		WebdavNamespace:    "/users/{{.Id.OpaqueId}}",
 		RevaGateway:        shared.DefaultRevaConfig().Address,
 
+		TikaThumbnailPreset:    "thumbnail",
 		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,
 
 		Thumbnails: config.Thumbnails{
