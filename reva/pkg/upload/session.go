@@ -19,6 +19,7 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/gofrs/flock"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/renameio/v2"
 	"github.com/pkg/errors"
@@ -118,12 +119,37 @@ func (s *FileSession) WriteChunk(ctx context.Context, offset int64, src io.Reade
 		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: error opening upload file")
 		return 0, err
 	}
+	// tusd's lock only covers requests handled by this process. Requests for the same
+	// upload that another process handles on shared storage are kept out by a file lock.
+	// It is released only after the data is synced and the file closed, so the next
+	// holder sees the new size.
+	lock := flock.New(s.binPath())
+	locked, err := lock.TryLock()
+	if err != nil || !locked {
+		_ = file.Close()
+		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: upload file is locked by another request")
+		return 0, tusd.ErrFileLocked
+	}
 	defer func() {
 		// sync each chunk right away: the upload can be resumed after a crash, and slow
 		// disks are spared one large flush at the end of the upload
 		_ = disk.Fdatasync(file)
 		_ = file.Close()
+		_ = lock.Unlock()
 	}()
+
+	// The file is opened with O_APPEND, so a chunk always lands at the end of it. Refuse
+	// to write when that is not the offset the caller checked, e.g. because another
+	// request for the same upload has written to it since.
+	stat, err := file.Stat()
+	if err != nil {
+		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: error stating upload file")
+		return 0, err
+	}
+	if stat.Size() != offset {
+		log.Error().Str("uploadid", s.info.ID).Int64("offset", offset).Int64("size", stat.Size()).Msg("WriteChunk: upload file size does not match the offset")
+		return 0, tusd.ErrMismatchOffset
+	}
 
 	n, err := io.Copy(file, src)
 	if err != nil && err != io.ErrUnexpectedEOF {
