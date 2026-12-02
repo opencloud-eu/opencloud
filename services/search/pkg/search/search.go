@@ -1,10 +1,10 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -13,16 +13,16 @@ import (
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/conversions"
+	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/grants"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/kql"
-
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
-	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
+	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 )
@@ -33,16 +33,41 @@ import (
 // colliding with the old one. No migration; reindex to populate.
 const SchemaVersion = 5
 
-// the scope clause is removed together with the boolean operator that joins it to the rest of the query.
-var scopeRegex = regexp.MustCompile(`(?:(?:AND|OR)\s+)?scope:\s*([^" "\n\r]*)(?:\s+(?:AND|OR)\b)?`)
-
 // ErrResourceNotFound is returned when the index holds no document with the requested id
 var ErrResourceNotFound = errors.New("resource not found")
 
+// ErrOptimizeUnsupported is returned by an engine that leaves merging its
+// segments to the engine itself
+var ErrOptimizeUnsupported = errors.New("the search engine merges its index on its own")
+
+// ErrOptimizeInProgress is returned while another optimization of the index runs
+var ErrOptimizeInProgress = errors.New("the index is being optimized already")
+
+// IndexQuery is one search against the index. The engine owns the query it
+// is given and may rewrite it while compiling.
+type IndexQuery struct {
+	Query              *ast.Ast
+	Ref                *searchmsg.Reference
+	PageSize           *int32
+	Aggregations       []*searchsvc.AggregationOption
+	AggregationFilters []*searchsvc.AggregationFilter
+}
+
+// IndexResult is what the engine answers: the matches of one space and how
+// many there are in total.
+type IndexResult struct {
+	Matches      []*searchmsg.Match
+	TotalMatches int32
+	Aggregations []*searchsvc.AggregationResult
+}
+
 // Engine is the interface to the search engine
 type Engine interface {
-	Search(ctx context.Context, req *searchService.SearchIndexRequest) (*searchService.SearchIndexResponse, error)
+	Search(ctx context.Context, req *IndexQuery) (*IndexResult, error)
 	DocCount() (uint64, error)
+	// Optimize merges the segments of the index, ErrOptimizeUnsupported if the
+	// engine merges on its own
+	Optimize(ctx context.Context) error
 
 	Upsert(id string, r Resource) error
 	Move(id string, parentID string, targetPath string) error
@@ -110,16 +135,22 @@ var resourceFieldOverrides = sync.OnceValue(func() map[string]mapping.FieldOpts 
 	return map[string]mapping.FieldOpts{
 		// every keyword field searches case-insensitively and by word (name,
 		// title, the facets) unless opted out: ids are opaque, paths are POSIX,
-		// the mime type is normalized already, a tag is one label
-		"ID":                  {CaseInsensitive: &False, NoWordBreaker: &True},
-		"RootID":              {CaseInsensitive: &False, NoWordBreaker: &True},
-		"ParentID":            {CaseInsensitive: &False, NoWordBreaker: &True},
-		"Path":                {Type: mapping.TypePath, CaseInsensitive: &False},
+		// the mime type is normalized already, a tag is one label.
+		// Internal fields are no driveItem property: ids, flags, the content,
+		// and Favorites, which would list who favorited what.
+		"ID":                  {CaseInsensitive: &False, NoWordBreaker: &True, Internal: true},
+		"RootID":              {CaseInsensitive: &False, NoWordBreaker: &True, Internal: true},
+		"ParentID":            {CaseInsensitive: &False, NoWordBreaker: &True, Internal: true},
+		"Path":                {Type: mapping.TypePath, CaseInsensitive: &False, Internal: true},
 		"MimeType":            {CaseInsensitive: &False, NoWordBreaker: &True},
-		"Content":             {Type: mapping.TypeFulltext},
+		"Content":             {Type: mapping.TypeFulltext, Internal: true},
+		"Title":               {Internal: true},
+		"Type":                {Internal: true},
+		"Deleted":             {Internal: true},
+		"Hidden":              {Internal: true},
 		"Tags":                {NoWordBreaker: &True, IncludeInAll: &False},
-		"Favorites":           {NoWordBreaker: &True, IncludeInAll: &False, CaseInsensitive: &False}, // opaque user ids
-		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False},                       // opaque pairing uuid
+		"Favorites":           {NoWordBreaker: &True, IncludeInAll: &False, CaseInsensitive: &False, Internal: true}, // opaque user ids
+		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False},                                       // opaque pairing uuid
 		"location":            {Type: mapping.TypeGeopoint},
 	}
 })
@@ -166,8 +197,20 @@ func (ma matchArray) Len() int {
 func (ma matchArray) Swap(i, j int) {
 	ma[i], ma[j] = ma[j], ma[i]
 }
+
+// Less orders by score and breaks ties by id: without that, matches with the
+// same score change places between requests and pages overlap. The engines
+// order their pages the same way.
 func (ma matchArray) Less(i, j int) bool {
-	return ma[i].GetScore() > ma[j].GetScore()
+	if ma[i].GetScore() != ma[j].GetScore() {
+		return ma[i].GetScore() > ma[j].GetScore()
+	}
+	a, b := ma[i].GetEntity().GetId(), ma[j].GetEntity().GetId()
+	return cmp.Or(
+		cmp.Compare(a.GetStorageId(), b.GetStorageId()),
+		cmp.Compare(a.GetSpaceId(), b.GetSpaceId()),
+		cmp.Compare(a.GetOpaqueId(), b.GetOpaqueId()),
+	) < 0
 }
 
 func logDocCount(engine Engine, logger log.Logger) {
@@ -273,18 +316,27 @@ func CompleteRootID(v string) string {
 	return v
 }
 
+// ParseQuery parses a KQL query; what the parser rejects is a bad request.
+func ParseQuery(query string) (*ast.Ast, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, errtypes.BadRequest("empty query provided")
+	}
+
+	a, err := kql.Builder{}.Build(query)
+	if err != nil {
+		if kql.IsValidationError(err) {
+			return nil, errtypes.BadRequest(err.Error())
+		}
+		return nil, err
+	}
+
+	return a, nil
+}
+
 // PinnedRootID returns the single space root the query is pinned to via
 // top-level AND driveId/RootID conjuncts, or "". OR, NOT and group-nested
 // restrictions never pin: skipping a space would be wrong.
-func PinnedRootID(query string) string {
-	a, err := kql.Builder{}.Build(query)
-	if err != nil {
-		return ""
-	}
-	return pinnedRootID(a)
-}
-
-func pinnedRootID(a *ast.Ast) string {
+func PinnedRootID(a *ast.Ast) string {
 	pinned := ""
 	negated := false
 	for _, n := range a.Nodes {
@@ -323,14 +375,4 @@ func pinnedRootID(a *ast.Ast) string {
 		negated = false
 	}
 	return pinned
-}
-
-// ParseScope extract a scope value from the query string and returns search, scope strings
-func ParseScope(query string) (string, string) {
-	match := scopeRegex.FindStringSubmatch(query)
-	if len(match) >= 2 {
-		cut := match[0]
-		return strings.TrimSpace(strings.ReplaceAll(query, cut, "")), strings.TrimSpace(match[1])
-	}
-	return query, ""
 }

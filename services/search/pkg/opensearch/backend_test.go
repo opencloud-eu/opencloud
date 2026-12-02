@@ -2,17 +2,25 @@ package opensearch_test
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	sprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	opensearchgo "github.com/opensearch-project/opensearch-go/v4"
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
+	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+
+	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/pkg/log"
-	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/internal/opensearchtest"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/config/defaults"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/opensearch"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
@@ -41,6 +49,50 @@ var _ = Describe("Backend", func() {
 			backend, err := opensearch.NewBackend(context.Background(), "test-engine-new-engine", client, log.NopLogger())
 			Expect(backend).To(BeNil())
 			Expect(err).To(MatchError(opensearch.ErrUnhealthyCluster))
+		})
+	})
+
+	Describe("Search", func() {
+		const indexName = "opencloud-test-engine-search"
+
+		var (
+			tc      *opensearchtest.TestClient
+			backend *opensearch.Backend
+		)
+
+		BeforeEach(func() {
+			physical := opensearch.VersionedIndexName(indexName)
+
+			tc = opensearchtest.NewDefaultTestClient(GinkgoTB(), defaultConfig.Engine.OpenSearch.Client)
+			tc.Require.IndicesReset([]string{physical})
+			deleteIndexOnCleanup(tc, physical)
+
+			var err error
+			backend, err = opensearch.NewBackend(context.Background(), indexName, tc.Client(), log.NopLogger())
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("applies the default query template", func() {
+			keep := func(id, path, name string) search.Resource {
+				return search.Resource{ID: id, RootID: "1$2!2", Path: path, Document: content.Document{Name: name, Tags: []string{"keep"}}}
+			}
+			for _, r := range []search.Resource{
+				keep("1$2!2", ".", "root"),
+				keep("1$2!5", "./.space/readme.md", "readme.md"),
+				keep("1$2!6", "./child.pdf", "child.pdf"),
+			} {
+				Expect(backend.Upsert(r.ID, r)).To(Succeed())
+			}
+			template, err := search.ParseQueryTemplate(defaults.DefaultConfig().QueryTemplate)
+			Expect(err).ToNot(HaveOccurred())
+			query, err := search.ParseQuery(`tag:keep`)
+			Expect(err).ToNot(HaveOccurred())
+			space := &sprovider.StorageSpace{SpaceType: "personal", Root: &sprovider.ResourceId{StorageId: "1", SpaceId: "2", OpaqueId: "2"}}
+
+			res, err := backend.Search(context.Background(), &search.IndexQuery{Query: template.Expand(query, space)})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.Matches).To(HaveLen(1))
+			Expect(res.Matches[0].Entity.Name).To(Equal("child.pdf"))
 		})
 	})
 
@@ -147,9 +199,11 @@ var _ = Describe("Backend", func() {
 		})
 
 		tagHits := func(tag string) int {
-			res, err := backend.Search(context.Background(), &searchService.SearchIndexRequest{Query: `tag:("` + tag + `")`})
+			query, err := kql.Builder{}.Build(`tag:("` + tag + `")`)
 			Expect(err).ToNot(HaveOccurred())
-			return len(res.GetMatches())
+			res, err := backend.Search(context.Background(), &search.IndexQuery{Query: query})
+			Expect(err).ToNot(HaveOccurred())
+			return len(res.Matches)
 		}
 
 		It("rewrites tags and favorites and keeps the extracted fields", func() {
@@ -191,4 +245,47 @@ var _ = Describe("Backend", func() {
 			Expect(err).To(MatchError(search.ErrResourceNotFound))
 		})
 	})
+
+	Describe("Search", func() {
+		const indexName = "opencloud-test-engine-search-preference"
+
+		It("sends every search of a user to the same shard copies", func() {
+			physical := opensearch.VersionedIndexName(indexName)
+			cfg := defaultConfig.Engine.OpenSearch.Client
+			tc := opensearchtest.NewDefaultTestClient(GinkgoTB(), cfg)
+			tc.Require.IndicesReset([]string{physical})
+			deleteIndexOnCleanup(tc, physical)
+
+			searches := &searchRecorder{}
+			client, err := opensearchgoAPI.NewClient(opensearchgoAPI.Config{Client: opensearchgo.Config{
+				Addresses: cfg.Addresses, Username: cfg.Username, Password: cfg.Password, Transport: searches,
+			}})
+			Expect(err).ToNot(HaveOccurred())
+			backend, err := opensearch.NewBackend(context.Background(), indexName, client, log.NopLogger())
+			Expect(err).ToNot(HaveOccurred())
+
+			ctx := revactx.ContextSetUser(context.Background(), &userv1beta1.User{Id: &userv1beta1.UserId{OpaqueId: "einstein"}})
+			query, err := kql.Builder{}.Build("name:a")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = backend.Search(ctx, &search.IndexQuery{Query: query})
+			Expect(err).ToNot(HaveOccurred())
+			query, err = kql.Builder{}.Build("name:a")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = backend.Search(context.Background(), &search.IndexQuery{Query: query})
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(searches.preferences).To(Equal([]string{"user-einstein", ""}))
+		})
+	})
 })
+
+type searchRecorder struct {
+	preferences []string
+}
+
+func (r *searchRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/_search") {
+		r.preferences = append(r.preferences, req.URL.Query().Get("preference"))
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}

@@ -7,7 +7,7 @@ Feature: upload file
     Given using OCS API version "1"
     And user "Alice" has been created with default attributes
 
-  @smokeTest
+
   Scenario Outline: upload a file and check etag and download content
     Given using <dav-path-version> DAV path
     When user "Alice" uploads file with content "uploaded content" to "<file-name>" using the WebDAV API
@@ -334,7 +334,6 @@ Feature: upload file
       | sharee          | Brian        |
       | shareType       | user         |
       | permissionsRole | File Editor  |
-    And user "Brian" has a share "textfile.txt" synced
     When user "Brian" uploads file with content "" to shared resource "Shares/textfile.txt" using the WebDAV API
     Then the HTTP status code should be "204"
     And for user "Brian" the content of the file "/test.txt" of the space "Shares" should be ""

@@ -124,3 +124,19 @@ Also, see `./bin/ocwrapper help` for more information.
 
     - `200 OK` - OpenCloud server is stopped
     - `500 Internal Server Error` - Unable to stop OpenCloud server
+
+6.  `GET /audit`
+
+    Returns the audit records the OpenCloud server wrote to its output (the lines of JSON with an `event.name`), as a JSON array, since the start of the wrapper or the last `DELETE /audit`.
+
+    Returns:
+
+    - `200 OK` - the records, e.g. `[{"event.name": "opencloud.file.upload", ...}]`
+
+7.  `DELETE /audit`
+
+    Forgets the audit records kept so far, e.g. at the start of a scenario.
+
+    Returns:
+
+    - `200 OK` - the records are cleared

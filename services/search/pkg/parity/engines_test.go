@@ -13,13 +13,12 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
+	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
-	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/internal/opensearchtest"
 	bleveEngine "github.com/opencloud-eu/opencloud/services/search/pkg/bleve"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/opensearch"
-	bleveQuery "github.com/opencloud-eu/opencloud/services/search/pkg/query/bleve"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
@@ -82,7 +81,7 @@ func newBleve(fixtures []search.Resource) testEngine {
 	Expect(err).NotTo(HaveOccurred(), "failed to create the bleve index")
 	DeferCleanup(func() { _ = idx.Close() })
 
-	backend := bleveEngine.NewBackend(idx, bleveQuery.DefaultCreator, log.Logger{})
+	backend := bleveEngine.NewBackend(idx, log.Logger{})
 	load(backend, fixtures)
 
 	return testEngine{name: "bleve", backend: backend, settle: func() {}}
@@ -146,12 +145,12 @@ func badRequestAnswer(err error) []string {
 	return []string{"bad request"}
 }
 
-func reads(read func(*searchMessage.Match) string) func(*searchService.SearchIndexResponse) []string {
+func reads(read func(*searchMessage.Match) string) func(*search.IndexResult) []string {
 	return readsMany(func(m *searchMessage.Match) []string { return []string{read(m)} })
 }
 
-func readsMany(read func(*searchMessage.Match) []string) func(*searchService.SearchIndexResponse) []string {
-	return func(resp *searchService.SearchIndexResponse) []string {
+func readsMany(read func(*searchMessage.Match) []string) func(*search.IndexResult) []string {
+	return func(resp *search.IndexResult) []string {
 		if len(resp.Matches) != 1 {
 			return []string{fmt.Sprintf("%d matches", len(resp.Matches))}
 		}
@@ -168,10 +167,35 @@ func resourceID(id *searchMessage.ResourceID) string {
 	})
 }
 
-// ask runs a query and returns the matched names; an engine error is the
-// answer "error", so a query the engine rejects still shows in the matrix.
-func ask(e search.Engine, request *searchService.SearchIndexRequest) ([]string, error) {
-	resp, err := e.Search(context.Background(), request)
+// query parses KQL the way the service does: what the parser rejects is a bad
+// request before any engine sees it.
+func query(kqlQuery string, ref *searchMessage.Reference, limit int32) (*search.IndexQuery, error) {
+	a, err := search.ParseQuery(kqlQuery)
+	if err != nil {
+		return nil, err
+	}
+
+	request := &search.IndexQuery{Query: a, Ref: ref}
+	if limit != 0 {
+		request.PageSize = conversions.ToPointer(limit)
+	}
+
+	return request, nil
+}
+
+func run(e search.Engine, kqlQuery string, ref *searchMessage.Reference, limit int32) (*search.IndexResult, error) {
+	request, err := query(kqlQuery, ref, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.Search(context.Background(), request)
+}
+
+// ask runs a query and returns the matched names; an error is the answer
+// "error", so a query that is rejected still shows in the matrix.
+func ask(e search.Engine, kqlQuery string, ref *searchMessage.Reference, limit int32) ([]string, error) {
+	resp, err := run(e, kqlQuery, ref, limit)
 	if err != nil {
 		return []string{"error"}, err
 	}

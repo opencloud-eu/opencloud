@@ -15,12 +15,15 @@ import (
 	. "github.com/onsi/gomega"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/testing/protocmp"
 
+	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
@@ -95,7 +98,9 @@ var _ = Describe("Searchprovider", func() {
 		indexClient = &engineMocks.Engine{}
 		extractor = &contentMocks.Extractor{}
 
-		s = search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+		var err error
+		s, err = search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+		Expect(err).ToNot(HaveOccurred())
 
 		gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(&gateway.AuthenticateResponse{
 			Status: status.NewOK(ctx),
@@ -115,7 +120,8 @@ var _ = Describe("Searchprovider", func() {
 
 	Describe("New", func() {
 		It("returns a new instance", func() {
-			s := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+			s, err := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+			Expect(err).ToNot(HaveOccurred())
 			Expect(s).ToNot(BeNil())
 		})
 	})
@@ -399,7 +405,9 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return nil
 				}}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
 				Expect(attempts).To(Equal(map[string]int{"a.pdf": 1, "g.pdf": 1}))
@@ -424,7 +432,9 @@ var _ = Describe("Searchprovider", func() {
 					},
 					probe: func() error { return nil },
 				}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
 				Expect(attempts).To(HaveKeyWithValue("huge.pdf", 1))
@@ -665,19 +675,6 @@ var _ = Describe("Searchprovider", func() {
 		})
 	})
 
-	DescribeTable("ExpandQueryTemplate",
-		func(spaceType, expected string) {
-			space := &sprovider.StorageSpace{
-				SpaceType: spaceType,
-				Root:      &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "spaceid"},
-			}
-			Expect(search.ExpandQueryTemplate(`({{.QUERY}}) AND NOT id:{{.SPACE_ROOT_PERSONAL}} AND NOT id:{{.SPACE_ROOT_PROJECT}}`, "foo", space)).To(Equal(expected))
-		},
-		Entry("a personal space fills the personal placeholder", "personal", `(foo) AND NOT id:"storageid$spaceid!spaceid" AND NOT id:"none$none!none"`),
-		Entry("a project space fills the project placeholder", "project", `(foo) AND NOT id:"none$none!none" AND NOT id:"storageid$spaceid!spaceid"`),
-		Entry("a share fills neither", "grant", `(foo) AND NOT id:"none$none!none" AND NOT id:"none$none!none"`),
-	)
-
 	DescribeTable("SanitizeHighlights",
 		func(highlights, expected string) {
 			Expect(search.SanitizeHighlights(highlights)).To(Equal(expected))
@@ -785,7 +782,7 @@ var _ = Describe("Searchprovider", func() {
 					Status:        status.NewOK(ctx),
 					StorageSpaces: []*sprovider.StorageSpace{personalSpace},
 				}, nil)
-				indexClient.On("Search", mock.Anything, mock.Anything).Return(&searchsvc.SearchIndexResponse{
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(&search.IndexResult{
 					TotalMatches: 1,
 					Matches: []*searchmsg.Match{
 						{
@@ -829,19 +826,20 @@ var _ = Describe("Searchprovider", func() {
 					Query: "Size:<10",
 				})
 				Expect(err).ToNot(HaveOccurred())
-				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *searchsvc.SearchIndexRequest) bool {
-					return req.Query == "Size:<10"
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return render(req.Query.Nodes) == render(parse("Size:<10").Nodes)
 				}))
 			})
 
 			It("adds the query filter with the personal space root filled in", func() {
-				s := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{
+				s, err := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{
 					QueryTemplate: `({{.QUERY}}) AND (NOT path:"./.space" AND NOT id:{{.SPACE_ROOT_PERSONAL}})`,
 				})
-				_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
 				Expect(err).ToNot(HaveOccurred())
-				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *searchsvc.SearchIndexRequest) bool {
-					return req.Query == `(foo) AND (NOT path:"./.space" AND NOT id:"storageid$personalspace!personalspace")`
+				_, err = s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
+				Expect(err).ToNot(HaveOccurred())
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return render(req.Query.Nodes) == render(parse(`(foo) AND (NOT path:"./.space" AND NOT id:"storageid$personalspace!personalspace")`).Nodes)
 				}))
 			})
 
@@ -850,7 +848,8 @@ var _ = Describe("Searchprovider", func() {
 				failingClient.On("Search", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
 					panic("unexpected")
 				}).Return(nil, nil)
-				s := search.NewService(gatewaySelector, failingClient, extractor, nil, logger, &config.Config{})
+				s, err := search.NewService(gatewaySelector, failingClient, extractor, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
 				Expect(err).ToNot(HaveOccurred())
@@ -872,6 +871,154 @@ var _ = Describe("Searchprovider", func() {
 				Expect(match.Entity.Ref.ResourceId.OpaqueId).To(Equal(personalSpace.Root.OpaqueId))
 				Expect(match.Entity.Ref.Path).To(Equal("./path/to/Foo.pdf"))
 			})
+
+			It("forwards aggregations to the engine", func() {
+				_, err := s.Search(ctx, &searchsvc.SearchRequest{
+					Query: "foo",
+					Aggregations: []*searchsvc.AggregationOption{
+						{Field: "audio.artist", Size: 10},
+					},
+				})
+				Expect(err).ToNot(HaveOccurred())
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return len(req.Aggregations) == 1 &&
+						req.Aggregations[0].Field == "audio.artist" &&
+						req.Aggregations[0].Size == 10
+				}))
+			})
+		})
+
+		DescribeTable("rejects a request the index cannot answer without asking the engine",
+			func(req *searchsvc.SearchRequest) {
+				_, err := s.Search(ctx, req)
+				Expect(err).To(BeAssignableToTypeOf(errtypes.BadRequest("")))
+				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+				gatewayClient.AssertNotCalled(GinkgoT(), "ListStorageSpaces", mock.Anything, mock.Anything)
+			},
+			Entry("a page size below -1", &searchsvc.SearchRequest{Query: "foo", PageSize: conversions.ToPointer(int32(-2))}),
+			// the rules are pinned in the aggregation package
+			Entry("an aggregation on an internal field", &searchsvc.SearchRequest{Query: "foo",
+				Aggregations: []*searchsvc.AggregationOption{{Field: "Favorites"}}}),
+			Entry("a filter on an internal field", &searchsvc.SearchRequest{Query: "foo",
+				AggregationFilters: []*searchsvc.AggregationFilter{{Field: "Favorites", Terms: []string{"user-a"}}}}),
+		)
+
+		// two personal spaces, the engine answers each by its space id
+		var (
+			spaceA = &sprovider.StorageSpace{
+				Id:        &sprovider.StorageSpaceId{OpaqueId: "storageid$a!a"},
+				Root:      &sprovider.ResourceId{StorageId: "storageid", SpaceId: "a", OpaqueId: "a"},
+				SpaceType: "personal",
+			}
+			spaceB = &sprovider.StorageSpace{
+				Id:        &sprovider.StorageSpaceId{OpaqueId: "storageid$b!b"},
+				Root:      &sprovider.ResourceId{StorageId: "storageid", SpaceId: "b", OpaqueId: "b"},
+				SpaceType: "personal",
+			}
+		)
+		listsSpacesAB := func() {
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
+				Status:        status.NewOK(ctx),
+				StorageSpaces: []*sprovider.StorageSpace{spaceA, spaceB},
+			}, nil)
+		}
+		searchOfSpace := func(id string) *mock.Call {
+			return indexClient.On("Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+				return req.Ref.GetResourceId().GetSpaceId() == id
+			}))
+		}
+
+		Context("with two personal spaces returning aggregations", func() {
+			BeforeEach(func() {
+				listsSpacesAB()
+				searchOfSpace("a").Return(&search.IndexResult{
+					TotalMatches: 2,
+					Aggregations: []*searchsvc.AggregationResult{{Field: "audio.artist", Buckets: []*searchsvc.Bucket{{Key: "Saxon", Count: 2}, {Key: "Motörhead", Count: 1}}}},
+				}, nil)
+				searchOfSpace("b").Return(&search.IndexResult{
+					TotalMatches: 3,
+					Aggregations: []*searchsvc.AggregationResult{{Field: "audio.artist", Buckets: []*searchsvc.Bucket{{Key: "Saxon", Count: 3}, {Key: "Led Zeppelin", Count: 1}}}},
+				}, nil)
+			})
+
+			It("merges bucket counts across spaces", func() {
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{
+					Query: "mediatype:audio",
+					Aggregations: []*searchsvc.AggregationOption{
+						{Field: "audio.artist", Size: 10},
+					},
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(res.Aggregations).To(BeComparableTo([]*searchsvc.AggregationResult{{Field: "audio.artist", Buckets: []*searchsvc.Bucket{
+					{Key: "Saxon", Count: 5}, {Key: "Led Zeppelin", Count: 1}, {Key: "Motörhead", Count: 1},
+				}}}, protocmp.Transform()))
+			})
+		})
+
+		Context("with two personal spaces whose buckets exceed the limit together", func() {
+			artists := func(space string) []*searchsvc.Bucket {
+				buckets := make([]*searchsvc.Bucket, 40000)
+				for i := range buckets {
+					buckets[i] = &searchsvc.Bucket{Key: fmt.Sprintf("%s-%d", space, i), Count: 1}
+				}
+				return buckets
+			}
+
+			It("refuses the merged result as a bad request", func() {
+				listsSpacesAB()
+				for _, space := range []string{"a", "b"} {
+					searchOfSpace(space).Return(&search.IndexResult{
+						Aggregations: []*searchsvc.AggregationResult{{Field: "audio.artist", Buckets: artists(space)}},
+					}, nil)
+				}
+				_, err := s.Search(ctx, &searchsvc.SearchRequest{
+					Query:        "mediatype:audio",
+					Aggregations: []*searchsvc.AggregationOption{{Field: "audio.artist"}},
+				})
+				Expect(err).To(BeAssignableToTypeOf(errtypes.BadRequest("")))
+				Expect(err).To(MatchError(ContainSubstring("65535 buckets")))
+			})
+		})
+
+		Context("with two personal spaces returning matches of the same score", func() {
+			match := func(space, name string) *searchmsg.Match {
+				return &searchmsg.Match{Score: 1, Entity: &searchmsg.Entity{
+					Id:   &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: name},
+					Ref:  &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: space}, Path: "./" + name},
+					Name: name,
+				}}
+			}
+
+			// answers of the spaces arrive in the order of their delays
+			searchWith := func(delayA, delayB time.Duration) {
+				listsSpacesAB()
+				searchOfSpace("a").After(delayA).Return(func(context.Context, *search.IndexQuery) (*search.IndexResult, error) {
+					return &search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{match("a", "a1"), match("a", "a2")}}, nil
+				})
+				searchOfSpace("b").After(delayB).Return(func(context.Context, *search.IndexQuery) (*search.IndexResult, error) {
+					return &search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{match("b", "b1"), match("b", "b2")}}, nil
+				})
+			}
+
+			page := func(from int32) []string {
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo", From: from, PageSize: conversions.ToPointer(int32(2))})
+				Expect(err).ToNot(HaveOccurred())
+				names := []string{}
+				for _, m := range res.Matches {
+					names = append(names, m.GetEntity().GetName())
+				}
+				return names
+			}
+
+			DescribeTable("cuts pages that neither overlap nor skip, whichever space answers first",
+				func(delayA, delayB time.Duration) {
+					searchWith(delayA, delayB)
+					Expect(page(0)).To(Equal([]string{"a1", "a2"}))
+					Expect(page(2)).To(Equal([]string{"b1", "b2"}))
+				},
+				Entry("space a answers first", time.Duration(0), 20*time.Millisecond),
+				Entry("space b answers first", 20*time.Millisecond, time.Duration(0)),
+			)
 		})
 
 		Context("with a personal space with a filter", func() {
@@ -883,6 +1030,7 @@ var _ = Describe("Searchprovider", func() {
 				gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
 					Status: status.NewOK(context.Background()),
 					Info: &sprovider.ResourceInfo{
+						Id: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "personalspace", OpaqueId: "scopefolder"},
 						Space: &sprovider.StorageSpace{Root: &sprovider.ResourceId{
 							StorageId: "storageid",
 							SpaceId:   "personalspace",
@@ -894,9 +1042,27 @@ var _ = Describe("Searchprovider", func() {
 					Status: status.NewOK(ctx),
 					Path:   "/path",
 				}, nil)
-				indexClient.On("Search", mock.Anything, mock.Anything).Return(&searchsvc.SearchIndexResponse{
-					TotalMatches: 1,
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(&search.IndexResult{
+					TotalMatches: 2,
 					Matches: []*searchmsg.Match{
+						{
+							Score: 2,
+							Entity: &searchmsg.Entity{
+								Ref: &searchmsg.Reference{
+									ResourceId: &searchmsg.ResourceID{
+										StorageId: personalSpace.Root.StorageId,
+										SpaceId:   personalSpace.Root.SpaceId,
+										OpaqueId:  personalSpace.Root.OpaqueId,
+									},
+									Path: "./path/to/path",
+								},
+								Id: &searchmsg.ResourceID{
+									StorageId: personalSpace.Root.StorageId,
+									OpaqueId:  "namesake-id",
+								},
+								Name: "path",
+							},
+						},
 						{
 							Score: 1,
 							Entity: &searchmsg.Entity{
@@ -933,13 +1099,18 @@ var _ = Describe("Searchprovider", func() {
 
 				Expect(err).ToNot(HaveOccurred())
 				Expect(res).ToNot(BeNil())
-				Expect(res.TotalMatches).To(Equal(int32(1)))
-				Expect(len(res.Matches)).To(Equal(1))
-				match := res.Matches[0]
+				Expect(res.TotalMatches).To(Equal(int32(2)))
+				Expect(len(res.Matches)).To(Equal(2))
+				Expect(res.Matches[0].Entity.Name).To(Equal("path"), "a match named like the scope folder stays")
+				match := res.Matches[1]
 				Expect(match.Entity.Id.OpaqueId).To(Equal("foo-id"))
 				Expect(match.Entity.Name).To(Equal("Foo.pdf"))
 				Expect(match.Entity.Ref.ResourceId.OpaqueId).To(Equal(personalSpace.Root.OpaqueId))
 				Expect(match.Entity.Ref.Path).To(Equal("./path/to/Foo.pdf"))
+
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return render(req.Query.Nodes) == render(parse(`(foo) AND NOT id:"storageid$personalspace!scopefolder"`).Nodes)
+				}))
 			})
 		})
 
@@ -993,7 +1164,7 @@ var _ = Describe("Searchprovider", func() {
 					Status:        status.NewOK(ctx),
 					StorageSpaces: []*sprovider.StorageSpace{grantSpace, mountpointSpace},
 				}, nil)
-				indexClient.On("Search", mock.Anything, mock.Anything).Return(&searchsvc.SearchIndexResponse{
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(&search.IndexResult{
 					TotalMatches: 1,
 					Matches: []*searchmsg.Match{
 						{
@@ -1040,10 +1211,10 @@ var _ = Describe("Searchprovider", func() {
 						Status:        status.NewOK(ctx),
 						StorageSpaces: []*sprovider.StorageSpace{personalSpace, grantSpace, mountpointSpace},
 					}, nil)
-					indexClient.On("Search", mock.Anything, mock.MatchedBy(func(req *searchsvc.SearchIndexRequest) bool {
+					indexClient.On("Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
 						return req.Ref.ResourceId.OpaqueId == grantSpace.Root.SpaceId &&
 							req.Ref.ResourceId.SpaceId == grantSpace.Root.SpaceId
-					})).Return(&searchsvc.SearchIndexResponse{
+					})).Return(&search.IndexResult{
 						TotalMatches: 2,
 						Matches: []*searchmsg.Match{
 							{
@@ -1084,10 +1255,10 @@ var _ = Describe("Searchprovider", func() {
 							},
 						},
 					}, nil)
-					indexClient.On("Search", mock.Anything, mock.MatchedBy(func(req *searchsvc.SearchIndexRequest) bool {
+					indexClient.On("Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
 						return req.Ref.ResourceId.OpaqueId == personalSpace.Root.OpaqueId &&
 							req.Ref.ResourceId.SpaceId == personalSpace.Root.SpaceId
-					})).Return(&searchsvc.SearchIndexResponse{
+					})).Return(&search.IndexResult{
 						TotalMatches: 1,
 						Matches: []*searchmsg.Match{
 							{
@@ -1164,7 +1335,7 @@ var _ = Describe("Searchprovider", func() {
 				It("sorts and limits the combined results from all spaces", func() {
 					res, err := s.Search(ctx, &searchsvc.SearchRequest{
 						Query:    "foo",
-						PageSize: 2,
+						PageSize: conversions.ToPointer(int32(2)),
 					})
 					Expect(err).ToNot(HaveOccurred())
 					Expect(res).ToNot(BeNil())
@@ -1172,63 +1343,41 @@ var _ = Describe("Searchprovider", func() {
 					ids := []string{res.Matches[0].Entity.Id.OpaqueId, res.Matches[1].Entity.Id.OpaqueId}
 					Expect(ids).To(Equal([]string{"grant-shared-id", "foo-id"}))
 				})
+
+				It("applies the from offset after the cross-space merge", func() {
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{
+						Query:    "foo",
+						PageSize: conversions.ToPointer(int32(2)),
+						From:     1,
+					})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(res.Matches)).To(Equal(2))
+					ids := []string{res.Matches[0].Entity.Id.OpaqueId, res.Matches[1].Entity.Id.OpaqueId}
+					Expect(ids).To(Equal([]string{"foo-id", "grant-irrelevant-id"}))
+
+					for _, call := range indexClient.Calls {
+						if call.Method != "Search" {
+							continue
+						}
+						req := call.Arguments.Get(1).(*search.IndexQuery)
+						Expect(*req.PageSize).To(Equal(int32(3)), "every space must return the full prefix up to from+size")
+					}
+				})
+
+				It("returns no matches when from points past the merged list", func() {
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{
+						Query:    "foo",
+						PageSize: conversions.ToPointer(int32(2)),
+						From:     10,
+					})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(res.Matches).To(BeEmpty())
+					Expect(res.TotalMatches).To(Equal(int32(3)))
+				})
 			})
 		})
 	})
 })
-
-var _ = DescribeTable("Parse Scope",
-	func(pattern, wantSearch, wantScope string) {
-		gotSearch, gotScope := search.ParseScope(pattern)
-		Expect(gotSearch).To(Equal(wantSearch))
-		Expect(gotScope).To(Equal(wantScope))
-	},
-	Entry("When scope is at the end of the line",
-		`+Name:*file* +Tags:&quot;foo&quot; scope:<uuid>/folder/subfolder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line 2",
-		`+Name:*file* +Tags:&quot;foo&quot; scope:<uuid>/folder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder`,
-	),
-	Entry("When scope is at the end of the line 3",
-		`file scope:<uuid>/folder/subfolder`,
-		`file`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line with a space",
-		`+Name:*file* +Tags:&quot;foo&quot; scope: <uuid>/folder/subfolder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is in the middle of the line",
-		`+Name:*file* scope:<uuid>/folder/subfolder +Tags:&quot;foo&quot;`,
-		`+Name:*file*  +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line",
-		`scope:<uuid>/folder/subfolder +Name:*file*`,
-		`+Name:*file*`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the begging of the line",
-		`scope:<uuid>/folder/subfolder file`,
-		`file`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When no scope",
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		``,
-	),
-	Entry("When scope is joined with AND, the operator goes with it",
-		`name:"*mediaTest*" AND mtime:last 30 days AND scope:1234$5678!90`,
-		`name:"*mediaTest*" AND mtime:last 30 days`,
-		`1234$5678!90`,
-	),
-)
 
 func ptr[T any](v T) *T {
 	return &v
