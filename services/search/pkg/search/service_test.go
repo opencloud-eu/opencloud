@@ -316,7 +316,22 @@ var _ = Describe("Searchprovider", func() {
 				Expect(r.ExtractionFailure).To(BeNil())
 			})
 
-			It("indexes a file still out of reach by name and reports it, even below the streak limit", func() {
+			It("indexes a file by name and reports it when tika does not answer, even below the streak limit", func() {
+				files = []string{"gone.pdf"}
+				extract = func(name string, _ int) (content.Document, error) {
+					return content.Document{Name: name}, unreached
+				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return unreached }}
+				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(content.ErrUnreachable))
+				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
+				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
+			})
+
+			It("indexes a file by name without failing the walk when only the download is out of reach", func() {
 				files = []string{"gone.pdf", "report.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					if name == "gone.pdf" {
@@ -324,10 +339,10 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return content.Document{Name: name}, nil
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
-				Expect(err).To(MatchError(content.ErrUnreachable))
-				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
+				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
 				Expect(attempts).To(Equal(map[string]int{"gone.pdf": 6, "report.pdf": 1}))
 				Expect(upserted).To(HaveKey("storageid$spaceid!report.pdf"))
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
@@ -354,14 +369,17 @@ var _ = Describe("Searchprovider", func() {
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure.Count).To(Equal(1))
 			})
 
-			It("stops retrying once tika stays down, indexes the remaining files by name and reports it", func() {
+			It("stops retrying once the files stay out of reach, indexes the remaining files by name and reports it as no tika outage", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "f.pdf", "g.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					return content.Document{Name: name}, unreached
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 
 				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(unreached))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(err).To(MatchError(ContainSubstring("7 files indexed by name only")))
 				Expect(attempts).To(Equal(map[string]int{
 					"a.pdf": 6, "b.pdf": 6, "c.pdf": 6, "d.pdf": 6, "e.pdf": 6,
@@ -372,7 +390,7 @@ var _ = Describe("Searchprovider", func() {
 				}
 			})
 
-			It("retries again once an extraction succeeds after tika was down", func() {
+			It("retries again once an extraction succeeds after the files were out of reach", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "back.pdf", "z.pdf"}
 				extract = func(name string, attempt int) (content.Document, error) {
 					switch {
@@ -384,8 +402,10 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, unreached
 				}
 
-				// tika was down during the walk, which is still reported
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				// the files were out of reach during the walk, which is still reported
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("5 files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("back.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("z.pdf", 2))
 			})
@@ -407,7 +427,9 @@ var _ = Describe("Searchprovider", func() {
 				}}
 				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(unreached))
 				Expect(attempts).To(Equal(map[string]int{"a.pdf": 1, "g.pdf": 1}))
 				for _, name := range files {
 					Expect(upserted).To(HaveKey("storageid$spaceid!" + name))
@@ -432,7 +454,9 @@ var _ = Describe("Searchprovider", func() {
 				}
 				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("huge.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("f.pdf", 1))
 			})

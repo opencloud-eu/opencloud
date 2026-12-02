@@ -12,6 +12,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/service/event"
 )
 
@@ -255,13 +256,14 @@ var _ = Describe("SpaceDebouncer", func() {
 			},
 			Entry("acks when the run succeeds", nil, false),
 			Entry("acks when the run fails with another error", errors.New("boom"), false),
-			Entry("nacks when the run fails because tika or the file is unreachable", fmt.Errorf("%w: connection refused", content.ErrUnreachable), true),
+			Entry("acks when the run fails because the file is unreachable", fmt.Errorf("%w: connection refused", content.ErrUnreachable), false),
+			Entry("nacks when the run fails because tika is unreachable", fmt.Errorf("%w: connection refused", search.ErrTikaUnreachable), true),
 		)
 
 		It("acks, not nacks, an event that is coalesced into a pending run", func() {
 			debouncer = event.NewSpaceDebouncer(50*time.Millisecond, 10*time.Second, func(_ *sprovider.StorageSpaceId, _ bool) error {
 				callCount.Add(1)
-				return content.ErrUnreachable
+				return search.ErrTikaUnreachable
 			}, log.NewLogger())
 
 			var secondAckCalled, secondNackCalled atomic.Bool

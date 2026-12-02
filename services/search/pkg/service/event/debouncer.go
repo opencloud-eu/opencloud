@@ -8,7 +8,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
-	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // SpaceDebouncer debounces operations on spaces for a configurable amount of time
@@ -50,9 +50,9 @@ func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provid
 
 // Debounce restarts the debounce timer for the given space. If force is set,
 // the scheduled run is a forced one. A pending run stays forced even if it is
-// debounced again without force. When the run fails because tika or the files
-// are unreachable, nack is called instead of ack, it is up to the caller to have
-// the event redelivered.
+// debounced again without force. When the run fails because tika is unreachable,
+// nack is called instead of ack, it is up to the caller to have the event
+// redelivered.
 func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack NakWithDelayFunc, force bool) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
@@ -92,8 +92,8 @@ func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack
 
 		err := d.f(id, force)
 		go func() {
-			if nack != nil && errors.Is(err, content.ErrUnreachable) {
-				d.log.Warn().Err(err).Msg("nacking event because tika or the files are unreachable")
+			if nack != nil && errors.Is(err, search.ErrTikaUnreachable) {
+				d.log.Warn().Err(err).Msg("nacking event because tika is unreachable")
 				nackErr := nack(retryDelay)
 				if nackErr != nil {
 					d.log.Error().Err(nackErr).Msg("error while nacking event")
