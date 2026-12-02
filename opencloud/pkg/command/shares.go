@@ -92,20 +92,22 @@ func cleanupCmd(cfg *config.Config) *cobra.Command {
 	_ = cleanCmd.MarkFlagRequired("service-account-secret")
 	_ = viper.BindEnv("service-account-secret", "OC_SERVICE_ACCOUNT_SECRET")
 	_ = viper.BindPFlag("service-account-secret", cleanCmd.Flags().Lookup("service-account-secret"))
+	addLogLevelFlag(cleanCmd)
 
 	return cleanCmd
 }
 
-func cleanup(_ *cobra.Command, cfg *config.Config) error {
+func cleanup(cmd *cobra.Command, cfg *config.Config) error {
 	driver := cfg.Sharing.UserSharingDriver
 	// cleanup is only implemented for the jsoncs3 share manager
 	if driver != "jsoncs3" {
 		return configlog.ReturnError(errors.New("cleanup is only implemented for the jsoncs3 share manager"))
 	}
 
-	l := logger("migrate")
-
-	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+	l, err := logger(cmd, "migrate", cfg)
+	if err != nil {
+		return configlog.ReturnError(err)
+	}
 
 	mgr, err := jsoncs3Manager(cfg, driver, &l)
 	if err != nil {
@@ -189,6 +191,7 @@ Use --list to see the available migrations.`,
 
 	migrateCmd.Flags().BoolP("list", "l", false, "list the available migrations and exit")
 	migrateCmd.Flags().Duration("timeout", migrationTimeout, "abort the migration after this duration")
+	addLogLevelFlag(migrateCmd)
 	_ = viper.BindPFlag("list", migrateCmd.Flags().Lookup("list"))
 
 	return migrateCmd
@@ -207,8 +210,10 @@ func migrate(cmd *cobra.Command, cfg *config.Config, args []string) error {
 		return configlog.ReturnError(errors.New("migrate is only implemented for the jsoncs3 share manager"))
 	}
 
-	l := logger("migrate")
-	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+	l, err := logger(cmd, "migrate", cfg)
+	if err != nil {
+		return configlog.ReturnError(err)
+	}
 
 	// Initialize registry to make service lookup work
 	_ = mregistry.GetRegistry()
