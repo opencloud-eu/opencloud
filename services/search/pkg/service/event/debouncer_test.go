@@ -214,11 +214,13 @@ var _ = Describe("SpaceDebouncer", func() {
 		var (
 			ackCalled  atomic.Bool
 			nackCalled atomic.Bool
+			nackDelay  atomic.Int64
 			ackFunc    = func() error {
 				ackCalled.Store(true)
 				return nil
 			}
-			nackFunc = func() error {
+			nackFunc = func(delay time.Duration) error {
+				nackDelay.Store(int64(delay))
 				nackCalled.Store(true)
 				return nil
 			}
@@ -227,6 +229,7 @@ var _ = Describe("SpaceDebouncer", func() {
 		BeforeEach(func() {
 			ackCalled = atomic.Bool{}
 			nackCalled = atomic.Bool{}
+			nackDelay = atomic.Int64{}
 		})
 
 		DescribeTable("acks or nacks the event depending on the result of the run",
@@ -246,6 +249,9 @@ var _ = Describe("SpaceDebouncer", func() {
 				}, "200ms").Should(BeTrue())
 				Expect(nackCalled.Load()).To(Equal(expectNack))
 				Expect(ackCalled.Load()).To(Equal(!expectNack))
+				if expectNack {
+					Expect(time.Duration(nackDelay.Load())).To(BeNumerically(">", 0))
+				}
 			},
 			Entry("acks when the run succeeds", nil, false),
 			Entry("acks when the run fails with another error", errors.New("boom"), false),
@@ -266,7 +272,7 @@ var _ = Describe("SpaceDebouncer", func() {
 					secondAckCalled.Store(true)
 					return nil
 				},
-				func() error {
+				func(time.Duration) error {
 					secondNackCalled.Store(true)
 					return nil
 				},

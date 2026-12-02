@@ -33,6 +33,9 @@ type workItem struct {
 
 type AckFunc func() error
 
+// NakWithDelayFunc negatively acknowledges an event, it is redelivered after the delay
+type NakWithDelayFunc func(time.Duration) error
+
 // NewSpaceDebouncer returns a new SpaceDebouncer instance
 func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provider.StorageSpaceId, force bool) error, logger log.Logger) *SpaceDebouncer {
 	return &SpaceDebouncer{
@@ -48,8 +51,9 @@ func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provid
 // Debounce restarts the debounce timer for the given space. If force is set,
 // the scheduled run is a forced one. A pending run stays forced even if it is
 // debounced again without force. When the run fails because tika or the files
-// are unreachable, nack is called instead of ack so the event is redelivered.
-func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack AckFunc, force bool) {
+// are unreachable, nack is called instead of ack, it is up to the caller to have
+// the event redelivered.
+func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack NakWithDelayFunc, force bool) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 
@@ -90,7 +94,7 @@ func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack
 		go func() {
 			if nack != nil && errors.Is(err, content.ErrUnreachable) {
 				d.log.Warn().Err(err).Msg("nacking event because tika or the files are unreachable")
-				nackErr := nack()
+				nackErr := nack(retryDelay)
 				if nackErr != nil {
 					d.log.Error().Err(nackErr).Msg("error while nacking event")
 				}
