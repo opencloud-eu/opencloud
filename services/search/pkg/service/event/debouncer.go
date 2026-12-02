@@ -15,6 +15,7 @@ import (
 type SpaceDebouncer struct {
 	after      time.Duration
 	timeout    time.Duration
+	retryDelay time.Duration
 	f          func(id *provider.StorageSpaceId, force bool) error
 	pending    map[string]*workItem
 	inProgress sync.Map
@@ -37,10 +38,11 @@ type AckFunc func() error
 type NakWithDelayFunc func(time.Duration) error
 
 // NewSpaceDebouncer returns a new SpaceDebouncer instance
-func NewSpaceDebouncer(d time.Duration, timeout time.Duration, f func(id *provider.StorageSpaceId, force bool) error, logger log.Logger) *SpaceDebouncer {
+func NewSpaceDebouncer(d time.Duration, timeout time.Duration, retryDelay time.Duration, f func(id *provider.StorageSpaceId, force bool) error, logger log.Logger) *SpaceDebouncer {
 	return &SpaceDebouncer{
 		after:      d,
 		timeout:    timeout,
+		retryDelay: retryDelay,
 		f:          f,
 		pending:    map[string]*workItem{},
 		inProgress: sync.Map{},
@@ -94,7 +96,7 @@ func (d *SpaceDebouncer) Debounce(id *provider.StorageSpaceId, ack AckFunc, nack
 		go func() {
 			if nack != nil && errors.Is(err, search.ErrTikaUnreachable) {
 				d.log.Warn().Err(err).Msg("nacking event because tika is unreachable")
-				nackErr := nack(retryDelay)
+				nackErr := nack(d.retryDelay)
 				if nackErr != nil {
 					d.log.Error().Err(nackErr).Msg("error while nacking event")
 				}

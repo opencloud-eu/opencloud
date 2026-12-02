@@ -19,14 +19,6 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
-const (
-	// maxIndexRuns is how often an event is delivered before the service
-	// stops retrying a space whose files stay out of reach
-	maxIndexRuns = 5
-	// retryDelay is how long a failed index run waits before the event is redelivered
-	retryDelay = 2 * time.Minute
-)
-
 var tracer trace.Tracer
 
 func init() {
@@ -45,12 +37,13 @@ type Service struct {
 	stream              raw.Stream
 	indexSpaceDebouncer *SpaceDebouncer
 	numConsumers        int
+	maxIndexRuns        uint64
 	stopCh              chan struct{}
 	stopped             *atomic.Bool
 }
 
 // New returns a service implementation for Service.
-func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.TracerProvider, m *metrics.Metrics, index search.Searcher, skippedSpaces *search.SkippedSpaces, debounceDuration int, numConsumers int, asyncUploads bool) (Service, error) {
+func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.TracerProvider, m *metrics.Metrics, index search.Searcher, skippedSpaces *search.SkippedSpaces, debounceDuration int, numConsumers int, asyncUploads bool, indexRetryDelay time.Duration, maxIndexRuns uint64) (Service, error) {
 	svc := Service{
 		ctx:           ctx,
 		log:           logger,
@@ -59,6 +52,7 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 		index:         index,
 		skippedSpaces: skippedSpaces,
 		stream:        stream,
+		maxIndexRuns:  maxIndexRuns,
 		stopCh:        make(chan struct{}, 1),
 		stopped:       new(atomic.Bool),
 		events: []events.Unmarshaller{
@@ -87,7 +81,7 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 		svc.events = append(svc.events, events.FileUploaded{})
 	}
 
-	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, func(id *provider.StorageSpaceId, force bool) error {
+	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, indexRetryDelay, func(id *provider.StorageSpaceId, force bool) error {
 		err := svc.index.IndexSpace(id, force)
 		if err != nil {
 			svc.log.Error().Err(err).Interface("spaceID", id).Msg("error while indexing a space")
@@ -182,7 +176,7 @@ func (s Service) nakWithDelay(e *raw.Event, id *provider.StorageSpaceId, delay t
 		s.log.Error().Err(err).Interface("spaceID", id).Msg("failed to get the delivery count of the event, giving up on it")
 		return e.Ack()
 	}
-	if n >= maxIndexRuns {
+	if n >= s.maxIndexRuns {
 		s.log.Warn().Interface("spaceID", id).Uint64("deliveries", n).Msg("the space still has files indexed by name only, run `opencloud search index` to retry them once tika is back")
 		return e.Ack()
 	}

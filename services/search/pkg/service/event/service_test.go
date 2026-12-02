@@ -37,7 +37,7 @@ var _ = DescribeTable("event",
 		ch := make(chan raw.Event, 1)
 		stream.EXPECT().Consume(mock.Anything, mock.Anything).Return((<-chan raw.Event)(ch), nil)
 
-		event, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, asyncUploads)
+		event, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, asyncUploads, 50*time.Millisecond, 5)
 		Expect(err).NotTo(HaveOccurred())
 
 		go func() {
@@ -93,7 +93,7 @@ var _ = It("does not index the space of a failed upload", func() {
 	ch := make(chan raw.Event, 2)
 	stream.EXPECT().Consume(mock.Anything, mock.Anything).Return((<-chan raw.Event)(ch), nil)
 
-	svc, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, true)
+	svc, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, true, 50*time.Millisecond, 5)
 	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		defer GinkgoRecover()
@@ -122,8 +122,9 @@ var _ = Describe("nakWithDelay", func() {
 	const delay = 50 * time.Millisecond
 
 	var (
-		svc event.Service
-		ch  <-chan raw.Event
+		svc    event.Service
+		stream raw.Stream
+		ch     <-chan raw.Event
 
 		spaceid = &provider.StorageSpaceId{OpaqueId: "spaceid"}
 	)
@@ -152,7 +153,7 @@ var _ = Describe("nakWithDelay", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// an event that is not acknowledged in time shows up again
-		stream, err := raw.FromConfig(ctx, "nakwithdelay-test", raw.Config{
+		stream, err = raw.FromConfig(ctx, "nakwithdelay-test", raw.Config{
 			Endpoint:      srv.ClientURL(),
 			MaxAckPending: 10,
 			AckWait:       time.Second,
@@ -161,7 +162,7 @@ var _ = Describe("nakWithDelay", func() {
 		ch, err = stream.Consume("nakwithdelay-test", events.FileTouched{})
 		Expect(err).ToNot(HaveOccurred())
 
-		svc, err = event.New(ctx, stream, log.NewLogger(), nil, nil, &searchMocks.Searcher{}, search.NewSkippedSpaces(nil), 50, 1, false)
+		svc, err = event.New(ctx, stream, log.NewLogger(), nil, nil, &searchMocks.Searcher{}, search.NewSkippedSpaces(nil), 50, 1, false, delay, 5)
 		Expect(err).ToNot(HaveOccurred())
 
 		data, err := json.Marshal(raw.RawEvent{
@@ -198,6 +199,17 @@ var _ = Describe("nakWithDelay", func() {
 		Expect(svc.NakWithDelay(e, spaceid, delay)).To(Succeed())
 
 		// neither the delay nor the ack wait pass without a redelivery
+		Consistently(ch, "1500ms").ShouldNot(Receive())
+	})
+
+	It("acknowledges the event once it was delivered as often as configured", func() {
+		var err error
+		svc, err = event.New(context.Background(), stream, log.NewLogger(), nil, nil, &searchMocks.Searcher{}, search.NewSkippedSpaces(nil), 50, 1, false, delay, 2)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(svc.NakWithDelay(delivered(1), spaceid, delay)).To(Succeed())
+		Expect(svc.NakWithDelay(delivered(2), spaceid, delay)).To(Succeed())
+
 		Consistently(ch, "1500ms").ShouldNot(Receive())
 	})
 
