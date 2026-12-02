@@ -45,6 +45,7 @@ func DefaultConfig() *config.Config {
 		WebdavNamespace:    "/users/{{.Id.OpaqueId}}",
 		RevaGateway:        shared.DefaultRevaConfig().Address,
 
+		TikaThumbnailPreset:    "thumbnail",
 		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,
 
 		Thumbnails: config.Thumbnails{
@@ -81,6 +82,8 @@ func Sanitize(cfg *config.Config) {
 	if cfg.HTTP.Root != "/" {
 		cfg.HTTP.Root = strings.TrimSuffix(cfg.HTTP.Root, "/")
 	}
+
+	cfg.TikaThumbnailPreset = strings.TrimSpace(cfg.TikaThumbnailPreset)
 
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here

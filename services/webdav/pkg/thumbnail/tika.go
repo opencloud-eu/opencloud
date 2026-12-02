@@ -65,16 +65,19 @@ var DefaultTikaTypes = []string{
 // It only decides which file goes there, the call lives in the preprocessor.
 type Tika struct {
 	URL string
+	// the catalog preset that unpacks the thumbnail, served at /unpack/preset/<Preset>
+	Preset string
 	// our mime type -> Tika's, "" when equal; "*" means every type
 	mimeTypes map[string]string
 }
 
-// NewTika parses "mime[:tika-mime]" entries. mimeTypes is the configured list,
+// NewTika parses "mime[:tika-mime]" entries, preset names the catalog preset Tika
+// unpacks the thumbnail with. mimeTypes is the configured list,
 // which the default config fills with DefaultTikaTypes, additional adds to it,
 // and "*" in either sends every type that nothing else claims. An empty list
 // sends nothing, which leaves a shared Tika server to the search service.
-func NewTika(url string, mimeTypes, additional []string) Tika {
-	t := Tika{URL: url, mimeTypes: map[string]string{}}
+func NewTika(url, preset string, mimeTypes, additional []string) Tika {
+	t := Tika{URL: url, Preset: preset, mimeTypes: map[string]string{}}
 	for _, entry := range slices.Concat(mimeTypes, additional) {
 		ours, theirs, _ := strings.Cut(strings.ToLower(strings.TrimSpace(entry)), ":")
 		if ours = strings.TrimSpace(ours); ours != "" {

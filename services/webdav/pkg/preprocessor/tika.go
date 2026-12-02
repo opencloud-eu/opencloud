@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ var tikaHTTPClient = &http.Client{Timeout: 60 * time.Second}
 // TikaThumbnail asks a Tika server for the document's thumbnail.
 type TikaThumbnail struct {
 	tikaURL string
+	preset  string
 	// detection hints
 	filename    string
 	contentType string
@@ -35,7 +37,7 @@ func (t TikaThumbnail) Convert(r io.Reader) (*Image, error) {
 		return nil, err
 	}
 
-	contentType, img, err := tikaThumbnail(t.tikaURL, t.filename, t.contentType, data)
+	contentType, img, err := tikaThumbnail(t.tikaURL, t.preset, t.filename, t.contentType, data)
 	if err != nil {
 		return nil, err
 	}
@@ -49,12 +51,15 @@ func (t TikaThumbnail) Convert(r io.Reader) (*Image, error) {
 // a raw photo's embedded preview or an audio file's cover, the rendering of an
 // office document's metafile thumbnail, or the rendered first page of a PDF.
 // The server has to run with the preset active: Tika 4.2.0 or newer takes
-// TIKA_PRESETS=thumbnail, a 4.1.x server activates it in its config file.
-func tikaThumbnail(tikaURL, filename, contentType string, data []byte) (string, []byte, error) {
+// TIKA_PRESETS=thumbnail, a 4.1.x server activates it in its config file. A
+// preset of another name has to bring the same filter, only the raster images
+// Tika marks as THUMBNAIL or RENDERING: the first image in its answer is taken
+// as the thumbnail.
+func tikaThumbnail(tikaURL, preset, filename, contentType string, data []byte) (string, []byte, error) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	req, err := http.NewRequest(http.MethodPut, strings.TrimRight(tikaURL, "/")+"/unpack/preset/thumbnail", bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPut, strings.TrimRight(tikaURL, "/")+"/unpack/preset/"+url.PathEscape(preset), bytes.NewReader(data))
 	if err != nil {
 		return "", nil, err
 	}
@@ -77,7 +82,7 @@ func tikaThumbnail(tikaURL, filename, contentType string, data []byte) (string, 
 		return "", nil, ErrNoThumbnail
 	case http.StatusNotFound:
 		// the route exists once the catalog preset is active
-		return "", nil, fmt.Errorf(`tika unpack returned %s: the "thumbnail" preset is not active, start Tika 4.2.0 or newer with TIKA_PRESETS=thumbnail, or a 4.1.x server with "presets": {"thumbnail": true} in its config`, resp.Status)
+		return "", nil, fmt.Errorf(`tika unpack returned %s: the %q preset is not active, start Tika 4.2.0 or newer with TIKA_PRESETS=%s, or a 4.1.x server with "presets": {%q: true} in its config`, resp.Status, preset, preset, preset)
 	default:
 		return "", nil, fmt.Errorf("tika unpack returned %s", resp.Status)
 	}
