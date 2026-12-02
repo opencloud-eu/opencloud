@@ -26,11 +26,9 @@ import (
 	"github.com/opencloud-eu/opencloud/opencloud/pkg/register"
 	"github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
-	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
 	"github.com/opencloud-eu/opencloud/pkg/config/parser"
 	mregistry "github.com/opencloud-eu/opencloud/pkg/registry"
-	gatewayconfig "github.com/opencloud-eu/opencloud/services/gateway/pkg/config"
-	gatewaydefaults "github.com/opencloud-eu/opencloud/services/gateway/pkg/config/defaults"
+	gatewayparser "github.com/opencloud-eu/opencloud/services/gateway/pkg/config/parser"
 	graphparser "github.com/opencloud-eu/opencloud/services/graph/pkg/config/parser"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
@@ -165,9 +163,13 @@ func ReportCommand(cfg *config.Config) *cobra.Command {
 			}
 
 			// Load the gateway config, it carries the address the report falls
-			// back to when the service registry holds no entry for the gateway
+			// back to when the service registry holds no entry for the gateway.
+			// It is loaded without validating it: the report only needs the
+			// gRPC address, while the validation also demands the storage users
+			// mount ID, which is not necessarily configured where the report
+			// runs.
 			cfg.Gateway.Commons = cfg.Commons
-			return configlog.ReturnError(loadGatewayConfig(cfg.Gateway))
+			return configlog.ReturnError(gatewayparser.LoadConfig(cfg.Gateway))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			days, err := cmd.Flags().GetInt(_reportDaysFlagName)
@@ -578,32 +580,6 @@ func dialableHostPort(addr string) (string, bool) {
 		host = "127.0.0.1"
 	}
 	return net.JoinHostPort(host, port), true
-}
-
-// loadGatewayConfig reads the gateway configuration the way the gateway
-// service does, but without validating it. The report only needs the gRPC
-// address of the gateway, while gatewayparser.ParseConfig also demands the
-// storage users mount ID. That one is not necessarily configured where the
-// report runs, and demanding it would stop the report even when the service
-// registry answers and the fallback address is never used.
-func loadGatewayConfig(cfg *gatewayconfig.Config) error {
-	if err := config.BindSourcesToStructs(cfg.Service.Name, cfg); err != nil {
-		return err
-	}
-
-	gatewaydefaults.EnsureDefaults(cfg)
-
-	// load all env variables relevant to the config in the current context.
-	if err := envdecode.Decode(cfg); err != nil {
-		// no environment variable set for this config is an expected "error"
-		if !errors.Is(err, envdecode.ErrNoTargetFieldsAreSet) {
-			return err
-		}
-	}
-
-	gatewaydefaults.Sanitize(cfg)
-
-	return nil
 }
 
 // nodeProtocol resolves the URL scheme to talk to a registry node with. The

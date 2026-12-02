@@ -821,18 +821,18 @@ func TestConfiguredGatewayAddress(t *testing.T) {
 	}
 }
 
-// TestLoadGatewayConfig makes sure the report reads the gateway address
-// without validating the rest of the gateway config. The storage users mount
-// ID is not necessarily configured where the report runs, and the report does
-// not need it.
-func TestLoadGatewayConfig(t *testing.T) {
+// TestGatewayConfigWithoutValidation makes sure the report reads the gateway
+// address without validating the rest of the gateway config. The storage users
+// mount ID is not necessarily configured where the report runs, and the report
+// does not need it.
+func TestGatewayConfigWithoutValidation(t *testing.T) {
 	// an empty config directory, so that only the defaults and the environment
 	// decide, not a config file of the machine running the test
 	t.Setenv("OC_CONFIG_DIR", t.TempDir())
 	t.Setenv("GATEWAY_GRPC_ADDR", "0.0.0.0:19142")
 
 	cfg := gatewaydefaults.DefaultConfig()
-	if err := loadGatewayConfig(cfg); err != nil {
+	if err := gatewayparser.LoadConfig(cfg); err != nil {
 		t.Fatalf("expected the gateway config to load, got %v", err)
 	}
 
@@ -843,7 +843,8 @@ func TestLoadGatewayConfig(t *testing.T) {
 		t.Fatalf("expected no mount ID in this setup, got %q", cfg.StorageRegistry.StorageUsersMountID)
 	}
 	// the same config does not pass the validation of the gateway service, so
-	// the report really is more permissive than gatewayparser.ParseConfig.
+	// the report really is more permissive than gatewayparser.ParseConfig,
+	// which is LoadConfig plus Validate.
 	// The secret is set here to get past the check that comes before the
 	// mount ID.
 	cfg.TokenManager.JWTSecret = "not-a-real-secret"

@@ -12,8 +12,20 @@ import (
 	"github.com/opencloud-eu/opencloud/services/gateway/pkg/config/defaults"
 )
 
-// ParseConfig loads configuration from known paths.
+// ParseConfig loads configuration from known paths and validates it.
 func ParseConfig(cfg *config.Config) error {
+	if err := LoadConfig(cfg); err != nil {
+		return err
+	}
+
+	return Validate(cfg)
+}
+
+// LoadConfig loads configuration from known paths without validating it. Use
+// it where only a part of the config is needed, e.g. the `opencloud report`
+// command, which reads the gRPC address of the gateway and has no use for the
+// settings Validate demands.
+func LoadConfig(cfg *config.Config) error {
 	err := occfg.BindSourcesToStructs(cfg.Service.Name, cfg)
 	if err != nil {
 		return err
@@ -31,7 +43,7 @@ func ParseConfig(cfg *config.Config) error {
 
 	defaults.Sanitize(cfg)
 
-	return Validate(cfg)
+	return nil
 }
 
 func Validate(cfg *config.Config) error {
