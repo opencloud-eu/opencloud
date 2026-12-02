@@ -163,6 +163,28 @@ func (h *HttpAdapter) CheckFileInfo(w http.ResponseWriter, r *http.Request) {
 	h.writeConnectorResponse(w, r, response)
 }
 
+// upper bound for the linkaccess body, a persistent link has at most 1 KiB
+const maxLinkAccessBodySize = 1 << 20
+
+// LinkAccess adapts the "linkaccess" operation of Collabora's remote links.
+func (h *HttpAdapter) LinkAccess(w http.ResponseWriter, r *http.Request) {
+	var req LinkAccessRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLinkAccessBodySize)).Decode(&req); err != nil {
+		zerolog.Ctx(r.Context()).Error().Err(err).Msg("LinkAccess: malformed request body")
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
+	fileCon := h.con.GetFileConnector()
+	response, err := fileCon.LinkAccess(r.Context(), req.PersistentLinks)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	h.writeConnectorResponse(w, r, response)
+}
+
 // GetFile will download the file
 // Only the request's context is needed in order to extract the WOPI context.
 // The file's content will be written in the response writer

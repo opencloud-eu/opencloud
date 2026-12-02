@@ -2374,6 +2374,44 @@ var _ = Describe("FileConnector", func() {
 			})
 		})
 
+		Describe("SupportsLinkAccess", func() {
+			statFile := func(ctx context.Context, filePath string) {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  filePath,
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					},
+				}, nil)
+			}
+
+			var ctx context.Context
+
+			BeforeEach(func() {
+				ctx = middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{}) // guest path, no CheckPermission
+				cfg.App.Name = "Collabora"
+				cfg.App.Product = "Collabora"
+			})
+
+			It("is set for a presentation", func() {
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeTrue())
+			})
+
+			It("is not set for a text document", func() {
+				statFile(ctx, "/path/to/letter.odt")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+		})
+
 		Describe("Breadcrumb brand", func() {
 			statFileInSpace := func(ctx context.Context) {
 				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{

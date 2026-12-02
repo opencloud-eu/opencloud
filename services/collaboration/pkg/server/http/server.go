@@ -171,6 +171,11 @@ func prepareRoutes(r *chi.Mux, options Options) {
 				}
 			})
 
+			// Collabora remote links
+			r.Post("/linkaccess", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+				adapter.LinkAccess(w, r)
+			})
+
 			r.Route("/contents", func(r chi.Router) {
 				r.Get("/", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 					adapter.GetFile(w, r)

@@ -75,6 +75,9 @@ type FileConnectorService interface {
 	UnLock(ctx context.Context, lockID string) (*ConnectorResponse, error)
 	// CheckFileInfo will return the file information of the target file
 	CheckFileInfo(ctx context.Context) (*ConnectorResponse, error)
+	// LinkAccess resolves the persistent links of linked slides (Collabora
+	// remote links) to files the user can read.
+	LinkAccess(ctx context.Context, persistentLinks []string) (*ConnectorResponse, error)
 	// PutRelativeFileSuggested will create a new file based on the contents of the
 	// current file. Target is the filename that will be used for this
 	// new file.
@@ -1340,6 +1343,11 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
 		infoMap[fileinfo.KeyEditModePostMessage] = true
+
+		// presentations can contain linked slides, which are resolved via linkaccess
+		if isPresentation(statRes.GetInfo().GetPath()) {
+			infoMap[fileinfo.KeySupportsLinkAccess] = true
+		}
 	}
 
 	switch wopiContext.ViewMode {
