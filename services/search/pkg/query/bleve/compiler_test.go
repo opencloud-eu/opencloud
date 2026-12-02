@@ -10,6 +10,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	searchquery "github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 var timeMustParse = func(t *testing.T, ts string) time.Time {
@@ -681,7 +682,7 @@ func Test_compile(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := compile(searchquery.Normalize(tt.args, searchquery.ResolveField))
+			got, err := compile(searchquery.Normalize(tt.args, search.ResolveField))
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("compile() error = %v, wantErr %v", err, tt.wantErr)
@@ -706,7 +707,7 @@ func Test_compileQuotesAndBackslashes(t *testing.T) {
 			for _, exact := range []bool{false, true} {
 				node := &ast.StringNode{Key: key, Value: value, Exact: exact}
 				t.Run(fmt.Sprintf("%s %t %s", key, exact, value), func(t *testing.T) {
-					got, err := compile(searchquery.Normalize(&ast.Ast{Nodes: []ast.Node{node}}, searchquery.ResolveField))
+					got, err := compile(searchquery.Normalize(&ast.Ast{Nodes: []ast.Node{node}}, search.ResolveField))
 					tAssert.NoError(t, err)
 
 					validatable, ok := got.(query.ValidatableQuery)
