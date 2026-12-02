@@ -160,6 +160,9 @@ func (m *manager) GenerateAppPassword(ctx context.Context, scope map[string]*aut
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
+	if isExpired(expiration, time.Now()) {
+		return nil, errtypes.BadRequest("the expiration of an app password must be in the future")
+	}
 	token, err := m.generator.GeneratePassword()
 	if err != nil {
 		logger.Debug().Err(err).Msg("error generating new password")
@@ -197,6 +200,7 @@ func (m *manager) GenerateAppPassword(ctx context.Context, scope map[string]*aut
 	id := uuid.New().String()
 
 	err = m.store.Update(ctx, userID.GetOpaqueId(), true, func(a map[string]*apppb.AppPassword) (map[string]*apppb.AppPassword, bool, error) {
+		removeExpired(a, time.Now())
 		a[id] = appPass
 		return a, true, nil
 	})
@@ -247,8 +251,14 @@ func (m *manager) ListAppPasswords(ctx context.Context) ([]*apppb.AppPassword, e
 		return []*apppb.AppPassword{}, nil
 	}
 
+	now := time.Now()
 	result := make([]*apppb.AppPassword, 0, len(passwords))
 	for id, p := range passwords {
+		// Expired app passwords are only removed with the next write, see
+		// removeExpired: don't list them until then.
+		if isExpired(p.GetExpiration(), now) {
+			continue
+		}
 		pw := proto.Clone(p).(*apppb.AppPassword)
 		pw.Password = id
 		result = append(result, pw)
@@ -280,6 +290,7 @@ func (m *manager) InvalidateAppPassword(ctx context.Context, secretOrId string) 
 		// ListAppPasswords in this backend returns the ID as the password value.
 		if _, ok := a[secretOrId]; ok {
 			delete(a, secretOrId)
+			removeExpired(a, time.Now())
 			return a, true, nil
 		}
 
@@ -291,6 +302,7 @@ func (m *manager) InvalidateAppPassword(ctx context.Context, secretOrId string) 
 				log.Debug().Err(err).Msg("Error comparing password and hash")
 			case ok:
 				delete(a, key)
+				removeExpired(a, time.Now())
 				return a, true, nil
 			}
 		}
@@ -333,6 +345,11 @@ func (m *manager) GetAppPassword(ctx context.Context, user *userpb.UserId, secre
 			matchedPw = a[matchedID]
 		} else {
 			for id, pw := range a {
+				// Comparing a password with a hash is slow on purpose: don't
+				// spend that on app passwords that can't be used anymore.
+				if isAppPasswordExpired(pw) {
+					continue
+				}
 				ok, err := argon2id.ComparePasswordAndHash(secret, pw.Password)
 				switch {
 				case err != nil:
@@ -350,6 +367,7 @@ func (m *manager) GetAppPassword(ctx context.Context, user *userpb.UserId, secre
 		if matchedPw == nil {
 			return nil, false, errtypes.NotFound("password not found")
 		}
+		// A cached result may belong to an app password that has expired since.
 		if isAppPasswordExpired(matchedPw) {
 			log.Debug().Str("AppPasswordId", matchedID).Msg("password expired")
 			return nil, false, errtypes.NotFound("password not found")
@@ -359,6 +377,7 @@ func (m *manager) GetAppPassword(ctx context.Context, user *userpb.UserId, secre
 		// update per 'uTimeUpdateInterval' (default 5 min) otherwise this backend will become unusable.
 		if time.Since(utils.TSToTime(matchedPw.Utime)) > m.uTimeUpdateInterval {
 			a[matchedID].Utime = utils.TSNow()
+			removeExpired(a, time.Now())
 			return a, true, nil
 		}
 		return a, false, nil
@@ -398,7 +417,28 @@ func (m *manager) removeFromAuthCache(userID, secretOrId string) {
 }
 
 func isAppPasswordExpired(pw *apppb.AppPassword) bool {
-	return pw.Expiration != nil && pw.Expiration.Seconds != 0 && uint64(time.Now().Unix()) > pw.Expiration.Seconds
+	return isExpired(pw.GetExpiration(), time.Now())
+}
+
+// isExpired tells whether expiration is before now. An app password without
+// an expiration, or with 0, never expires.
+func isExpired(expiration *typespb.Timestamp, now time.Time) bool {
+	seconds := expiration.GetSeconds()
+	return seconds != 0 && seconds < uint64(now.Unix())
+}
+
+// removeExpired removes the expired app passwords from passwords. Expired app
+// passwords can't be used anymore, and are only removed when the passwords
+// of their user are written anyway, so that cleaning up never costs an extra
+// write. Only call it from an update that persists passwords: the map is the
+// cached one.
+func removeExpired(passwords map[string]*apppb.AppPassword, now time.Time) {
+	// Deleting from a map while ranging over it is safe in Go.
+	for id, pw := range passwords {
+		if isExpired(pw.GetExpiration(), now) {
+			delete(passwords, id)
+		}
+	}
 }
 
 func (m *manager) initialize(ctx context.Context) error {
