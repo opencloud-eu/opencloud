@@ -32,8 +32,11 @@ Node <-
 ////////////////////////////////////////////////////////
 
 GroupNode <-
-    k:Key? (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+    k:Key (OperatorColonNode / OperatorEqualNode) "(" v:Nodes ")" {
         return buildGroupNode(k, v, c.text, c.pos)
+    } /
+    (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+        return buildGroupNode(nil, v, c.text, c.pos)
     }
 
 ////////////////////////////////////////////////////////

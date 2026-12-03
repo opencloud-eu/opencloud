@@ -366,6 +366,9 @@ Fixtures:
 | BOOLEAN-04 | `name:"*a*" AND tag:("red")` | alpha.txt | alpha.txt | alpha.txt | ✅ |
 | BOOLEAN-05 | `(name:"*alpha*" OR name:"*beta*") AND mediatype:text/plain` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
 | BOOLEAN-06 | `name:"*a*" AND mediatype:text/markdown` | gamma.md | gamma.md | gamma.md | ✅ |
+| BOOLEAN-07 | `name:"*a*" AND NOT(name:"*alpha*")` | beta.txt, gamma.md | beta.txt, gamma.md | beta.txt, gamma.md | ✅ |
+| BOOLEAN-08 | `name:"*a*" AND(tag:red)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-09 | `name:"*a*" AND (name:"*alpha*" OR(tag:blue))` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
 
 ### samename
 
