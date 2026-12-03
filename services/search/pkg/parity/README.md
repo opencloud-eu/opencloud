@@ -530,6 +530,18 @@ Fixtures:
 | GEO-09 | `location:geo.distance(48.2082, 1...(47.9, 16.1, 48.3, 16.5)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
 | GEO-10 | `location:geo.distance(48.2082, 16.3738, 5km) AND name:bruck*` | no match | no match | no match | ✅ |
 | GEO-11 | `Location:geo.distance(48.2082, 16.3738, 5km)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-12 | `location:geo.polygon(48.3 16.1, ...5, 47.9 16.1, 48.3 16.1)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-13 | `location:geo.distance(95, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-14 | `location:geo.distance(48.2082, 196.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-15 | `location:geo.distance(NaN, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-16 | `location:geo.distance(48.2082, 16.3738, 0km)` | bad request | bad request | bad request | ✅ |
+| GEO-17 | `location:geo.distance(48.2082, 16.3738, -5km)` | bad request | bad request | bad request | ✅ |
+| GEO-18 | `location:geo.bbox(48.2082, 16.1, 48.2082, 16.5)` | bad request | bad request | bad request | ✅ |
+| GEO-19 | `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)` | bad request | bad request | bad request | ✅ |
+| GEO-20 | `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)` | bad request | bad request | bad request | ✅ |
+| GEO-21 | `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)` | bad request | bad request | bad request | ✅ |
+| GEO-22 | `geo.distance(48.2082, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-23 | `location:(geo.distance(48.2082, 16.3738, 5km))` | bad request | bad request | bad request | ✅ |
 
 ### scope
 

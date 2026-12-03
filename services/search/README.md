@@ -101,6 +101,8 @@ OpenCloud supports filtering on geopoint fields (currently `location`) with geo 
 *   `location:geo.bbox(minLat, minLon, maxLat, maxLon)` inside a bounding box
 *   `location:geo.polygon(lat lon, lat lon, ...)` inside a polygon (at least three vertices)
 
+A predicate has to follow its field directly. Latitudes outside -90..90, longitudes outside -180..180, a radius that is not greater than zero, a box without area and a polygon with fewer than three distinct points or a repeated point are rejected as a bad request.
+
 ### Quoting values
 
 Put a value in double quotes when it contains a space, a parenthesis or a double quote, or when it should not be read as an operator such as `AND`, `OR` or `NOT`: `name:"quarterly report"`, `tag:"draft (old)"`, `name:"rock AND roll"`.

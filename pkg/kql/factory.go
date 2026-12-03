@@ -306,3 +306,11 @@ func buildGeoPolygonNode(k, a any, text []byte, pos position) (*ast.GeoPolygonNo
 	}
 	return &ast.GeoPolygonNode{Base: b, Key: key, Points: points}, nil
 }
+
+func rejectGeoPredicateWithoutField(p any) (ast.Node, error) {
+	predicate, err := toString(p)
+	if err != nil {
+		return nil, err
+	}
+	return nil, geoErr(predicate, "must directly follow a field, as in location:%s(...)", predicate)
+}

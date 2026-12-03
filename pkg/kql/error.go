@@ -61,11 +61,23 @@ func isGrammarActionError(err error) bool {
 		danglingOperator       *DanglingOperatorError
 		namedGroupInvalidNodes *NamedGroupInvalidNodesError
 		unsupportedTimeRange   *UnsupportedTimeRangeError
+		geoPredicate           *GeoPredicateError
 	)
 
 	return errors.As(err, &danglingOperator) ||
 		errors.As(err, &namedGroupInvalidNodes) ||
-		errors.As(err, &unsupportedTimeRange)
+		errors.As(err, &unsupportedTimeRange) ||
+		errors.As(err, &geoPredicate)
+}
+
+// GeoPredicateError records a geo predicate the query spelled wrongly.
+type GeoPredicateError struct {
+	Predicate string
+	Reason    string
+}
+
+func (e GeoPredicateError) Error() string {
+	return e.Predicate + ": " + e.Reason
 }
 
 // GeoFieldError records a geo predicate that was used on a field that is not
@@ -88,11 +100,13 @@ func IsValidationError(err error) bool {
 		namedGroupInvalidNodes *NamedGroupInvalidNodesError
 		unsupportedTimeRange   *UnsupportedTimeRangeError
 		geoField               *GeoFieldError
+		geoPredicate           *GeoPredicateError
 	)
 
 	return errors.As(err, &danglingOperator) ||
 		errors.As(err, &syntax) ||
 		errors.As(err, &namedGroupInvalidNodes) ||
 		errors.As(err, &unsupportedTimeRange) ||
-		errors.As(err, &geoField)
+		errors.As(err, &geoField) ||
+		errors.As(err, &geoPredicate)
 }

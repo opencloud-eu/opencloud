@@ -40,6 +40,21 @@ func geoGroup() queryGroup {
 			{id: 10, query: `location:geo.distance(48.2082, 16.3738, 5km) AND name:bruck*`},
 			// the field name resolves like any other key
 			{id: 11, query: `Location:geo.distance(48.2082, 16.3738, 5km)`, want: []string{"vienna.txt"}},
+			// a ring may name its first point again at the end
+			{id: 12, query: `location:geo.polygon(48.3 16.1, 48.3 16.5, 47.9 16.5, 47.9 16.1, 48.3 16.1)`, want: []string{"vienna.txt"}},
+			// values no engine could answer are a bad request
+			{id: 13, query: `location:geo.distance(95, 16.3738, 5km)`, wantBadRequest: true},
+			{id: 14, query: `location:geo.distance(48.2082, 196.3738, 5km)`, wantBadRequest: true},
+			{id: 15, query: `location:geo.distance(NaN, 16.3738, 5km)`, wantBadRequest: true},
+			{id: 16, query: `location:geo.distance(48.2082, 16.3738, 0km)`, wantBadRequest: true},
+			{id: 17, query: `location:geo.distance(48.2082, 16.3738, -5km)`, wantBadRequest: true},
+			{id: 18, query: `location:geo.bbox(48.2082, 16.1, 48.2082, 16.5)`, wantBadRequest: true},
+			{id: 19, query: `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)`, wantBadRequest: true},
+			{id: 20, query: `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)`, wantBadRequest: true},
+			{id: 21, query: `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)`, wantBadRequest: true},
+			// a predicate needs its field directly in front
+			{id: 22, query: `geo.distance(48.2082, 16.3738, 5km)`, wantBadRequest: true},
+			{id: 23, query: `location:(geo.distance(48.2082, 16.3738, 5km))`, wantBadRequest: true},
 		},
 	}
 }

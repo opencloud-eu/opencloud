@@ -81,16 +81,31 @@ var _ = Describe("geo KQL predicates", func() {
 		Expect(a.Nodes[2]).To(BeAssignableToTypeOf(&ast.GeoBoundingBoxNode{}))
 	})
 
-	DescribeTable("rejects malformed geo predicates",
-		func(q string) {
+	DescribeTable("rejects malformed geo predicates with a message naming the problem",
+		func(q, message string) {
 			_, err := kql.Builder{}.Build(q)
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(message))
+			Expect(kql.IsValidationError(err)).To(BeTrue())
 		},
-		Entry("distance without a unit", "location:geo.distance(1, 2, 5)"),
-		Entry("distance with too few args", "location:geo.distance(1, 2)"),
-		Entry("distance with a non-numeric coord", "location:geo.distance(x, 2, 5km)"),
-		Entry("bbox with too few args", "location:geo.bbox(1, 2, 3)"),
-		Entry("polygon with fewer than three points", "location:geo.polygon(1 2, 3 4)"),
-		Entry("polygon point without a lon", "location:geo.polygon(1, 2, 3)"),
+		Entry("distance without a unit", "location:geo.distance(1, 2, 5)", `geo.distance: radius "5" needs a unit (km, m, mi)`),
+		Entry("distance with too few args", "location:geo.distance(1, 2)", `geo.distance: expects lat, lon, radius, got "1, 2"`),
+		Entry("distance with a non-numeric coord", "location:geo.distance(x, 2, 5km)", `geo.distance: "x" is not a number`),
+		Entry("distance with a NaN coord", "location:geo.distance(NaN, 2, 5km)", `geo.distance: "NaN" is not a number`),
+		Entry("distance with an infinite coord", "location:geo.distance(1, Inf, 5km)", `geo.distance: "Inf" is not a number`),
+		Entry("latitude out of range", "location:geo.distance(95, 16.37, 5km)", `geo.distance: latitude 95 is outside -90..90`),
+		Entry("longitude out of range", "location:geo.distance(48.2, 196.37, 5km)", `geo.distance: longitude 196.37 is outside -180..180`),
+		Entry("negative radius", "location:geo.distance(1, 2, -5km)", `geo.distance: radius "-5km" must be greater than zero`),
+		Entry("zero radius", "location:geo.distance(1, 2, 0km)", `geo.distance: radius "0km" must be greater than zero`),
+		Entry("bbox with too few args", "location:geo.bbox(1, 2, 3)", `geo.bbox: expects minLat, minLon, maxLat, maxLon, got "1, 2, 3"`),
+		Entry("bbox latitude out of range", "location:geo.bbox(1, 2, 91, 4)", `geo.bbox: latitude 91 is outside -90..90`),
+		Entry("bbox without height", "location:geo.bbox(1, 2, 1, 4)", `geo.bbox: the box "1, 2, 1, 4" has no area`),
+		Entry("bbox without width", "location:geo.bbox(1, 2, 3, 2)", `geo.bbox: the box "1, 2, 3, 2" has no area`),
+		Entry("polygon with fewer than three points", "location:geo.polygon(1 2, 3 4)", `geo.polygon: needs at least 3 distinct points, got "1 2, 3 4"`),
+		Entry("polygon closing on its second point", "location:geo.polygon(1 2, 3 4, 1 2)", `geo.polygon: needs at least 3 distinct points, got "1 2, 3 4, 1 2"`),
+		Entry("polygon repeating a point", "location:geo.polygon(1 2, 1 2, 3 4, 5 6)", `geo.polygon: repeats the point "1 2"`),
+		Entry("polygon point without a lon", "location:geo.polygon(1, 2, 3)", `geo.polygon: point "1" must be 'lat lon'`),
+		Entry("polygon longitude out of range", "location:geo.polygon(1 2, 3 181, 5 6)", `geo.polygon: longitude 181 is outside -180..180`),
+		Entry("predicate without a field", "geo.distance(48.2, 16.37, 5km)", `geo.distance: must directly follow a field, as in location:geo.distance(...)`),
+		Entry("predicate inside a keyed group", "location:(geo.bbox(1, 2, 3, 4))", `geo.bbox: must directly follow a field, as in location:geo.bbox(...)`),
 	)
 })
