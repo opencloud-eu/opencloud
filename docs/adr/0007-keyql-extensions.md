@@ -17,11 +17,7 @@ The language has no answer for some things our index can do, and we have already
 * **Dotted field names.** Microsoft's field names are a flat list of managed properties that an administrator maps. Our index holds the facets of a driveItem, and since https://github.com/opencloud-eu/opencloud/pull/2632 a query names them the way the Graph API returns them: `audio.artist:Beatles`, `photo.cameraMake:Canon`. That went in without a recorded decision.
 * **Geo predicates.** Files carry a geo position, both engines can filter on it, and the language has no geo operations at all. SharePoint only knows distance as a [sort formula](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/sorting-search-results-in-sharepoint#examples) in the sort specification of a request, outside the query language, and it orders results without filtering them. https://github.com/opencloud-eu/opencloud/pull/3212 adds them.
 
-More cases will follow. So far nothing says whether we may add to the language, what an addition has to look like, and what we call the result. This ADR settles that for all extensions and records the one that exists. Geo predicates serve as the example.
-
-### What the language is called
-
-Microsoft documented the language as "Keyword Query Language (KQL)" for years, the syntax reference carried that name at least since it moved from MSDN in 2017. On 2025-09-30 the syntax reference was renamed to "Keyword Query Language (KeyQL)" ([SharePoint/sp-dev-docs#10416](https://github.com/SharePoint/sp-dev-docs/pull/10416), followed by #10419 for the table of contents). The page keeps its URL, which still ends in `kql-syntax-reference`. The Microsoft Graph documentation of the search API still says KQL (checked 2026-12-03). KQL is also the short form of the unrelated Kusto Query Language, which is the likely reason for the rename.
+More cases will follow. So far nothing says whether we may add to the language and what an addition has to look like. This ADR settles that for all extensions and records the one that exists. Geo predicates serve as the example.
 
 ## Decision Drivers
 
@@ -83,9 +79,7 @@ We extend the language where Microsoft's has nothing comparable, under these rul
 
 ### The name
 
-We call the language KeyQL, as Microsoft does now. It is the same language under its newer name, and the name no longer clashes with the Kusto Query Language.
-
-Code and documentation still say KQL: the `pkg/kql` package, comments, the description of `SEARCH_QUERY_TEMPLATE`, the search README. They are to be renamed. New text uses KeyQL from now on, existing names are changed in their own pull requests. No configuration key or API field carries the name, so the rename does not change an interface.
+This ADR says KeyQL, the name Microsoft uses for the language since 2025. Whether we adopt it is decided in ADR 8 (https://github.com/opencloud-eu/opencloud/pull/4215).
 
 What we implement is "KeyQL with OpenCloud extensions". It is not FQL: we take the function form for predicates, nothing else of that language.
 
@@ -109,4 +103,3 @@ They follow the rules above: `mediatype:image AND NOT location:geo.distance(48.2
 1. Merge the geo predicates (https://github.com/opencloud-eu/opencloud/pull/3212) with the extensions section in the search README.
 2. Link this ADR from that section.
 3. Document the dotted field names in the same section.
-4. Rename KQL to KeyQL in documentation, comments and descriptions, then in package names.
