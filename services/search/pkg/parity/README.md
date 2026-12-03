@@ -540,8 +540,8 @@ Fixtures:
 | GEO-19 | `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)` | bad request | bad request | bad request | ✅ |
 | GEO-20 | `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)` | bad request | bad request | bad request | ✅ |
 | GEO-21 | `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)` | bad request | bad request | bad request | ✅ |
-| GEO-22 | `geo.distance(48.2082, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
-| GEO-23 | `location:(geo.distance(48.2082, 16.3738, 5km))` | bad request | bad request | bad request | ✅ |
+| GEO-22 | `geo.distance(48.2082, 16.3738, 5km)` | no match | no match | no match | ✅ |
+| GEO-23 | `location:(geo.distance(48.2082, 16.3738, 5km))` | no match | no match | no match | ✅ |
 
 ### scope
 

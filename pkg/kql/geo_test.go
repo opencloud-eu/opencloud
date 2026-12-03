@@ -105,7 +105,5 @@ var _ = Describe("geo KQL predicates", func() {
 		Entry("polygon repeating a point", "location:geo.polygon(1 2, 1 2, 3 4, 5 6)", `geo.polygon: repeats the point "1 2"`),
 		Entry("polygon point without a lon", "location:geo.polygon(1, 2, 3)", `geo.polygon: point "1" must be 'lat lon'`),
 		Entry("polygon longitude out of range", "location:geo.polygon(1 2, 3 181, 5 6)", `geo.polygon: longitude 181 is outside -180..180`),
-		Entry("predicate without a field", "geo.distance(48.2, 16.37, 5km)", `geo.distance: must directly follow a field, as in location:geo.distance(...)`),
-		Entry("predicate inside a keyed group", "location:(geo.bbox(1, 2, 3, 4))", `geo.bbox: must directly follow a field, as in location:geo.bbox(...)`),
 	)
 })

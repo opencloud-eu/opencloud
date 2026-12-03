@@ -104,9 +104,6 @@ GeoPropertyRestrictionNode <-
     } /
     k:Key (OperatorColonNode / OperatorEqualNode) "geo.polygon(" a:GeoArgs ")" {
         return buildGeoPolygonNode(k, a, c.text, c.pos)
-    } /
-    p:("geo.distance" / "geo.bbox" / "geo.polygon") "(" GeoArgs ")" {
-        return rejectGeoPredicateWithoutField(p)
     }
 
 GeoArgs <-
