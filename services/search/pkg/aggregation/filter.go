@@ -12,6 +12,7 @@ import (
 // its field.
 type Buckets struct {
 	Terms  []Term
+	Cells  []Cell
 	Ranges Ranges
 }
 
@@ -42,6 +43,16 @@ func ParseFilter(f *searchsvc.AggregationFilter, fieldType string) (Buckets, err
 	}
 	buckets := Buckets{Ranges: ranges}
 	if len(f.GetTerms()) == 0 {
+		return buckets, nil
+	}
+	if fieldType == mapping.TypeGeopoint {
+		for _, key := range f.GetTerms() {
+			cell, err := ParseCell(key)
+			if err != nil {
+				return Buckets{}, fmt.Errorf("invalid bucket key on field %q: %w", field, err)
+			}
+			buckets.Cells = append(buckets.Cells, cell)
+		}
 		return buckets, nil
 	}
 	if err := validateTermsField(field, fieldType); err != nil {
