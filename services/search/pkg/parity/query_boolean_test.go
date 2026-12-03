@@ -23,6 +23,13 @@ func booleanGroup() queryGroup {
 			{id: 7, query: `name:"*a*" AND NOT(name:"*alpha*")`, want: []string{"beta.txt", "gamma.md"}},
 			{id: 8, query: `name:"*a*" AND(tag:red)`, want: []string{"alpha.txt"}},
 			{id: 9, query: `name:"*a*" AND (name:"*alpha*" OR(tag:blue))`, want: []string{"alpha.txt", "beta.txt"}},
+			{id: 10, query: `alpha.txt(tag:red)`, want: []string{"alpha.txt"}},
+			// a keyed group holds several values of one field
+			{id: 11, query: `tag:(red OR blue)`, want: []string{"alpha.txt", "beta.txt"}},
+			{id: 12, query: `tag:(red blue)`},
+			{id: 13, query: `tag:(red NOT blue)`, want: []string{"alpha.txt"}},
+			{id: 14, query: `name:(alpha.txt OR beta.txt)`, want: []string{"alpha.txt", "beta.txt"}},
+			{id: 15, query: `name:(tag:red)`, wantBadRequest: true},
 		},
 	}
 }
