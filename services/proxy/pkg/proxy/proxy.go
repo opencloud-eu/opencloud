@@ -90,12 +90,12 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		tlsConf.RootCAs = certs
 	}
 	// equals http.DefaultTransport except TLSClientConfig
-	rp.Transport = &http.Transport{
+	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
+		DialContext: closeTracingDial((&net.Dialer{
 			Timeout:   options.Config.HTTP.Client.DialTimeout,
 			KeepAlive: options.Config.HTTP.Client.DialKeepAlive,
-		}).DialContext,
+		}).DialContext),
 		ForceAttemptHTTP2:     options.Config.HTTP.Client.ForceAttemptHTTP2,
 		MaxIdleConns:          options.Config.HTTP.Client.MaxIdleConns,
 		MaxIdleConnsPerHost:   options.Config.HTTP.Client.MaxIdleConnsPerHost,
@@ -104,6 +104,8 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		ExpectContinueTimeout: options.Config.HTTP.Client.ExpectContinueTimeout,
 		TLSClientConfig:       tlsConf,
 	}
+	// diagnostics for https://github.com/opencloud-eu/opencloud/issues/4211, not meant to be merged
+	rp.Transport = closeTracingTransport{base: transport, logger: options.Logger}
 	return rp, nil
 }
 
