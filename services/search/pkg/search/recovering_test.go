@@ -120,6 +120,55 @@ func TestRecoveringEngineUpsertRecoversPanic(t *testing.T) {
 	}
 }
 
+func TestRecoveringEngineUpsertPanicMarksUnhealthy(t *testing.T) {
+	engine := mocks.NewEngine(t)
+	engine.EXPECT().Upsert(mock.Anything, mock.Anything).Run(func(string, search.Resource) {
+		panic("assignment to entry in nil map")
+	})
+
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+
+	if err := recovering.Healthy(); err != nil {
+		t.Errorf("expected no error before a panic, got %v", err)
+	}
+
+	if err := recovering.Upsert("id", search.Resource{}); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if err := recovering.Healthy(); err == nil {
+		t.Error("expected the engine to be unhealthy after a panic")
+	}
+	engine.AssertNotCalled(t, "Reload")
+}
+
+func TestRecoveringBatchPanicMarksUnhealthy(t *testing.T) {
+	batch := mocks.NewBatchOperator(t)
+	batch.EXPECT().Push().Run(func() {
+		panic("assignment to entry in nil map")
+	})
+
+	engine := mocks.NewEngine(t)
+	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
+
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+
+	got, err := recovering.NewBatch(10)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if err := recovering.Healthy(); err != nil {
+		t.Errorf("expected no error before a panic, got %v", err)
+	}
+
+	if err := got.Push(); err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if err := recovering.Healthy(); err == nil {
+		t.Error("expected the engine to be unhealthy after a panic")
+	}
+	engine.AssertNotCalled(t, "Reload")
+}
+
 func TestRecoveringEngineDocCountRecoversPanic(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().DocCount().Run(func() {
