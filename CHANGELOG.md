@@ -8,6 +8,7 @@
 
 ### 📈 Enhancement
 
+- feat(search): geohash aggregation [[#3272](https://github.com/opencloud-eu/opencloud/pull/3272)]
 - fix(devtools): allow Collabora in connect-src of the CSP [[#4202](https://github.com/opencloud-eu/opencloud/pull/4202)]
 - feat(search): geohash support in bleve [[#3519](https://github.com/opencloud-eu/opencloud/pull/3519)]
 - feat(webdav): make the Tika thumbnail preset configurable [[#4189](https://github.com/opencloud-eu/opencloud/pull/4189)]
