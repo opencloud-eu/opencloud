@@ -60,6 +60,26 @@ func (re *Event) Nak() error {
 	return re.msg.Nak()
 }
 
+// NakWithDelay negatively acknowledges the event, the server redelivers it after the delay
+func (re *Event) NakWithDelay(delay time.Duration) error {
+	if re.msg == nil {
+		return errors.New("cannot nack event without message")
+	}
+	return re.msg.NakWithDelay(delay)
+}
+
+// NumDelivered returns how many times the server has delivered the event, the first delivery counts as 1
+func (re *Event) NumDelivered() (uint64, error) {
+	if re.msg == nil {
+		return 0, errors.New("cannot get delivery count of event without message")
+	}
+	md, err := re.msg.Metadata()
+	if err != nil {
+		return 0, err
+	}
+	return md.NumDelivered, nil
+}
+
 func (re *Event) Term() error {
 	if re.msg == nil {
 		return errors.New("cannot terminate event without message")
