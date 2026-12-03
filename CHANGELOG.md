@@ -6,6 +6,22 @@
 
 @AlexAndBear, @JammingBen, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @maki5, @micbar, @pbleser-oc, @v-scharf, @zerox80
 
+### ✅ Tests
+
+- test(search): build the bleve geo test against the new backend signature [[#4201](https://github.com/opencloud-eu/opencloud/pull/4201)]
+- test: get the audit records from the ocwrapper [[#4174](https://github.com/opencloud-eu/opencloud/pull/4174)]
+- test: acceptance tests for the audit log [[#4152](https://github.com/opencloud-eu/opencloud/pull/4152)]
+- test: wait for the share sync in the Given steps that create shares [[#4158](https://github.com/opencloud-eu/opencloud/pull/4158)]
+- test(guest-link): check share types of resources shared with a guest [[#4128](https://github.com/opencloud-eu/opencloud/pull/4128)]
+- tests: remove unused tags, run the search properties scenarios as expected failures [[#4142](https://github.com/opencloud-eu/opencloud/pull/4142)]
+- tests: use mailpit instead of inbucket as the email server [[#4138](https://github.com/opencloud-eu/opencloud/pull/4138)]
+- tests: renew the bearer token on 401 instead of checking it before each request [[#4126](https://github.com/opencloud-eu/opencloud/pull/4126)]
+- tests: set the response only in When steps [[#4121](https://github.com/opencloud-eu/opencloud/pull/4121)]
+- tests: check access of guests and sharees outside of the shared resource [[#3771](https://github.com/opencloud-eu/opencloud/pull/3771)]
+- test(auth-app): cover custom labels of app tokens and document the label parameter [[#4114](https://github.com/opencloud-eu/opencloud/pull/4114)]
+- test(proxy): cover the authentication challenges for basic auth and app tokens [[#4092](https://github.com/opencloud-eu/opencloud/pull/4092)]
+- fix(ci): let the openldap image import the test LDIF files [[#4057](https://github.com/opencloud-eu/opencloud/pull/4057)]
+
 ### 📈 Enhancement
 
 - feat(search): geohash support in bleve [[#3519](https://github.com/opencloud-eu/opencloud/pull/3519)]
@@ -55,21 +71,6 @@
 - fix(postprocessing): ignore UploadReady events without an upload [[#3966](https://github.com/opencloud-eu/opencloud/pull/3966)]
 - fix(search): run the debounced work once when both timers fire [[#4030](https://github.com/opencloud-eu/opencloud/pull/4030)]
 - fix(graph): keep the permissions list query options with $top=0 [[#4035](https://github.com/opencloud-eu/opencloud/pull/4035)]
-
-### ✅ Tests
-
-- test: get the audit records from the ocwrapper [[#4174](https://github.com/opencloud-eu/opencloud/pull/4174)]
-- test: acceptance tests for the audit log [[#4152](https://github.com/opencloud-eu/opencloud/pull/4152)]
-- test: wait for the share sync in the Given steps that create shares [[#4158](https://github.com/opencloud-eu/opencloud/pull/4158)]
-- test(guest-link): check share types of resources shared with a guest [[#4128](https://github.com/opencloud-eu/opencloud/pull/4128)]
-- tests: remove unused tags, run the search properties scenarios as expected failures [[#4142](https://github.com/opencloud-eu/opencloud/pull/4142)]
-- tests: use mailpit instead of inbucket as the email server [[#4138](https://github.com/opencloud-eu/opencloud/pull/4138)]
-- tests: renew the bearer token on 401 instead of checking it before each request [[#4126](https://github.com/opencloud-eu/opencloud/pull/4126)]
-- tests: set the response only in When steps [[#4121](https://github.com/opencloud-eu/opencloud/pull/4121)]
-- tests: check access of guests and sharees outside of the shared resource [[#3771](https://github.com/opencloud-eu/opencloud/pull/3771)]
-- test(auth-app): cover custom labels of app tokens and document the label parameter [[#4114](https://github.com/opencloud-eu/opencloud/pull/4114)]
-- test(proxy): cover the authentication challenges for basic auth and app tokens [[#4092](https://github.com/opencloud-eu/opencloud/pull/4092)]
-- fix(ci): let the openldap image import the test LDIF files [[#4057](https://github.com/opencloud-eu/opencloud/pull/4057)]
 
 ### 📦️ Dependencies
 
