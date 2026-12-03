@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // the time zones of the tests, also where the system has none
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -410,5 +411,134 @@ func TestEvaluationRetentionCustomTiers(t *testing.T) {
 		"o1": `kept by "auto" (older): one of the 5 newest`,
 	} {
 		require.Equal(reason, plan.Reason(key), key)
+	}
+}
+
+// The slots of "auto" follow the calendar and the wall clock of the time zone of now, the local
+// time zone of the server, not UTC (opencloud-eu/opencloud#4200).
+func TestEvaluationRetentionSlotsInLocalTime(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(t, err)
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		now      string
+		loc      *time.Location
+		revs     map[string]string // key -> creation time
+		retained []string
+		deleted  []string
+		reasons  map[string]string
+	}{
+		{
+			// in UTC, 00:30 would belong to the day before, and 23:30 to the same day as
+			// 00:30 of the next day
+			name: "a day starts at local midnight",
+			now:  "2026-11-25T12:00:00+01:00",
+			loc:  berlin,
+			revs: map[string]string{
+				"a": "2026-11-19T00:30:00+01:00",
+				"b": "2026-11-19T23:30:00+01:00",
+				"c": "2026-11-20T00:30:00+01:00",
+			},
+			retained: []string{"a", "c"},
+			deleted:  []string{"b"},
+			reasons: map[string]string{
+				"a": `kept by "auto" (last 30 days): the oldest in its slot of 1 day starting 2026-11-19T00:00:00+01:00`,
+				"b": `deleted by "auto" (last 30 days): its slot of 1 day starting 2026-11-19T00:00:00+01:00 already keeps an older revision`,
+				"c": `kept by "auto" (last 30 days): the oldest in its slot of 1 day starting 2026-11-20T00:00:00+01:00`,
+			},
+		},
+		{
+			// the clocks go back on 2026-10-25: that day has 25 hours, and is one slot
+			name: "a day with 25 hours is one slot",
+			now:  "2026-11-01T12:00:00+01:00",
+			loc:  berlin,
+			revs: map[string]string{
+				"a": "2026-10-25T00:10:00+02:00",
+				"b": "2026-10-25T23:50:00+01:00",
+				"c": "2026-10-26T00:10:00+01:00",
+			},
+			retained: []string{"a", "c"},
+			deleted:  []string{"b"},
+			reasons: map[string]string{
+				"b": `deleted by "auto" (last 30 days): its slot of 1 day starting 2026-10-25T00:00:00+02:00 already keeps an older revision`,
+				"c": `kept by "auto" (last 30 days): the oldest in its slot of 1 day starting 2026-10-26T00:00:00+01:00`,
+			},
+		},
+		{
+			// 2026-09-07 is a Monday; in UTC, its first hour would belong to the week before
+			name: "a week starts on Monday at local midnight",
+			now:  "2026-12-01T12:00:00+01:00",
+			loc:  berlin,
+			revs: map[string]string{
+				"a": "2026-09-06T23:30:00+02:00",
+				"b": "2026-09-07T00:30:00+02:00",
+				"c": "2026-09-13T23:30:00+02:00",
+			},
+			retained: []string{"a", "b"},
+			deleted:  []string{"c"},
+			reasons: map[string]string{
+				"a": `kept by "auto" (older than 30 days): the oldest in its slot of 1 week starting 2026-08-31T00:00:00+02:00`,
+				"b": `kept by "auto" (older than 30 days): the oldest in its slot of 1 week starting 2026-09-07T00:00:00+02:00`,
+				"c": `deleted by "auto" (older than 30 days): its slot of 1 week starting 2026-09-07T00:00:00+02:00 already keeps an older revision`,
+			},
+		},
+		{
+			// India is 5:30 ahead of UTC: in UTC, 10:05 and 10:55 would be in two hours
+			name: "an hour starts at the full hour of the wall clock",
+			now:  "2026-11-25T18:00:00+05:30",
+			loc:  kolkata,
+			revs: map[string]string{
+				"a": "2026-11-25T10:05:00+05:30",
+				"b": "2026-11-25T10:55:00+05:30",
+			},
+			retained: []string{"a"},
+			deleted:  []string{"b"},
+			reasons: map[string]string{
+				"a": `kept by "auto" (last 24 hours): the oldest in its slot of 1 hour starting 2026-11-25T10:00:00+05:30`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			byKey := map[string]Revision{}
+			var revs []Revision
+			for key, created := range tc.revs {
+				rev := newPlainRevision(key, rfc3339(t, created), 1)
+				byKey[key] = rev
+				revs = append(revs, rev)
+			}
+			SortRevisionsCanonically(revs)
+			checkRevs(t, revs)
+
+			plan := evaluateRetention(revs, defaultPolicy, rfc3339(t, tc.now).In(tc.loc))
+			explain(t, plan)
+
+			pick := func(keys []string) []Revision {
+				var out []Revision
+				for _, k := range keys {
+					out = append(out, byKey[k])
+				}
+				return out
+			}
+			require.ElementsMatch(pick(tc.retained), plan.Retained())
+			require.ElementsMatch(pick(tc.deleted), plan.Deleted())
+			for key, reason := range tc.reasons {
+				require.Equal(reason, plan.Reason(key), key)
+			}
+		})
+	}
+}
+
+func TestSlotOfCountsDaysAcrossYears(t *testing.T) {
+	// slots of 7 days start on Mondays, also before the day they are counted from
+	for _, day := range []string{"1999-12-29", "2001-01-03", "2026-12-03", "2031-06-15"} {
+		d, err := time.Parse(time.DateOnly, day)
+		require.NoError(t, err)
+		start, _ := slotOf(d.Add(13*time.Hour), 7*24*time.Hour, time.UTC)
+		require.Equal(t, time.Monday, start.Weekday(), day)
+		require.True(t, !start.After(d) && d.Sub(start) < 7*24*time.Hour, "%s: %s", day, start)
 	}
 }

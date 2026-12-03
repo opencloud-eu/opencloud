@@ -40,6 +40,14 @@ var (
 // today and yesterday; "0D" means since today 00:00, and "1W" since 00:00 seven days ago.
 // Depending on the time of day, "ND" thus spans between N and N+1 days.
 //
+// "auto" keeps one version per slot of 10 seconds, a minute, an hour, a day or a week, depending
+// on the age of the versions. Its slots also follow the server's local time zone: a slot of a day
+// starts at midnight, a slot of a week on Monday at midnight, and a slot of an hour at the full
+// hour of the local wall clock.
+//
+// The server's local time zone is the one of the process: the TZ environment variable, or else
+// the time zone of the system (/etc/localtime), or else UTC. For UTC, run it with TZ=UTC.
+//
 // Supported forms:
 //   - "auto": Default, default clean-up pattern applies
 //   - "X": Delete all versions beyond X: keep the X newest versions, or delete versions
