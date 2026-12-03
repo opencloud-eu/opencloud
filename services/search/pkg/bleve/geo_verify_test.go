@@ -12,7 +12,6 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/bleve"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
-	bleveQuery "github.com/opencloud-eu/opencloud/services/search/pkg/query/bleve"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
@@ -43,7 +42,7 @@ var _ = Describe("Location geohash sibling", func() {
 		Expect(err).ToNot(HaveOccurred())
 		idx, err = bleveSearch.NewMemOnly(idxMapping)
 		Expect(err).ToNot(HaveOccurred())
-		eng = bleve.NewBackend(idx, bleveQuery.DefaultCreator, log.Logger{})
+		eng = bleve.NewBackend(idx, log.Logger{})
 
 		lon, lat := 10.40744, 57.64911
 		r := search.Resource{
