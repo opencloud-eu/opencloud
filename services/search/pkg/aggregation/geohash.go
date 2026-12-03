@@ -8,8 +8,10 @@ import (
 const geohashBase32 = "0123456789bcdefghjkmnpqrstuvwxyz"
 
 // Cell is a geohash cell of a geohash aggregation, the bucket key a filter on
-// a geopoint field selects. Its bounds are half-open: a point on MinLat or
-// MinLon lies in the cell, one on MaxLat or MaxLon in the next.
+// a geopoint field selects. Geohash does not say which cell a point on an edge
+// belongs to; both engines follow Lucene, whose geohash_grid OpenSearch answers
+// with: a point on MinLat or MinLon lies in the cell, one on MaxLat or MaxLon
+// in the next, except at 90 and 180.
 type Cell struct {
 	Geohash                        string
 	MinLat, MaxLat, MinLon, MaxLon float64
