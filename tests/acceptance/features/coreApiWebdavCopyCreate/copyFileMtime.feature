@@ -9,7 +9,7 @@ Feature: copy file
   @issue-2378
   Scenario Outline: copying a file preserves the mtime
     Given using <dav-path-version> DAV path
-    And user "Alice" has uploaded file "filesForUpload/textfile.txt" to "file.txt" with mtime "Thu, 08 Aug 2019 04:18:13 GMT" using the TUS protocol
+    And user "Alice" has uploaded file "filesForUpload/textfile.txt" to "file.txt" with mtime "Thu, 08 Aug 2019 04:18:13 GMT"
     When user "Alice" copies file "file.txt" to "textfile_copy.txt" using the WebDAV API
     Then as "Alice" the mtime of the file "textfile_copy.txt" should be "Thu, 08 Aug 2019 04:18:13 GMT"
     Examples:
@@ -22,7 +22,7 @@ Feature: copy file
   Scenario Outline: copying a file into a folder preserves the mtime
     Given using <dav-path-version> DAV path
     And user "Alice" has created folder "testFolder"
-    And user "Alice" has uploaded file "filesForUpload/textfile.txt" to "file.txt" with mtime "Thu, 08 Aug 2019 04:18:13 GMT" using the TUS protocol
+    And user "Alice" has uploaded file "filesForUpload/textfile.txt" to "file.txt" with mtime "Thu, 08 Aug 2019 04:18:13 GMT"
     When user "Alice" copies file "file.txt" to "/testFolder/file.txt" using the WebDAV API
     Then as "Alice" the mtime of the file "/testFolder/file.txt" should be "Thu, 08 Aug 2019 04:18:13 GMT"
     Examples:
