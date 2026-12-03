@@ -440,16 +440,6 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		Expect(aggs[1].Metric.Value).To(BeNil(), "no value, not zero")
 	})
 
-	ginkgo.DescribeTable("answers a property it does not evaluate with 501 instead of ignoring it",
-		func(fragment, property string) {
-			rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(fragment))
-			Expect(rr.Code).To(Equal(http.StatusNotImplemented), rr.Body.String())
-			Expect(rr.Body.String()).To(ContainSubstring("notSupported"))
-			Expect(rr.Body.String()).To(ContainSubstring(property))
-		},
-		ginkgo.Entry("sortProperties", `"sortProperties": [{"name": "name"}]`, "sortProperties"),
-	)
-
 	ginkgo.It("rejects more than 5 requests with 400", func() {
 		one := `{"entityTypes": ["driveItem"], "query": {"queryString": "a"}}`
 		body := `{"requests": [` + strings.Repeat(one+",", 5) + one + `]}`
@@ -481,6 +471,47 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		Expect(captured().GetAggregationFilters()[0].GetField()).To(Equal("location"))
 		Expect(captured().GetAggregationFilters()[0].GetTerms()).To(Equal([]string{"u4pru"}))
 	})
+
+	ginkgo.It("forwards sortProperties to the search service as order_by", func() {
+		g, captured := graphWithSearchAnswer(&searchsvc.SearchResponse{})
+		rr := postSearchQuery(g, searchQueryBody(`"sortProperties": [{"name": "photo.takenDateTime", "isDescending": true}, {"name": "name"}]`))
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+		Expect(captured().GetOrderBy()).To(HaveLen(2))
+		Expect(captured().GetOrderBy()[0].GetName()).To(Equal("photo.takenDateTime"))
+		Expect(captured().GetOrderBy()[0].GetIsDescending()).To(BeTrue())
+		Expect(captured().GetOrderBy()[1].GetName()).To(Equal("name"))
+		Expect(captured().GetOrderBy()[1].GetIsDescending()).To(BeFalse())
+	})
+
+	ginkgo.DescribeTable("accepts sorting by scalar hit fields",
+		func(field string) {
+			g, _ := graphWithSearchAnswer(&searchsvc.SearchResponse{})
+			rr := postSearchQuery(g, searchQueryBody(fmt.Sprintf(`"sortProperties": [{"name": %q}]`, field)))
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+		},
+		ginkgo.Entry("name", "name"),
+		ginkgo.Entry("size", "size"),
+		ginkgo.Entry("lastModifiedDateTime", "lastModifiedDateTime"),
+		ginkgo.Entry("mimeType", "mimeType"),
+		ginkgo.Entry("photo.takenDateTime", "photo.takenDateTime"),
+		ginkgo.Entry("photo.iso", "photo.iso"),
+		ginkgo.Entry("audio.artist", "audio.artist"),
+		ginkgo.Entry("image.width", "image.width"),
+	)
+
+	ginkgo.DescribeTable("rejects sorting by unsortable fields with 400",
+		func(field string) {
+			rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(fmt.Sprintf(`"sortProperties": [{"name": %q}]`, field)))
+			Expect(rr.Code).To(Equal(http.StatusBadRequest), rr.Body.String())
+			Expect(rr.Body.String()).To(ContainSubstring(field))
+		},
+		ginkgo.Entry("unknown field", "definitelyNotAField"),
+		ginkgo.Entry("multivalued field", "tags"),
+		ginkgo.Entry("internal index field name", "Mtime"),
+		ginkgo.Entry("bare audio facet", "audio"),
+		ginkgo.Entry("bare location facet", "location"),
+	)
 
 	ginkgo.It("rejects an $expand it does not know with 400", func() {
 		req := httptest.NewRequest(http.MethodPost, "/search/query?$expand=thumbnails,permissions", bytes.NewBufferString(searchQueryBody(`"from": 0`)))
