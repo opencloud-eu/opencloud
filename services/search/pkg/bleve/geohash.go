@@ -21,8 +21,9 @@ const (
 	geohashBase32    = "0123456789bcdefghjkmnpqrstuvwxyz"
 )
 
-// encodeGeohash matches Lucene/OpenSearch so both engines bucket into the
-// same cells
+// encodeGeohash follows Lucene, whose geohash_grid OpenSearch answers with, so
+// both engines bucket into the same cells: a point on the middle of an
+// interval goes to its upper half
 func encodeGeohash(lat, lon float64, precision int) string {
 	latMin, latMax := -90.0, 90.0
 	lonMin, lonMax := -180.0, 180.0

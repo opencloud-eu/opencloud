@@ -933,9 +933,19 @@ Fixtures:
 - `skagen-a.jpg`, MimeType = image/jpeg
 - `skagen-b.jpg`, MimeType = image/jpeg
 - `berlin.jpg`, MimeType = image/jpeg
+- `null-island.jpg`, MimeType = image/jpeg
+- `just-south.jpg`, MimeType = image/jpeg
+- `north-east-corner.jpg`, MimeType = image/jpeg
 - `nowhere.jpg`, MimeType = image/jpeg
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
-| AGG-50 | `mediatype:image` reads `geohash cells at precision 5` | location u33dc=1, location u4pru=2 | location u33dc=1, location u4pru=2 | location u33dc=1, location u4pru=2 | ✅ |
-| AGG-51 | `mediatype:image` reads `camera buckets nested in geohash cells at precision 3` | location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2 | location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2 | location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2 | ✅ |
+| AGG-50 | `mediatype:image` reads `geohash cells at precision 5` | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | ✅ |
+| AGG-51 | `mediatype:image` reads `camera buckets nested in geohash cells at precision 3` | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | ✅ |
+| AGG-52 | `mediatype:image` reads `filtered to the cell u4pru, as many matches as the cell counted` | location u4pru=2, skagen-a.jpg, skagen-b.jpg | location u4pru=2, skagen-a.jpg, skagen-b.jpg | location u4pru=2, skagen-a.jpg, skagen-b.jpg | ✅ |
+| AGG-53 | `mediatype:image` reads `filtered to two cells of different precision` | berlin.jpg, skagen-a.jpg, skagen-b.jpg | berlin.jpg, skagen-a.jpg, skagen-b.jpg | berlin.jpg, skagen-a.jpg, skagen-b.jpg | ✅ |
+| AGG-54 | `mediatype:image` reads `filtered to the cells whose upper edges 0,0 lies on, without the point on the edge` | just-south.jpg | just-south.jpg | just-south.jpg | ✅ |
+| AGG-55 | `mediatype:image` reads `filtered to the cell 0,0 lies in, from its lower edges` | null-island.jpg | null-island.jpg | null-island.jpg | ✅ |
+| AGG-57 | `mediatype:image` reads `filtered to the cell below 0,1, which a point a billionth of a degree south of the edge lies in` | just-south.jpg | just-south.jpg | just-south.jpg | ✅ |
+| AGG-58 | `mediatype:image` reads `filtered to the last cell, which keeps its edges at 90 and 180` | north-east-corner.jpg | north-east-corner.jpg | north-east-corner.jpg | ✅ |
+| AGG-56 | `mediatype:image` reads `filtered to a key that is no geohash` | bad request | bad request | bad request | ✅ |
