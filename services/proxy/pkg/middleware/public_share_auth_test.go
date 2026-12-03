@@ -129,6 +129,8 @@ func TestPublicShareDAVAuthenticationFailure(t *testing.T) {
 			{name: "signature without expiration", query: "&signature=sig", status: 401,
 				errorCode: "ERR_MISSING_BASIC_AUTH", message: "No 'Authorization: Basic' header found"},
 			{name: "unknown share", response: reply(rpcv1beta1.Code_CODE_NOT_FOUND), status: 404},
+			// too many wrong passwords: no challenge, a new password would not help
+			{name: "blocked share", basic: true, response: reply(rpcv1beta1.Code_CODE_RESOURCE_EXHAUSTED), status: 429},
 			{name: "unavailable", response: reply(rpcv1beta1.Code_CODE_UNAVAILABLE), status: 500},
 			{name: "internal", response: reply(rpcv1beta1.Code_CODE_INTERNAL), status: 500},
 			{name: "transport", err: errors.New("gateway call failed"), status: 500},
@@ -209,6 +211,7 @@ func TestPublicShareNonDAVAuthenticationFailure(t *testing.T) {
 			{name: "expired signature", query: "&signature=sig&expiration=expiry", response: reply(rpcv1beta1.Code_CODE_UNAUTHENTICATED), status: http.StatusUnauthorized},
 			{name: "signature without expiration", query: "&signature=sig", status: http.StatusUnauthorized},
 			{name: "unknown share", response: reply(rpcv1beta1.Code_CODE_NOT_FOUND), status: http.StatusNotFound},
+			{name: "blocked share", response: reply(rpcv1beta1.Code_CODE_RESOURCE_EXHAUSTED), status: http.StatusTooManyRequests},
 			{name: "unavailable", response: reply(rpcv1beta1.Code_CODE_UNAVAILABLE), status: http.StatusInternalServerError},
 			{name: "transport", err: errors.New("gateway call failed"), status: http.StatusInternalServerError},
 		} {

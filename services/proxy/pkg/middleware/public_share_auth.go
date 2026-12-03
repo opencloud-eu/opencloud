@@ -149,6 +149,10 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 	case cs3rpc.Code_CODE_NOT_FOUND:
 		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share not found")
 		return publicShareFailure(Failed(), http.StatusNotFound)
+	case cs3rpc.Code_CODE_RESOURCE_EXHAUSTED:
+		// too many wrong passwords were sent, the share is blocked for a while
+		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share blocked")
+		return publicShareFailure(Failed(), http.StatusTooManyRequests)
 	default:
 		a.Logger.Error().Str("authenticator", "public_share").Str("status", code.String()).Msg("unexpected public share authentication status")
 		return publicShareFailure(AuthenticationErrorResult(fmt.Errorf("unexpected public share authentication status: %s", code)), http.StatusInternalServerError)
