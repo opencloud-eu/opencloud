@@ -325,9 +325,11 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, unreached
 				}
 				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return unreached }}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(search.ErrTikaUnreachable))
 				Expect(err).To(MatchError(content.ErrUnreachable))
 				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
@@ -343,7 +345,9 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, nil
 				}
 				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
 				Expect(attempts).To(Equal(map[string]int{"gone.pdf": 6, "report.pdf": 1}))
@@ -378,9 +382,11 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, unreached
 				}
 				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(unreached))
 				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(err).To(MatchError(ContainSubstring("7 files indexed by name only")))
@@ -432,7 +438,7 @@ var _ = Describe("Searchprovider", func() {
 				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(search.ErrTikaUnreachable))
 				Expect(err).To(MatchError(unreached))
 				Expect(attempts).To(Equal(map[string]int{"a.pdf": 1, "g.pdf": 1}))
@@ -461,7 +467,7 @@ var _ = Describe("Searchprovider", func() {
 				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(ContainSubstring("files indexed by name only")))
 				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("huge.pdf", 1))
