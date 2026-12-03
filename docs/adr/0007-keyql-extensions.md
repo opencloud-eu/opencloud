@@ -45,28 +45,18 @@ Microsoft has a second, more technical language, the [FAST Query Language](https
 * Bad: a second language with its own parser, for users and for us.
 * Bad: it has no geo operations either, so the first extension would still be our own.
 
-### Option 3: Extend the language with new keywords or fields
+### Option 3: Extend the language (chosen)
 
-For example `near:"48.2,16.3,5km"` or `within:...`.
+We add to the language where it has nothing comparable, in a form that is not valid in Microsoft's language.
 
-* Good: looks like the rest of the language.
-* Bad: every extension takes a name out of the space of field names, and nothing tells a reader that it is not a field.
-* Bad: the arguments have to be packed into a string value with a syntax of their own.
-
-### Option 4: Namespaced function predicates on a field (chosen)
-
-An extension is a function with a namespace, written where a value would stand: `location:geo.distance(48.2, 16.3, 5km)`.
-
-* Good: the field stays the field, the predicate replaces only the value. Everything the language does with a restriction keeps working: `AND`, `OR`, `NOT`, groups, and the keyed group `location:(geo.distance(...) OR geo.bbox(...))`.
-* Good: the namespace marks the predicate as an extension and keeps extensions from colliding with each other. It cannot collide with a dotted field name either: a field stands in front of the operator, a predicate behind it.
-* Good: the form does not exist in Microsoft's language, so no valid query changes its meaning.
-* Bad: the words `geo.distance(`, `geo.bbox(` and `geo.polygon(` cannot be searched as free text without quotes.
+* Good: a filter added this way combines with everything else: `AND`, `OR`, `NOT`, groups.
+* Good: one language and one parser.
+* Bad: a query that uses an extension does not run against Microsoft's search.
+* Bad: we have to keep the additions apart from what Microsoft may add later. The rules below are there for that.
 
 ## Decision Outcome
 
-Chosen option: 4, namespaced function predicates.
-
-We extend the language where Microsoft's has nothing comparable, under these rules:
+Chosen option: 3. We extend the language where Microsoft's has nothing comparable, under these rules:
 
 1. **Field names follow the driveItem.** A property the Graph API returns on a driveItem is queried under the same name, with a dot for each level: `audio.artist`, `photo.cameraMake`. This is the extension from https://github.com/opencloud-eu/opencloud/pull/2632, recorded here.
 2. **Nothing existing changes its meaning.** A query that is valid in Microsoft's language means the same with us. An extension uses a form that is not valid there.
@@ -76,6 +66,20 @@ We extend the language where Microsoft's has nothing comparable, under these rul
 6. **Invalid input is a 400 with a message that names the problem.** This is stricter than Microsoft, which answers most malformed queries with an empty result.
 7. **Every extension is documented** in the extensions section of the search README, with a note that it is not part of Microsoft's language.
 8. **A new namespace or predicate needs a pull request that names this ADR.** A new kind of extension, anything that is not a predicate in the place of a value, needs a new ADR.
+
+### The form of a predicate
+
+A new capability is written as a function with a namespace, in the place of a value: `location:geo.distance(48.2, 16.3, 5km)`.
+
+* The field stays the field, the predicate replaces only the value. Everything the language does with a restriction keeps working, including the keyed group `location:(geo.distance(...) OR geo.bbox(...))`.
+* The namespace marks the predicate as an extension and keeps extensions from colliding with each other. It cannot collide with a dotted field name either: a field stands in front of the operator, a predicate behind it.
+* The price: the words `geo.distance(`, `geo.bbox(` and `geo.polygon(` cannot be searched as free text without quotes.
+
+### What to avoid
+
+* **New keywords or pseudo fields**, for example `near:"48.2,16.3,5km"` or `within:...`. Each one takes a name out of the space of field names, and nothing tells a reader that it is not a field.
+* **Arguments packed into a string value.** A value with a syntax of its own cannot be checked by the grammar and has to be quoted and escaped by the user.
+* **Giving existing syntax a new meaning**, even where Microsoft's meaning looks unused.
 
 ### The name
 
