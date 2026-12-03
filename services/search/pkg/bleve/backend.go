@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 	"time"
 
@@ -122,7 +121,7 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 		sortOrder = append(sortOrder, field)
 	}
 	bleveReq.SortBy(append(sortOrder, "-_score", "_id"))
-	bleveReq.Size = search.EnginePageSize(sir.PageSize, math.MaxInt)
+	bleveReq.Size = int(search.PageSizeOrDefault(sir.PageSize))
 
 	collector, err := newAggCollector(sir.Aggregations)
 	if err != nil {
