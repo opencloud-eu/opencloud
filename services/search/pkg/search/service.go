@@ -1050,6 +1050,10 @@ func (s *Service) extract(ctx context.Context, info *provider.ResourceInfo, unre
 	unreachable.streak++
 	unreachable.files++
 	unreachable.last = err
+	// tika is the cause if it does not answer either, otherwise the file could not be fetched
+	if !unreachable.tikaDown && ok && remote.Probe(ctx) != nil {
+		unreachable.tikaDown = true
+	}
 	if unreachable.streak == unreachableStreakLimit {
 		unreachable.down, unreachable.tripped = true, true
 		s.logger.Warn().Err(err).Int("files", unreachable.streak).Msg("tika or the files stay out of reach, the remaining files are indexed by name without retries until an extraction succeeds")
@@ -1194,18 +1198,26 @@ func tokenExpiry(ctx context.Context) (time.Time, error) {
 // not reach tika or the file. The walk does not stop when tika is down: the
 // files are indexed by name, and IndexSpace reports the outage at the end.
 type unreachableExtractions struct {
-	streak  int
-	down    bool
-	tripped bool
-	files   int
-	last    error
+	streak   int
+	down     bool
+	tripped  bool
+	tikaDown bool
+	files    int
+	last     error
 }
 
+// err reports the outage as soon as tika did not answer after a file could not
+// be extracted, or once the files stayed out of reach for a streak of files.
+// Only a tika outage matches ErrTikaUnreachable, it makes the caller retry the
+// space later, a failure to fetch the files is only reported.
 func (u *unreachableExtractions) err() error {
-	if !u.tripped {
-		return nil
+	switch {
+	case u.tikaDown:
+		return fmt.Errorf("%w, %d files indexed by name only: %w", ErrTikaUnreachable, u.files, u.last)
+	case u.tripped:
+		return fmt.Errorf("the files were out of reach, %d files indexed by name only: %w", u.files, u.last)
 	}
-	return fmt.Errorf("tika or the files were out of reach, %d files indexed by name only: %w", u.files, u.last)
+	return nil
 }
 
 // isUnreachable tells a failure worth retrying from one the next attempt runs

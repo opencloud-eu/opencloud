@@ -2,12 +2,18 @@ package event_test
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	nserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -31,7 +37,7 @@ var _ = DescribeTable("event",
 		ch := make(chan raw.Event, 1)
 		stream.EXPECT().Consume(mock.Anything, mock.Anything).Return((<-chan raw.Event)(ch), nil)
 
-		event, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, asyncUploads)
+		event, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, asyncUploads, 50*time.Millisecond, 5)
 		Expect(err).NotTo(HaveOccurred())
 
 		go func() {
@@ -87,7 +93,7 @@ var _ = It("does not index the space of a failed upload", func() {
 	ch := make(chan raw.Event, 2)
 	stream.EXPECT().Consume(mock.Anything, mock.Anything).Return((<-chan raw.Event)(ch), nil)
 
-	svc, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, true)
+	svc, err := event.New(context.Background(), stream, log.NewLogger(), nil, nil, s, search.NewSkippedSpaces(nil), 50, 1, true, 50*time.Millisecond, 5)
 	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		defer GinkgoRecover()
@@ -110,4 +116,105 @@ var _ = It("does not index the space of a failed upload", func() {
 
 	Eventually(indexedSpaces, "2s").Should(ContainElement("storageid$succeeded"))
 	Consistently(indexedSpaces, "200ms").Should(Equal([]string{"storageid$succeeded"}))
+})
+
+var _ = Describe("nakWithDelay", func() {
+	const delay = 50 * time.Millisecond
+
+	var (
+		svc    event.Service
+		stream raw.Stream
+		ch     <-chan raw.Event
+
+		spaceid = &provider.StorageSpaceId{OpaqueId: "spaceid"}
+	)
+
+	BeforeEach(func() {
+		ctx := context.Background()
+
+		srv, err := nserver.NewServer(&nserver.Options{
+			Port:      -1,
+			JetStream: true,
+			StoreDir:  GinkgoT().TempDir(),
+			NoLog:     true,
+			NoSigs:    true,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		go srv.Start()
+		Expect(srv.ReadyForConnections(5 * time.Second)).To(BeTrue())
+		DeferCleanup(srv.Shutdown)
+
+		nc, err := nats.Connect(srv.ClientURL())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(nc.Close)
+		js, err := jetstream.New(nc)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = js.CreateStream(ctx, jetstream.StreamConfig{Name: events.MainQueueName})
+		Expect(err).ToNot(HaveOccurred())
+
+		// an event that is not acknowledged in time shows up again
+		stream, err = raw.FromConfig(ctx, "nakwithdelay-test", raw.Config{
+			Endpoint:      srv.ClientURL(),
+			MaxAckPending: 10,
+			AckWait:       time.Second,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		ch, err = stream.Consume("nakwithdelay-test", events.FileTouched{})
+		Expect(err).ToNot(HaveOccurred())
+
+		svc, err = event.New(ctx, stream, log.NewLogger(), nil, nil, &searchMocks.Searcher{}, search.NewSkippedSpaces(nil), 50, 1, false, delay, 5)
+		Expect(err).ToNot(HaveOccurred())
+
+		data, err := json.Marshal(raw.RawEvent{
+			Metadata: map[string]string{events.MetadatakeyEventType: reflect.TypeOf(events.FileTouched{}).String()},
+			Payload:  []byte("{}"),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = js.Publish(ctx, events.MainQueueName, data)
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	// delivered waits for the next delivery of the event and checks its delivery count
+	delivered := func(count uint64) *raw.Event {
+		var e raw.Event
+		Eventually(ch, "5s").Should(Receive(&e))
+		Expect(e.NumDelivered()).To(Equal(count))
+		return &e
+	}
+
+	It("redelivers the event after the delay until it was delivered often enough", func() {
+		for count := uint64(1); count < 5; count++ {
+			e := delivered(count)
+			Expect(svc.NakWithDelay(e, spaceid, delay)).To(Succeed())
+		}
+		delivered(5)
+	})
+
+	It("acknowledges the event once it was delivered often enough", func() {
+		for count := uint64(1); count < 5; count++ {
+			e := delivered(count)
+			Expect(svc.NakWithDelay(e, spaceid, delay)).To(Succeed())
+		}
+		e := delivered(5)
+		Expect(svc.NakWithDelay(e, spaceid, delay)).To(Succeed())
+
+		// neither the delay nor the ack wait pass without a redelivery
+		Consistently(ch, "1500ms").ShouldNot(Receive())
+	})
+
+	It("acknowledges the event once it was delivered as often as configured", func() {
+		var err error
+		svc, err = event.New(context.Background(), stream, log.NewLogger(), nil, nil, &searchMocks.Searcher{}, search.NewSkippedSpaces(nil), 50, 1, false, delay, 2)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(svc.NakWithDelay(delivered(1), spaceid, delay)).To(Succeed())
+		Expect(svc.NakWithDelay(delivered(2), spaceid, delay)).To(Succeed())
+
+		Consistently(ch, "1500ms").ShouldNot(Receive())
+	})
+
+	It("gives up on an event without a message by acknowledging it", func() {
+		err := svc.NakWithDelay(&raw.Event{}, spaceid, delay)
+		Expect(err).To(MatchError("cannot ack event without message"))
+	})
 })

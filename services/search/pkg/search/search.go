@@ -36,6 +36,10 @@ const SchemaVersion = 5
 // ErrResourceNotFound is returned when the index holds no document with the requested id
 var ErrResourceNotFound = errors.New("resource not found")
 
+// ErrTikaUnreachable is wrapped by IndexSpace when tika did not answer while
+// files were extracted, the caller may retry the space later
+var ErrTikaUnreachable = errors.New("tika is unreachable")
+
 // ErrOptimizeUnsupported is returned by an engine that leaves merging its
 // segments to the engine itself
 var ErrOptimizeUnsupported = errors.New("the search engine merges its index on its own")
