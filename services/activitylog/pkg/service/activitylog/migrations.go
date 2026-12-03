@@ -41,14 +41,14 @@ func (a *ActivityLog) runMigrations(ctx context.Context, kv nats.KeyValue) error
 }
 
 // storedVersion returns the activitylog data version, or an empty string if none is stored.
-// The stream metadata is preferred, the version key of the KV store is the fallback.
+// The stream metadata is preferred, the version key of the KV store is the fallback
+// (also used when the stream info cannot be read).
 func (a *ActivityLog) storedVersion(kv nats.KeyValue) (string, error) {
 	if a.js != nil {
 		info, err := a.js.StreamInfo("KV_" + kv.Bucket())
 		if err != nil {
-			return "", fmt.Errorf("failed to get activitylog version from NATS stream info: %w", err)
-		}
-		if version := info.Config.Metadata[ActivityLogVersionMetadataKey]; version != "" {
+			a.log.Warn().Err(err).Str("bucket", kv.Bucket()).Msg("could not read the stream info, falling back to the activitylog version key")
+		} else if version := info.Config.Metadata[ActivityLogVersionMetadataKey]; version != "" {
 			return version, nil
 		}
 	}

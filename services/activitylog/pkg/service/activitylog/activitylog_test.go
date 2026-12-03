@@ -500,6 +500,32 @@ var _ = Describe("migrations", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	It("falls back to the version key when the stream info cannot be read", func() {
+		_, err := kv.PutString(activitylog.ActivityLogVersionKey, "1")
+		Expect(err).ToNot(HaveOccurred())
+
+		// a JetStream context of a closed connection makes the stream info lookup fail
+		conn, err := nats.Connect(server.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+		brokenJS, err := conn.JetStream()
+		Expect(err).ToNot(HaveOccurred())
+		conn.Close()
+
+		// other packages can raise the global zerolog level above warn
+		globalLevel := zerolog.GlobalLevel()
+		zerolog.SetGlobalLevel(zerolog.WarnLevel)
+		DeferCleanup(zerolog.SetGlobalLevel, globalLevel)
+
+		var logs bytes.Buffer
+		_, err = activitylog.New(kv, activitylog.JetStream(brokenJS), activitylog.Logger(log.Logger{Logger: zerolog.New(&logs)}))
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = kv.Get(legacyKey)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(logs.String()).To(ContainSubstring(`"level":"warn"`))
+		Expect(logs.String()).To(ContainSubstring("could not read the stream info"))
+	})
+
 	It("migrates when there is no version", func() {
 		_, err := activitylog.New(kv, activitylog.JetStream(js), activitylog.Logger(log.NopLogger()))
 		Expect(err).ToNot(HaveOccurred())
