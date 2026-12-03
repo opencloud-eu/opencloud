@@ -115,15 +115,6 @@ func (m *manager) Configure(ml map[string]interface{}) error {
 }
 
 func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user.User, map[string]*authpb.Scope, error) {
-	if !m.bfp.Verify(ctx, token) {
-		return nil, nil, errtypes.TooManyRequests("too many failed attempts")
-	}
-
-	gwConn, err := pool.GetGatewayServiceClient(m.c.GatewayAddr)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	var auth *link.PublicShareAuthentication
 	if strings.HasPrefix(secret, "password|") {
 		secret = strings.TrimPrefix(secret, "password|")
@@ -149,6 +140,23 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 				},
 			},
 		}
+	}
+
+	// only a password can be guessed: its check has to be reserved, so that
+	// passwords that arrive at the same time can't exceed the limit
+	if auth.GetPassword() != "" {
+		done, err := m.bfp.Reserve(ctx, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer done()
+	} else if !m.bfp.Verify(ctx, token) {
+		return nil, nil, errtypes.TooManyRequests("too many failed attempts")
+	}
+
+	gwConn, err := pool.GetGatewayServiceClient(m.c.GatewayAddr)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	publicShareResponse, err := gwConn.GetPublicShareByToken(ctx, &link.GetPublicShareByTokenRequest{

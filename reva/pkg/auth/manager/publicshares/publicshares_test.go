@@ -6,6 +6,8 @@ package publicshares_test
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,11 +88,18 @@ var _ = Describe("Authenticate", func() {
 		token string
 	)
 
-	// a share that is protected with `password`
-	protectShare := func(token string) {
-		gw.On("GetPublicShareByToken", mock.Anything, mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
+	hasPassword := func(token string) any {
+		return mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
 			return req.GetToken() == token && req.GetAuthentication().GetPassword() == password
-		})).Return(&link.GetPublicShareByTokenResponse{
+		})
+	}
+	hasToken := func(token string) any {
+		return mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
+			return req.GetToken() == token
+		})
+	}
+	granted := func(token string) *link.GetPublicShareByTokenResponse {
+		return &link.GetPublicShareByTokenResponse{
 			Status: &rpc.Status{Code: rpc.Code_CODE_OK},
 			Share: &link.PublicShare{
 				Id:          &link.PublicShareId{OpaqueId: "share-" + token},
@@ -99,12 +108,63 @@ var _ = Describe("Authenticate", func() {
 				ResourceId:  &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "file"},
 				Permissions: &link.PublicSharePermissions{Permissions: &provider.ResourcePermissions{InitiateFileDownload: true}},
 			},
-		}, nil)
-		gw.On("GetPublicShareByToken", mock.Anything, mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
-			return req.GetToken() == token
-		})).Return(&link.GetPublicShareByTokenResponse{
-			Status: &rpc.Status{Code: rpc.Code_CODE_PERMISSION_DENIED, Message: "wrong password"},
-		}, nil)
+		}
+	}
+	denied := &link.GetPublicShareByTokenResponse{
+		Status: &rpc.Status{Code: rpc.Code_CODE_PERMISSION_DENIED, Message: "wrong password"},
+	}
+
+	// a share that is protected with `password`
+	protectShare := func(token string) {
+		gw.On("GetPublicShareByToken", mock.Anything, hasPassword(token)).Return(granted(token), nil)
+		gw.On("GetPublicShareByToken", mock.Anything, hasToken(token)).Return(denied, nil)
+	}
+
+	// a share that is protected with `password`, and whose password checks
+	// don't finish before release is called. checking is the number of
+	// passwords that were handed to the share provider.
+	protectSlowShare := func(token string) (checking *atomic.Int32, release func()) {
+		checking = &atomic.Int32{}
+		gate := make(chan struct{})
+		release = sync.OnceFunc(func() { close(gate) })
+		DeferCleanup(release)
+
+		wait := func(args mock.Arguments) {
+			if args.Get(1).(*link.GetPublicShareByTokenRequest).GetAuthentication().GetPassword() != "" {
+				checking.Add(1)
+				<-gate
+			}
+		}
+		gw.On("GetPublicShareByToken", mock.Anything, hasPassword(token)).Run(wait).Return(granted(token), nil)
+		gw.On("GetPublicShareByToken", mock.Anything, hasToken(token)).Run(wait).Return(denied, nil)
+		return checking, release
+	}
+
+	// authenticateAsync authenticates in the background, and sends the error to results.
+	authenticateAsync := func(results chan<- error, token, secret string) {
+		go func() {
+			_, _, err := m.Authenticate(ctx, token, secret)
+			results <- err
+		}()
+	}
+	// collect waits for n results, and counts them by their kind.
+	collect := func(results <-chan error, n int) (succeeded, invalid, tooMany int) {
+		GinkgoHelper()
+		for range n {
+			var err error
+			Eventually(results).Should(Receive(&err))
+			switch err.(type) {
+			case nil:
+				succeeded++
+			case errtypes.InvalidCredentials:
+				invalid++
+			case errtypes.TooManyRequests:
+				tooMany++
+			default:
+				Fail(fmt.Sprintf("unexpected error: %v", err))
+			}
+		}
+		return
 	}
 
 	expectInvalidCredentials := func(ctx context.Context, token, secret string) {
@@ -222,6 +282,118 @@ var _ = Describe("Authenticate", func() {
 			_, _, err := m.Authenticate(ctx, missing, "password|wrong")
 			Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
 		}
+	})
+
+	Describe("with requests in parallel", func() {
+		var (
+			checking *atomic.Int32
+			release  func()
+			results  chan error
+		)
+
+		BeforeEach(func() {
+			token = unique("sharetoken")
+			checking, release = protectSlowShare(token)
+			results = make(chan error, 100)
+		})
+
+		It("checks no more passwords than the limit allows", func() {
+			const guesses = 20
+			for range guesses {
+				authenticateAsync(results, token, "password|wrong")
+			}
+
+			// the last allowed guess is the one that blocks the share
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+			Consistently(checking.Load, "200ms").Should(BeEquivalentTo(maxAttempts+1), "further guesses must wait")
+			release()
+
+			succeeded, invalid, tooMany := collect(results, guesses)
+			Expect(succeeded).To(BeZero())
+			Expect(invalid).To(Equal(maxAttempts))
+			Expect(tooMany).To(Equal(guesses - maxAttempts))
+			Expect(checking.Load()).To(BeEquivalentTo(maxAttempts+1), "the guesses that waited are rejected without a check")
+		})
+
+		It("does not check the right password while the guesses before it can still block the share", func() {
+			for range maxAttempts + 1 {
+				authenticateAsync(results, token, "password|wrong")
+			}
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+
+			authenticateAsync(results, token, "password|"+password)
+			Consistently(checking.Load, "200ms").Should(BeEquivalentTo(maxAttempts+1), "the right password must wait")
+			release()
+
+			succeeded, invalid, tooMany := collect(results, maxAttempts+2)
+			Expect(succeeded).To(BeZero())
+			Expect(invalid).To(Equal(maxAttempts))
+			Expect(tooMany).To(Equal(2))
+		})
+
+		It("checks right passwords in parallel", func() {
+			for range maxAttempts + 1 {
+				authenticateAsync(results, token, "password|"+password)
+			}
+
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts+1), "they must not wait for each other")
+			release()
+
+			succeeded, _, _ := collect(results, maxAttempts+1)
+			Expect(succeeded).To(Equal(maxAttempts + 1))
+		})
+
+		It("lets the waiting passwords through when the ones before them were right", func() {
+			const requests = 3 * (maxAttempts + 1)
+			for range requests {
+				authenticateAsync(results, token, "password|"+password)
+			}
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+			release()
+
+			succeeded, _, _ := collect(results, requests)
+			Expect(succeeded).To(Equal(requests))
+		})
+
+		It("does not make requests without a password wait", func() {
+			for range maxAttempts + 1 {
+				authenticateAsync(results, token, "password|wrong")
+			}
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+
+			expectInvalidCredentials(ctx, token, "password|")
+			expectInvalidCredentials(ctx, token, "signature|invalid|2030-01-01T00:00:00Z")
+		})
+
+		It("does not make other shares wait", func() {
+			for range maxAttempts + 1 {
+				authenticateAsync(results, token, "password|wrong")
+			}
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+
+			other := unique("sharetoken")
+			protectShare(other)
+			expectSuccess(ctx, other, "password|"+password)
+		})
+
+		It("also limits the parallel checks of requests that are marked to be skipped", func() {
+			skip := asIncoming(publicshares.MarkSkipAttemptContext(ctx, token))
+			for range maxAttempts + 3 {
+				go func() {
+					_, _, err := m.Authenticate(skip, token, "password|wrong")
+					results <- err
+				}()
+			}
+
+			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
+			Consistently(checking.Load, "200ms").Should(BeEquivalentTo(maxAttempts + 1))
+			release()
+
+			// none of them is counted, so all of them are checked in the end
+			_, invalid, tooMany := collect(results, maxAttempts+3)
+			Expect(invalid).To(Equal(maxAttempts + 3))
+			Expect(tooMany).To(BeZero())
+		})
 	})
 
 	DescribeTable("never blocks a share when the protection is disabled",

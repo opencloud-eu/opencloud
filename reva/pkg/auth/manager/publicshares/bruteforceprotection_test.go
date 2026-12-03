@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	. "github.com/onsi/gomega"
 	microstore "go-micro.dev/v4/store"
 	"google.golang.org/grpc/metadata"
+
+	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 )
 
 // brokenStore fails every read and write, like a store that can't be reached.
@@ -31,11 +34,78 @@ func (s *brokenStore) Read(string, ...microstore.ReadOption) ([]*microstore.Reco
 func (s *brokenStore) Write(*microstore.Record, ...microstore.WriteOption) error { return errBroken }
 func (s *brokenStore) Delete(string, ...microstore.DeleteOption) error           { return errBroken }
 
+// hookedStore is a working store whose calls can be counted, made to fail, or
+// interleaved with what another instance does at the same time.
+type hookedStore struct {
+	microstore.Store
+	reads, writes, deletes int
+
+	// failRead and failWrite say whether the n-th read or write fails, counted from 1
+	failRead  func(n int) bool
+	failWrite func(n int) bool
+	// loseWrites makes every write succeed without storing anything, as if
+	// another instance overwrote it right away
+	loseWrites bool
+	// afterRead and afterWrite run after the n-th read has fetched its
+	// result, and after the n-th write has stored its record
+	afterRead  func(n int)
+	afterWrite func(n int)
+}
+
+func (s *hookedStore) Read(key string, opts ...microstore.ReadOption) ([]*microstore.Record, error) {
+	s.reads++
+	if s.failRead != nil && s.failRead(s.reads) {
+		return nil, errBroken
+	}
+	records, err := s.Store.Read(key, opts...)
+	if s.afterRead != nil {
+		s.afterRead(s.reads)
+	}
+	return records, err
+}
+
+func (s *hookedStore) Write(r *microstore.Record, opts ...microstore.WriteOption) error {
+	s.writes++
+	if s.failWrite != nil && s.failWrite(s.writes) {
+		return errBroken
+	}
+	if s.loseWrites {
+		return nil
+	}
+	err := s.Store.Write(r, opts...)
+	if s.afterWrite != nil {
+		s.afterWrite(s.writes)
+	}
+	return err
+}
+
+func (s *hookedStore) Delete(key string, opts ...microstore.DeleteOption) error {
+	s.deletes++
+	return s.Store.Delete(key, opts...)
+}
+
+// storedAttempts returns the ages of the attempts in the store, in minutes.
+func storedAttempts(s microstore.Store, token string) []int {
+	GinkgoHelper()
+	records, err := s.Read(token)
+	if errors.Is(err, microstore.ErrNotFound) {
+		return nil
+	}
+	Expect(err).ToNot(HaveOccurred())
+	var list []*attemptData
+	Expect(json.Unmarshal(records[0].Value, &list)).To(Succeed())
+	ages := make([]int, 0, len(list))
+	for _, a := range list {
+		ages = append(ages, int(time.Since(time.Unix(a.Timestamp, 0)).Round(time.Minute).Minutes()))
+	}
+	return ages
+}
+
 // seedAttempts stores failed attempts that happened the given durations ago, oldest first.
 func seedAttempts(s microstore.Store, token string, ages ...time.Duration) {
 	list := make([]*attemptData, 0, len(ages))
 	for i, age := range ages {
-		list = append(list, &attemptData{ID: i + 1, Timestamp: time.Now().Add(-age).Unix()})
+		list = append(list, &attemptData{ID: strconv.Itoa(i + 1), Timestamp: time.Now().Add(-age).Unix()})
 	}
 	value, err := json.Marshal(list)
 	Expect(err).ToNot(HaveOccurred())
@@ -133,9 +203,42 @@ var _ = Describe("BruteForceProtection", func() {
 			seedAttempts(store, token, 3*time.Hour, 2*time.Hour, 61*time.Minute)
 
 			Expect(bfp.Verify(ctx, token)).To(BeTrue())
+		})
 
-			_, err := store.Read(token)
-			Expect(err).To(MatchError(microstore.ErrNotFound), "nothing is kept for a share without recent attempts")
+		It("does not change the store when it only checks whether the share is accessible", func() {
+			hooked := &hookedStore{Store: store}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 2)
+			seedAttempts(store, token, 3*time.Hour, 2*time.Hour, 10*time.Minute)
+
+			Expect(bfp.Verify(ctx, token)).To(BeTrue())
+
+			Expect(hooked.writes).To(BeZero())
+			Expect(hooked.deletes).To(BeZero())
+		})
+
+		It("does not drop an attempt that another instance registers during the check", func() {
+			hooked := &hookedStore{Store: store}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 2)
+			seedAttempts(store, token, 2*time.Hour, 20*time.Minute)
+			hooked.afterRead = func(n int) {
+				if n == 1 {
+					seedAttempts(store, token, 2*time.Hour, 20*time.Minute, 0)
+				}
+			}
+
+			Expect(bfp.Verify(ctx, token)).To(BeTrue())
+
+			Expect(storedAttempts(store, token)).To(ContainElements(20, 0))
+		})
+
+		It("removes the outdated attempts when a new one is registered", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 5)
+			seedAttempts(store, token, 3*time.Hour, 2*time.Hour, 20*time.Minute)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(storedAttempts(store, token)).To(Equal([]int{20, 0}))
 		})
 
 		It("keeps the share blocked while enough attempts are within the time gap", func() {
@@ -159,6 +262,113 @@ var _ = Describe("BruteForceProtection", func() {
 		})
 	})
 
+	Describe("reserving password checks", func() {
+		It("lets as many checks run as can fail before the share is blocked", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 3)
+			seedAttempts(store, token, time.Minute)
+
+			for i := 0; i < 3; i++ {
+				_, err := bfp.Reserve(ctx, token)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			_, err := bfp.Reserve(short, token)
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+		})
+
+		It("lets a waiting check through once another one has finished", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 1)
+			done, err := bfp.Reserve(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = bfp.Reserve(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+
+			reserved := make(chan error)
+			go func() {
+				_, err := bfp.Reserve(ctx, token)
+				reserved <- err
+			}()
+			Consistently(reserved, "100ms").ShouldNot(Receive())
+
+			done()
+			done() // calling it twice must not free a second check
+			Eventually(reserved).Should(Receive(BeNil()))
+
+			short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancel()
+			_, err = bfp.Reserve(short, token)
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+		})
+
+		It("rejects a waiting check once the share is blocked", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 1)
+			first, _ := bfp.Reserve(ctx, token)
+			second, _ := bfp.Reserve(ctx, token)
+
+			reserved := make(chan error)
+			go func() {
+				_, err := bfp.Reserve(ctx, token)
+				reserved <- err
+			}()
+			Consistently(reserved, "100ms").ShouldNot(Receive())
+
+			for _, done := range []func(){first, second} {
+				_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).ToNot(HaveOccurred())
+				done()
+			}
+			Eventually(reserved).Should(Receive(BeAssignableToTypeOf(errtypes.TooManyRequests(""))))
+		})
+
+		It("rejects the check for a blocked share", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 2)
+			seedAttempts(store, token, 3*time.Minute, 2*time.Minute, time.Minute)
+
+			_, err := bfp.Reserve(ctx, token)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooManyRequests("")))
+		})
+
+		It("keeps nothing in memory for a share without checks", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 1)
+			cancelled, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			for i := 0; i < 50; i++ {
+				share := token + strconv.Itoa(i)
+				first, err := bfp.Reserve(ctx, share)
+				Expect(err).ToNot(HaveOccurred())
+				second, err := bfp.Reserve(ctx, share)
+				Expect(err).ToNot(HaveOccurred())
+
+				waiting := make(chan error)
+				go func() {
+					// most of them get their turn, the last one gives up
+					third, err := bfp.Reserve(cancelled, share)
+					if err == nil {
+						third()
+					}
+					waiting <- err
+				}()
+				if i == 49 {
+					Consistently(waiting, "50ms").ShouldNot(Receive())
+					cancel()
+				}
+				first()
+				second()
+				Eventually(waiting).Should(Receive())
+			}
+
+			seedAttempts(store, token, 3*time.Minute, 2*time.Minute, time.Minute)
+			_, _ = bfp.Reserve(ctx, token)
+
+			bfp.mutex.Lock()
+			defer bfp.mutex.Unlock()
+			Expect(bfp.checks).To(BeEmpty())
+		})
+	})
+
 	Describe("when it is disabled", func() {
 		DescribeTable("never blocks and never touches the store",
 			func(timeGap time.Duration, maxAttempts int) {
@@ -171,6 +381,11 @@ var _ = Describe("BruteForceProtection", func() {
 					Expect(allowed).To(BeTrue())
 				}
 				Expect(bfp.Verify(ctx, token)).To(BeTrue())
+				for i := 0; i < 10; i++ {
+					done, err := bfp.Reserve(ctx, token)
+					Expect(err).ToNot(HaveOccurred())
+					done()
+				}
 				Expect(broken.reads).To(BeZero())
 			},
 			Entry("no time gap", time.Duration(0), 5),
@@ -185,10 +400,58 @@ var _ = Describe("BruteForceProtection", func() {
 			bfp := NewBruteForceProtection(&brokenStore{}, time.Hour, 5)
 
 			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+			_, err := bfp.Reserve(ctx, token)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooManyRequests("")))
 
 			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
 			Expect(err).To(MatchError(errBroken))
 			Expect(allowed).To(BeFalse())
+		})
+
+		It("blocks the share when the attempt can't be stored", func() {
+			hooked := &hookedStore{Store: store, failWrite: func(int) bool { return true }}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 5)
+
+			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(MatchError(errBroken))
+			Expect(allowed).To(BeFalse())
+			Expect(hooked.writes).To(Equal(1), "a failed write is not repeated")
+		})
+
+		It("blocks the share when the attempt was stored, but can't be read back", func() {
+			hooked := &hookedStore{Store: store, failRead: func(n int) bool { return n == 2 }}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 5)
+
+			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(MatchError(errBroken))
+			Expect(allowed).To(BeFalse())
+			Expect(storedAttempts(store, token)).To(HaveLen(1), "the attempt still counts")
+		})
+
+		It("stores the attempt again when another instance overwrote it", func() {
+			hooked := &hookedStore{Store: store}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 5)
+			hooked.afterWrite = func(n int) {
+				if n == 1 {
+					seedAttempts(store, token, time.Minute, time.Minute)
+				}
+			}
+
+			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(allowed).To(BeTrue())
+			Expect(hooked.writes).To(Equal(2))
+			Expect(storedAttempts(store, token)).To(Equal([]int{1, 1, 0}))
+		})
+
+		It("blocks the share when the attempt is overwritten again and again", func() {
+			hooked := &hookedStore{Store: store, loseWrites: true}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 5)
+
+			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(HaveOccurred())
+			Expect(allowed).To(BeFalse())
+			Expect(hooked.writes).To(Equal(maxWriteRetries))
 		})
 
 		It("blocks the share when the stored data can't be read", func() {

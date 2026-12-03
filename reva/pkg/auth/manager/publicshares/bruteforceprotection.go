@@ -7,15 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	microstore "go-micro.dev/v4/store"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 )
 
@@ -23,11 +24,26 @@ import (
 // instance has overwritten it.
 const maxWriteRetries = 10
 
+// errTooManyAttempts is returned for a public share that is blocked.
+var errTooManyAttempts = errtypes.TooManyRequests("too many failed attempts")
+
 // attemptData is what is stored for each failed attempt. The ID tells the
 // attempts of different instances apart that happen in the same second.
 type attemptData struct {
-	ID        int   `json:"attemptId"`
-	Timestamp int64 `json:"timestamp"`
+	ID        string `json:"attemptId"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+// passwordChecks is the state of the password checks of one public share
+// that are going on in this instance.
+type passwordChecks struct {
+	// running is the number of checks that were let through by Reserve and
+	// haven't finished yet
+	running int
+	// waiting is the number of requests that wait in Reserve
+	waiting int
+	// changed is closed when a check finishes
+	changed chan struct{}
 }
 
 // BruteForceProtection limits the rate of failed password attempts for a
@@ -35,10 +51,23 @@ type attemptData struct {
 // were more, the share is blocked until enough of the attempts are older than
 // timeGap. So a share is blocked for some time between 0 and timeGap.
 //
+// A password is only checked after Reserve let it through. Within one
+// instance this makes the limit exact, also for passwords that arrive at the
+// same time: no more passwords are checked than failed attempts are left,
+// plus the one that blocks the share.
+//
 // The attempts are kept in a store, so that all instances that use the same
-// store count together.
+// store count together. The store can't update the attempts of a share
+// atomically, so with several instances the limit is not exact: attempts that
+// different instances register at the same moment can overwrite each other.
+// Every instance still enforces the limit for the passwords that it checks
+// itself, so in the worst case, each instance allows maxAttempts within
+// timeGap.
 type BruteForceProtection struct {
+	// mutex protects checks, and keeps this instance from overwriting its
+	// own attempts in the store
 	mutex       sync.Mutex
+	checks      map[string]*passwordChecks
 	timeGap     time.Duration
 	maxAttempts int
 	store       microstore.Store
@@ -49,6 +78,7 @@ type BruteForceProtection struct {
 // never blocks a share.
 func NewBruteForceProtection(store microstore.Store, timeGap time.Duration, maxAttempts int) *BruteForceProtection {
 	return &BruteForceProtection{
+		checks:      map[string]*passwordChecks{},
 		timeGap:     timeGap,
 		maxAttempts: maxAttempts,
 		store:       store,
@@ -57,6 +87,86 @@ func NewBruteForceProtection(store microstore.Store, timeGap time.Duration, maxA
 
 func (bfp *BruteForceProtection) enabled() bool {
 	return bfp.timeGap > 0 && bfp.maxAttempts > 0
+}
+
+// Reserve must be called before the password of a request for the public
+// share is checked. It returns an error if the share is blocked, or if the
+// failed attempts can't be read. Otherwise, the caller checks the password,
+// calls AddAttemptAndCheckAllow if it was wrong, and then calls the returned
+// function, in this order.
+//
+// Reserve only lets as many checks of a share run at the same time as can
+// fail before the share is blocked. Further requests wait until one of the
+// checks has finished, or until ctx is done.
+func (bfp *BruteForceProtection) Reserve(ctx context.Context, shareToken string) (func(), error) {
+	if !bfp.enabled() {
+		return func() {}, nil
+	}
+
+	for {
+		bfp.mutex.Lock()
+		attempts, err := bfp.read(shareToken)
+		if err != nil {
+			bfp.mutex.Unlock()
+			_ = bfp.logError(ctx, shareToken, err, "could not read the failed attempts of a public share")
+			return nil, errTooManyAttempts
+		}
+		failed := len(bfp.recent(attempts))
+		if failed > bfp.maxAttempts {
+			bfp.mutex.Unlock()
+			return nil, errTooManyAttempts
+		}
+
+		checks := bfp.checks[shareToken]
+		if checks == nil {
+			checks = &passwordChecks{changed: make(chan struct{})}
+			bfp.checks[shareToken] = checks
+		}
+		if failed+checks.running <= bfp.maxAttempts {
+			checks.running++
+			bfp.mutex.Unlock()
+			return sync.OnceFunc(func() { bfp.finish(shareToken, checks) }), nil
+		}
+
+		// if all the running checks fail, the share is blocked: wait for them
+		checks.waiting++
+		changed := checks.changed
+		bfp.mutex.Unlock()
+
+		select {
+		case <-changed:
+		case <-ctx.Done():
+		}
+
+		bfp.mutex.Lock()
+		checks.waiting--
+		bfp.forget(shareToken, checks)
+		bfp.mutex.Unlock()
+
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// finish ends a check that Reserve let through, and wakes up the requests
+// that wait for it.
+func (bfp *BruteForceProtection) finish(shareToken string, checks *passwordChecks) {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+
+	checks.running--
+	close(checks.changed)
+	checks.changed = make(chan struct{})
+	bfp.forget(shareToken, checks)
+}
+
+// forget drops the state of a share that nobody uses anymore. The caller
+// holds the mutex.
+func (bfp *BruteForceProtection) forget(shareToken string, checks *passwordChecks) {
+	if checks.running == 0 && checks.waiting == 0 && bfp.checks[shareToken] == checks {
+		delete(bfp.checks, shareToken)
+	}
 }
 
 // AddAttemptAndCheckAllow registers a failed attempt for the public share. It
@@ -71,7 +181,7 @@ func (bfp *BruteForceProtection) AddAttemptAndCheckAllow(ctx context.Context, sh
 	defer bfp.mutex.Unlock()
 
 	attempt := &attemptData{
-		ID:        rand.Int(),
+		ID:        uuid.NewString(),
 		Timestamp: time.Now().Unix(),
 	}
 
@@ -107,9 +217,13 @@ func (bfp *BruteForceProtection) AddAttemptAndCheckAllow(ctx context.Context, sh
 	return false, bfp.logError(ctx, shareToken, errors.New("the attempt was overwritten too often"), "could not store a failed attempt for a public share")
 }
 
-// Verify returns whether the public share is accessible. It also removes the
-// attempts that are older than the time gap from the store. If the attempts
+// Verify returns whether the public share is accessible. If the attempts
 // can't be read, the share is not accessible.
+//
+// It only reads from the store: writing here could overwrite an attempt that
+// another instance registers at the same time. The outdated attempts are
+// removed when the next attempt is registered, or by the store when its
+// records expire.
 func (bfp *BruteForceProtection) Verify(ctx context.Context, shareToken string) bool {
 	if !bfp.enabled() {
 		return true
@@ -124,15 +238,7 @@ func (bfp *BruteForceProtection) Verify(ctx context.Context, shareToken string) 
 		return false
 	}
 
-	recent := bfp.recent(attempts)
-	if len(recent) != len(attempts) {
-		// only housekeeping: the outdated attempts are ignored anyway
-		if err := bfp.write(shareToken, recent); err != nil {
-			_ = bfp.logError(ctx, shareToken, err, "could not remove the outdated failed attempts of a public share")
-		}
-	}
-
-	return len(recent) <= bfp.maxAttempts
+	return len(bfp.recent(attempts)) <= bfp.maxAttempts
 }
 
 func (bfp *BruteForceProtection) logError(ctx context.Context, shareToken string, err error, msg string) error {
