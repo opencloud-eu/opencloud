@@ -181,6 +181,8 @@ docker compose -f tests/acceptance/docker/src/wopi-validator-test.yml up -d
 
 ## Running Test Suite in Local Environment
 
+Running the tests locally needs PHP 8.4.1 or newer with the `ldap` extension, and Composer 2.
+
 ### Run OpenCloud
 
 Create an up-to-date OpenCloud binary by [building OpenCloud]({{< ref "build" >}})
