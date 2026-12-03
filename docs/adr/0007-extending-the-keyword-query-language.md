@@ -10,7 +10,7 @@ Reference: https://github.com/opencloud-eu/opencloud/pull/2632 (dotted field nam
 
 ## Context and Problem Statement
 
-OpenCloud search takes its queries in Microsoft's Keyword Query Language (KeyQL, formerly KQL). [ADR 0020 of oCIS](https://github.com/owncloud/ocis/blob/f7a5f09e79d1b7aa986491489492f2cfaa82743c/ocis/adr/0020-file-search-query-language.md) chose it because it is documented, familiar to users of Microsoft 365 and independent of the search engine behind it. Our parser implements a subset of the [syntax reference](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/keyword-query-language-kql-syntax-reference).
+OpenCloud search takes its queries in Microsoft's Keyword Query Language. [ADR 0020 of oCIS](https://github.com/owncloud/ocis/blob/f7a5f09e79d1b7aa986491489492f2cfaa82743c/ocis/adr/0020-file-search-query-language.md) chose it because it is documented, familiar to users of Microsoft 365 and independent of the search engine behind it. Our parser implements a subset of the [syntax reference](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/keyword-query-language-kql-syntax-reference).
 
 The language has no answer for some things our index can do, and we have already extended it once:
 
@@ -37,7 +37,7 @@ Capabilities the language lacks become separate request parameters next to the q
 * Bad: such a filter cannot be negated, cannot be one side of an `OR`, and is unavailable wherever only a query string is passed on, for example in a saved search or a query template.
 * Bad: every capability needs its own API surface.
 
-### Option 2: Adopt FQL for what KeyQL lacks
+### Option 2: Adopt FQL for what the language lacks
 
 Microsoft has a second, more technical language, the [FAST Query Language](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/fast-query-language-fql-syntax-reference), with operators written as functions.
 
@@ -75,17 +75,13 @@ A new capability is written as a function with a namespace, in the place of a va
 * The namespace marks the predicate as an extension and keeps extensions from colliding with each other. It cannot collide with a dotted field name either: a field stands in front of the operator, a predicate behind it.
 * The price: the words `geo.distance(`, `geo.bbox(` and `geo.polygon(` cannot be searched as free text without quotes.
 
+We take only this function form from FQL, nothing else of that language. What we implement stays the Keyword Query Language, with OpenCloud extensions.
+
 ### What to avoid
 
 * **New keywords or pseudo fields**, for example `near:"48.2,16.3,5km"` or `within:...`. Each one takes a name out of the space of field names, and nothing tells a reader that it is not a field.
 * **Arguments packed into a string value.** A value with a syntax of its own cannot be checked by the grammar and has to be quoted and escaped by the user.
 * **Giving existing syntax a new meaning**, even where Microsoft's meaning looks unused.
-
-### The name
-
-This ADR says KeyQL, the name Microsoft uses for the language since 2025. Whether we adopt it is decided in ADR 8 (https://github.com/opencloud-eu/opencloud/pull/4215).
-
-What we implement is "KeyQL with OpenCloud extensions". It is not FQL: we take the function form for predicates, nothing else of that language.
 
 ### Example: geo predicates
 
