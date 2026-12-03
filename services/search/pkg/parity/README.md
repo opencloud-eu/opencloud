@@ -540,8 +540,12 @@ Fixtures:
 | GEO-19 | `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)` | bad request | bad request | bad request | ✅ |
 | GEO-20 | `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)` | bad request | bad request | bad request | ✅ |
 | GEO-21 | `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)` | bad request | bad request | bad request | ✅ |
-| GEO-22 | `geo.distance(48.2082, 16.3738, 5km)` | no match | no match | no match | ✅ |
-| GEO-23 | `location:(geo.distance(48.2082, 16.3738, 5km))` | no match | no match | no match | ✅ |
+| GEO-22 | `location:(geo.distance(48.2082, 16.3738, 5km))` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-23 | `location:(geo.distance(48.2082, ...nce(52.52, 13.405, 5km))` | berlin.txt, vienna.txt | berlin.txt, vienna.txt | berlin.txt, vienna.txt | ✅ |
+| GEO-24 | `location:(geo.distance(48.2082, ...47.9, 16.1, 48.3, 16.5))` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-25 | `location:(geo.distance(48.2082, ...47.9, 16.1, 48.3, 16.5))` | bruck.txt | bruck.txt | bruck.txt | ✅ |
+| GEO-26 | `geo.distance(48.2082, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-27 | `name:(geo.distance(48.2082, 16.3738, 5km))` | bad request | bad request | bad request | ✅ |
 
 ### scope
 

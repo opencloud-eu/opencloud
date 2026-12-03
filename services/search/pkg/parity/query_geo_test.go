@@ -52,9 +52,13 @@ func geoGroup() queryGroup {
 			{id: 19, query: `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)`, wantBadRequest: true},
 			{id: 20, query: `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)`, wantBadRequest: true},
 			{id: 21, query: `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)`, wantBadRequest: true},
-			// without its field in front a predicate is free text, like any other word
-			{id: 22, query: `geo.distance(48.2082, 16.3738, 5km)`},
-			{id: 23, query: `location:(geo.distance(48.2082, 16.3738, 5km))`},
+			// a predicate without a field takes the key of its group, like any bare value
+			{id: 22, query: `location:(geo.distance(48.2082, 16.3738, 5km))`, want: []string{"vienna.txt"}},
+			{id: 23, query: `location:(geo.distance(48.2082, 16.3738, 5km) OR geo.distance(52.52, 13.405, 5km))`, want: []string{"vienna.txt", "berlin.txt"}},
+			{id: 24, query: `location:(geo.distance(48.2082, 16.3738, 50km) geo.bbox(47.9, 16.1, 48.3, 16.5))`, want: []string{"vienna.txt"}},
+			{id: 25, query: `location:(geo.distance(48.2082, 16.3738, 50km) NOT geo.bbox(47.9, 16.1, 48.3, 16.5))`, want: []string{"bruck.txt"}},
+			{id: 26, query: `geo.distance(48.2082, 16.3738, 5km)`, wantBadRequest: true},
+			{id: 27, query: `name:(geo.distance(48.2082, 16.3738, 5km))`, wantBadRequest: true},
 		},
 	}
 }

@@ -80,13 +80,16 @@ func (e GeoPredicateError) Error() string {
 	return e.Predicate + ": " + e.Reason
 }
 
-// GeoFieldError records a geo predicate that was used on a field that is not
-// indexed as a geopoint.
+// GeoFieldError records a geo predicate that was used without a field or on a
+// field that is not indexed as a geopoint.
 type GeoFieldError struct {
 	Key string
 }
 
 func (e GeoFieldError) Error() string {
+	if e.Key == "" {
+		return "geo predicate without a field, write it as location:geo.distance(...) or location:(geo.distance(...))"
+	}
 	return fmt.Sprintf("geo predicate on non-geo field %q", e.Key)
 }
 

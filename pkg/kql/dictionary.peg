@@ -104,6 +104,15 @@ GeoPropertyRestrictionNode <-
     } /
     k:Key (OperatorColonNode / OperatorEqualNode) "geo.polygon(" a:GeoArgs ")" {
         return buildGeoPolygonNode(k, a, c.text, c.pos)
+    } /
+    "geo.distance(" a:GeoArgs ")" {
+        return buildGeoDistanceNode("", a, c.text, c.pos)
+    } /
+    "geo.bbox(" a:GeoArgs ")" {
+        return buildGeoBoundingBoxNode("", a, c.text, c.pos)
+    } /
+    "geo.polygon(" a:GeoArgs ")" {
+        return buildGeoPolygonNode("", a, c.text, c.pos)
     }
 
 GeoArgs <-

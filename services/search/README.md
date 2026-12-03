@@ -101,6 +101,8 @@ OpenCloud supports filtering on geopoint fields (currently `location`) with geo 
 *   `location:geo.bbox(minLat, minLon, maxLat, maxLon)` inside a bounding box
 *   `location:geo.polygon(lat lon, lat lon, ...)` inside a polygon (at least three vertices)
 
+Like other values, predicates can share the field of a group: `location:(geo.distance(48.2, 16.3, 5km) OR geo.distance(52.5, 13.4, 5km))`.
+
 Latitudes outside -90..90, longitudes outside -180..180, a radius that is not greater than zero, a box without area and a polygon with fewer than three distinct points or a repeated point are rejected as a bad request.
 
 ### Quoting values

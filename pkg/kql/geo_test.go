@@ -74,6 +74,28 @@ var _ = Describe("geo KQL predicates", func() {
 		}))
 	})
 
+	It("parses a predicate without a field into a node without a key", func() {
+		n, err := firstNode("geo.distance(48.2082, 16.3738, 5km)")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n.(*ast.GeoDistanceNode).Key).To(BeEmpty())
+	})
+
+	It("lets a keyed group hold predicates without a field", func() {
+		n, err := firstNode("location:(geo.distance(48.2082, 16.3738, 5km) OR geo.bbox(47.9, 16.1, 48.3, 16.5))")
+		Expect(err).ToNot(HaveOccurred())
+		g := n.(*ast.GroupNode)
+		Expect(g.Key).To(Equal("location"))
+		Expect(g.Nodes).To(HaveLen(3))
+		Expect(g.Nodes[0]).To(BeAssignableToTypeOf(&ast.GeoDistanceNode{}))
+		Expect(g.Nodes[1].(*ast.OperatorNode).Value).To(Equal(kql.BoolOR))
+		Expect(g.Nodes[2]).To(BeAssignableToTypeOf(&ast.GeoBoundingBoxNode{}))
+	})
+
+	It("checks the arguments of a predicate without a field too", func() {
+		_, err := kql.Builder{}.Build("location:(geo.distance(95, 16.37, 5km))")
+		Expect(err).To(MatchError("geo.distance: latitude 95 is outside -90..90"))
+	})
+
 	It("composes a geo predicate with a plain restriction", func() {
 		a, err := kql.Builder{}.Build("mediatype:audio AND location:geo.bbox(47.9, 16.1, 48.3, 16.5)")
 		Expect(err).ToNot(HaveOccurred())

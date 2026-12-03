@@ -335,7 +335,7 @@ func ParseQuery(query string) (*ast.Ast, error) {
 		return nil, err
 	}
 
-	if err := validateGeoKeys(a.Nodes); err != nil {
+	if err := validateGeoKeys(a.Nodes, ""); err != nil {
 		return nil, errtypes.BadRequest(err.Error())
 	}
 
@@ -344,13 +344,18 @@ func ParseQuery(query string) (*ast.Ast, error) {
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.
 // The parser cannot tell, it does not know the index fields; checking here
-// keeps it a bad request before any engine compiles the query.
-func validateGeoKeys(nodes []ast.Node) error {
+// keeps it a bad request before any engine compiles the query. A predicate
+// without a field inherits the key of its group.
+func validateGeoKeys(nodes []ast.Node, groupKey string) error {
 	for _, n := range nodes {
 		var key string
 		switch node := n.(type) {
 		case *ast.GroupNode:
-			if err := validateGeoKeys(node.Nodes); err != nil {
+			k := groupKey
+			if node.Key != "" {
+				k = node.Key
+			}
+			if err := validateGeoKeys(node.Nodes, k); err != nil {
 				return err
 			}
 			continue
@@ -363,7 +368,10 @@ func validateGeoKeys(nodes []ast.Node) error {
 		default:
 			continue
 		}
-		if !FieldIsGeopoint(ResolveField(key)) {
+		if key == "" {
+			key = groupKey
+		}
+		if key == "" || !FieldIsGeopoint(ResolveField(key)) {
 			return &kql.GeoFieldError{Key: key}
 		}
 	}
