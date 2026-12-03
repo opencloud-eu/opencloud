@@ -151,12 +151,15 @@ func searchAggregationsToLibregraph(in []*searchsvc.AggregationResult, defs []li
 		ranges := libregraphRangesToSearch(def.BucketDefinition.GetRanges())
 		agg.Buckets = make([]libregraph.SearchBucket, 0, len(in[i].GetBuckets()))
 		for _, b := range in[i].GetBuckets() {
-			agg.Buckets = append(agg.Buckets, libregraph.SearchBucket{
+			bucket := libregraph.SearchBucket{
 				Key:                       libregraph.PtrString(b.GetKey()),
 				Count:                     libregraph.PtrInt64(b.GetCount()),
-				AggregationFilterToken:    libregraph.PtrString(aggregationFilterToken(b.GetKey(), ranges)),
 				LibreGraphSubAggregations: searchAggregationsToLibregraph(b.GetSubAggregations(), def.LibreGraphSubAggregations),
-			})
+			}
+			if def.LibreGraphGeohashDefinition == nil {
+				bucket.AggregationFilterToken = libregraph.PtrString(aggregationFilterToken(b.GetKey(), ranges))
+			}
+			agg.Buckets = append(agg.Buckets, bucket)
 		}
 		out = append(out, agg)
 	}
