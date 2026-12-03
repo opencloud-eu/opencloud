@@ -35,6 +35,15 @@ var _ = Describe("ParseFilter", func() {
 		Expect(got.Ranges.Numeric).To(HaveLen(2))
 	})
 
+	It("reads the keys on a geopoint as geohash cells", func() {
+		got, err := parse(&searchsvc.AggregationFilter{Field: "location", Terms: []string{"u4p", "u33dc"}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got.Terms).To(BeEmpty())
+		Expect(got.Cells).To(HaveLen(2))
+		Expect(got.Cells[0].Geohash).To(Equal("u4p"))
+		Expect(got.Cells[1].Geohash).To(Equal("u33dc"))
+	})
+
 	DescribeTable("rejects what no aggregation on the field could have answered",
 		func(f *searchsvc.AggregationFilter) {
 			_, err := parse(f)
@@ -51,6 +60,8 @@ var _ = Describe("ParseFilter", func() {
 		Entry("another spelling of a bool", &searchsvc.AggregationFilter{Field: "audio.hasDrm", Terms: []string{"1"}}),
 		Entry("a key on a date field", &searchsvc.AggregationFilter{Field: "photo.takenDateTime", Terms: []string{"2018-08-11T00:00:00Z"}}),
 		Entry("a key on full text", &searchsvc.AggregationFilter{Field: "Content", Terms: []string{"fox"}}),
+		Entry("a key that is no geohash on a geopoint", &searchsvc.AggregationFilter{Field: "location", Terms: []string{"u4pru", "a"}}),
+		Entry("a numeric range on a geopoint", &searchsvc.AggregationFilter{Field: "location", Ranges: []*searchsvc.BucketRange{{From: "1"}}}),
 		Entry("a numeric range on a keyword", &searchsvc.AggregationFilter{Field: "audio.artist", Ranges: []*searchsvc.BucketRange{{From: "1980"}}}),
 		Entry("a date range on a number", &searchsvc.AggregationFilter{Field: "audio.year", Ranges: []*searchsvc.BucketRange{{From: "2018-08-11T00:00:00Z"}}}),
 	)

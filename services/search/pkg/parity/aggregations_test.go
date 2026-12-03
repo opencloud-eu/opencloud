@@ -447,11 +447,17 @@ func geohashFixtures() []search.Resource {
 		withGeo("skagen-a.jpg", 57.64911, 10.40744),
 		withGeo("skagen-b.jpg", 57.6495, 10.4090),
 		withGeo("berlin.jpg", 52.52, 13.405),
+		withGeo("null-island.jpg", 0, 0),
+		withGeo("just-south.jpg", -1e-9, 1),
+		withGeo("north-east-corner.jpg", 90, 180),
 		fixtureDoc("nowhere.jpg", withMime("image/jpeg")),
 	}
 }
 
 func geohashCases() []aggCase {
+	terms := func(field string, keys ...string) *searchService.AggregationFilter {
+		return &searchService.AggregationFilter{Field: field, Terms: keys}
+	}
 	cells := func(field string, precision int32, subs ...*searchService.AggregationOption) *searchService.AggregationOption {
 		return &searchService.AggregationOption{
 			Field:             field,
@@ -462,13 +468,38 @@ func geohashCases() []aggCase {
 	return []aggCase{
 		{id: 50, query: "mediatype:image", reads: "geohash cells at precision 5",
 			aggs: []*searchService.AggregationOption{cells("location", 5)},
-			want: []string{"location u4pru=2", "location u33dc=1"}},
+			want: []string{"location u4pru=2", "location kpbxy=1", "location s0000=1", "location u33dc=1", "location zzzzz=1"}},
 		{id: 51, query: "mediatype:image", reads: "camera buckets nested in geohash cells at precision 3",
 			aggs: []*searchService.AggregationOption{cells("location", 3, &searchService.AggregationOption{Field: "photo.cameraMake"})},
 			want: []string{
 				"location u4p=2", "location u4p=2 / photo.cameraMake Leica=2",
+				"location kpb=1", "location kpb=1 / photo.cameraMake Leica=1",
+				"location s00=1", "location s00=1 / photo.cameraMake Leica=1",
 				"location u33=1", "location u33=1 / photo.cameraMake Leica=1",
+				"location zzz=1", "location zzz=1 / photo.cameraMake Leica=1",
 			}},
+		{id: 52, query: "mediatype:image", reads: "filtered to the cell u4pru, as many matches as the cell counted",
+			filters: []*searchService.AggregationFilter{terms("location", "u4pru")},
+			aggs:    []*searchService.AggregationOption{cells("location", 5)},
+			want:    []string{"skagen-a.jpg", "skagen-b.jpg", "location u4pru=2"}},
+		{id: 53, query: "mediatype:image", reads: "filtered to two cells of different precision",
+			filters: []*searchService.AggregationFilter{terms("location", "u4p", "u33dc")},
+			want:    []string{"berlin.jpg", "skagen-a.jpg", "skagen-b.jpg"}},
+		{id: 54, query: "mediatype:image", reads: "filtered to the cells whose upper edges 0,0 lies on, without the point on the edge",
+			filters: []*searchService.AggregationFilter{terms("location", "7", "e", "k")},
+			want:    []string{"just-south.jpg"}},
+		{id: 55, query: "mediatype:image", reads: "filtered to the cell 0,0 lies in, from its lower edges",
+			filters: []*searchService.AggregationFilter{terms("location", "s")},
+			want:    []string{"null-island.jpg"}},
+		{id: 57, query: "mediatype:image", reads: "filtered to the cell below 0,1, which a point a billionth of a degree south of the edge lies in",
+			filters: []*searchService.AggregationFilter{terms("location", "k")},
+			want:    []string{"just-south.jpg"}},
+		{id: 58, query: "mediatype:image", reads: "filtered to the last cell, which keeps its edges at 90 and 180",
+			filters: []*searchService.AggregationFilter{terms("location", "z")},
+			want:    []string{"north-east-corner.jpg"}},
+		{id: 56, query: "mediatype:image", reads: "filtered to a key that is no geohash",
+			filters:        []*searchService.AggregationFilter{terms("location", "a")},
+			wantBadRequest: true},
 	}
 }
 
