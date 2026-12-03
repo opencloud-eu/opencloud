@@ -319,8 +319,15 @@ func (r *rechecker) symlinkExists(nodePath string) bool {
 		return false
 	}
 
-	_, err = os.Lstat(filepath.Join(nodePath[:idx+len(nodesDir)], lookup.Pathify(parentID, pathifyDepth, pathifyWidth), name))
-	return err == nil
+	linkPath := filepath.Join(nodePath[:idx+len(nodesDir)], lookup.Pathify(parentID, pathifyDepth, pathifyWidth), name)
+	target, err := os.Readlink(linkPath)
+	if err != nil {
+		return false
+	}
+
+	_, linkedID := getIDsFromPath(filepath.Join(filepath.Dir(linkPath), target))
+	_, nodeID := getIDsFromPath(nodePath)
+	return linkedID != "" && linkedID == nodeID
 }
 
 // nodeProcessing checks if the node still processes an upload, meaning its blob may not be written yet.

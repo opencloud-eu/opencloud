@@ -231,11 +231,25 @@ func TestGatherDataRecheck(t *testing.T) {
 			Name: "symlink missing but exists now",
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa", "55667788-bbbb", "file.txt")
-				layoutLink(t, dir, "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
 					consistency(func(c *Consistency) {})
+			},
+		},
+		{
+			Name: "symlink missing but parent has same-named link to another node",
+			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
+				np := layoutNode(t, dir, "11223344-aaaa", "55667788-bbbb", "file.txt")
+				layoutNode(t, dir, "99887766-cccc", "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "99887766-cccc")
+				return []any{
+						nodeData(np, "", true),
+					},
+					consistency(func(c *Consistency) {
+						inconsistentNode(c, np, InconsistencySymlinkMissing)
+					})
 			},
 		},
 		{
@@ -254,7 +268,7 @@ func TestGatherDataRecheck(t *testing.T) {
 			Name: "symlink missing and metadata without parent id",
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa", "", "file.txt")
-				layoutLink(t, dir, "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
@@ -267,7 +281,7 @@ func TestGatherDataRecheck(t *testing.T) {
 			Name: "symlink missing and metadata without name",
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa", "55667788-bbbb", "")
-				layoutLink(t, dir, "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
@@ -281,7 +295,7 @@ func TestGatherDataRecheck(t *testing.T) {
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa", "55667788-bbbb", "file.txt")
 				require.NoError(t, os.Remove(np+".mpk"))
-				layoutLink(t, dir, "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
@@ -294,7 +308,7 @@ func TestGatherDataRecheck(t *testing.T) {
 			Name: "symlink missing and node trashed",
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa.T.2026-05-23T08:25:20.006571811Z", "55667788-bbbb", "file.txt")
-				layoutLink(t, dir, "55667788-bbbb", "file.txt")
+				layoutLink(t, dir, "55667788-bbbb", "file.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
@@ -307,7 +321,7 @@ func TestGatherDataRecheck(t *testing.T) {
 			Name: "symlink missing but child of space root exists now",
 			Setup: func(t *testing.T, dir string) ([]any, *Consistency) {
 				np := layoutNode(t, dir, "11223344-aaaa", "aabbbbcc-dddd", "newfile.txt")
-				layoutLink(t, dir, "aabbbbcc-dddd", "newfile.txt")
+				layoutLink(t, dir, "aabbbbcc-dddd", "newfile.txt", "11223344-aaaa")
 				return []any{
 						nodeData(np, "", true),
 					},
@@ -421,11 +435,13 @@ func layoutNode(t *testing.T, dir, nodeID, parentID, name string) string {
 	return np
 }
 
-func layoutLink(t *testing.T, dir, parentID, name string) {
+func layoutLink(t *testing.T, dir, parentID, name, nodeID string) {
 	t.Helper()
 	lp := filepath.Join(nodesDir(dir), lookup.Pathify(parentID, 4, 2), name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(lp), 0700))
-	require.NoError(t, os.Symlink("target", lp))
+	target, err := filepath.Rel(filepath.Dir(lp), filepath.Join(nodesDir(dir), lookup.Pathify(nodeID, 4, 2)))
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(target, lp))
 }
 
 func nodesDir(dir string) string {
