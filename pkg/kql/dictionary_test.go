@@ -190,6 +190,48 @@ func TestParse_Spec(t *testing.T) {
 				},
 			},
 		},
+		// a keyword is only an operator when the word ends there
+		{
+			name: `NOTHING`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "NOTHING"},
+				},
+			},
+		},
+		{
+			name: `cat ORANGE`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.StringNode{Value: "ORANGE"},
+				},
+			},
+		},
+		{
+			name: `ANDROID(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "ANDROID"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		{
+			name: `cat NOT"dog"`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolNOT},
+					&ast.StringNode{Value: "dog"},
+				},
+			},
+		},
 		{
 			name: `name=(cat OR dog)`,
 			ast: &ast.Ast{

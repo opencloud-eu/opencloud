@@ -356,7 +356,7 @@ Fixtures:
 
 - `alpha.txt`, Tags = red
 - `beta.txt`, Tags = blue
-- `gamma.md`, MimeType = text/markdown
+- `gamma.md`, MimeType = text/markdown, Tags = ORANGE, ANDROID, NOTES
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -369,6 +369,15 @@ Fixtures:
 | BOOLEAN-07 | `name:"*a*" AND NOT(name:"*alpha*")` | beta.txt, gamma.md | beta.txt, gamma.md | beta.txt, gamma.md | ✅ |
 | BOOLEAN-08 | `name:"*a*" AND(tag:red)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
 | BOOLEAN-09 | `name:"*a*" AND (name:"*alpha*" OR(tag:blue))` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-10 | `alpha.txt(tag:red)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-11 | `tag:(red OR blue)` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-12 | `tag:(red blue)` | no match | no match | no match | ✅ |
+| BOOLEAN-13 | `tag:(red NOT blue)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-14 | `name:(alpha.txt OR beta.txt)` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-15 | `name:(tag:red)` | bad request | bad request | bad request | ✅ |
+| BOOLEAN-16 | `tag:(ORANGE)` | gamma.md | gamma.md | gamma.md | ✅ |
+| BOOLEAN-17 | `tag:(red OR ANDROID)` | alpha.txt, gamma.md | alpha.txt, gamma.md | alpha.txt, gamma.md | ✅ |
+| BOOLEAN-18 | `tag:(NOTES)` | gamma.md | gamma.md | gamma.md | ✅ |
 
 ### samename
 

@@ -10,7 +10,7 @@ func booleanGroup() queryGroup {
 		fixtures: []search.Resource{
 			fixtureDoc("alpha.txt", withTags("red")),
 			fixtureDoc("beta.txt", withTags("blue")),
-			fixtureDoc("gamma.md", withMime("text/markdown")),
+			fixtureDoc("gamma.md", withMime("text/markdown"), withTags("ORANGE", "ANDROID", "NOTES")),
 		},
 		cases: []queryCase{
 			{id: 1, query: `name:"*alpha*" AND name:"*txt*"`, want: []string{"alpha.txt"}},
@@ -30,6 +30,10 @@ func booleanGroup() queryGroup {
 			{id: 13, query: `tag:(red NOT blue)`, want: []string{"alpha.txt"}},
 			{id: 14, query: `name:(alpha.txt OR beta.txt)`, want: []string{"alpha.txt", "beta.txt"}},
 			{id: 15, query: `name:(tag:red)`, wantBadRequest: true},
+			// a word that starts with an operator keyword is a word
+			{id: 16, query: `tag:(ORANGE)`, want: []string{"gamma.md"}},
+			{id: 17, query: `tag:(red OR ANDROID)`, want: []string{"alpha.txt", "gamma.md"}},
+			{id: 18, query: `tag:(NOTES)`, want: []string{"gamma.md"}},
 		},
 	}
 }
