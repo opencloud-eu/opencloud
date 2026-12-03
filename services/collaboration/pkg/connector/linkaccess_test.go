@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ var _ = Describe("LinkAccess", func() {
 		secret       = "storageid$spaceid!secret"      // no permission
 		secureView   = "storageid$spaceid!secure-view" // no download permission
 		openDocument = "storageid$spaceid!open"        // the presentation that is open
+		folder       = "storageid$spaceid!folder"      // a folder
+		// the open presentation under its share jail id
+		openShared = "a0ca6a90-a365-4782-871e-d44447bbc668$a0ca6a90-a365-4782-871e-d44447bbc668!open-share"
 	)
 
 	var (
@@ -153,8 +157,40 @@ var _ = Describe("LinkAccess", func() {
 	})
 
 	It("404: never answers with the open document itself", func() {
+		statReturns(openDocument, aFile("open", "presentation.odp", 1790000000, true))
+
 		links := linksOf(must(fc.LinkAccess(ctx, []string{openDocument})))
 		Expect(links).To(Equal([]connector.LinkAccessEntry{{PersistentLink: openDocument, Status: 404}}))
+	})
+
+	It("404: never answers with the open document under another id", func() {
+		statReturns(openShared, aFile("open", "presentation.odp", 1790000000, true))
+
+		links := linksOf(must(fc.LinkAccess(ctx, []string{openShared})))
+		Expect(links).To(Equal([]connector.LinkAccessEntry{{PersistentLink: openShared, Status: 404}}))
+	})
+
+	It("404: the persistent link names a folder", func() {
+		res := aFile("folder", "Slides", 1790000000, true)
+		res.Info.Type = providerv1beta1.ResourceType_RESOURCE_TYPE_CONTAINER
+		statReturns(folder, res)
+
+		links := linksOf(must(fc.LinkAccess(ctx, []string{folder})))
+		Expect(links).To(Equal([]connector.LinkAccessEntry{{PersistentLink: folder, Status: 404}}))
+	})
+
+	It("500: the stat fails", func() {
+		gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(nil, errors.New("gateway down"))
+
+		links := linksOf(must(fc.LinkAccess(ctx, []string{source})))
+		Expect(links).To(Equal([]connector.LinkAccessEntry{{PersistentLink: source, Status: 500}}))
+	})
+
+	It("500: the stat answers with an unexpected status", func() {
+		statReturns(source, &providerv1beta1.StatResponse{Status: status.NewInternal(ctx, "broken")})
+
+		links := linksOf(must(fc.LinkAccess(ctx, []string{source})))
+		Expect(links).To(Equal([]connector.LinkAccessEntry{{PersistentLink: source, Status: 500}}))
 	})
 
 	It("403: the user may not read the file", func() {
@@ -182,6 +218,37 @@ var _ = Describe("LinkAccess", func() {
 		Expect(links[0].AccessToken).ToNot(BeEmpty())
 		Expect(links[1]).To(Equal(connector.LinkAccessEntry{PersistentLink: gone, Status: 404}))
 		Expect(links[2]).To(Equal(connector.LinkAccessEntry{PersistentLink: secret, Status: 403}))
+	})
+
+	It("resolves each link once and at most 100 links, the others get 413", func() {
+		gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(
+			&providerv1beta1.StatResponse{Status: status.NewNotFound(ctx, "gone")}, nil)
+
+		asked := []string{}
+		for i := range 102 {
+			asked = append(asked, fmt.Sprintf("storageid$spaceid!file-%d", i))
+		}
+		asked = append(asked, asked[0], asked[1]) // duplicates
+
+		links := linksOf(must(fc.LinkAccess(ctx, asked)))
+		Expect(links).To(HaveLen(102))
+		Expect(links[99]).To(Equal(connector.LinkAccessEntry{PersistentLink: asked[99], Status: 404}))
+		Expect(links[100]).To(Equal(connector.LinkAccessEntry{PersistentLink: asked[100], Status: 413}))
+		Expect(links[101]).To(Equal(connector.LinkAccessEntry{PersistentLink: asked[101], Status: 413}))
+		gatewayClient.AssertNumberOfCalls(GinkgoT(), "Stat", 100)
+	})
+
+	It("403: refuses views that cannot change the document, without asking the storage", func() {
+		wopiContext, err := middleware.WopiContextFromCtx(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		wopiContext.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+		readOnlyCtx := middleware.WopiContextToCtx(ctx, wopiContext)
+		gatewaySelector.EXPECT().Next().Unset()
+
+		resp, err := fc.LinkAccess(readOnlyCtx, []string{source})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.Status).To(Equal(403))
+		gatewayClient.AssertNotCalled(GinkgoT(), "Stat", mock.Anything, mock.Anything)
 	})
 
 	It("DEFAULTS alone (a document without links being opened): empty Links, no storage call", func() {

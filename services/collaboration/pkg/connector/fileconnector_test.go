@@ -2410,6 +2410,33 @@ var _ = Describe("FileConnector", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
 			})
+
+			It("is not set for a view that cannot change the document", func() {
+				readOnly := wopiCtx
+				readOnly.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+				ctx = middleware.WopiContextToCtx(ctx, readOnly)
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+
+			It("sends LastModifiedTime in whole seconds, like linkaccess", func() {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  "/path/to/presentation.odp",
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+						Mtime: &typesv1beta1.Timestamp{Seconds: uint64(16273849), Nanos: uint32(500)},
+					},
+				}, nil)
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).LastModifiedTime).To(Equal("1970-07-08T08:30:49.0000000Z"))
+			})
 		})
 
 		Describe("Breadcrumb brand", func() {

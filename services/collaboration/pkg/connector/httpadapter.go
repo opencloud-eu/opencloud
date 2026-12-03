@@ -178,6 +178,7 @@ func (h *HttpAdapter) LinkAccess(w http.ResponseWriter, r *http.Request) {
 	fileCon := h.con.GetFileConnector()
 	response, err := fileCon.LinkAccess(r.Context(), req.PersistentLinks)
 	if err != nil {
+		zerolog.Ctx(r.Context()).Error().Err(err).Msg("LinkAccess failed")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}

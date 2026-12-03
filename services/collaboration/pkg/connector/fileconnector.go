@@ -51,6 +51,14 @@ const (
 	lastModifiedTimeFormat = "2006-01-02T15:04:05.0000000Z"
 )
 
+// collaboraLastModifiedTime formats an mtime for Collabora's CheckFileInfo and
+// linkaccess. Collabora compares the times of a linked file as strings: from
+// CheckFileInfo, from linkaccess and from the web client, which registers the
+// file with its WebDAV mtime in whole seconds. So all of them use whole seconds.
+func collaboraLastModifiedTime(mtime *typesv1beta1.Timestamp) string {
+	return utils.TSToTime(mtime).UTC().Truncate(time.Second).Format(lastModifiedTimeFormat)
+}
+
 // FileConnectorService is the interface to implement the "Files"
 // endpoint. Basically lock operations on the file plus the CheckFileInfo.
 // All operations need a context containing a WOPI context and, optionally,
@@ -1344,8 +1352,15 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
 		infoMap[fileinfo.KeyEditModePostMessage] = true
 
-		// presentations can contain linked slides, which are resolved via linkaccess
-		if isPresentation(statRes.GetInfo().GetPath()) {
+		// whole seconds, the same time linkaccess answers with
+		if mtime := statRes.GetInfo().GetMtime(); mtime != nil {
+			infoMap[fileinfo.KeyLastModifiedTime] = collaboraLastModifiedTime(mtime)
+		}
+
+		// presentations can contain linked slides, which are resolved via linkaccess.
+		// Collabora only resolves them in views that can change the document.
+		if isPresentation(statRes.GetInfo().GetPath()) &&
+			wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
 			infoMap[fileinfo.KeySupportsLinkAccess] = true
 		}
 	}
