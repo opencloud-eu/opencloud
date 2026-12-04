@@ -6,12 +6,26 @@ Feature: A folder owner updates a federated user's role and removes access
     And using server "REMOTE"
     And user "Brian" has been created with default attributes
 
+
   Scenario Outline: An editor can write the folder and the owner sees the new file before withdrawing it
     Given using spaces DAV path
-    And using server "LOCAL"
-    And "Alice" has created the federation share invitation
-    And using server "REMOTE"
-    And "Brian" has accepted invitation
+    And using server "<owner server>"
+    And "<owner>" has created the federation share invitation
+    When "<recipient>" sends an unsigned acceptance for the last federation share invitation
+    Then the HTTP status code should be "403"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"const": "UNTRUSTED_SERVICE"},
+          "message": {"const": "invalid HTTP signature"}
+        }
+      }
+      """
+    Given using server "<recipient server>"
+    And "<recipient>" has accepted invitation
     And using server "<owner server>"
     And user "<owner>" has created a folder "FOLDER" in space "Personal"
     And user "<owner>" has sent the following resource share invitation to federated user:
@@ -36,5 +50,5 @@ Feature: A folder owner updates a federated user's role and removes access
 
     Examples:
       | owner server | recipient server | owner | recipient |
-      | LOCAL        | REMOTE           | Alice   | Brian     |
-      | REMOTE       | LOCAL            | Brian   | Alice     |
+      | LOCAL        | REMOTE           | Alice | Brian     |
+      | REMOTE       | LOCAL            | Brian | Alice     |

@@ -1,9 +1,10 @@
 @ocm
-Feature: Signed notification discovery
+Feature: OCM HTTP signature discovery
   As a federated peer
-  I want to discover the notifications endpoint and public signing key
+  I want to discover the signature requirement and public signing key
 
-  Scenario Outline: An HTTPS peer advertises notifications and publishes an Ed25519 public key
+
+  Scenario Outline: An HTTPS peer advertises strict signatures and publishes an Ed25519 public key
     Given using server "<server>"
     When a user requests "/.well-known/ocm" with "GET" and no authentication
     Then the HTTP status code should be "200"
@@ -11,19 +12,20 @@ Feature: Signed notification discovery
       """
       {
         "type": "object",
-        "required": ["enabled", "endPoint", "capabilities", "jwksUri"],
+        "required": ["enabled", "endPoint", "capabilities", "criteria", "jwksUri"],
         "properties": {
           "enabled": {"const": true},
           "endPoint": {"const": "%base_url%/ocm"},
           "capabilities": {
             "type": "array",
-            "minItems": 5,
-            "maxItems": 5,
+            "minItems": 6,
+            "maxItems": 6,
             "uniqueItems": true,
             "items": {
-              "enum": ["invites", "webdav-uri", "protocol-object", "invite-wayf", "notifications"]
+              "enum": ["invites", "webdav-uri", "protocol-object", "invite-wayf", "notifications", "http-sig"]
             }
           },
+          "criteria": {"const": ["must-use-http-sig"]},
           "jwksUri": {"const": "%base_url%/.well-known/jwks.json"}
         }
       }

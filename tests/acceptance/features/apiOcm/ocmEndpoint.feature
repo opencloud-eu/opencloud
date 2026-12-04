@@ -21,6 +21,12 @@ Feature: ocm well-known URI
           "resourceTypes",
           "capabilities"
         ],
+        "not": {
+          "anyOf": [
+            {"required": ["criteria"]},
+            {"required": ["jwksUri"]}
+          ]
+        },
         "properties": {
           "enabled": {
             "const": true
@@ -102,3 +108,5 @@ Feature: ocm well-known URI
         }
       }
       """
+    When a user requests "/.well-known/jwks.json" with "GET" and no authentication
+    Then the HTTP status code should be "404"
