@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	apiGateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -249,6 +250,28 @@ var _ = Describe("trash", func() {
 			Expect(recycleItems["personal"][0].Key).To(Equal("broken"))
 			Expect(recycleItems["project"]).To(BeEmpty())
 			Expect(err).To(MatchError(ContainSubstring("broken")))
+		})
+		It("reports only the first failures when many items cannot be purged", func() {
+			before := utils.TimeToTS(now.Add(-1 * time.Minute))
+			var items []*apiProvider.RecycleItem
+			for i := range 25 {
+				items = append(items, &apiProvider.RecycleItem{Key: fmt.Sprintf("item-%02d", i), DeletionTime: before})
+			}
+			listStorageSpacesResponse.StorageSpaces = []*apiProvider.StorageSpace{personalSpace}
+
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(getUserResponse, nil)
+			gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(authenticateResponse, nil)
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listStorageSpacesResponse, nil)
+			gatewayClient.On("ListRecycle", mock.Anything, mock.Anything).Return(&apiProvider.ListRecycleResponse{RecycleItems: items}, nil)
+			gatewayClient.On("PurgeRecycle", mock.Anything, mock.Anything).Return(&apiProvider.PurgeRecycleResponse{
+				Status: status.NewUnavailable(ctx, "gateway could not call PurgeRecycle"),
+			}, nil)
+
+			err := task.PurgeTrashBin("service-user-id", now, task.Personal, gatewaySelector, "")
+			gatewayClient.AssertNumberOfCalls(GinkgoT(), "PurgeRecycle", 25)
+			Expect(err).To(MatchError(ContainSubstring("item-09")))
+			Expect(err).NotTo(MatchError(ContainSubstring("item-10")))
+			Expect(err).To(MatchError(ContainSubstring("and 15 more")))
 		})
 		It("stops purging when the gateway cannot be reached", func() {
 			before := utils.TimeToTS(now.Add(-1 * time.Minute))
