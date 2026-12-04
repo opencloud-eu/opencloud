@@ -64,6 +64,14 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		}
 	}
 
+	// The Security middleware sets X-XSS-Protection for every response. A
+	// backend that sets it too, e.g. the built-in IDP, would add a second,
+	// conflicting value.
+	rp.ModifyResponse = func(res *http.Response) error {
+		res.Header.Del("X-XSS-Protection")
+		return nil
+	}
+
 	rp.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
 		reqLogger := zerolog.Ctx(req.Context())
 		if ev := reqLogger.Error(); ev.Enabled() {
