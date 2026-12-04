@@ -36,8 +36,17 @@ Feature: ocm well-known URI
           },
           "resourceTypes": {
             "type": "array",
-            "minItems": 1,
-            "maxItems": 1,
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "allOf": [
+              {
+                "contains": {"properties": {"name": {"const": "file"}}}
+              },
+              {
+                "contains": {"properties": {"name": {"const": "folder"}}}
+              }
+            ],
             "items": {
               "type": "object",
               "required": [
@@ -46,10 +55,7 @@ Feature: ocm well-known URI
                 "protocols"
               ],
               "properties": {
-                "name": {
-                  "const": "file"
-                },
-                "sharesTypes": {
+                "shareTypes": {
                   "type": "array",
                   "minItems": 1,
                   "maxItems": 1,

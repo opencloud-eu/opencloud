@@ -1266,10 +1266,25 @@ def localApiTestPipeline(ctx):
         "enableWatchFs": False,
         "ldapNeeded": False,
         "openSearch": False,
+        "signedOcm": False,
     }
 
     if "localApiTests" in config:
-        for name, matrix in config["localApiTests"].items():
+        local_tests = dict(config["localApiTests"])
+        if ctx.build.event == "cron" or (ctx.build.event == "pull_request" and "full-ci" in ctx.build.title.lower()):
+            # Keep the normal apiOcm lane as the default-off control.
+            ocm = local_tests["ocm"]
+            local_tests["ocm-signed"] = dict(
+                ocm,
+                suites = ["ocmSigned"],
+                signedOcm = True,
+                extraTestEnvironment = dict(
+                    ocm["extraTestEnvironment"],
+                    BEHAT_YML = "tests/acceptance/config/behat-ocm-signed.yml",
+                ),
+            )
+
+        for name, matrix in local_tests.items():
             if "skip" not in matrix or not matrix["skip"]:
                 params = {}
                 for item in defaults:
@@ -1310,9 +1325,41 @@ def localApiTestPipeline(ctx):
                             server_environment["SEARCH_ENGINE_TYPE"] = "open-search"
                             server_environment["SEARCH_ENGINE_OPEN_SEARCH_CLIENT_ADDRESSES"] = "http://open-search:9200"
 
+                        signed_ocm = params["signedOcm"]
+                        artifact = restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"])
+                        if signed_ocm:
+                            artifact[0]["name"] = "restore-opencloud-binary"
+                        servers = opencloudServer(
+                            storage,
+                            extra_server_environment = server_environment,
+                            with_wrapper = not signed_ocm,
+                            tika_enabled = params["tikaNeeded"],
+                            watch_fs_enabled = run_with_watch_fs,
+                            signed_ocm = signed_ocm,
+                        )
+                        if params["federationServer"]:
+                            peer = opencloudServer(
+                                storage,
+                                deploy_type = "federation",
+                                extra_server_environment = params["extraServerEnvironment"],
+                                watch_fs_enabled = run_with_watch_fs,
+                                signed_ocm = signed_ocm,
+                            )
+                            if signed_ocm:
+                                # Both detached containers must be on the network before waiting for readiness.
+                                servers = [{
+                                    "name": "prepare-ocm-test-certificates",
+                                    "image": OC_CI_GOLANG,
+                                    "commands": [
+                                        "bash tests/config/woodpecker/ocm-signed.sh certificates .ocm-signed-tls %s %s" % (OC_SERVER_NAME, FED_OC_SERVER_NAME),
+                                    ],
+                                }, servers[0], peer[0], servers[1], peer[1]]
+                            else:
+                                servers += peer
+
                         pipeline = {
                             "name": pipeline_name,
-                            "steps": evaluateWorkflowStep() + restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                            "steps": evaluateWorkflowStep() + artifact +
                                      (tikaService() if params["tikaNeeded"] else []) +
                                      (waitForOpenSearch() if run_with_open_search else []) +
                                      (waitForWebOffices(["https://collabora:9980", "https://onlyoffice", "http://fakeoffice:8080"]) if params["collaborationServiceNeeded"] else []) +
@@ -1320,14 +1367,7 @@ def localApiTestPipeline(ctx):
                                      (waitForEmailService() if params["emailNeeded"] else []) +
                                      (ldapService() if params["ldapNeeded"] else []) +
                                      (waitForLdapService() if params["ldapNeeded"] else []) +
-                                     opencloudServer(
-                                         storage,
-                                         extra_server_environment = server_environment,
-                                         with_wrapper = True,
-                                         tika_enabled = params["tikaNeeded"],
-                                         watch_fs_enabled = run_with_watch_fs,
-                                     ) +
-                                     (opencloudServer(storage, deploy_type = "federation", extra_server_environment = params["extraServerEnvironment"], watch_fs_enabled = run_with_watch_fs) if params["federationServer"] else []) +
+                                     servers +
                                      ((wopiCollaborationService("fakeoffice") + wopiCollaborationService("collabora") + wopiCollaborationService("onlyoffice")) if params["collaborationServiceNeeded"] else []) +
                                      (openCloudHealthCheck("wopi", ["wopi-collabora:9304", "wopi-onlyoffice:9304", "wopi-fakeoffice:9304"]) if params["collaborationServiceNeeded"] else []) +
                                      localApiTest(params["suites"], storage, params["extraTestEnvironment"], run_with_remote_php) +
@@ -1337,7 +1377,7 @@ def localApiTestPipeline(ctx):
                                         (openSearchService() if run_with_open_search else []) +
                                         ((fakeOffice() + collaboraService() + onlyofficeService()) if params["collaborationServiceNeeded"] else []),
                             "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
-                            "when": [
+                            "when": [event["cron"], event["pull_request"]] if signed_ocm else [
                                 event["base"],
                                 event["cron"],
                                 {
@@ -2427,7 +2467,7 @@ def notifyMatrixCheckSteps(ctx, depends_on):
 
     return result
 
-def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False):
+def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False, signed_ocm = False):
     user = "0:0"
     container_name = OC_SERVER_NAME
     environment = {
@@ -2541,6 +2581,21 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     server_commands = [
         "env | sort",
     ]
+    if signed_ocm:
+        tls_dir = "%s/.ocm-signed-tls" % dirs["base"]
+        peer_domain = OC_DOMAIN if deploy_type == "federation" else OC_FED_DOMAIN
+        environment.update({
+            "OCM_OCMD_STANDARD_NOTIFICATIONS": True,
+            "OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE": "strict",
+            "OCM_OCM_INVITE_MANAGER_INSECURE": False,
+            "OCM_OCM_SHARE_PROVIDER_INSECURE": False,
+            "OCM_OCM_STORAGE_PROVIDER_INSECURE": False,
+            "SSL_CERT_FILE": "%s/ca.pem" % tls_dir,
+            "PROXY_TRANSPORT_TLS_CERT": "%s/%s.pem" % (tls_dir, container_name),
+            "PROXY_TRANSPORT_TLS_KEY": "%s/%s.key" % (tls_dir, container_name),
+        })
+        server_commands.append("bash tests/config/woodpecker/ocm-signed.sh peer %s" % peer_domain)
+
     if with_wrapper:
         server_commands += [
             "make -C %s build" % dirs["ocWrapper"],
@@ -2573,7 +2628,7 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
             },
         },
         "commands": [
-            "%s init --insecure true" % dirs["opencloudBin"],
+            "%s init --insecure %s" % (dirs["opencloudBin"], "false" if signed_ocm else "true"),
             "cat $OC_CONFIG_DIR/opencloud.yaml",
             "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
         ] + server_commands,

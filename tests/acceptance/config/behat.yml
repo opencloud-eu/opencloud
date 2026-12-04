@@ -430,7 +430,7 @@ default:
       paths:
         - "%paths.base%/../features/apiOcm"
       context: *common_ldap_suite_context
-      contexts:
+      contexts: &ocm_contexts
         - FeatureContext: *common_feature_context_params
         - OcmContext:
         - SharingNgContext:
@@ -825,3 +825,11 @@ default:
     rdx\behatvars\BehatVariablesExtension: ~
 
     Cjm\Behat\StepThroughExtension: ~
+
+ocmSigned:
+  suites:
+    ocmSigned:
+      paths:
+        - "%paths.base%/../features/ocmSigned"
+      context: *common_ldap_suite_context
+      contexts: *ocm_contexts
