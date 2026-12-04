@@ -49,16 +49,32 @@ Feature: federated users get in-app notifications about shares
       | event             | Share Removed |
       | notificationTypes | in-app        |
     And using server "LOCAL"
+    And user "Alice" has created folder "anotherFolder"
     And user "Alice" has sent the following resource share invitation to federated user:
       | resource        | folderToShare |
       | space           | Personal      |
       | sharee          | Brian         |
       | shareType       | user          |
       | permissionsRole | Viewer        |
-    When user "Alice" removes the access of user "Brian" from resource "folderToShare" of space "Personal" using the Graph API
-    Then the HTTP status code should be "204"
     And using server "REMOTE"
     And user "Brian" should get a notification with subject "Resource shared" and message:
       | message                                    |
       | Alice Hansen shared folderToShare with you |
+    And user "Brian" has deleted all notifications
+    And using server "LOCAL"
+    When user "Alice" removes the access of user "Brian" from resource "folderToShare" of space "Personal" using the Graph API
+    Then the HTTP status code should be "204"
+    # the share of anotherFolder reaches userlog after the unshare, so waiting for its notification
+    # gives the unshare the time to show up if the setting were ignored
+    When user "Alice" sends the following resource share invitation to federated user using the Graph API:
+      | resource        | anotherFolder |
+      | space           | Personal      |
+      | sharee          | Brian         |
+      | shareType       | user          |
+      | permissionsRole | Viewer        |
+    Then the HTTP status code should be "200"
+    And using server "REMOTE"
+    And user "Brian" should get a notification with subject "Resource shared" and message:
+      | message                                    |
+      | Alice Hansen shared anotherFolder with you |
     But user "Brian" should not have a notification related to resource "folderToShare" with subject "Resource unshared"

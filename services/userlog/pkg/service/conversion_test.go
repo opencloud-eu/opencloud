@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 
+	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/userlog/pkg/service"
 )
 
@@ -45,7 +46,7 @@ var _ = Describe("Converter", func() {
 				return gatewayClient
 			},
 		)
-		converter = service.NewConverter(context.Background(), "en", selector, "userlog", "", "en")
+		converter = service.NewConverter(context.Background(), "en", selector, "userlog", "", "en", log.NopLogger())
 	})
 
 	Describe("ocm shares", func() {
@@ -98,6 +99,44 @@ var _ = Describe("Converter", func() {
 			Expect(n.ResourceID).To(Equal("shareid"))
 			Expect(n.MessageDetails).ToNot(HaveKey("user"))
 			Expect(n.MessageDetails["resource"]).To(Equal(map[string]string{"name": "relativity"}))
+		})
+
+		It("does not name a provider that is no hostname", func() {
+			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(&invitepb.GetAcceptedUserResponse{
+				Status: &rpc.Status{Code: rpc.Code_CODE_NOT_FOUND},
+			}, nil)
+
+			n, err := converter.ConvertEvent("eventid", events.OCMCoreShareCreated{
+				ShareID: "shareid",
+				Sharer: &user.UserId{
+					Type:     user.UserType_USER_TYPE_FEDERATED,
+					OpaqueId: "4c510ada-c86b-4815-8820-42cdf82c3d51@https://remote.example.org",
+					Idp:      `<img src=x onerror="alert(1)">`,
+				},
+				GranteeUserID: grantee,
+				ResourceName:  "relativity",
+				CTime:         ctime,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n.Message).To(Equal("Someone shared relativity with you"))
+			Expect(n.MessageRaw).To(Equal("Someone shared {resource} with you"))
+		})
+
+		It("looks up a sharer that cannot be resolved only once", func() {
+			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(nil, context.DeadlineExceeded).Once()
+
+			for range 2 {
+				n, err := converter.ConvertEvent("eventid", events.OCMCoreShareDelete{
+					ShareID:      "shareid",
+					Sharer:       sharer,
+					Grantee:      grantee,
+					ResourceName: "relativity",
+					CTime:        ctime,
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(n.Message).To(Equal("Someone at remote.example.org unshared relativity with you"))
+			}
+			gatewayClient.AssertNumberOfCalls(GinkgoT(), "GetAcceptedUser", 1)
 		})
 	})
 })

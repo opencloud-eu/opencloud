@@ -206,7 +206,7 @@ func (s *Service) sendSSE(ctx context.Context, userIDs []string, event events.Ev
 			continue
 		}
 
-		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage).ConvertEvent(event.ID, event.Event)
+		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage, s.log).ConvertEvent(event.ID, event.Event)
 		if err != nil {
 			if utils.IsErrNotFound(err) || utils.IsErrPermissionDenied(err) {
 				// the resource was not found, we assume it is deleted

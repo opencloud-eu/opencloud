@@ -49,15 +49,30 @@ var (
 		Message: l10n.Template("{user} unshared {resource} with you"),
 	}
 
-	// used for federated shares when the sharer cannot be resolved
+	// ShareCreatedByProvider is used for federated shares when the sharer cannot be resolved.
 	ShareCreatedByProvider = NotificationTemplate{
 		Subject: l10n.Template("Resource shared"),
 		Message: l10n.Template("Someone at {provider} shared {resource} with you"),
 	}
 
+	// ShareRemovedByProvider is used for federated unshares when the sharer cannot be resolved.
 	ShareRemovedByProvider = NotificationTemplate{
 		Subject: l10n.Template("Resource unshared"),
 		Message: l10n.Template("Someone at {provider} unshared {resource} with you"),
+	}
+
+	// ShareCreatedBySomeone is used for federated shares when neither the sharer nor its
+	// provider can be named.
+	ShareCreatedBySomeone = NotificationTemplate{
+		Subject: l10n.Template("Resource shared"),
+		Message: l10n.Template("Someone shared {resource} with you"),
+	}
+
+	// ShareRemovedBySomeone is used for federated unshares when neither the sharer nor its
+	// provider can be named.
+	ShareRemovedBySomeone = NotificationTemplate{
+		Subject: l10n.Template("Resource unshared"),
+		Message: l10n.Template("Someone unshared {resource} with you"),
 	}
 
 	Mention = NotificationTemplate{
@@ -77,6 +92,18 @@ var (
 )
 
 // holds the information to turn the raw template into a parseable go template
+// ocmTemplates are the templates for a federated share, depending on how much we know about the sharer
+type ocmTemplates struct {
+	user     NotificationTemplate
+	provider NotificationTemplate
+	unknown  NotificationTemplate
+}
+
+var (
+	ocmShareCreatedTemplates = ocmTemplates{user: ShareCreated, provider: ShareCreatedByProvider, unknown: ShareCreatedBySomeone}
+	ocmShareRemovedTemplates = ocmTemplates{user: ShareRemoved, provider: ShareRemovedByProvider, unknown: ShareRemovedBySomeone}
+)
+
 var _placeholders = map[string]string{
 	"{user}":     "{{ .username }}",
 	"{space}":    "{{ .spacename }}",
