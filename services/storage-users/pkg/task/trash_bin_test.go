@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	apiGateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -201,6 +202,95 @@ var _ = Describe("trash", func() {
 			Expect(recycleItems["project"]).To(HaveLen(2))
 			// virtual spaces are ignored
 			Expect(recycleItems["virtual"]).To(HaveLen(3))
+		})
+		It("keeps purging the other items when one item cannot be purged", func() {
+			before := utils.TimeToTS(now.Add(-1 * time.Minute))
+			recycleItems := map[string][]*apiProvider.RecycleItem{
+				"personal": {
+					{Key: "first", DeletionTime: before},
+					{Key: "broken", DeletionTime: before},
+					{Key: "last", DeletionTime: before},
+				},
+				"project": {
+					{Key: "other", DeletionTime: before},
+				},
+			}
+			listStorageSpacesResponse.StorageSpaces = []*apiProvider.StorageSpace{personalSpace, projectSpace}
+
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(getUserResponse, nil)
+			gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(authenticateResponse, nil)
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listStorageSpacesResponse, nil)
+			gatewayClient.On("ListRecycle", mock.Anything, mock.Anything).Return(
+				func(_ context.Context, req *apiProvider.ListRecycleRequest, _ ...grpc.CallOption) *apiProvider.ListRecycleResponse {
+					return &apiProvider.ListRecycleResponse{
+						RecycleItems: recycleItems[req.Ref.ResourceId.OpaqueId],
+					}
+				}, nil,
+			)
+			gatewayClient.On("PurgeRecycle", mock.Anything, mock.Anything).Return(
+				func(_ context.Context, req *apiProvider.PurgeRecycleRequest, _ ...grpc.CallOption) *apiProvider.PurgeRecycleResponse {
+					if req.Key == "broken" {
+						return &apiProvider.PurgeRecycleResponse{Status: status.NewInternal(ctx, "Missing parent ID on node")}
+					}
+
+					var items []*apiProvider.RecycleItem
+					for _, item := range recycleItems[req.Ref.ResourceId.OpaqueId] {
+						if req.Key != item.Key {
+							items = append(items, item)
+						}
+					}
+					recycleItems[req.Ref.ResourceId.OpaqueId] = items
+
+					return &apiProvider.PurgeRecycleResponse{Status: status.NewOK(ctx)}
+				}, nil,
+			)
+
+			err := task.PurgeTrashBin("service-user-id", now, task.Personal, gatewaySelector, "")
+			Expect(recycleItems["personal"]).To(HaveLen(1))
+			Expect(recycleItems["personal"][0].Key).To(Equal("broken"))
+			Expect(recycleItems["project"]).To(BeEmpty())
+			Expect(err).To(MatchError(ContainSubstring("broken")))
+		})
+		It("reports only the first failures when many items cannot be purged", func() {
+			before := utils.TimeToTS(now.Add(-1 * time.Minute))
+			var items []*apiProvider.RecycleItem
+			for i := range 25 {
+				items = append(items, &apiProvider.RecycleItem{Key: fmt.Sprintf("item-%02d", i), DeletionTime: before})
+			}
+			listStorageSpacesResponse.StorageSpaces = []*apiProvider.StorageSpace{personalSpace}
+
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(getUserResponse, nil)
+			gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(authenticateResponse, nil)
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listStorageSpacesResponse, nil)
+			gatewayClient.On("ListRecycle", mock.Anything, mock.Anything).Return(&apiProvider.ListRecycleResponse{RecycleItems: items}, nil)
+			gatewayClient.On("PurgeRecycle", mock.Anything, mock.Anything).Return(&apiProvider.PurgeRecycleResponse{
+				Status: status.NewUnavailable(ctx, "gateway could not call PurgeRecycle"),
+			}, nil)
+
+			err := task.PurgeTrashBin("service-user-id", now, task.Personal, gatewaySelector, "")
+			gatewayClient.AssertNumberOfCalls(GinkgoT(), "PurgeRecycle", 25)
+			Expect(err).To(MatchError(ContainSubstring("item-09")))
+			Expect(err).NotTo(MatchError(ContainSubstring("item-10")))
+			Expect(err).To(MatchError(ContainSubstring("and 15 more")))
+		})
+		It("stops purging when the gateway cannot be reached", func() {
+			before := utils.TimeToTS(now.Add(-1 * time.Minute))
+			listStorageSpacesResponse.StorageSpaces = []*apiProvider.StorageSpace{personalSpace}
+
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(getUserResponse, nil)
+			gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(authenticateResponse, nil)
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listStorageSpacesResponse, nil)
+			gatewayClient.On("ListRecycle", mock.Anything, mock.Anything).Return(&apiProvider.ListRecycleResponse{
+				RecycleItems: []*apiProvider.RecycleItem{
+					{Key: "first", DeletionTime: before},
+					{Key: "second", DeletionTime: before},
+				},
+			}, nil)
+			gatewayClient.On("PurgeRecycle", mock.Anything, mock.Anything).Return(nil, genericError)
+
+			err := task.PurgeTrashBin("service-user-id", now, task.Personal, gatewaySelector, "")
+			Expect(err).To(MatchError(genericError))
+			gatewayClient.AssertNumberOfCalls(GinkgoT(), "PurgeRecycle", 1)
 		})
 	})
 })
