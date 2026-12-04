@@ -402,6 +402,7 @@ func FrontendConfigFromStruct(cfg *config.Config, logger log.Logger) (map[string
 					"product_name":         "OpenCloud",
 					"product_version":      version.GetString(),
 					"allow_depth_infinity": cfg.OCDav.AllowPropfindDepthInfinity,
+					"disable_propfind_public_link_resolution": cfg.OCDav.DisablePropfindPublicLinkResolution,
 					"validation": map[string]any{
 						"invalid_chars": cfg.OCDav.NameValidation.InvalidChars,
 						"max_length":    cfg.OCDav.NameValidation.MaxLength,

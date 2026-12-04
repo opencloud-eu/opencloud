@@ -80,6 +80,7 @@ func DefaultConfig() *config.Config {
 			EnableTLS: false,
 		},
 		EnableExpiredSharesCleanup:  true,
+		JanitorRunInterval:          3600,
 		PublicShareMustHavePassword: true,
 		AutoAcceptShares:            true,
 		MaxConcurrency:              1,
