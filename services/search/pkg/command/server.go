@@ -73,13 +73,15 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
+				backend := bleve.NewBackend(idx, logger)
+
 				defer func() {
-					if err = idx.Close(); err != nil {
+					if err = backend.Close(); err != nil {
 						logger.Error().Err(err).Msg("could not close bleve index")
 					}
 				}()
 
-				eng = bleve.NewBackend(idx, logger)
+				eng = backend
 			case "open-search":
 				client, err := opensearch.NewClient(cfg.Engine.OpenSearch.Client)
 				if err != nil {
@@ -98,6 +100,9 @@ func Server(cfg *config.Config) *cobra.Command {
 			default:
 				return fmt.Errorf("unknown search engine: %s", cfg.Engine.Type)
 			}
+
+			// a wrapper for the engine that recovers from panics
+			eng = search.NewRecoveringEngine(eng, logger, mtrcs)
 
 			// initialize gateway selector
 			selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
