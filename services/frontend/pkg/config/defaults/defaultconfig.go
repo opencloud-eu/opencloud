@@ -112,10 +112,6 @@ func DefaultConfig() *config.Config {
 			MaxSize:     1073741824,
 		},
 		OCS: config.OCS{
-			Prefix:                      "ocs",
-			SharePrefix:                 "/Shares",
-			HomeNamespace:               "/users/{{.Id.OpaqueId}}",
-			AdditionalInfoAttribute:     "{{.Mail}}",
 			StatCacheType:               "memory",
 			StatCacheNodes:              []string{"127.0.0.1:9233"},
 			StatCacheDatabase:           "cache-stat",
