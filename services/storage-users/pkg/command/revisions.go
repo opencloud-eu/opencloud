@@ -80,6 +80,12 @@ description of STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY for the strategies, e.g.
 whatever is configured: the command finds files faster than the workers clean them up,
 so dropping the files that find the queue full would skip most of them.
 
+The times of the strategy (midnight for 'D' and 'W', the days, weeks and hours of
+'auto') and the times the command prints are in its local time zone: the one set with
+the TZ environment variable, or else the time zone of the system, or else UTC. Run it
+with the same time zone as the server, otherwise it decides differently than the server
+would, e.g. with 'TZ=UTC' if the server runs in UTC.
+
 The command uses the storage directly, with the configuration of the storage-users
 service, and can run while the service is running. It needs access to the storage and,
 for the 'posix' driver, to NATS. With the single binary, NATS runs within the server:
@@ -685,7 +691,8 @@ func (out *revisionsCleanupOutput) printText(r revisioncleanup.Result, deleted i
 		return
 	}
 	for _, rev := range r.Revisions {
-		// in the server's time zone, like the times in the reasons
+		// in the local time zone of the command, like the times in the reasons, which should
+		// be the server's (see the help)
 		fmt.Fprintf(out.w, "  %-9s %s %9s  %s\n", rev.Decision, rev.Time.Local().Format(time.RFC3339), formatBytes(rev.Size), rev.Reason)
 		if rev.Err != nil {
 			fmt.Fprintf(out.w, "  %-9s could not be deleted: %s\n", "", rev.Err)

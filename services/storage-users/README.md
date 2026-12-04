@@ -363,7 +363,7 @@ Each `X` is either
 * a number, which is a number of revisions, always counting from the newest one,
 * or a duration with one of the units `w` (weeks), `d` (days), `h` (hours), `m` (minutes) or `s` (seconds).
 
-Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight (server time) instead of from now: `1d` means the last 24 hours, `1D` since yesterday 00:00.
+Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight instead of from now: `1d` means the last 24 hours, `1D` since yesterday 00:00, in the local time zone of the server (see below).
 
 | Strategy | Meaning | Examples |
 |---|---|---|
@@ -378,6 +378,8 @@ Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from 
 A restore keeps the revision of the content it replaced as long as the file has the restored content: the strategy doesn't apply to that one revision, not even an age limit like `30d`, until the file is changed again, by an upload, another restore or, with `posix`, a change on disk.
 
 Note that the age of a revision is the time it was created, i.e. when the file was changed and its previous content became the revision, by the clock of the server. The revisions are also ordered by it, e.g. for a number of revisions to keep. It is not the modification time of the content of the revision, which is the date the version list shows for it, as clients can set that to any time. A document that was unchanged for two months gets a revision that is a few seconds old when it is changed, and e.g. `30d` keeps that revision for 30 days. `auto` keeps the oldest revision of each time slot, which holds the content the file had when the slot began. Revisions created before OpenCloud recorded the time of their creation get an estimate: the time they were replaced, as far as it can be told from the dates of the newer revisions and of the file.
+
+All times of the cleanup are in the local time zone of the server: midnight for `D` and `W`, and the time slots of `auto`, whose days start at midnight, whose weeks start on Monday at midnight, and whose hours start at the full hour, also when daylight saving time begins or ends. That time zone is the one set with the `TZ` environment variable, or else the time zone of the system (`/etc/localtime`), or else UTC: container images often have no time zone configured, and then use UTC. To use UTC on a system with another time zone, set `TZ=UTC`. The `revisions cleanup` command uses its own local time zone in the same way, also for the times it prints: run it with the same time zone as the server, otherwise it puts revisions into other time slots than the server and decides differently.
 
 #### Selecting the Files
 
