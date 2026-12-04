@@ -16,6 +16,7 @@ import (
 
 	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	providerv1beta1 "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-chi/chi/v5"
@@ -1413,6 +1414,21 @@ var _ = Describe("ThumbnailWorkflow", func() {
 				func(cc grpc.ClientConnInterface) gatewayv1beta1.GatewayAPIClient { return gatewayClient }))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("expired"))
+		})
+
+		It("should reject a public link that is blocked after too many failed password attempts", func() {
+			gatewayClient.On("Authenticate", mock.Anything, mock.MatchedBy(func(req *gatewayv1beta1.AuthenticateRequest) bool {
+				return req.Type == "publicshares" && req.ClientId == publicLinkToken
+			})).Return(&gatewayv1beta1.AuthenticateResponse{
+				Status: &rpcv1beta1.Status{Code: rpcv1beta1.Code_CODE_RESOURCE_EXHAUSTED, Message: "too many failed attempts"},
+			}, nil)
+
+			req := newPublicLinkRequest("/dav/public-files/"+publicLinkToken+"/blocked.jpg?x=64&y=64", publicLinkToken)
+			_, err := ResolvePublicLinkAuth(req.Context(), req, publicLinkToken, pool.GetSelector[gatewayv1beta1.GatewayAPIClient](
+				"GatewaySelector", "test.gateway",
+				func(cc grpc.ClientConnInterface) gatewayv1beta1.GatewayAPIClient { return gatewayClient }))
+			Expect(err).To(MatchError(ErrPublicLinkBlocked))
+			Expect(err).ToNot(MatchError(ErrPublicLinkPasswordRequired))
 		})
 
 		It("should return nil error on Head when file is accessible", func() {

@@ -8,6 +8,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/reva/v3/pkg/auth/manager/publicshares"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"go.opentelemetry.io/otel/attribute"
@@ -79,7 +80,9 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 	}
 
 	var sharePassword string
+	var signatureAuth bool
 	if signature := query.Get(_paramSignature); signature != "" {
+		signatureAuth = true
 		expiration := query.Get(_paramExpiration)
 		if expiration == "" {
 			a.Logger.Warn().Str("signature", signature).Msg("cannot do signature auth without the expiration")
@@ -110,6 +113,14 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 	// the token lookup behind this call is audited, it needs the client address;
 	// AuditContext only runs after the authentication
 	auditCtx := audit.ContextSetRequest(r.Context(), audit.RequestContext{ClientAddress: ocmiddleware.ClientAddress(r), AuthMethod: AuthMethodPublicLink, UserAgent: r.UserAgent()})
+	// Wrong passwords for a public link are counted, to block the link when
+	// there are too many. The WebDAV service authenticates the requests for
+	// public files again, so a wrong password would count twice: it is not
+	// counted here. For all other requests, this is the only place that checks
+	// the password. A signature is no password guess.
+	if signatureAuth || isPublicWithShareToken(r) {
+		auditCtx = publicshares.MarkSkipAttemptContext(auditCtx, shareToken)
+	}
 	authResp, err := client.Authenticate(auditCtx, &gateway.AuthenticateRequest{
 		Type:         authenticationType,
 		ClientId:     shareToken,
