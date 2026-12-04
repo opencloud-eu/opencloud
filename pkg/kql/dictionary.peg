@@ -32,8 +32,11 @@ Node <-
 ////////////////////////////////////////////////////////
 
 GroupNode <-
-    k:Key? (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+    k:Key (OperatorColonNode / OperatorEqualNode) "(" v:Nodes ")" {
         return buildGroupNode(k, v, c.text, c.pos)
+    } /
+    (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+        return buildGroupNode(nil, v, c.text, c.pos)
     }
 
 ////////////////////////////////////////////////////////
@@ -115,19 +118,23 @@ OperatorBooleanNodes <-
     OperatorBooleanOrNode
 
 OperatorBooleanAndNode <-
-    ("AND" / "+") {
+    ("AND" KeywordEnd / "+") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanNotNode <-
-    ("NOT" / "-") {
+    ("NOT" KeywordEnd / "-") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanOrNode <-
-    ("OR") {
+    ("OR" KeywordEnd) {
         return buildOperatorNode(c.text, c.pos)
     }
+
+// a keyword is only an operator when the word ends there, ORANGE is a word
+KeywordEnd <-
+    ![^ \t:()"]
 
 OperatorColonNode <-
     ":" {
