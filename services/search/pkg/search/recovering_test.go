@@ -7,13 +7,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/metrics"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search/mocks"
 )
+
+// newTestMetrics returns metrics with an isolated panics counter, so that tests don't share the global collectors.
+func newTestMetrics() *metrics.Metrics {
+	return &metrics.Metrics{
+		EnginePanics: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "engine_panics_total"}, []string{"op"}),
+	}
+}
+
+func panicCount(t *testing.T, m *metrics.Metrics, op string) float64 {
+	t.Helper()
+
+	var metric dto.Metric
+	if err := m.EnginePanics.WithLabelValues(op).Write(&metric); err != nil {
+		t.Fatalf("could not read the panics counter: %v", err)
+	}
+
+	return metric.GetCounter().GetValue()
+}
 
 func TestRecoveringEngineSearchRecoversPanic(t *testing.T) {
 	engine := mocks.NewEngine(t)
@@ -22,7 +43,7 @@ func TestRecoveringEngineSearchRecoversPanic(t *testing.T) {
 		panic("assignment to entry in nil map")
 	})
 
-	res, err := search.NewRecoveringEngine(engine, log.NopLogger()).Search(context.Background(), &search.IndexQuery{})
+	res, err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).Search(context.Background(), &search.IndexQuery{})
 	if res != nil {
 		t.Errorf("expected a nil result, got %v", res)
 	}
@@ -51,7 +72,7 @@ func TestRecoveringEngineSearchLogsPanic(t *testing.T) {
 		panic("assignment to entry in nil map")
 	})
 
-	if _, err := search.NewRecoveringEngine(engine, logger).Search(context.Background(), &search.IndexQuery{}); err == nil {
+	if _, err := search.NewRecoveringEngine(engine, logger, newTestMetrics()).Search(context.Background(), &search.IndexQuery{}); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
 
@@ -74,10 +95,11 @@ func TestRecoveringEngineSearchReloadsAndRetries(t *testing.T) {
 	engine.EXPECT().Reload().Return(nil).Once()
 	engine.EXPECT().Search(mock.Anything, mock.Anything).Return(expected, nil).Once()
 
-	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+	m := newTestMetrics()
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger(), m)
 
-	if err := recovering.Healthy(); err != nil {
-		t.Errorf("expected no error before a panic, got %v", err)
+	if got := panicCount(t, m, "Search"); got != 0 {
+		t.Errorf("expected no counted panic before a panic, got %v", got)
 	}
 
 	res, err := recovering.Search(context.Background(), &search.IndexQuery{})
@@ -87,8 +109,8 @@ func TestRecoveringEngineSearchReloadsAndRetries(t *testing.T) {
 	if res != expected {
 		t.Errorf("expected %v, got %v", expected, res)
 	}
-	if err := recovering.Healthy(); err == nil {
-		t.Error("expected the engine to be unhealthy after a panic")
+	if got := panicCount(t, m, "Search"); got != 1 {
+		t.Errorf("expected 1 counted panic after a panic, got %v", got)
 	}
 }
 
@@ -99,9 +121,14 @@ func TestRecoveringEngineSearchReloadFailure(t *testing.T) {
 	}).Once()
 	engine.EXPECT().Reload().Return(errors.New("reload failed")).Once()
 
-	_, err := search.NewRecoveringEngine(engine, log.NopLogger()).Search(context.Background(), &search.IndexQuery{})
+	m := newTestMetrics()
+
+	_, err := search.NewRecoveringEngine(engine, log.NopLogger(), m).Search(context.Background(), &search.IndexQuery{})
 	if err == nil || !strings.Contains(err.Error(), "search engine panic") {
 		t.Errorf("expected the panic error, got %v", err)
+	}
+	if got := panicCount(t, m, "Search"); got != 1 {
+		t.Errorf("expected 1 counted panic, got %v", got)
 	}
 }
 
@@ -111,7 +138,7 @@ func TestRecoveringEngineUpsertRecoversPanic(t *testing.T) {
 		panic("assignment to entry in nil map")
 	})
 
-	err := search.NewRecoveringEngine(engine, log.NopLogger()).Upsert("id", search.Resource{})
+	err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).Upsert("id", search.Resource{})
 	if err == nil {
 		t.Fatal("expected an error, got nil")
 	}
@@ -120,28 +147,29 @@ func TestRecoveringEngineUpsertRecoversPanic(t *testing.T) {
 	}
 }
 
-func TestRecoveringEngineUpsertPanicMarksUnhealthy(t *testing.T) {
+func TestRecoveringEngineUpsertPanicIsCounted(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().Upsert(mock.Anything, mock.Anything).Run(func(string, search.Resource) {
 		panic("assignment to entry in nil map")
 	})
 
-	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+	m := newTestMetrics()
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger(), m)
 
-	if err := recovering.Healthy(); err != nil {
-		t.Errorf("expected no error before a panic, got %v", err)
+	if got := panicCount(t, m, "Upsert"); got != 0 {
+		t.Errorf("expected no counted panic before a panic, got %v", got)
 	}
 
 	if err := recovering.Upsert("id", search.Resource{}); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
-	if err := recovering.Healthy(); err == nil {
-		t.Error("expected the engine to be unhealthy after a panic")
+	if got := panicCount(t, m, "Upsert"); got != 1 {
+		t.Errorf("expected 1 counted panic after a panic, got %v", got)
 	}
 	engine.AssertNotCalled(t, "Reload")
 }
 
-func TestRecoveringBatchPanicMarksUnhealthy(t *testing.T) {
+func TestRecoveringBatchPanicIsCounted(t *testing.T) {
 	batch := mocks.NewBatchOperator(t)
 	batch.EXPECT().Push().Run(func() {
 		panic("assignment to entry in nil map")
@@ -150,21 +178,22 @@ func TestRecoveringBatchPanicMarksUnhealthy(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
 
-	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+	m := newTestMetrics()
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger(), m)
 
 	got, err := recovering.NewBatch(10)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if err := recovering.Healthy(); err != nil {
-		t.Errorf("expected no error before a panic, got %v", err)
+	if count := panicCount(t, m, "Batch.Push"); count != 0 {
+		t.Errorf("expected no counted panic before a panic, got %v", count)
 	}
 
 	if err := got.Push(); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
-	if err := recovering.Healthy(); err == nil {
-		t.Error("expected the engine to be unhealthy after a panic")
+	if count := panicCount(t, m, "Batch.Push"); count != 1 {
+		t.Errorf("expected 1 counted panic after a panic, got %v", count)
 	}
 	engine.AssertNotCalled(t, "Reload")
 }
@@ -175,12 +204,17 @@ func TestRecoveringEngineDocCountRecoversPanic(t *testing.T) {
 		panic("assignment to entry in nil map")
 	})
 
-	_, err := search.NewRecoveringEngine(engine, log.NopLogger()).DocCount()
+	m := newTestMetrics()
+
+	_, err := search.NewRecoveringEngine(engine, log.NopLogger(), m).DocCount()
 	if err == nil {
 		t.Fatal("expected an error, got nil")
 	}
 	if !strings.Contains(err.Error(), "search engine panic") {
 		t.Errorf("expected the error to name the engine panic, got %q", err.Error())
+	}
+	if got := panicCount(t, m, "DocCount"); got != 1 {
+		t.Errorf("expected 1 counted panic, got %v", got)
 	}
 }
 
@@ -191,7 +225,7 @@ func TestRecoveringEnginePassThrough(t *testing.T) {
 	engine.EXPECT().DocCount().Return(uint64(42), nil).Once()
 	engine.EXPECT().DocCount().Return(uint64(0), sentinel).Once()
 
-	recovering := search.NewRecoveringEngine(engine, log.NopLogger())
+	recovering := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics())
 
 	count, err := recovering.DocCount()
 	if err != nil {
@@ -215,7 +249,9 @@ func TestRecoveringBatchPushRecoversPanic(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
 
-	got, err := search.NewRecoveringEngine(engine, log.NopLogger()).NewBatch(10)
+	m := newTestMetrics()
+
+	got, err := search.NewRecoveringEngine(engine, log.NopLogger(), m).NewBatch(10)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -226,6 +262,9 @@ func TestRecoveringBatchPushRecoversPanic(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "search engine panic") {
 		t.Errorf("expected the error to name the engine panic, got %q", err.Error())
+	}
+	if count := panicCount(t, m, "Batch.Push"); count != 1 {
+		t.Errorf("expected 1 counted panic, got %v", count)
 	}
 }
 
@@ -238,7 +277,7 @@ func TestRecoveringBatchPushPassThrough(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
 
-	got, err := search.NewRecoveringEngine(engine, log.NopLogger()).NewBatch(10)
+	got, err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).NewBatch(10)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -257,7 +296,9 @@ func TestRecoveringBatchUpsertRecoversPanic(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
 
-	got, err := search.NewRecoveringEngine(engine, log.NopLogger()).NewBatch(10)
+	m := newTestMetrics()
+
+	got, err := search.NewRecoveringEngine(engine, log.NopLogger(), m).NewBatch(10)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -269,6 +310,9 @@ func TestRecoveringBatchUpsertRecoversPanic(t *testing.T) {
 	if !strings.Contains(err.Error(), "search engine panic") {
 		t.Errorf("expected the error to name the engine panic, got %q", err.Error())
 	}
+	if count := panicCount(t, m, "Batch.Upsert"); count != 1 {
+		t.Errorf("expected 1 counted panic, got %v", count)
+	}
 }
 
 func TestRecoveringBatchUpsertPassThrough(t *testing.T) {
@@ -278,7 +322,7 @@ func TestRecoveringBatchUpsertPassThrough(t *testing.T) {
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
 
-	got, err := search.NewRecoveringEngine(engine, log.NopLogger()).NewBatch(10)
+	got, err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).NewBatch(10)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}

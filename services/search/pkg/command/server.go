@@ -102,8 +102,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			}
 
 			// a wrapper for the engine that recovers from panics
-			recovering := search.NewRecoveringEngine(eng, logger)
-			eng = recovering
+			eng = search.NewRecoveringEngine(eng, logger, mtrcs)
 
 			// initialize gateway selector
 			selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
@@ -221,7 +220,6 @@ func Server(cfg *config.Config) *cobra.Command {
 					debug.Logger(logger),
 					debug.Context(ctx),
 					debug.Config(cfg),
-					debug.IndexHealth(recovering.Healthy),
 				)
 				if err != nil {
 					logger.Error().Err(err).Str("transport", "debug").Msg("Failed to initialize server")
