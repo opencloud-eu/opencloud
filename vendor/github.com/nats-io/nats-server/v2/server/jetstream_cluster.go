@@ -54,6 +54,8 @@ type jetStreamCluster struct {
 	// a response but they need to be same group, peers etc. and sync subjects.
 	inflightStreams   map[string]map[string]*inflightStreamInfo
 	inflightConsumers map[string]map[string]map[string]*inflightConsumerInfo
+	// Number of streams and HA (R>1) assets per peer, only kept on the meta leader and updated with every proposal.
+	peerAssets map[string]peerAssets
 	// Tracks raft groups currently being started by createRaftGroup, so that
 	// concurrent callers for the same group can wait without holding js.mu
 	// across the disk I/O performed during startup.
@@ -106,8 +108,9 @@ type jetStreamCluster struct {
 
 // Used to track inflight stream create/update/delete requests that have been proposed but not yet applied.
 type inflightStreamInfo struct {
-	ops     uint64 // Inflight operations, i.e. inflight stream creates/updates/deletes.
-	deleted bool   // Whether the stream has been deleted.
+	ops           uint64 // Inflight operations, i.e. inflight stream creates/updates/deletes.
+	deleted       bool   // Whether the stream has been deleted.
+	pendingDelete uint64 // Inflight operations until the last delete is applied, its applied consumers are deleted until then.
 	*streamAssignment
 }
 
@@ -116,6 +119,12 @@ type inflightConsumerInfo struct {
 	ops     uint64 // Inflight operations, i.e. inflight consumer creates/updates/deletes.
 	deleted bool   // Whether the consumer has been deleted.
 	*consumerAssignment
+}
+
+// Used by the meta leader to count the assets per peer.
+type peerAssets struct {
+	streams int // Streams, used to balance placement.
+	ha      int // HA (R>1) streams and consumers, limited by max_ha_assets.
 }
 
 // Used to track inflight peer-remove info to respond 'success' after quorum.
@@ -187,7 +196,8 @@ type raftGroup struct {
 	Storage   StorageType `json:"store"`
 	Cluster   string      `json:"cluster,omitempty"`
 	Preferred string      `json:"preferred,omitempty"`
-	ScaleUp   bool        `json:"scale_up,omitempty"`
+	// ScaleUp marks the group as scaled up, kept for servers and desired states predating Desired.Members.
+	ScaleUp bool `json:"scale_up,omitempty"`
 	// Excluded peers are evacuated and can't be added to this group as part of the meta
 	// leader's reconciliation. Cleared when this group is at the configured replicas.
 	Excluded []string `json:"excluded,omitempty"`
@@ -229,6 +239,10 @@ type desiredRaftGroup struct {
 	// Removed are peers an operator peer-removed from this group. A group that
 	// can't reach quorum may only evict what's recorded here.
 	Removed []string `json:"removed,omitempty"`
+
+	// Members are the Raft members known to hold the group's data, as reported by the group leader.
+	// It only grows, a peer leaves it together with the assignment. A peer not in it observes until added.
+	Members []string `json:"members,omitempty"`
 
 	Origin *desiredRaftGroupOrigin `json:"origin,omitempty"`
 }
@@ -282,15 +296,28 @@ func (sa *streamAssignment) desiredOrigin() *desiredRaftGroupOrigin {
 	return sa.legacyMoveOrigin()
 }
 
-// isR1ScaleUpSource reports whether the given peer is the source for an
-// in-progress R1 scale-up.
-func (sa *streamAssignment) isR1ScaleUpSource(peer string) bool {
-	if sa == nil || sa.Group == nil || sa.Group.Desired == nil {
+// isR1ScaleUpSource reports whether we're the source of an in-progress R1 scale up, our Raft group's only member
+// while the desired peers add another, based on membership since the desired origin can't identify it after stacked updates.
+// Lock should be held.
+func (rg *raftGroup) isR1ScaleUpSource(ourID string, peers []*Peer) bool {
+	if rg == nil || rg.Desired == nil {
 		return false
 	}
-	d := sa.Group.Desired
-	return d.Origin != nil && d.Origin.Replicas == 1 && len(d.Peers) > 1 &&
-		len(d.Origin.Peers) == 1 && d.Origin.Peers[0] == peer
+	return len(peers) == 1 && peers[0].ID == ourID && slices.ContainsFunc(rg.Desired.Peers, func(p string) bool { return p != ourID })
+}
+
+// isR1Switch returns whether moving from group rg to ng switches between a single replica and a desired peer set.
+// The leader keeps running across such a switch. Any other remap voids its leadership.
+func (rg *raftGroup) isR1Switch(ng *raftGroup) bool {
+	if rg == nil || ng == nil {
+		return false
+	}
+	// Starts a desired scale up from a single replica.
+	if len(rg.Peers) == 1 && rg.Desired == nil && ng.Desired != nil {
+		return true
+	}
+	// Finishes a desired scale down to a single replica.
+	return rg.Desired != nil && ng.Desired == nil && len(ng.Peers) == 1
 }
 
 // moveInFlight returns whether a move is still converging, including one that was
@@ -322,12 +349,16 @@ func (rg *raftGroup) withDesired(target *raftGroup) *raftGroup {
 		Cluster:   target.Cluster,
 		Preferred: target.Preferred,
 	}
-	if rg.Desired != nil {
+	if rg.Desired == nil {
+		// A converged group's peers are all members, only peers the target adds are scaling up.
+		ng.Desired.Members = copyStrings(rg.Peers)
+	} else {
 		// Must preserve the original created timestamp, term,
 		// and whether an in-flight move is being retargeted.
 		ng.Desired.Created = rg.Desired.Created
 		ng.Desired.Term = rg.Desired.Term
 		ng.Desired.Move = rg.Desired.Move
+		ng.Desired.Members = copyStrings(rg.Desired.Members)
 		// Must preserve the prior origin (if any).
 		if rg.Desired.Origin != nil {
 			origin := *rg.Desired.Origin
@@ -410,6 +441,8 @@ func (rg *raftGroup) populateOrigin(osa *streamAssignment) {
 		// A legacy move is only encoded as an over-replicated peer set. Capture the peer
 		// set it started from, or a rollback would restore the enlarged set instead.
 		currPeers, currCluster = legacy.Peers, legacy.Cluster
+		// Only the peers it started from are known to hold the data.
+		rg.Desired.Members = copyStrings(legacy.Peers)
 	}
 	rg.Desired.Origin = &desiredRaftGroupOrigin{
 		Peers:     currPeers,
@@ -472,6 +505,7 @@ type streamAssignment struct {
 	consumers   map[string]*consumerAssignment
 	responded   atomic.Bool // copied via clone() to satisfy go vet's noCopy check
 	recovering  bool
+	catchup     bool // First seen via meta catchup, the raft group still needs empty-log protection.
 	reassigning bool // i.e. due to placement issues, lack of resources, etc.
 	resetting   bool // i.e. there was an error, and we're stopping and starting the stream
 	err         error
@@ -508,6 +542,7 @@ func (sa *streamAssignment) clone() *streamAssignment {
 		Restore:     sa.Restore,
 		consumers:   sa.consumers,
 		recovering:  sa.recovering,
+		catchup:     sa.catchup,
 		reassigning: sa.reassigning,
 		resetting:   sa.resetting,
 		err:         sa.err,
@@ -527,7 +562,7 @@ type unsupportedStreamAssignment struct {
 func newUnsupportedStreamAssignment(s *Server, sa *streamAssignment, err error) *unsupportedStreamAssignment {
 	reason := "stopped"
 	if err != nil {
-		if errstr := err.Error(); strings.HasPrefix(errstr, "json:") {
+		if errstr := err.Error(); strings.HasPrefix(errstr, "json:") || errors.Is(err, errInvalidConfigValue) {
 			reason = fmt.Sprintf("unsupported - config error: %s", strings.TrimPrefix(err.Error(), "json: "))
 		} else {
 			reason = fmt.Sprintf("stopped - %s", errstr)
@@ -595,6 +630,7 @@ type consumerAssignment struct {
 	// Internal
 	responded   atomic.Bool // copied via clone() to satisfy go vet's noCopy check
 	recovering  bool
+	catchup     bool // First seen via meta catchup, the raft group still needs empty-log protection.
 	err         error
 	unsupported *unsupportedConsumerAssignment
 }
@@ -642,6 +678,7 @@ func (ca *consumerAssignment) clone() *consumerAssignment {
 		Reply:       ca.Reply,
 		State:       ca.State,
 		recovering:  ca.recovering,
+		catchup:     ca.catchup,
 		err:         ca.err,
 		unsupported: ca.unsupported,
 	}
@@ -659,7 +696,7 @@ type unsupportedConsumerAssignment struct {
 func newUnsupportedConsumerAssignment(ca *consumerAssignment, err error) *unsupportedConsumerAssignment {
 	reason := "stopped"
 	if err != nil {
-		if errstr := err.Error(); strings.HasPrefix(errstr, "json:") {
+		if errstr := err.Error(); strings.HasPrefix(errstr, "json:") || errors.Is(err, errInvalidConfigValue) {
 			reason = fmt.Sprintf("unsupported - config error: %s", strings.TrimPrefix(err.Error(), "json: "))
 		} else {
 			reason = fmt.Sprintf("stopped - %s", errstr)
@@ -959,45 +996,33 @@ func (cc *jetStreamCluster) isLeader() bool {
 	return cc.meta != nil && cc.meta.Leader()
 }
 
-// isStreamCurrent will determine if the stream is up to date.
-// For R1 it will make sure the stream is present on this server.
+// streamGroupNode returns the stream's group node and whether the group should have one.
 // Read lock should be held.
-func (cc *jetStreamCluster) isStreamCurrent(account, stream string) bool {
-	if cc == nil {
-		// Non-clustered mode
-		return true
-	}
+func (cc *jetStreamCluster) streamGroupNode(account, stream string) (RaftNode, bool, bool) {
 	as := cc.streams[account]
 	if as == nil {
-		return false
+		return nil, false, false
 	}
 	sa := as[stream]
 	if sa == nil {
-		return false
+		return nil, false, false
 	}
 	rg := sa.Group
 	if rg == nil {
-		return false
+		return nil, false, false
 	}
+	// Mirrors createRaftGroup, a single peer group only keeps a node while a desired state is pending.
+	return rg.node, rg.Desired != nil || len(rg.Peers) > 1, true
+}
 
-	if rg.node == nil || rg.node.Current() {
-		// Check if we are processing a snapshot and are catching up.
-		acc, err := cc.s.LookupAccount(account)
-		if err != nil {
-			return false
-		}
-		mset, err := acc.lookupStream(stream)
-		if err != nil {
-			return false
-		}
-		if mset.isCatchingUp() {
-			return false
-		}
-		// Success.
-		return true
-	}
+// assetStartGrace is how long a newly assigned stream or consumer can still be starting.
+// Health checks don't report it as broken during that time.
+const assetStartGrace = 5 * time.Second
 
-	return false
+// hasApplied returns whether the group has applied any entries.
+func hasApplied(n RaftNode) bool {
+	_, _, applied := n.Progress()
+	return applied > 0
 }
 
 // isStreamHealthy will determine if the stream is up to date or very close.
@@ -1028,11 +1053,18 @@ func (js *jetStream) isStreamHealthy(acc *Account, sa *streamAssignment) error {
 	}
 	streamName := sa.Config.Name
 	node := sa.Group.node
+	// Only when created while we were running, otherwise we may need to catch up after a restart.
+	starting := sa.Created.After(js.srv.start) && time.Since(sa.Created) < assetStartGrace
 	js.mu.RUnlock()
 
 	// First lookup stream and make sure its there.
 	mset, err := acc.lookupStream(streamName)
 	if err != nil {
+		if starting {
+			// No further checks, stream is not available yet but should be soon.
+			// We'll start erroring once we're sure this stream is actually broken.
+			return nil
+		}
 		return errors.New("stream not found")
 	}
 
@@ -1047,7 +1079,15 @@ func (js *jetStream) isStreamHealthy(acc *Account, sa *streamAssignment) error {
 	streamWerr := mset.getWriteErr()
 	switch {
 	case replicas <= 1:
-		return nil // No further checks for R=1 streams
+		// No further checks for R=1 streams, other than a write error.
+		if streamWerr != nil {
+			return fmt.Errorf("stream write error: %v", streamWerr)
+		}
+		return nil
+
+	case starting && (node == nil || msetNode == nil):
+		// Nodes not set up yet, but should be soon.
+		return nil
 
 	case node == nil:
 		return errors.New("group node missing")
@@ -1065,6 +1105,10 @@ func (js *jetStream) isStreamHealthy(acc *Account, sa *streamAssignment) error {
 
 	case streamWerr != nil:
 		return fmt.Errorf("stream write error: %v", streamWerr)
+
+	case starting && !hasApplied(node):
+		// A new group that hasn't applied anything has nothing to catch up on yet.
+		return nil
 
 	case !mset.isMonitorRunning():
 		return errors.New("monitor goroutine not running")
@@ -1110,8 +1154,9 @@ func (js *jetStream) isConsumerHealthy(mset *stream, sa *streamAssignment, consu
 		js.mu.RUnlock()
 		return fmt.Errorf("consumer assignment error: %w", err)
 	}
-	created := ca.Created
 	node := ca.Group.node
+	// Only when created while we were running, otherwise we may need to catch up after a restart.
+	starting := ca.Created.After(js.srv.start) && time.Since(ca.Created) < assetStartGrace
 	// The stream may be running at its origin while its config already carries the
 	// target replica count. A consumer that has not been mapped onto the new peers
 	// yet inherits that target, so fall back on the origin count below.
@@ -1124,7 +1169,7 @@ func (js *jetStream) isConsumerHealthy(mset *stream, sa *streamAssignment, consu
 	// Check if not running at all.
 	o := mset.lookupConsumer(consumer)
 	if o == nil {
-		if time.Since(created) < 5*time.Second {
+		if starting {
 			// No further checks, consumer is not available yet but should be soon.
 			// We'll start erroring once we're sure this consumer is actually broken.
 			return nil
@@ -1142,6 +1187,10 @@ func (js *jetStream) isConsumerHealthy(mset *stream, sa *streamAssignment, consu
 	switch {
 	case rc <= 1:
 		return nil // No further checks for R=1 consumers
+
+	case starting && (node == nil || oNode == nil):
+		// Nodes not set up yet, but should be soon.
+		return nil
 
 	case node == nil:
 		// Not mapped onto the new peers yet, so still running at the stream's origin
@@ -1168,6 +1217,10 @@ func (js *jetStream) isConsumerHealthy(mset *stream, sa *streamAssignment, consu
 
 	case consumerWerr != nil:
 		return fmt.Errorf("consumer write error: %v", consumerWerr)
+
+	case starting && !hasApplied(node):
+		// A new group that hasn't applied anything has nothing to catch up on yet.
+		return nil
 
 	case !o.isMonitorRunning():
 		return errors.New("monitor goroutine not running")
@@ -1243,9 +1296,34 @@ func (s *Server) JetStreamIsStreamCurrent(account, stream string) bool {
 	if js == nil {
 		return false
 	}
+	if cc == nil {
+		// Non-clustered mode
+		return true
+	}
 	js.mu.RLock()
-	defer js.mu.RUnlock()
-	return cc.isStreamCurrent(account, stream)
+	node, needsNode, ok := cc.streamGroupNode(account, stream)
+	js.mu.RUnlock()
+	if !ok || (needsNode && node == nil) {
+		return false
+	}
+	if node != nil && !node.Current() {
+		return false
+	}
+
+	acc, err := s.LookupAccount(account)
+	if err != nil {
+		return false
+	}
+	mset, err := acc.lookupStream(stream)
+	if err != nil {
+		return false
+	}
+	// The stream only uses the group node once it's been assigned.
+	if mset.raftNode() != node {
+		return false
+	}
+	// Check if we are processing a snapshot and are catching up.
+	return !mset.isCatchingUp()
 }
 
 func (a *Account) JetStreamIsConsumerLeader(stream, consumer string) bool {
@@ -1338,7 +1416,7 @@ func (js *jetStream) setupMetaGroup() error {
 		return err
 	}
 
-	cfg := &RaftConfig{Name: defaultMetaGroupName, Store: storeDir, Log: fs, Recovering: true}
+	cfg := &RaftConfig{Name: defaultMetaGroupName, Store: storeDir, Log: fs, Recovering: true, PersistCommit: true, SyncCommit: syncAlways}
 
 	// If we are soliciting leafnode connections and we are sharing a system account and do not disable it with a hint,
 	// we want to move to observer mode so that we extend the solicited cluster or supercluster but do not form our own.
@@ -1351,6 +1429,7 @@ func (js *jetStream) setupMetaGroup() error {
 		peers := s.ActivePeers()
 		s.Debugf("JetStream cluster initial peers: %+v", peers)
 		if err := s.bootstrapRaftNode(cfg, peers, false); err != nil {
+			fs.Stop()
 			return err
 		}
 		if cfg.Observer {
@@ -1380,6 +1459,7 @@ func (js *jetStream) setupMetaGroup() error {
 			// set extension state to undetermined.
 			ps.domainExt = extUndetermined
 			if err := writePeerState(s.diskIOSemaphore(), storeDir, ps); err != nil {
+				fs.Stop()
 				return err
 			}
 		}
@@ -1401,6 +1481,7 @@ func (js *jetStream) setupMetaGroup() error {
 	}
 
 	c := s.createInternalJetStreamClient()
+	qch, stopped := make(chan struct{}), make(chan struct{})
 
 	js.mu.Lock()
 	defer js.mu.Unlock()
@@ -1409,8 +1490,8 @@ func (js *jetStream) setupMetaGroup() error {
 		streams: make(map[string]map[string]*streamAssignment),
 		s:       s,
 		c:       c,
-		qch:     make(chan struct{}),
-		stopped: make(chan struct{}),
+		qch:     qch,
+		stopped: stopped,
 	}
 	atomic.StoreInt32(&js.clustered, 1)
 	c.registerWithAccount(sysAcc)
@@ -1421,13 +1502,18 @@ func (js *jetStream) setupMetaGroup() error {
 
 	// Set to true before we start.
 	js.metaRecovering = true
-	js.srv.startGoRoutine(
-		js.monitorCluster,
+	// Pass the node and channels to the monitor, shutdownJetStream can clear
+	// them from js.cluster before the monitor goroutine first runs.
+	if !js.srv.startGoRoutine(
+		func() { js.monitorCluster(n, qch, stopped) },
 		pprofLabels{
 			"type":    "metaleader",
 			"account": sysAcc.Name,
 		},
-	)
+	) {
+		// Shutting down, shutdownJetStream must not wait for a monitor that never ran.
+		close(stopped)
+	}
 	return nil
 }
 
@@ -1630,6 +1716,7 @@ func (cc *jetStreamCluster) isConsumerLeader(account, stream, consumer string) b
 // This is done after proposing a stream change.
 // (Write) Lock held on entry.
 func (cc *jetStreamCluster) trackInflightStreamProposal(accName string, sa *streamAssignment, deleted bool) {
+	cc.trackStreamAssets(accName, sa, deleted)
 	if cc.inflightStreams == nil {
 		cc.inflightStreams = make(map[string]map[string]*inflightStreamInfo)
 	}
@@ -1638,12 +1725,21 @@ func (cc *jetStreamCluster) trackInflightStreamProposal(accName string, sa *stre
 		streams = make(map[string]*inflightStreamInfo)
 		cc.inflightStreams[accName] = streams
 	}
-	if inflight, ok := streams[sa.Config.Name]; ok {
+	inflight, ok := streams[sa.Config.Name]
+	if ok {
 		inflight.ops++
 		inflight.deleted = deleted
 		inflight.streamAssignment = sa
 	} else {
-		streams[sa.Config.Name] = &inflightStreamInfo{1, deleted, sa}
+		inflight = &inflightStreamInfo{ops: 1, deleted: deleted, streamAssignment: sa}
+		streams[sa.Config.Name] = inflight
+	}
+	// Consumers are deleted with the stream, both applied and inflight ones.
+	if deleted {
+		inflight.pendingDelete = inflight.ops
+		for _, ic := range cc.inflightConsumers[accName][sa.Config.Name] {
+			ic.deleted = true
+		}
 	}
 }
 
@@ -1658,6 +1754,9 @@ func (cc *jetStreamCluster) removeInflightStreamProposal(accName, streamName str
 	} else if inflight.ops > 1 {
 		// Decrement one pending operation.
 		inflight.ops--
+		if inflight.pendingDelete > 0 {
+			inflight.pendingDelete--
+		}
 	} else {
 		// No pending operations left, clean up.
 		delete(streams, streamName)
@@ -1671,6 +1770,7 @@ func (cc *jetStreamCluster) removeInflightStreamProposal(accName, streamName str
 // This is done after proposing a consumer change.
 // (Write) Lock held on entry.
 func (cc *jetStreamCluster) trackInflightConsumerProposal(accName, streamName string, ca *consumerAssignment, deleted bool) {
+	cc.trackConsumerAssets(accName, streamName, ca, deleted)
 	if cc.inflightConsumers == nil {
 		cc.inflightConsumers = make(map[string]map[string]map[string]*inflightConsumerInfo)
 	}
@@ -1718,22 +1818,197 @@ func (cc *jetStreamCluster) removeInflightConsumerProposal(accName, streamName, 
 	}
 }
 
+// Adds the deltas to the counts of each peer, dropping peers that reach zero.
+// Lock should be held.
+func (cc *jetStreamCluster) adjustPeerAssets(peers []string, streams, ha int) {
+	for _, peer := range peers {
+		pa := cc.peerAssets[peer]
+		pa.streams, pa.ha = max(pa.streams+streams, 0), max(pa.ha+ha, 0)
+		if pa == (peerAssets{}) {
+			delete(cc.peerAssets, peer)
+		} else {
+			cc.peerAssets[peer] = pa
+		}
+	}
+}
+
+// Adds delta to the counts of the stream's target peers, unsupported streams don't count as streams.
+// Lock should be held.
+func (cc *jetStreamCluster) countStreamAssets(sa *streamAssignment, delta int) {
+	if sa == nil || sa.Config == nil || sa.Group == nil {
+		return
+	}
+	var streams, ha int
+	if sa.unsupported == nil {
+		streams = delta
+	}
+	if sa.Config.Replicas > 1 {
+		ha = delta
+	}
+	cc.adjustPeerAssets(sa.Group.targetPeers(), streams, ha)
+}
+
+// Returns the target peers the consumer counts as an HA asset on, none if it's not HA (R>1).
+// Interest and workqueue streams remap their consumers onto the stream's peers, so they're counted there as soon as
+// the stream is proposed instead of waiting for the consumer to be remapped. Like a move of the stream itself.
+// Lock should be held.
+func consumerHAPeers(sa *streamAssignment, ca *consumerAssignment) []string {
+	if sa == nil || sa.Config == nil || sa.Group == nil || ca == nil || ca.Config == nil || ca.Group == nil ||
+		ca.targetReplicas(sa.Config) <= 1 {
+		return nil
+	}
+	if sa.Config.Retention != LimitsPolicy {
+		return sa.targetPeers()
+	}
+	return ca.Group.targetPeers()
+}
+
+// Recounts the stream and its consumers for a proposed stream change, replacing the previously proposed or applied one.
+// A move reserves its destination and frees up its source as soon as it's proposed.
+// Lock should be held.
+func (cc *jetStreamCluster) trackStreamAssets(accName string, sa *streamAssignment, deleted bool) {
+	js := cc.s.js.Load()
+	if cc.peerAssets == nil || sa.Config == nil || js == nil {
+		return
+	}
+	osa := js.streamAssignmentOrInflight(accName, sa.Config.Name)
+	cc.countStreamAssets(osa, -1)
+	if !deleted {
+		cc.countStreamAssets(sa, 1)
+	}
+	// A new stream has no consumers yet, otherwise their replicas can depend on the stream, or they're deleted with it.
+	if osa == nil {
+		return
+	}
+	for ca := range js.consumerAssignmentsOrInflightSeq(accName, sa.Config.Name) {
+		cc.adjustPeerAssets(consumerHAPeers(osa, ca), 0, -1)
+		if !deleted {
+			cc.adjustPeerAssets(consumerHAPeers(sa, ca), 0, 1)
+		}
+	}
+}
+
+// Recounts the consumer for a proposed consumer change, replacing the previously proposed or applied one.
+// Lock should be held.
+func (cc *jetStreamCluster) trackConsumerAssets(accName, streamName string, ca *consumerAssignment, deleted bool) {
+	js := cc.s.js.Load()
+	if cc.peerAssets == nil || js == nil {
+		return
+	}
+	// A deleted stream already dropped its consumers.
+	sa := js.streamAssignmentOrInflight(accName, streamName)
+	if sa == nil {
+		return
+	}
+	cc.adjustPeerAssets(consumerHAPeers(sa, js.consumerAssignmentOrInflight(accName, streamName, ca.Name)), 0, -1)
+	if !deleted {
+		cc.adjustPeerAssets(consumerHAPeers(sa, ca), 0, 1)
+	}
+}
+
+// Rebuilds the per-peer asset counts from the applied assignments, after becoming meta leader.
+// Lock should be held.
+func (cc *jetStreamCluster) rebuildAssetCounts() {
+	cc.peerAssets = make(map[string]peerAssets)
+	for _, asa := range cc.streams {
+		for _, sa := range asa {
+			cc.countStreamAssets(sa, 1)
+			for _, ca := range sa.consumers {
+				cc.adjustPeerAssets(consumerHAPeers(sa, ca), 0, 1)
+			}
+		}
+	}
+}
+
+// Returns the HA assets a stream adds to each of its peers, including its HA consumers as an upper bound.
+// Lock should be held.
+func (cc *jetStreamCluster) streamHACost(accName string, cfg *StreamConfig) int {
+	js := cc.s.js.Load()
+	if cfg.Replicas <= 1 || js == nil {
+		return 0
+	}
+	cost := 1
+	for ca := range js.consumerAssignmentsOrInflightSeq(accName, cfg.Name) {
+		if ca.targetReplicas(cfg) > 1 {
+			cost++
+		}
+	}
+	return cost
+}
+
+// Returns the first peer that would exceed max_ha_assets by the HA assets its consumers gain when osa is replaced
+// by sa, since interest and workqueue streams count their consumers on all of the stream's peers.
+// Lock should be held.
+func (cc *jetStreamCluster) exceedsMaxHAAssetsForConsumers(accName string, osa, sa *streamAssignment) (string, bool) {
+	js := cc.s.js.Load()
+	if js == nil {
+		return _EMPTY_, false
+	}
+	peers := sa.targetPeers()
+	gain := make([]int, len(peers))
+	for ca := range js.consumerAssignmentsOrInflightSeq(accName, sa.Config.Name) {
+		nPeers, oPeers := consumerHAPeers(sa, ca), consumerHAPeers(osa, ca)
+		for i, peer := range peers {
+			if slices.Contains(nPeers, peer) {
+				gain[i]++
+			}
+			if slices.Contains(oPeers, peer) {
+				gain[i]--
+			}
+		}
+	}
+	for i := range peers {
+		if p, exceeded := cc.exceedsMaxHAAssets(peers[i:i+1], gain[i]); exceeded {
+			return p, true
+		}
+	}
+	return _EMPTY_, false
+}
+
+// Returns the HA assets counted per peer for the stream and its consumers.
+// Lock should be held.
+func (cc *jetStreamCluster) streamHAAssetsByPeer(accName, streamName string) map[string]int {
+	js := cc.s.js.Load()
+	if js == nil {
+		return nil
+	}
+	sa := js.streamAssignmentOrInflight(accName, streamName)
+	if sa == nil || sa.Config == nil || sa.Group == nil || sa.Config.Replicas <= 1 {
+		return nil
+	}
+	counted := make(map[string]int)
+	for _, peer := range sa.Group.targetPeers() {
+		counted[peer]++
+	}
+	for ca := range js.consumerAssignmentsOrInflightSeq(accName, streamName) {
+		for _, peer := range consumerHAPeers(sa, ca) {
+			counted[peer]++
+		}
+	}
+	return counted
+}
+
+// Returns the first peer that would exceed max_ha_assets if cost HA assets were added to it.
+// Lock should be held.
+func (cc *jetStreamCluster) exceedsMaxHAAssets(peers []string, cost int) (string, bool) {
+	maxHaAssets := cc.s.getOpts().JetStreamLimits.MaxHAAssets
+	if maxHaAssets <= 0 || cost <= 0 {
+		return _EMPTY_, false
+	}
+	for _, peer := range peers {
+		if cc.peerAssets[peer].ha+cost > maxHaAssets {
+			return peer, true
+		}
+	}
+	return _EMPTY_, false
+}
+
 // Return the cluster quit chan.
 func (js *jetStream) clusterQuitC() chan struct{} {
 	js.mu.RLock()
 	defer js.mu.RUnlock()
 	if js.cluster != nil {
 		return js.cluster.qch
-	}
-	return nil
-}
-
-// Return the cluster stopped chan.
-func (js *jetStream) clusterStoppedC() chan struct{} {
-	js.mu.RLock()
-	defer js.mu.RUnlock()
-	if js.cluster != nil {
-		return js.cluster.stopped
 	}
 	return nil
 }
@@ -1944,9 +2219,9 @@ func (js *jetStream) getOrphans() (streams []*stream, consumers []*consumer) {
 	return streams, consumers
 }
 
-func (js *jetStream) monitorCluster() {
-	s, n := js.server(), js.getMetaGroup()
-	qch, stopped, rqch, lch, aq := js.clusterQuitC(), js.clusterStoppedC(), n.QuitC(), n.LeadChangeC(), n.ApplyQ()
+func (js *jetStream) monitorCluster(n RaftNode, qch, stopped chan struct{}) {
+	s := js.server()
+	rqch, lch, aq := n.QuitC(), n.LeadChangeC(), n.ApplyQ()
 
 	defer s.grWG.Done()
 	defer close(stopped)
@@ -2197,6 +2472,11 @@ func (js *jetStream) monitorCluster() {
 			return
 		case <-aq.ch:
 			ces := aq.pop()
+			// Don't apply entries while shutting down, they replay after restart.
+			if js.isShuttingDown() {
+				aq.recycle(&ces)
+				continue
+			}
 			for _, ce := range ces {
 				if recovering && ru == nil {
 					ru = &recoveryUpdates{
@@ -2808,6 +3088,17 @@ func (js *jetStream) setStreamAssignmentRecovering(sa *streamAssignment) {
 	}
 }
 
+// setStreamAssignmentCatchup keeps the empty-log protection for an assignment first seen via
+// meta catchup, while leaving its reply intact so it can still be responded to.
+func (js *jetStream) setStreamAssignmentCatchup(sa *streamAssignment) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	sa.catchup = true
+	if sa.Group != nil && sa.Group.Desired == nil {
+		sa.Group.ScaleUp = false
+	}
+}
+
 // Called on recovery to make sure we do not process like original.
 func (js *jetStream) setConsumerAssignmentRecovering(ca *consumerAssignment) {
 	js.mu.Lock()
@@ -2821,6 +3112,17 @@ func (js *jetStream) setConsumerAssignmentRecovering(ca *consumerAssignment) {
 		if ca.Group.Desired == nil {
 			ca.Group.ScaleUp = false
 		}
+	}
+}
+
+// setConsumerAssignmentCatchup keeps the empty-log protection for an assignment first seen via
+// meta catchup, while leaving its reply intact so it can still be responded to.
+func (js *jetStream) setConsumerAssignmentCatchup(ca *consumerAssignment) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	ca.catchup = true
+	if ca.Group != nil && ca.Group.Desired == nil {
+		ca.Group.ScaleUp = false
 	}
 }
 
@@ -2855,6 +3157,88 @@ func (d *desiredRaftGroup) addRemoved(peers []string) {
 	}
 }
 
+// removeMembers drops the removed peers from the membership,
+// making the remaining (empty) peers the members if none are left.
+// Lock should be held.
+func (d *desiredRaftGroup) removeMembers(peers, remaining []string) {
+	if d == nil || d.Members == nil {
+		return
+	}
+	d.Members = slices.DeleteFunc(d.Members, func(p string) bool { return slices.Contains(peers, p) })
+	if len(d.Members) == 0 {
+		d.Members = copyStrings(remaining)
+	}
+}
+
+// membersQuorum reports whether all desired peers are part of the given peers,
+// and a quorum of them are members.
+// Lock should be held.
+func (d *desiredRaftGroup) membersQuorum(peers []string) bool {
+	// Wait for all desired peers to be part of the given peers.
+	if slices.ContainsFunc(d.Peers, func(p string) bool { return !slices.Contains(peers, p) }) {
+		return false
+	}
+	var members int
+	for _, p := range d.Peers {
+		if slices.Contains(d.Members, p) {
+			members++
+		}
+	}
+	return members >= len(d.Peers)/2+1
+}
+
+// placementPeers returns the stream peers a new consumer can be placed on. While the stream converges,
+// these are its desired peers once they're all stream peers and a quorum of them are members. Before that
+// a move only uses the peers it started from, so a consumer never spans both.
+// Lock should be held.
+func (sa *streamAssignment) placementPeers() []string {
+	d := sa.Group.Desired
+	if d == nil || d.ScaleDown || d.Members == nil {
+		return copyStrings(sa.Group.Peers)
+	}
+	quorum := d.membersQuorum(sa.Group.Peers)
+	var peers []string
+	for _, p := range sa.Group.Peers {
+		desired := slices.Contains(d.Peers, p)
+		if quorum && desired {
+			peers = append(peers, p)
+		} else if !quorum && (!d.Move || d.Origin == nil || slices.Contains(d.Origin.Peers, p)) {
+			peers = append(peers, p)
+		}
+	}
+	return peers
+}
+
+// preferMembers moves the desired peers that are members to the front, keeping the order otherwise.
+// Lock should be held.
+func (d *desiredRaftGroup) preferMembers(peers []string) {
+	if d == nil || d.Members == nil {
+		return
+	}
+	member := func(p string) bool { return slices.Contains(d.Peers, p) && slices.Contains(d.Members, p) }
+	slices.SortStableFunc(peers, func(a, b string) int {
+		switch am, bm := member(a), member(b); {
+		case am == bm:
+			return 0
+		case am:
+			return -1
+		default:
+			return 1
+		}
+	})
+}
+
+// isScaleUpPeer reports whether the given peer runs a Raft node
+// for this group without being a member yet.
+// Lock should be held.
+func (rg *raftGroup) isScaleUpPeer(peer string, recovering bool) bool {
+	if rg.Desired == nil || rg.Desired.Members == nil {
+		// Without a recorded membership only a live node creation can tell, existing members already run theirs.
+		return rg.ScaleUp && !recovering && peer != rg.Preferred
+	}
+	return !slices.Contains(rg.Desired.Members, peer)
+}
+
 // copyGroup returns a copy of rg whose Peers slice and nested Desired placement
 // are independent of the original, so it can be mutated and encoded.
 // Lock should be held.
@@ -2869,6 +3253,7 @@ func (rg *raftGroup) copyGroup() *raftGroup {
 		cd := *rg.Desired
 		cd.Peers = copyStrings(rg.Desired.Peers)
 		cd.Removed = copyStrings(rg.Desired.Removed)
+		cd.Members = copyStrings(rg.Desired.Members)
 		if rg.Desired.Origin != nil {
 			cr := *rg.Desired.Origin
 			cr.Placement = rg.Desired.Origin.Placement.clone()
@@ -3362,6 +3747,7 @@ func (cc *jetStreamCluster) remapConsumerAssignment(sa *streamAssignment, ca *co
 		cca.Group.Peers = removeFrom(cca.Group.Peers)
 		cca.Group.Desired.Peers = removeFrom(cca.Group.Desired.Peers)
 		cca.Group.Desired.addRemoved([]string{peer})
+		cca.Group.Desired.removeMembers([]string{peer}, cca.Group.Peers)
 	}
 	// Don't allow moving to an empty set.
 	if len(cca.Group.Desired.Peers) == 0 {
@@ -3383,7 +3769,10 @@ func (cc *jetStreamCluster) remapConsumerAssignment(sa *streamAssignment, ca *co
 	}
 	// If no peers remain, immediately jump to the desired set.
 	if len(cca.Group.Peers) == 0 {
-		cca.Group.Peers = copyStrings(cca.Group.Desired.Peers)
+		cca.Group.Peers = cca.Group.Desired.Peers
+		// Nobody is left to add them, they start the group as members.
+		cca.Group.Desired.Members = copyStrings(cca.Group.Peers)
+		cca.Group.ScaleUp = false
 	}
 	return cca
 }
@@ -3424,6 +3813,8 @@ func (ca *consumerAssignment) recoveryKey() string {
 func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bool, bool, error) {
 	var didSnap bool
 	isRecovering := ru != nil
+	// Unlike startup recovery, catchup entries are seen for the first time.
+	isCatchup := isRecovering && !js.isMetaRecovering()
 
 	for _, e := range entries {
 		// If we received a lower-level catchup entry, mark that we're recovering.
@@ -3490,7 +3881,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setStreamAssignmentRecovering(sa)
+					if isCatchup {
+						js.setStreamAssignmentCatchup(sa)
+					} else {
+						js.setStreamAssignmentRecovering(sa)
+					}
 					ru.addStream(sa)
 				} else {
 					js.processStreamAssignment(sa)
@@ -3502,7 +3897,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setStreamAssignmentRecovering(sa)
+					if isCatchup {
+						js.setStreamAssignmentCatchup(sa)
+					} else {
+						js.setStreamAssignmentRecovering(sa)
+					}
 					ru.removeStream(sa)
 				} else {
 					js.processStreamRemoval(sa)
@@ -3514,7 +3913,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setConsumerAssignmentRecovering(ca)
+					if isCatchup {
+						js.setConsumerAssignmentCatchup(ca)
+					} else {
+						js.setConsumerAssignmentRecovering(ca)
+					}
 					ru.addOrUpdateConsumer(ca)
 				} else {
 					js.processConsumerAssignment(ca)
@@ -3526,7 +3929,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setConsumerAssignmentRecovering(ca)
+					if isCatchup {
+						js.setConsumerAssignmentCatchup(ca)
+					} else {
+						js.setConsumerAssignmentRecovering(ca)
+					}
 					ru.addOrUpdateConsumer(ca)
 				} else {
 					js.processConsumerAssignment(ca)
@@ -3538,7 +3945,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setConsumerAssignmentRecovering(ca)
+					if isCatchup {
+						js.setConsumerAssignmentCatchup(ca)
+					} else {
+						js.setConsumerAssignmentRecovering(ca)
+					}
 					ru.removeConsumer(ca)
 				} else {
 					js.processConsumerRemoval(ca)
@@ -3550,7 +3961,11 @@ func (js *jetStream) applyMetaEntries(entries []*Entry, ru *recoveryUpdates) (bo
 					return isRecovering, didSnap, err
 				}
 				if isRecovering {
-					js.setStreamAssignmentRecovering(sa)
+					if isCatchup {
+						js.setStreamAssignmentCatchup(sa)
+					} else {
+						js.setStreamAssignmentRecovering(sa)
+					}
 					ru.updateStream(sa)
 				} else {
 					js.processUpdateStreamAssignment(sa)
@@ -3576,14 +3991,27 @@ func (rg *raftGroup) isMember(id string) bool {
 }
 
 func (rg *raftGroup) setPreferred(s *Server) {
+	rg.setPreferredMember(s, nil)
+}
+
+// setPreferredMember picks a preferred leader, limited to the stream's members while it converges, as only they hold its data.
+// Lock should be held.
+func (rg *raftGroup) setPreferredMember(s *Server, d *desiredRaftGroup) {
 	if rg == nil || len(rg.Peers) == 0 {
 		return
 	}
-	if len(rg.Peers) == 1 {
-		rg.Preferred = rg.Peers[0]
+	peers := rg.Peers
+	if d != nil && d.Members != nil {
+		peers = slices.DeleteFunc(copyStrings(peers), func(p string) bool { return !slices.Contains(d.Members, p) })
+	}
+	if len(peers) == 0 {
+		// Without a member, don't campaign immediately and leave it to an election.
+		rg.Preferred = _EMPTY_
+	} else if len(peers) == 1 {
+		rg.Preferred = peers[0]
 	} else {
 		var online []string
-		for _, p := range rg.Peers {
+		for _, p := range peers {
 			si, ok := s.nodeToInfo.Load(p)
 			if !ok || si == nil {
 				continue
@@ -3597,8 +4025,8 @@ func (rg *raftGroup) setPreferred(s *Server) {
 
 		if len(online) == 0 {
 			// No online servers, just randomly select a peer for the preferred.
-			pi := rand.Int32N(int32(len(rg.Peers)))
-			rg.Preferred = rg.Peers[pi]
+			pi := rand.Int32N(int32(len(peers)))
+			rg.Preferred = peers[pi]
 		} else if len(online) == 1 {
 			// Only one online server.
 			rg.Preferred = online[0]
@@ -3669,16 +4097,6 @@ retry:
 		return nil, errors.New("shutting down")
 	}
 
-	// Check here to see if we have a max HA Assets limit set.
-	if maxHaAssets := s.getOpts().JetStreamLimits.MaxHAAssets; maxHaAssets > 0 {
-		if s.numRaftNodes()+len(cc.creatingRaftGroups) > maxHaAssets {
-			s.Warnf("Maximum HA Assets limit reached: %d", maxHaAssets)
-			// Since the meta leader assigned this, send a statsz update to them to get them up to date.
-			go s.sendStatszUpdate()
-			return nil, errors.New("system limit reached")
-		}
-	}
-
 	// Register an in-flight sentinel so concurrent callers for the same group
 	// will wait for us. Then drop js.mu around all the blocking work below
 	// (file store creation, peer state read, snapshot replay, fsyncs) so we
@@ -3690,7 +4108,8 @@ retry:
 	cc.creatingRaftGroups[rg.Name] = doneCh
 
 	// Snapshot rg fields; we drop js.mu below and rg is shared.
-	rgName, rgScaleUp := rg.Name, rg.ScaleUp
+	// A peer that's not a member yet observes until the leader adds it.
+	rgName, rgScaleUp := rg.Name, rg.isScaleUpPeer(cc.meta.ID(), recovering)
 	rgPeers := copyStrings(rg.Peers)
 	storeDir := filepath.Join(js.config.StoreDir, sysAcc.Name, defaultStoreDirName, rg.Name)
 	js.mu.Unlock()
@@ -3778,12 +4197,18 @@ func (mset *stream) raftNode() RaftNode {
 	return mset.node
 }
 
-func (mset *stream) removeNode() {
+// deleteNode deletes our node and stops monitoring, when we scale down to 1 or our group is remapped.
+// The node stays set until replaced, so writes don't turn local meanwhile.
+// If our leadership is void, we step down and the next election starts us again.
+func (mset *stream) deleteNode(stepDown bool) {
 	mset.mu.Lock()
-	defer mset.mu.Unlock()
-	if n := mset.node; n != nil {
+	if n := mset.node; n != nil && !n.IsDeleted() {
 		n.Delete()
-		mset.node = nil
+	}
+	mset.mu.Unlock()
+	mset.stopMonitoring()
+	if stepDown {
+		mset.setLeader(false, 0)
 	}
 }
 
@@ -3865,7 +4290,11 @@ func prepareStreamRecovery(mset *stream, n RaftNode) error {
 		// the existing R1 history. Preserve the store if
 		// the source has restarted before the initial snapshot
 		// was installed
-		if mset.streamAssignment().isR1ScaleUpSource(n.ID()) {
+		sa, actual := mset.streamAssignment(), n.Peers()
+		mset.js.mu.RLock()
+		r1ScaleUpSource := sa != nil && sa.Group.isR1ScaleUpSource(n.ID(), actual)
+		mset.js.mu.RUnlock()
+		if r1ScaleUpSource {
 			return nil
 		}
 	}
@@ -4225,6 +4654,145 @@ func (js *jetStream) monitorStream(mset *stream, sa *streamAssignment, sendSnaps
 		batch.clearBatchState()
 	}()
 
+	// applyQueued applies committed entries. It returns false if the monitor must exit.
+	applyQueued := func() bool {
+		var ne, nb uint64
+		// If we bump clfs we will want to write out snapshot if within our time window.
+		pclfs := mset.getCLFS()
+
+		ces := aq.pop()
+		for _, ce := range ces {
+			// No special processing needed for when we are caught up on restart.
+			if ce == nil {
+				if !isRecovering {
+					continue
+				}
+				isRecovering = false
+				// If we are interest based make sure to check consumers if interest retention policy.
+				// This is to make sure we process any outstanding acks from all consumers.
+				if mset != nil && mset.isInterestRetention() {
+					fire := time.Duration(rand.IntN(5)+5) * time.Second
+					time.AfterFunc(fire, mset.checkInterestState)
+				}
+				// If we became leader during this time and we need to send a snapshot to our
+				// followers, i.e. as a result of a scale-up from R1, do it now.
+				if sendSnapshot && isLeader && mset != nil && n != nil {
+					n.LegacySendSnapshot(mset.stateSnapshot())
+					sendSnapshot = false
+				}
+				continue
+			} else if len(ce.Entries) == 0 {
+				// If we have a partial batch, it needs to be rejected to ensure CLFS is correct.
+				if mset != nil && batch != nil && batch.id != _EMPTY_ {
+					batch.rejectBatchState(mset)
+				}
+
+				// Entry could be empty on a restore when mset is nil.
+				ne, nb = n.Applied(ce.Index)
+				ce.ReturnToPool()
+				continue
+			}
+
+			// While migrating, react quickly to peer add/remove entries.
+			if mmt != nil {
+				for _, e := range ce.Entries {
+					if e.Type == EntryAddPeer || e.Type == EntryRemovePeer {
+						startMigrationMonitoring()
+						break
+					}
+				}
+			}
+
+			// Apply our entries.
+			if maxApplied, err := js.applyStreamEntries(mset, n, ce, isRecovering, batch); err == nil {
+				// Update our applied.
+				if maxApplied > 0 {
+					// Indicate we've processed (but not applied) everything up to this point.
+					ne, nb = n.Processed(ce.Index, min(maxApplied, ce.Index))
+					// Don't return entry to the pool, this is handled by the in-progress batch.
+				} else {
+					ne, nb = n.Applied(ce.Index)
+					ce.ReturnToPool()
+				}
+			} else {
+				// Make sure to clean up.
+				index := ce.Index
+				ce.ReturnToPool()
+				// Our stream was closed out from underneath of us, simply return here.
+				if err == errStreamClosed || err == errCatchupStreamStopped || err == ErrServerNotRunning {
+					aq.recycle(&ces)
+					return false
+				}
+				s.Errorf("Error applying stream entries to '%s > %s': %v", accName, sa.Config.Name, err)
+				if isClusterResetErr(err) {
+					if mset.isMirror() && mset.IsLeader() {
+						mset.retryMirrorConsumer()
+						// The entry is skipped, so the log can still drain without it being applied.
+						n.Processed(index, 0)
+						continue
+					}
+					// If the error signals we timed out of a snapshot, we should try to replay the snapshot
+					// instead of fully resetting the state. Resetting the clustered state may result in
+					// race conditions and should only be used as a last effort attempt.
+					if errors.Is(err, errCatchupAbortedNoLeader) || err == errCatchupTooManyRetries || err == errAlreadyLeader {
+						if n.DrainAndReplaySnapshot() {
+							break
+						} else if n.IsDeleted() {
+							// The only reason we can't replay is our node being deleted, which
+							// means the meta layer is deliberately tearing this monitor down.
+							// Don't fall through to a reset, that would resurrect this group.
+							s.Warnf("Will not reset stream '%s > %s', raft group %q was removed",
+								accName, sa.Config.Name, n.Group())
+							aq.recycle(&ces)
+							return false
+						}
+					}
+					// We will attempt to reset our cluster state.
+					if mset.resetClusteredState(n, err) {
+						aq.recycle(&ces)
+						return false
+					}
+					// Not reset, the entry is skipped, so the log can still drain without it being applied.
+					n.Processed(index, 0)
+				} else if isOutOfSpaceErr(err) {
+					// If applicable this will tear all of this down, but don't assume so and return.
+					s.handleOutOfSpace(mset)
+				} else {
+					// Encountered an unexpected error, can't continue.
+					mset.setWriteErr(err)
+					aq.recycle(&ces)
+					return false
+				}
+			}
+		}
+		aq.recycle(&ces)
+
+		// Check about snapshotting
+		// If we have at least min entries to compact, go ahead and try to snapshot/compact.
+		if ne >= compactNumMin || nb > compactSizeMin || mset.getCLFS() > pclfs {
+			doSnapshot(false)
+		}
+		return true
+	}
+
+	// applyBriefly waits briefly for committed entries and applies them while switching to local writes.
+	applyBriefly := func() error {
+		timer := time.NewTimer(switchToLocalPollInterval)
+		defer timer.Stop()
+		select {
+		case <-aq.ch:
+			if !applyQueued() {
+				return errMonitorExit
+			}
+		case <-qch:
+			return errStreamClosed
+		case <-mqch:
+			return errStreamClosed
+		case <-timer.C:
+		}
+		return nil
+	}
+
 	for {
 		select {
 		case <-s.quitCh:
@@ -4243,116 +4811,8 @@ func (js *jetStream) monitorStream(mset *stream, sa *streamAssignment, sendSnaps
 			// Raft node is closed, no use in trying to snapshot.
 			return
 		case <-aq.ch:
-			var ne, nb uint64
-			// If we bump clfs we will want to write out snapshot if within our time window.
-			pclfs := mset.getCLFS()
-
-			ces := aq.pop()
-			for _, ce := range ces {
-				// No special processing needed for when we are caught up on restart.
-				if ce == nil {
-					if !isRecovering {
-						continue
-					}
-					isRecovering = false
-					// If we are interest based make sure to check consumers if interest retention policy.
-					// This is to make sure we process any outstanding acks from all consumers.
-					if mset != nil && mset.isInterestRetention() {
-						fire := time.Duration(rand.IntN(5)+5) * time.Second
-						time.AfterFunc(fire, mset.checkInterestState)
-					}
-					// If we became leader during this time and we need to send a snapshot to our
-					// followers, i.e. as a result of a scale-up from R1, do it now.
-					if sendSnapshot && isLeader && mset != nil && n != nil {
-						n.SendSnapshot(mset.stateSnapshot())
-						sendSnapshot = false
-					}
-					continue
-				} else if len(ce.Entries) == 0 {
-					// If we have a partial batch, it needs to be rejected to ensure CLFS is correct.
-					if mset != nil && batch != nil && batch.id != _EMPTY_ {
-						batch.rejectBatchState(mset)
-					}
-
-					// Entry could be empty on a restore when mset is nil.
-					ne, nb = n.Applied(ce.Index)
-					ce.ReturnToPool()
-					continue
-				}
-
-				// While migrating, react quickly to peer add/remove entries.
-				if mmt != nil {
-					for _, e := range ce.Entries {
-						if e.Type == EntryAddPeer || e.Type == EntryRemovePeer {
-							startMigrationMonitoring()
-							break
-						}
-					}
-				}
-
-				// Apply our entries.
-				if maxApplied, err := js.applyStreamEntries(mset, n, ce, isRecovering, batch); err == nil {
-					// Update our applied.
-					if maxApplied > 0 {
-						// Indicate we've processed (but not applied) everything up to this point.
-						ne, nb = n.Processed(ce.Index, min(maxApplied, ce.Index))
-						// Don't return entry to the pool, this is handled by the in-progress batch.
-					} else {
-						ne, nb = n.Applied(ce.Index)
-						ce.ReturnToPool()
-					}
-				} else {
-					// Make sure to clean up.
-					ce.ReturnToPool()
-					// Our stream was closed out from underneath of us, simply return here.
-					if err == errStreamClosed || err == errCatchupStreamStopped || err == ErrServerNotRunning {
-						aq.recycle(&ces)
-						return
-					}
-					s.Errorf("Error applying stream entries to '%s > %s': %v", accName, sa.Config.Name, err)
-					if isClusterResetErr(err) {
-						if mset.isMirror() && mset.IsLeader() {
-							mset.retryMirrorConsumer()
-							continue
-						}
-						// If the error signals we timed out of a snapshot, we should try to replay the snapshot
-						// instead of fully resetting the state. Resetting the clustered state may result in
-						// race conditions and should only be used as a last effort attempt.
-						if errors.Is(err, errCatchupAbortedNoLeader) || err == errCatchupTooManyRetries || err == errAlreadyLeader {
-							if n.DrainAndReplaySnapshot() {
-								break
-							} else if n.IsDeleted() {
-								// The only reason we can't replay is our node being deleted, which
-								// means the meta layer is deliberately tearing this monitor down.
-								// Don't fall through to a reset, that would resurrect this group.
-								s.Warnf("Will not reset stream '%s > %s', raft group %q was removed",
-									accName, sa.Config.Name, n.Group())
-								aq.recycle(&ces)
-								return
-							}
-						}
-						// We will attempt to reset our cluster state.
-						if mset.resetClusteredState(n, err) {
-							aq.recycle(&ces)
-							return
-						}
-					} else if isOutOfSpaceErr(err) {
-						// If applicable this will tear all of this down, but don't assume so and return.
-						s.handleOutOfSpace(mset)
-					} else {
-						// Encountered an unexpected error, can't continue.
-						mset.setWriteErr(err)
-						aq.recycle(&ces)
-						return
-					}
-				}
-			}
-			aq.recycle(&ces)
-
-			// Check about snapshotting
-			// If we have at least min entries to compact, go ahead and try to snapshot/compact.
-			if ne >= compactNumMin || nb > compactSizeMin || mset.getCLFS() > pclfs {
-				doSnapshot(false)
+			if !applyQueued() {
+				return
 			}
 
 		case lc := <-lch:
@@ -4372,7 +4832,7 @@ func (js *jetStream) monitorStream(mset *stream, sa *streamAssignment, sendSnaps
 				if mset != nil && n != nil && sendSnapshot && !isRecovering {
 					// If we *are* recovering at the time then this will get done when the apply queue
 					// handles the nil guard to show the catchup ended.
-					n.SendSnapshot(mset.stateSnapshot())
+					n.LegacySendSnapshot(mset.stateSnapshot())
 					sendSnapshot = false
 				}
 				if isRestore {
@@ -4501,7 +4961,13 @@ func (js *jetStream) monitorStream(mset *stream, sa *streamAssignment, sendSnaps
 			// Reset to the slower fallback speed.
 			resetMigrationMonitoring(migrateFallbackCheckInterval)
 			listenForPositions()
-			status := js.runStreamMigration(mset, sa, n, leaderTerm, &positions)
+			status, err := js.switchStreamWriteMode(mset, sa, n, leaderTerm, applyBriefly)
+			if err != nil {
+				return
+			}
+			if status == nil {
+				status = js.runStreamMigration(mset, sa, n, leaderTerm, &positions)
+			}
 			// Only retry meta leader requests slowly, their reply wakes us on the fast path.
 			// Being blocked on a consumer is the same, the last consumer to converge signals
 			// the stream monitor, so there's nothing to poll for in between.
@@ -4567,7 +5033,7 @@ func (js *jetStream) monitorStream(mset *stream, sa *streamAssignment, sendSnaps
 			// Trigger the stream followers to catchup.
 			var term uint64
 			if n = mset.raftNode(); n != nil {
-				n.SendSnapshot(mset.stateSnapshot())
+				n.SendSnapshot(leaderTerm, mset.stateSnapshot())
 				term = n.Term()
 			}
 			js.processStreamLeaderChange(mset, isLeader, term)
@@ -4595,18 +5061,18 @@ const (
 // JetStream lock is released. needDesired encodes whether desired state is missing
 // or was recorded under another leader term, and the meta leader must record it first.
 // Lock should be held.
-func (rg *raftGroup) desiredSnapshot(leaderTerm uint64) (id string, scaleDown bool, peers []string, needDesired desiredNeed) {
+func (rg *raftGroup) desiredSnapshot(leaderTerm uint64) (id string, scaleDown bool, peers, members []string, needDesired desiredNeed) {
 	desired := rg.Desired
 	if desired != nil {
 		// MUST copy the peers, the assignment can be updated once we release.
-		id, scaleDown, peers = desired.ID, desired.ScaleDown, copyStrings(desired.Peers)
+		id, scaleDown, peers, members = desired.ID, desired.ScaleDown, copyStrings(desired.Peers), copyStrings(desired.Members)
 	}
 	if desired == nil || desired.ID == _EMPTY_ {
 		needDesired = desiredMissing
 	} else if desired.Term != leaderTerm {
 		needDesired = desiredStaleTerm
 	}
-	return id, scaleDown, peers, needDesired
+	return id, scaleDown, peers, members, needDesired
 }
 
 // peerIDs returns the IDs of the given peers.
@@ -4616,6 +5082,22 @@ func peerIDs(peers []*Peer) []string {
 		ids = append(ids, p.ID)
 	}
 	return ids
+}
+
+// caughtUpPeers returns the members the leader knows to hold the stream's data, including itself.
+func caughtUpPeers(n RaftNode, ourPeerId string, actual []*Peer, catchups []string, positions *peerPositions) []string {
+	var peers []string
+	for _, p := range actual {
+		if p.ID == ourPeerId || (!slices.Contains(catchups, p.ID) && positions.isCaughtUp(p.ID) && n.IsFollowerCaughtUp(p.ID)) {
+			peers = append(peers, p.ID)
+		}
+	}
+	return peers
+}
+
+// hasNewMembers reports whether any of the reported members aren't recorded as members yet.
+func hasNewMembers(reported, members []string) bool {
+	return slices.ContainsFunc(reported, func(p string) bool { return !slices.Contains(members, p) })
 }
 
 // removeEvictedPeers removes a raft member that is not a current member or no
@@ -4643,9 +5125,9 @@ func (s *Server) removeEvictedPeers(n, meta RaftNode, actual []*Peer, actualPeer
 	// stable throughout. Step down and perform a leader transfer if we'd remove
 	// ourselves, preferring a successor that is already in the desired peer set.
 	ourPeerId := n.ID()
-	remove := s.selectPeerToRemove(ourPeerId, actual, evicted, nil)
+	remove := s.selectPeerToRemove(n, ourPeerId, actual, evicted, nil)
 	if remove == ourPeerId {
-		err := n.StepDown(s.selectStepDownPreferred(ourPeerId, actual, desiredPeers))
+		err := n.StepDown(s.selectStepDownPreferred(n, ourPeerId, actual, desiredPeers))
 		return hosted, mstat(MigrationStatusMembership, "stepping down, evicted from group").withErr(err)
 	}
 	err := n.ProposeRemovePeer(remove)
@@ -4672,7 +5154,12 @@ func (s *Server) extendPeerSet(n RaftNode, actual []*Peer, actualPeers, current,
 	if len(candidates) == 0 {
 		return nil
 	}
-	add := s.selectPeerToAdd(n, n.ID(), actual, candidates)
+	add, catchingUp := s.selectPeerToAdd(n, n.ID(), actual, candidates)
+	if catchingUp {
+		// A heartbeat gets a learner to report its progress sooner.
+		n.SendHeartbeat()
+		return mstat(MigrationStatusCatchup, "waiting for catchup to add peer")
+	}
 	if add == _EMPTY_ {
 		// We haven't heard from any candidates, send a heartbeat now to get them to respond
 		// if they were waiting. We'll be signaled right away after a new peer is observed.
@@ -4685,6 +5172,59 @@ func (s *Server) extendPeerSet(n RaftNode, actual []*Peer, actualPeers, current,
 		name = fmt.Sprintf("with id %s", add)
 	}
 	return mstat(MigrationStatusMembership, "adding peer %s", name).withErr(err)
+}
+
+// switchStreamWriteMode switches between local and replicated writes when scaling up or down from/to R1.
+func (js *jetStream) switchStreamWriteMode(mset *stream, sa *streamAssignment, n RaftNode, leaderTerm uint64, apply func() error) (*DesiredClusterInfoStatus, error) {
+	if leaderTerm == 0 || !n.Leader() {
+		return nil, nil
+	}
+	ourPeerId, actual := n.ID(), n.Peers()
+	js.mu.RLock()
+	if sa == nil || sa.Group == nil {
+		js.mu.RUnlock()
+		return nil, nil
+	}
+	// Legacy moves without desired state don't switch.
+	if sa.Group.Desired == nil {
+		js.mu.RUnlock()
+		// The desired state was dropped, for example by an old meta leader, revert back to replicated.
+		if !mset.IsClustered() {
+			if err := js.switchStreamToReplicated(mset, n, leaderTerm, true); err != nil {
+				if errors.Is(err, ErrStoreClosed) {
+					return mstat(MigrationStatusUnavailable, "shutting down"), nil
+				}
+				return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err), nil
+			}
+		}
+		return nil, nil
+	}
+	replicas, growing := sa.Config.Replicas, sa.Group.isR1ScaleUpSource(ourPeerId, actual)
+	// We're the assignment's only peer and the Raft group's only member.
+	onlyPeer := len(sa.Group.Peers) == 1 && sa.Group.Peers[0] == ourPeerId && len(actual) == 1 && actual[0].ID == ourPeerId
+	js.mu.RUnlock()
+
+	local := !mset.IsClustered()
+	// A snapshot is required. Automatically sends a snapshot for a R1 scaleup.
+	// Also when growing from one after a restart, our store can hold writes our log doesn't.
+	if (growing && (local || !n.SnapshotInCurrentTerm())) || (!local && n.NeedSnapshot()) {
+		if err := js.switchStreamToReplicated(mset, n, leaderTerm, local || (growing && !n.NeedSnapshot())); err != nil {
+			if errors.Is(err, ErrStoreClosed) {
+				return mstat(MigrationStatusUnavailable, "shutting down"), nil
+			}
+			return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err), nil
+		}
+	} else if !growing && replicas == 1 && onlyPeer && !n.MembershipChangeInProgress() {
+		// Scaled down to us, switch to local non-replicated applies first before finalizing through the meta layer.
+		if err := js.switchStreamToLocal(mset, n, leaderTerm, apply); err == errMonitorExit {
+			return nil, err
+		} else if errors.Is(err, ErrStoreClosed) || err == errStreamClosed {
+			return mstat(MigrationStatusUnavailable, "shutting down"), nil
+		} else if err != nil {
+			return mstat(MigrationStatusCatchup, "waiting to switch to local writes").withErr(err), nil
+		}
+	}
+	return nil, nil
 }
 
 // Migrate a stream from peer set A to peer set B.
@@ -4717,7 +5257,7 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 	current := copyStrings(sa.Group.Peers)
 	// Peers we can't drop yet; they still host a consumer.
 	hostedPeers := sa.consumerHostedPeers()
-	desiredID, desiredScaleDown, desiredPeers, needDesired := sa.Group.desiredSnapshot(leaderTerm)
+	desiredID, desiredScaleDown, desiredPeers, desiredMembers, needDesired := sa.Group.desiredSnapshot(leaderTerm)
 	js.mu.RUnlock()
 
 	update := desiredAssignmentUpdate{Term: leaderTerm, ID: desiredID}
@@ -4733,20 +5273,6 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 		}
 		return mstat(MigrationStatusMeta, "recording leadership term with meta leader")
 	}
-	// A snapshot is required. Automatically installs a snapshot for a R1 scaleup.
-	if n.NeedSnapshot() {
-		if err := mset.flushAllPending(); err != nil {
-			if errors.Is(err, ErrStoreClosed) {
-				return mstat(MigrationStatusUnavailable, "shutting down")
-			}
-			return mstat(MigrationStatusSnapshot, "waiting to flush pending state for snapshot").withErr(err)
-		}
-		if err := n.InstallSnapshot(mset.stateSnapshot(), true); err != nil {
-			return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err)
-		}
-		// The snapshot is installed, continue right away so new peers can be added
-		// and catch up from it without waiting for another check.
-	}
 	// If a membership change is in progress, we just wait for it to clear.
 	if n.MembershipChangeInProgress() {
 		return mstat(MigrationStatusMembership, "waiting for membership change to commit")
@@ -4754,21 +5280,28 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 
 	actual := n.Peers()
 	actualPeers := peerIDs(actual)
+	// Ask the peers about their stream state, while a desired peer that joined the group can't be vouched for yet.
+	if slices.ContainsFunc(actualPeers, func(p string) bool {
+		return p != ourPeerId && slices.Contains(desiredPeers, p) && !positions.isCaughtUp(p)
+	}) {
+		positions.request(mset, accName, streamName)
+	}
+	caughtUp := caughtUpPeers(n, ourPeerId, actual, catchups, positions)
 
 	// Remove any peers that have been evicted from the cluster.
 	hostedPeers, status := s.removeEvictedPeers(n, meta, actual, actualPeers, current, desiredPeers, hostedPeers)
 	if status != nil {
 		return status
 	}
+	// If scaling down, we need to select where to.
+	if desiredScaleDown {
+		update.ScaleDownPeers = s.selectScaleDownPeers(n, ourPeerId, actual, desiredPeers, replicas)
+		sendMetaUpdate()
+		return mstat(MigrationStatusMeta, "selecting peers to scale down to")
+	}
 	// Extend the actual peer set through the log.
 	if status := s.extendPeerSet(n, actual, actualPeers, current, desiredPeers, hostedPeers); status != nil {
 		return status
-	}
-	// If scaling down, we need to select where to.
-	if desiredScaleDown {
-		update.ScaleDownPeers = s.selectScaleDownPeers(ourPeerId, actual, desiredPeers, replicas)
-		sendMetaUpdate()
-		return mstat(MigrationStatusMeta, "selecting peers to scale down to")
 	}
 
 	// Add peers in our desired peer set.
@@ -4786,7 +5319,7 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 				combined = append(combined, peer)
 			}
 		}
-		update.MetaPeers = combined
+		update.MetaPeers, update.Members = combined, caughtUp
 		sendMetaUpdate()
 		return mstat(MigrationStatusMeta, "expanding assignment with desired peers")
 	}
@@ -4794,6 +5327,13 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 	slices.Sort(current)
 	slices.Sort(actualPeers)
 	peersMatch := slices.Equal(current, actualPeers)
+
+	// Report new members to the meta leader before handing off leadership or removing ourselves.
+	if desiredMembers != nil && hasNewMembers(caughtUp, desiredMembers) {
+		update.MetaPeers, update.Members = current, caughtUp
+		sendMetaUpdate()
+		return mstat(MigrationStatusMeta, "reporting membership to meta leader")
+	}
 
 	// Remove peers not in our desired peer set.
 	var remaining []string
@@ -4841,11 +5381,8 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 			return mstat(MigrationStatusBlocked, "waiting for consumer '%s' to migrate", blockedBy)
 		}
 
-		// Ask the peers about their stream state. Answers arrive asynchronously.
-		positions.request(mset, accName, streamName)
-
 		// Remove old peers one at a time, the leader selected last.
-		remove := s.selectPeerToRemove(ourPeerId, actual, remaining, hostedPeers)
+		remove := s.selectPeerToRemove(n, ourPeerId, actual, remaining, hostedPeers)
 		if remove == _EMPTY_ {
 			return mstat(MigrationStatusBlocked, "waiting to select a peer to remove")
 		}
@@ -4855,37 +5392,28 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 		//   transfer leadership to a peer that's current, so it's what we can step down to.
 		// - caughtUpDesired: desired peers that are caught up, they might not all be
 		//   current. We use this where we only need them to have the data.
-		// - copiesAfterRemoval: whether we have sufficient copies of the data after
-		//   having removed the peer, so it's tallied without it.
 		var currentDesired []string
-		var caughtUpDesired, copiesAfterRemoval int
+		var caughtUpDesired int
 		for _, p := range actual {
-			// A peer only counts once it told us its store holds the stream, being current
-			// on the log is not enough.
-			if p.ID != ourPeerId && (slices.Contains(catchups, p.ID) || !positions.isCaughtUp(p.ID)) {
+			if !slices.Contains(desiredPeers, p.ID) {
 				continue
 			}
-			if slices.Contains(desiredPeers, p.ID) {
-				caughtUpDesired++
-				if p.Current {
-					currentDesired = append(currentDesired, p.ID)
-				}
+			// A peer only counts once it told us its store holds the stream, and we caught it up
+			// on the log since becoming leader.
+			if p.ID != ourPeerId && (slices.Contains(catchups, p.ID) || !positions.isCaughtUp(p.ID) || !n.IsFollowerCaughtUp(p.ID)) {
+				continue
 			}
-			if p.ID != remove {
-				copiesAfterRemoval++
+			caughtUpDesired++
+			if p.Current {
+				currentDesired = append(currentDesired, p.ID)
 			}
 		}
-		quorum := len(desiredPeers)/2 + 1
 		// We only need to weigh the peers we're keeping, we already have Raft quorum, or
 		// we couldn't have grown the group to get here. Peers outside the desired set are
-		// on their way out, and we don't want them to block us.
-		if caughtUpDesired < quorum {
+		// on their way out, and we don't want them to block us. Past quorum, we still keep every
+		// copy of the stream while a desired peer is catching up, unless it stalls.
+		if caughtUpDesired < len(desiredPeers)/2+1 || positions.holdForCatchup(ourPeerId, remove, actual, desiredPeers, catchups) {
 			return mstat(MigrationStatusCatchup, "waiting for desired peers to catch up")
-		}
-		// Backstop for peers that are neither catching up nor caught up, they're down or
-		// haven't started.
-		if copiesAfterRemoval < quorum {
-			return mstat(MigrationStatusCatchup, "waiting for more peers to catch up")
 		}
 		// The group left after the removal must still be able to commit.
 		if !s.canRemovePeer(ourPeerId, remove, actual) {
@@ -4893,7 +5421,7 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 		}
 		// If we have current desired peers, and we're not a desired peer ourselves, step down.
 		if len(currentDesired) > 0 && !slices.Contains(desiredPeers, ourPeerId) {
-			preferred := s.selectStepDownPreferred(ourPeerId, actual, currentDesired)
+			preferred := s.selectStepDownPreferred(n, ourPeerId, actual, currentDesired)
 			if preferred == _EMPTY_ {
 				return mstat(MigrationStatusMembership, "waiting for a desired peer to step down to")
 			}
@@ -4907,7 +5435,7 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 
 		// Step down and perform a leader transfer if we'd remove ourselves. We are
 		// selected last, so leadership changes at most once, and every remaining
-		// member is already in the desired peer set so any successor works.
+		// member is already in the desired peer set.
 		if remove != ourPeerId {
 			err := n.ProposeRemovePeer(remove)
 			name := s.serverNameForNode(remove)
@@ -4916,13 +5444,23 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 			}
 			return mstat(MigrationStatusMembership, "removing peer %s", name).withErr(err)
 		}
-		err := n.StepDown()
+		// Wait for a successor that holds the stream's data, rather than leave it to an election.
+		candidates := stepDownCandidates(ourPeerId, actual, desiredPeers, desiredMembers)
+		preferred := s.selectStepDownPreferred(n, ourPeerId, actual, candidates)
+		if preferred == _EMPTY_ {
+			return mstat(MigrationStatusMembership, "waiting for a desired peer to step down to")
+		}
+		err := n.StepDown(preferred)
 		return mstat(MigrationStatusMembership, "stepping down before removing ourselves").withErr(err)
 	}
 
 	// Before publishing a stable R1 assignment, make the store independently durable
 	// because applying the assignment will remove the Raft node and its WAL.
 	if peersMatch && len(current) == 1 {
+		// The meta layer can only finalize the R1 assignment once we write locally.
+		if replicas == 1 && mset.IsClustered() {
+			return mstat(MigrationStatusCatchup, "waiting to switch to local writes")
+		}
 		if err := mset.flushForScaleDown(); err != nil {
 			if errors.Is(err, ErrStoreClosed) {
 				return mstat(MigrationStatusUnavailable, "shutting down")
@@ -4932,10 +5470,88 @@ func (js *jetStream) runStreamMigration(mset *stream, sa *streamAssignment, n Ra
 	}
 
 	// We're a step closer to being done.
-	update.MetaPeers = actualPeers
+	update.MetaPeers, update.Members = actualPeers, caughtUp
 	update.PeersMatch = peersMatch
 	sendMetaUpdate()
 	return mstat(MigrationStatusMeta, "waiting for peer set to settle")
+}
+
+// switchStreamToLocal holds writes, applies everything left in the log, and switches writes to the store directly.
+func (js *jetStream) switchStreamToLocal(mset *stream, n RaftNode, term uint64, apply func() error) (err error) {
+	if !mset.IsClustered() {
+		return nil
+	}
+	// Writes are local now, so lead as a local R1.
+	// Deferred, so it runs after writes are released.
+	defer func() {
+		if err == nil {
+			js.processStreamLeaderChange(mset, true, 0)
+		}
+	}()
+	mset.writeMu.Lock()
+	defer mset.writeMu.Unlock()
+	// This is bounded, since we're the only member and nothing new is proposed while writes are held.
+	for {
+		// Stop if we lost leadership, proposals of our term could still be committed later.
+		if drained, derr := n.LogDrained(term); derr != nil {
+			return derr
+		} else if drained {
+			break
+		}
+		if err = apply(); err != nil {
+			return err
+		}
+	}
+	// Sync and snapshot the store so recovery doesn't truncate local writes when replaying the log.
+	if err = mset.flushForScaleDown(); err != nil {
+		return err
+	}
+	// The applied entry is only unavailable if our last snapshot is at it, which already holds our state.
+	if err = n.InstallSnapshot(mset.stateSnapshot(), true); errors.Is(err, errNoSnapAvailable) {
+		err = nil
+	} else if err != nil {
+		return err
+	}
+	mset.mu.Lock()
+	// Our node was deleted or replaced by an assignment update meanwhile.
+	if mset.node != n || n.IsDeleted() {
+		mset.mu.Unlock()
+		return errNodeChanged
+	}
+	mset.setLocalLocked(true)
+	// Stop responding to sync requests, and clear catchup state.
+	mset.stopClusterSubs()
+	mset.clearAllCatchupPeers()
+	mset.mu.Unlock()
+	return nil
+}
+
+// switchStreamToReplicated snapshots the store and switches writes to go through the log.
+// If our store can hold writes the log doesn't, the snapshot is sent through the log so all peers catch up to them.
+func (js *jetStream) switchStreamToReplicated(mset *stream, n RaftNode, term uint64, send bool) error {
+	mset.writeMu.Lock()
+	defer mset.writeMu.Unlock()
+	if err := mset.flushAllPending(); err != nil {
+		return err
+	}
+	if snap := mset.stateSnapshot(); send {
+		if err := n.SendSnapshot(term, snap); err != nil {
+			return err
+		}
+	} else if err := n.InstallSnapshot(snap, true); err != nil {
+		return err
+	}
+	mset.mu.Lock()
+	// Our node was deleted or replaced by an assignment update meanwhile.
+	if mset.node != n || n.IsDeleted() {
+		mset.mu.Unlock()
+		return errNodeChanged
+	}
+	mset.term = term
+	mset.setLocalLocked(false)
+	mset.startClusterSubs()
+	mset.mu.Unlock()
+	return nil
 }
 
 // setMigrationStatus records what the group leader is currently doing to converge
@@ -5642,7 +6258,7 @@ func (js *jetStream) applyStreamMsgOp(mset *stream, op entryOp, mbuf []byte, isR
 			// Decrement from pending operations. Once it reaches zero, it can be deleted.
 			if i.ops > 0 {
 				var sz uint64
-				if mset.store.Type() == FileStorage {
+				if mset.stype == FileStorage {
 					sz = fileStoreMsgSizeRaw(len(csubject), len(hdr), len(msg))
 				} else {
 					sz = memStoreMsgSizeRaw(len(csubject), len(hdr), len(msg))
@@ -5864,11 +6480,31 @@ const lostQuorumAdvInterval = 10 * time.Second
 const (
 	migrateFastCheckInterval     = 50 * time.Millisecond
 	migrateFallbackCheckInterval = 500 * time.Millisecond
-	migrateMetaRetryInterval     = 5 * time.Second
+)
+
+// Variables so tests can shorten them.
+var (
+	// migrateMetaRetryInterval is how long a migrating leader waits to retry a request to the meta leader.
+	migrateMetaRetryInterval = 5 * time.Second
 
 	// migratePosAskInterval is how often a migrating leader re-asks peers for their stream state.
 	migratePosAskInterval = 2 * time.Second
+
+	// migrateCatchupStall is how long a catching up desired peer may go without progress before we stop waiting for it.
+	migrateCatchupStall = 3 * migratePosAskInterval
+
+	// migrateFirstPeerGrace is how long the only member waits for a learner to catch up before adding it anyway.
+	migrateFirstPeerGrace = 10 * time.Second
+
+	// switchToLocalPollInterval is how often the log is checked to be drained while switching to local writes.
+	switchToLocalPollInterval = 10 * time.Millisecond
 )
+
+// errMonitorExit signals applying while switching to local writes requires the monitor to exit.
+var errMonitorExit = errors.New("monitor must exit")
+
+// errNodeChanged signals the Raft node was removed or replaced while switching write modes.
+var errNodeChanged = errors.New("raft node changed")
 
 // Determines if we should send lost quorum advisory. We throttle these after first one.
 func (mset *stream) shouldSendLostQuorum() bool {
@@ -6072,6 +6708,10 @@ func (js *jetStream) processStreamAssignment(sa *streamAssignment) {
 			if sa.Group != nil {
 				sa.Group.node = osa.Group.node
 				sa.Group.migration = osa.Group.migration
+				// The assignment naming us a member lifts scale up, also when there's no leader to do so.
+				if node := sa.Group.node; node != nil && isMember && !sa.Group.isScaleUpPeer(ourID, false) {
+					node.SetScaleUp(false)
+				}
 			}
 			sa.consumers = osa.consumers
 			if osa.hasResponded() {
@@ -6196,6 +6836,10 @@ func (js *jetStream) processUpdateStreamAssignment(sa *streamAssignment) {
 	if sa.Group != nil {
 		sa.Group.node = osa.Group.node
 		sa.Group.migration = osa.Group.migration
+		// The assignment naming us a member lifts scale up, also when there's no leader to do so.
+		if node := sa.Group.node; node != nil && isMember && !sa.Group.isScaleUpPeer(ourID, false) {
+			node.SetScaleUp(false)
+		}
 	}
 	sa.consumers = osa.consumers
 	sa.err = osa.err
@@ -6319,7 +6963,7 @@ func (js *jetStream) processClusterUpdateStream(acc *Account, osa, sa *streamAss
 	needsNode := rg.node == nil
 	storage, cfg := sa.Config.Storage, sa.Config
 	newCfg := cfg.atDesiredOrigin(rg)
-	recovering := sa.recovering
+	recovering, raftRecovering := sa.recovering, sa.recovering || sa.catchup
 	hasResponded := sa.markResponded()
 	hadErr := sa.err != nil
 	// A cancel move is proposed as an update, but is answered with its own response type.
@@ -6328,36 +6972,41 @@ func (js *jetStream) processClusterUpdateStream(acc *Account, osa, sa *streamAss
 
 	mset, err := acc.lookupStream(cfg.Name)
 	if err == nil && mset != nil {
+		// Writes that are local stay local until the migration switches them to the log, also on a group remap.
+		wasLocal := !mset.IsClustered()
 		// Make sure we have not had a new group assigned to us.
 		if osa.Group.Name != sa.Group.Name {
 			s.Warnf("JetStream cluster detected stream remapping for '%s > %s' from %q to %q",
 				acc, cfg.Name, osa.Group.Name, sa.Group.Name)
-			mset.removeNode()
-			mset.stopMonitoring()
+			mset.deleteNode(!osa.Group.isR1Switch(sa.Group))
 			alreadyRunning, needsNode = false, true
-			// Make sure to clear from original.
+			// Make sure to clear from original, and from the new assignment that copied it.
+			// Otherwise, the removed node is re-attached, and writes are proposed to it.
 			js.mu.Lock()
-			osa.Group.node = nil
+			osa.Group.node, sa.Group.node = nil, nil
 			js.mu.Unlock()
 		}
 
 		if !alreadyRunning && (numReplicas > 1 || desired != nil) {
 			if needsNode {
-				// Must run before startClusterSubs reads mset.sa.Sync.
-				mset.setStreamAssignment(sa)
-
 				// Since we are scaling up we want to make sure our sync subject
 				// is registered before we start our raft node.
 				mset.mu.Lock()
+				// Only the assignment, a deleted node stays set until the new one is linked below.
+				mset.sa = sa
 				mset.startClusterSubs()
 				mset.mu.Unlock()
 
-				js.createRaftGroup(acc.GetName(), rg, recovering, storage, pprofLabels{
+				js.createRaftGroup(acc.GetName(), rg, raftRecovering, storage, pprofLabels{
 					"type":    "stream",
 					"account": mset.accName(),
 					"stream":  mset.name(),
 				})
 
+				// Writes on a new node stay local until the migration switches them to the log.
+				mset.mu.Lock()
+				mset.setLocalLocked(wasLocal && desired != nil)
+				mset.mu.Unlock()
 				// Re-link the assignment so mset.node picks up the newly created
 				// node before the monitor starts.
 				mset.setStreamAssignment(sa)
@@ -6379,8 +7028,7 @@ func (js *jetStream) processClusterUpdateStream(acc *Account, osa, sa *streamAss
 			}
 		} else if numReplicas == 1 && desired == nil && wasRunning {
 			// We downgraded to R1. Make sure we cleanup the raft node and the stream monitor.
-			mset.removeNode()
-			mset.stopMonitoring()
+			mset.deleteNode(!osa.Group.isR1Switch(sa.Group))
 			// In case we need to shutdown the cluster specific subs, etc.
 			mset.mu.Lock()
 			// Stop responding to sync requests.
@@ -6496,12 +7144,12 @@ func (js *jetStream) processClusterCreateStream(acc *Account, sa *streamAssignme
 	newCfg := sa.Config.atDesiredOrigin(rg)
 	storage := sa.Config.Storage
 	restore := sa.Restore
-	recovering := sa.recovering
+	raftRecovering := sa.recovering || sa.catchup
 	hadErr := sa.err != nil
 	js.mu.RUnlock()
 
 	// Process the raft group and make sure it's running if needed.
-	_, err := js.createRaftGroup(acc.GetName(), rg, recovering, storage, pprofLabels{
+	_, err := js.createRaftGroup(acc.GetName(), rg, raftRecovering, storage, pprofLabels{
 		"type":    "stream",
 		"account": acc.Name,
 		"stream":  sa.Config.Name,
@@ -6531,6 +7179,10 @@ func (js *jetStream) processClusterCreateStream(acc *Account, sa *streamAssignme
 			osa := mset.streamAssignment()
 			// If we already have a stream assignment and they are the same exact config, short circuit here.
 			if osa != nil {
+				// Set the index name on both to ensure the DeepEqual works.
+				js.mu.Lock()
+				matchSourceIndexNames(sa.Config, osa.Config)
+				js.mu.Unlock()
 				if reflect.DeepEqual(osa.Config, sa.Config) {
 					if sa.Group.Name == osa.Group.Name && reflect.DeepEqual(sa.Group.Peers, osa.Group.Peers) &&
 						reflect.DeepEqual(sa.Group.Desired, osa.Group.Desired) {
@@ -6566,6 +7218,9 @@ func (js *jetStream) processClusterCreateStream(acc *Account, sa *streamAssignme
 						if osa.Group.node != nil && osa.Group.node != sa.Group.node {
 							osa.Group.node.Delete()
 							osa.Group.node = nil
+							// Wait for the old group's monitor to exit, so we can start one for the new group.
+							mset.stopMonitoring()
+							alreadyRunning = false
 						}
 					}
 				}
@@ -6751,12 +7406,24 @@ func (js *jetStream) processStreamRemoval(sa *streamAssignment) {
 	accStreams := cc.streams[accName]
 	needDelete := accStreams != nil && accStreams[stream] != nil
 	if needDelete {
-		if osa := accStreams[stream]; osa != nil && osa.unsupported != nil {
+		osa := accStreams[stream]
+		if osa.Group != nil && osa.Group.node != nil {
+			// Check if we were leader of a node that was already deleted
+			n := osa.Group.node
+			wasLeader = wasLeader || (n.IsDeleted() && n.GroupLeader() == n.ID())
+		}
+		if osa.unsupported != nil {
 			osa.unsupported.closeInfoSub(js.srv)
 			// Remember we used to be unsupported, just so we can send a successful delete response.
 			if sa.unsupported == nil {
 				sa.unsupported = osa.unsupported
 			}
+		}
+		// Carry over the consumers only the stored assignment knows.
+		sa.consumers = osa.consumers
+		// Carry over the running node, the decoded assignment doesn't have it.
+		if sa.Group != nil && osa.Group != nil {
+			sa.Group.node = osa.Group.node
 		}
 		delete(accStreams, stream)
 		if len(accStreams) == 0 {
@@ -6832,16 +7499,12 @@ func (js *jetStream) processClusterDeleteStream(sa *streamAssignment, isMember, 
 	// 2) node was nil (and couldn't be deleted)
 	if !stopped || node == nil {
 		if sacc := s.SystemAccount(); sacc != nil {
-			saccName := sacc.GetName()
-			os.RemoveAll(filepath.Join(js.config.StoreDir, saccName, defaultStoreDirName, sa.Group.Name))
+			js.deleteRaftGroupStore(sacc, sa.Group.Name)
 			// cleanup dependent consumer groups
 			if !stopped {
 				for _, ca := range sa.consumers {
 					// Make sure we cleanup any possible running nodes for the consumers.
-					if isMember && ca.Group != nil && ca.Group.node != nil {
-						ca.Group.node.Delete()
-					}
-					os.RemoveAll(filepath.Join(js.config.StoreDir, saccName, defaultStoreDirName, ca.Group.Name))
+					js.deleteRaftGroupStore(sacc, ca.Group.Name)
 				}
 			}
 		}
@@ -6937,6 +7600,10 @@ func (js *jetStream) processConsumerAssignment(ca *consumerAssignment) {
 		if ca.Group != nil {
 			ca.Group.node = oca.Group.node
 			ca.Group.migration = oca.Group.migration
+			// The assignment naming us a member lifts scale up, also when there's no leader to do so.
+			if node := ca.Group.node; node != nil && isMember && !ca.Group.isScaleUpPeer(ourID, false) {
+				node.SetScaleUp(false)
+			}
 		}
 		if oca.hasResponded() {
 			ca.markResponded()
@@ -7094,6 +7761,8 @@ func (js *jetStream) processConsumerRemoval(ca *consumerAssignment) {
 				if ca.unsupported == nil {
 					ca.unsupported = oca.unsupported
 				}
+				// Carry over the running node, the decoded assignment doesn't have it.
+				ca.Group.node = oca.Group.node
 			}
 		}
 	}
@@ -7143,7 +7812,7 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 	rg := ca.Group
 	alreadyRunning := rg != nil && rg.node != nil
 	accName, stream, consumer := ca.Client.serviceAccount(), ca.Stream, ca.Name
-	recovering := ca.recovering
+	raftRecovering := ca.recovering || ca.catchup
 	js.mu.RUnlock()
 
 	acc, err := s.LookupAccount(accName)
@@ -7174,16 +7843,21 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 
 	// Check if we already have this consumer running.
 	o := mset.lookupConsumer(consumer)
+	// Updates that are local stay local until the migration switches them to the log, also on a group remap.
+	// A consumer only recovered from disk has no assignment yet, and isn't local, like for streams.
+	wasLocal := o != nil && o.consumerAssignment() != nil && !o.IsClustered()
+	// A legacy scale up sends our state if we were the leader, also if the remap steps us down.
+	wasLeader := o != nil && o.IsLeader()
 
 	if o != nil && oca != nil && oca.Group.Name != ca.Group.Name {
 		s.Warnf("JetStream cluster detected consumer remapping for '%s > %s' from %q to %q",
 			acc, ca.Name, oca.Group.Name, ca.Group.Name)
-		o.clearNode()
-		o.stopMonitoring()
+		o.deleteNode(!oca.Group.isR1Switch(ca.Group))
 		alreadyRunning = false
-		// Make sure to clear from original.
+		// Make sure to clear from original, and from the new assignment that copied it.
+		// Otherwise, finalizing a R1 re-attaches the removed node, and updates are proposed to it.
 		js.mu.Lock()
-		oca.Group.node = nil
+		oca.Group.node, ca.Group.node = nil, nil
 		js.mu.Unlock()
 	}
 
@@ -7193,7 +7867,7 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 		storage = MemoryStorage
 	}
 	// No-op if R1.
-	js.createRaftGroup(accName, rg, recovering, storage, pprofLabels{
+	js.createRaftGroup(accName, rg, raftRecovering, storage, pprofLabels{
 		"type":     "consumer",
 		"account":  mset.accName(),
 		"stream":   ca.Stream,
@@ -7257,7 +7931,7 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 				needsLocalResponse = true
 			}
 			// If we look like we are scaling up (legacy), let's send our current state to the group.
-			sendState = len(ca.Group.Peers) > len(oca.Group.Peers) && ca.Group.Desired == nil && o.IsLeader() && n != nil
+			sendState = len(ca.Group.Peers) > len(oca.Group.Peers) && ca.Group.Desired == nil && wasLeader && n != nil
 			// Signal that this is an update
 			if ca.Reply != _EMPTY_ && ca.Reply != oreply {
 				isConfigUpdate = true
@@ -7267,10 +7941,16 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 
 		if sendState {
 			if snap, err := o.store.EncodedState(); err == nil {
-				n.SendSnapshot(snap)
+				n.LegacySendSnapshot(snap)
 			}
 		}
 
+		// Updates on a new node stay local until the migration switches them to the log.
+		if !alreadyRunning && n != nil {
+			o.mu.Lock()
+			o.local = wasLocal && ca.Group.Desired != nil
+			o.mu.Unlock()
+		}
 		// Set CA for our consumer.
 		o.setConsumerAssignment(cca)
 		s.Debugf("JetStream cluster, consumer '%s > %s > %s' was already running", ca.Client.serviceAccount(), ca.Stream, ca.Name)
@@ -7353,13 +8033,16 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 		} else {
 			// Check for scale down to 1..
 			if node != nil && len(rg.Peers) == 1 && rg.Desired == nil {
-				o.clearNode()
-				o.stopMonitoring()
+				o.deleteNode(oca == nil || !oca.Group.isR1Switch(rg))
 				// Need to clear from rg too.
 				js.mu.Lock()
 				rg.node = nil
 				client, subject, reply := ca.Client, ca.Subject, ca.Reply
 				js.mu.Unlock()
+				// No new node replaces the deleted one, updates are local from now on.
+				o.mu.Lock()
+				o.node, o.local = nil, false
+				o.mu.Unlock()
 				// Perform the leader change in a goroutine, otherwise we could block meta operations.
 				if o.shouldStartMonitor() {
 					started := s.startGoRoutine(
@@ -7404,6 +8087,7 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 			// Force response in case we think this is an update.
 			if !js.isMetaRecovering() && isConfigUpdate {
 				ca.clearResponded()
+				o.setConsumerAssignment(ca)
 			}
 			cca := o.consumerAssignment()
 			// Perform the leader change in a goroutine, otherwise we could block meta operations.
@@ -7464,7 +8148,7 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 								resp.Error = NewJSConsumerInvalidResetError(err)
 								s.sendAPIErrResponse(client, acc, subject, reply, _EMPTY_, s.jsonResponse(&resp))
 							} else if canRespond {
-								if resp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.info()); resp.ConsumerInfo == nil {
+								if resp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.resetInfo(resetSeq)); resp.ConsumerInfo == nil {
 									// The consumer was closed before we could respond.
 									resp.Error = NewJSConsumerInvalidResetError(errConsumerClosed)
 									s.sendAPIErrResponse(client, acc, subject, reply, _EMPTY_, s.jsonResponse(&resp))
@@ -7494,6 +8178,15 @@ func (js *jetStream) processClusterCreateConsumer(oca, ca *consumerAssignment, s
 	}
 }
 
+// deleteRaftGroupStore removes a Raft group's store, through its node if still running.
+func (js *jetStream) deleteRaftGroupStore(sacc *Account, group string) {
+	if n := js.srv.lookupRaftNode(group); n != nil {
+		n.Delete()
+		return
+	}
+	os.RemoveAll(filepath.Join(js.config.StoreDir, sacc.GetName(), defaultStoreDirName, group))
+}
+
 func (js *jetStream) processClusterDeleteConsumer(ca *consumerAssignment, wasLeader bool) {
 	if ca == nil {
 		return
@@ -7518,6 +8211,11 @@ func (js *jetStream) processClusterDeleteConsumer(ca *consumerAssignment, wasLea
 	if acc, _ = s.LookupAccount(ca.Client.serviceAccount()); acc != nil {
 		if mset, _ := acc.lookupStream(ca.Stream); mset != nil {
 			if o := mset.lookupConsumer(ca.Name); o != nil {
+				// An R1 consumer processes its leader change in a goroutine, which responds to its create.
+				// Wait for it, otherwise the consumer is already stopped and the create gets no response.
+				if node == nil {
+					o.stopMonitoring()
+				}
 				err = o.stopWithFlags(true, false, true, wasLeader)
 				stopped = true
 			}
@@ -7534,7 +8232,7 @@ func (js *jetStream) processClusterDeleteConsumer(ca *consumerAssignment, wasLea
 	// 2) node was nil (and couldn't be deleted)
 	if !stopped || node == nil {
 		if sacc := s.SystemAccount(); sacc != nil {
-			os.RemoveAll(filepath.Join(js.config.StoreDir, sacc.GetName(), defaultStoreDirName, ca.Group.Name))
+			js.deleteRaftGroupStore(sacc, ca.Group.Name)
 		}
 	}
 
@@ -7560,6 +8258,15 @@ func (js *jetStream) processClusterDeleteConsumer(ca *consumerAssignment, wasLea
 		resp.Success = true
 		s.sendAPIResponse(ca.Client, acc, ca.Subject, ca.Reply, _EMPTY_, s.jsonResponse(resp))
 	}
+}
+
+// Returns the applied stream assignment, unless it's deleted inflight, its consumers are then deleted as well.
+// Lock should be held.
+func (js *jetStream) streamAssignmentUnlessDeleted(account, stream string) *streamAssignment {
+	if inflight := js.cluster.inflightStreams[account][stream]; inflight != nil && inflight.pendingDelete > 0 {
+		return nil
+	}
+	return js.streamAssignment(account, stream)
 }
 
 // Returns the consumer assignment, or nil if not present.
@@ -7589,7 +8296,7 @@ func (js *jetStream) consumerAssignmentOrInflight(account, stream, consumer stri
 			}
 		}
 	}
-	if sa := js.streamAssignment(account, stream); sa != nil {
+	if sa := js.streamAssignmentUnlessDeleted(account, stream); sa != nil {
 		return sa.consumers[consumer]
 	}
 	return nil
@@ -7613,7 +8320,7 @@ func (js *jetStream) consumerAssignmentsOrInflightSeq(account, stream string) it
 				return
 			}
 		}
-		sa := js.streamAssignment(account, stream)
+		sa := js.streamAssignmentUnlessDeleted(account, stream)
 		if sa == nil {
 			return
 		}
@@ -7874,6 +8581,72 @@ func (js *jetStream) monitorConsumer(o *consumer, ca *consumerAssignment) {
 	var isLeader bool
 	var leaderTerm uint64
 
+	// applyQueued applies committed entries. It returns false if the monitor must exit.
+	applyQueued := func() bool {
+		ces := aq.pop()
+		for _, ce := range ces {
+			// No special processing needed for when we are caught up on restart.
+			if ce == nil {
+				if !recovering {
+					continue
+				}
+				recovering = false
+				if n.NeedSnapshot() {
+					doSnapshot(true)
+				}
+				continue
+			}
+			// While migrating, react quickly to peer add/remove entries.
+			if mmt != nil {
+				for _, e := range ce.Entries {
+					if e.Type == EntryAddPeer || e.Type == EntryRemovePeer {
+						startMigrationMonitoring()
+						break
+					}
+				}
+			}
+			if err := js.applyConsumerEntries(o, ce, isLeader); err == nil {
+				var ne, nb uint64
+				// We can't guarantee writes are flushed while we're shutting down. Just rely on replay during recovery.
+				if !js.isShuttingDown() {
+					ne, nb = n.Applied(ce.Index)
+				}
+				// If we have at least min entries to compact, go ahead and snapshot/compact.
+				if nb > 0 && ne >= compactNumMin || nb > compactSizeMin {
+					doSnapshot(false)
+				}
+			} else if err != errConsumerClosed {
+				s.Errorf("Error applying consumer entries to '%s > %s': %v", ca.Client.serviceAccount(), ca.Name, err)
+				// Encountered an unexpected error, can't continue.
+				o.setWriteErr(err)
+				ce.ReturnToPool()
+				aq.recycle(&ces)
+				return false
+			}
+			ce.ReturnToPool()
+		}
+		aq.recycle(&ces)
+		return true
+	}
+
+	// applyBriefly waits briefly for committed entries and applies them while switching to a local R1.
+	applyBriefly := func() error {
+		timer := time.NewTimer(switchToLocalPollInterval)
+		defer timer.Stop()
+		select {
+		case <-aq.ch:
+			if !applyQueued() {
+				return errMonitorExit
+			}
+		case <-qch:
+			return errConsumerClosed
+		case <-mqch:
+			return errConsumerClosed
+		case <-timer.C:
+		}
+		return nil
+	}
+
 	for {
 		select {
 		case <-s.quitCh:
@@ -7892,49 +8665,9 @@ func (js *jetStream) monitorConsumer(o *consumer, ca *consumerAssignment) {
 			// Raft node is closed, no use in trying to snapshot.
 			return
 		case <-aq.ch:
-			ces := aq.pop()
-			for _, ce := range ces {
-				// No special processing needed for when we are caught up on restart.
-				if ce == nil {
-					if !recovering {
-						continue
-					}
-					recovering = false
-					if n.NeedSnapshot() {
-						doSnapshot(true)
-					}
-					continue
-				}
-				// While migrating, react quickly to peer add/remove entries.
-				if mmt != nil {
-					for _, e := range ce.Entries {
-						if e.Type == EntryAddPeer || e.Type == EntryRemovePeer {
-							startMigrationMonitoring()
-							break
-						}
-					}
-				}
-				if err := js.applyConsumerEntries(o, ce, isLeader); err == nil {
-					var ne, nb uint64
-					// We can't guarantee writes are flushed while we're shutting down. Just rely on replay during recovery.
-					if !js.isShuttingDown() {
-						ne, nb = n.Applied(ce.Index)
-					}
-					// If we have at least min entries to compact, go ahead and snapshot/compact.
-					if nb > 0 && ne >= compactNumMin || nb > compactSizeMin {
-						doSnapshot(false)
-					}
-				} else if err != errConsumerClosed {
-					s.Errorf("Error applying consumer entries to '%s > %s': %v", ca.Client.serviceAccount(), ca.Name, err)
-					// Encountered an unexpected error, can't continue.
-					o.setWriteErr(err)
-					ce.ReturnToPool()
-					aq.recycle(&ces)
-					return
-				}
-				ce.ReturnToPool()
+			if !applyQueued() {
+				return
 			}
-			aq.recycle(&ces)
 
 		case lc := <-lch:
 			// Not a change in leadership, just a nudge about a newly observed peer.
@@ -7994,7 +8727,13 @@ func (js *jetStream) monitorConsumer(o *consumer, ca *consumerAssignment) {
 			}
 			// Reset to the slower fallback speed.
 			resetMigrationMonitoring(migrateFallbackCheckInterval)
-			status := js.runConsumerMigration(o, ca, n, leaderTerm)
+			status, err := js.switchConsumerWriteMode(o, ca, n, leaderTerm, applyBriefly)
+			if err != nil {
+				return
+			}
+			if status == nil {
+				status = js.runConsumerMigration(o, ca, n, leaderTerm)
+			}
 			// Only retry meta leader requests slowly, their reply wakes us on the fast path.
 			if status != nil && status.Type == MigrationStatusMeta {
 				resetMigrationMonitoring(migrateMetaRetryInterval)
@@ -8008,6 +8747,64 @@ func (js *jetStream) monitorConsumer(o *consumer, ca *consumerAssignment) {
 			doSnapshot(forceIfFailed)
 		}
 	}
+}
+
+// switchConsumerWriteMode switches between local and replicated writes when scaling up or down from/to R1.
+func (js *jetStream) switchConsumerWriteMode(o *consumer, ca *consumerAssignment, n RaftNode, leaderTerm uint64, apply func() error) (*DesiredClusterInfoStatus, error) {
+	if leaderTerm == 0 || !n.Leader() {
+		return nil, nil
+	}
+	ourPeerId, actual := n.ID(), n.Peers()
+	js.mu.RLock()
+	if ca == nil || ca.Group == nil {
+		js.mu.RUnlock()
+		return nil, nil
+	}
+	// Legacy moves without desired state don't switch.
+	if ca.Group.Desired == nil {
+		js.mu.RUnlock()
+		// The desired state was dropped, for example by an old meta leader, revert back to replicated.
+		if !o.IsClustered() {
+			if err := js.switchConsumerToReplicated(o, n, leaderTerm, true); err != nil {
+				if errors.Is(err, ErrStoreClosed) {
+					return mstat(MigrationStatusUnavailable, "shutting down"), nil
+				}
+				return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err), nil
+			}
+		}
+		return nil, nil
+	}
+	osa := js.streamAssignment(ca.Client.serviceAccount(), ca.Stream)
+	if osa == nil {
+		js.mu.RUnlock()
+		return nil, nil
+	}
+	replicas, growing := ca.Config.replicas(osa.Config), ca.Group.isR1ScaleUpSource(ourPeerId, actual)
+	// We're the assignment's only peer and the Raft group's only member.
+	onlyPeer := len(ca.Group.Peers) == 1 && ca.Group.Peers[0] == ourPeerId && len(actual) == 1 && actual[0].ID == ourPeerId
+	js.mu.RUnlock()
+
+	local := !o.IsClustered()
+	// A snapshot is required. Automatically sends a snapshot for a R1 scaleup.
+	// Also when growing from one after a restart, our store can hold writes our log doesn't.
+	if (growing && (local || !n.SnapshotInCurrentTerm())) || (!local && n.NeedSnapshot()) {
+		if err := js.switchConsumerToReplicated(o, n, leaderTerm, local || (growing && !n.NeedSnapshot())); err != nil {
+			if errors.Is(err, ErrStoreClosed) {
+				return mstat(MigrationStatusUnavailable, "shutting down"), nil
+			}
+			return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err), nil
+		}
+	} else if !growing && replicas == 1 && onlyPeer && !n.MembershipChangeInProgress() {
+		// Scaled down to us, switch to local non-replicated applies first before finalizing through the meta layer.
+		if err := js.switchConsumerToLocal(o, n, leaderTerm, apply); err == errMonitorExit {
+			return nil, err
+		} else if errors.Is(err, ErrStoreClosed) || err == errConsumerClosed {
+			return mstat(MigrationStatusUnavailable, "shutting down"), nil
+		} else if err != nil {
+			return mstat(MigrationStatusCatchup, "waiting to switch to local updates").withErr(err), nil
+		}
+	}
+	return nil, nil
 }
 
 // Migrate a consumer from peer set A to peer set B.
@@ -8043,8 +8840,13 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 	replicas := ca.Config.replicas(osa.Config)
 	// MUST copy, the stream assignment can be updated once we release below.
 	streamPeers := copyStrings(osa.Group.Peers)
+	// While the stream converges, only its members are known to hold its data.
+	var streamMembers []string
+	if d := osa.Group.Desired; d != nil && d.Members != nil {
+		streamMembers = copyStrings(d.Members)
+	}
 	current := copyStrings(ca.Group.Peers)
-	desiredID, desiredScaleDown, desiredPeers, needDesired := ca.Group.desiredSnapshot(leaderTerm)
+	desiredID, desiredScaleDown, desiredPeers, desiredMembers, needDesired := ca.Group.desiredSnapshot(leaderTerm)
 	js.mu.RUnlock()
 
 	update := desiredAssignmentUpdate{Term: leaderTerm, ID: desiredID}
@@ -8060,21 +8862,6 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 		}
 		return mstat(MigrationStatusMeta, "recording leadership term with meta leader")
 	}
-	// A snapshot is required. Automatically installs a snapshot for a R1 scaleup.
-	if n.NeedSnapshot() {
-		snap, err := o.store.EncodedState()
-		if err != nil {
-			if errors.Is(err, ErrStoreClosed) {
-				return mstat(MigrationStatusUnavailable, "shutting down")
-			}
-			return mstat(MigrationStatusSnapshot, "waiting to encode state for snapshot").withErr(err)
-		}
-		if err := n.InstallSnapshot(snap, true); err != nil {
-			return mstat(MigrationStatusSnapshot, "waiting to install snapshot").withErr(err)
-		}
-		// The snapshot is installed, continue right away so new peers can be added
-		// and catch up from it without waiting for another check.
-	}
 	// If a membership change is in progress, we just wait for it to clear.
 	if n.MembershipChangeInProgress() {
 		return mstat(MigrationStatusMembership, "waiting for membership change to commit")
@@ -8087,15 +8874,15 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 	if _, status := s.removeEvictedPeers(n, meta, actual, actualPeers, current, desiredPeers, nil); status != nil {
 		return status
 	}
+	// If scaling down, we need to select where to.
+	if desiredScaleDown {
+		update.ScaleDownPeers = s.selectScaleDownPeers(n, ourPeerId, actual, desiredPeers, replicas)
+		sendMetaUpdate()
+		return mstat(MigrationStatusMeta, "selecting peers to scale down to")
+	}
 	// Extend the actual peer set through the log.
 	if status := s.extendPeerSet(n, actual, actualPeers, current, desiredPeers, nil); status != nil {
 		return status
-	}
-	// If scaling down, we need to select where to.
-	if desiredScaleDown {
-		update.ScaleDownPeers = s.selectScaleDownPeers(ourPeerId, actual, desiredPeers, replicas)
-		sendMetaUpdate()
-		return mstat(MigrationStatusMeta, "selecting peers to scale down to")
 	}
 
 	// Add peers in our desired peer set.
@@ -8122,7 +8909,7 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 		if len(combined) == len(current) {
 			return mstat(MigrationStatusBlocked, "waiting for stream to migrate first")
 		}
-		update.MetaPeers = combined
+		update.MetaPeers, update.Members = combined, actualPeers
 		sendMetaUpdate()
 		return mstat(MigrationStatusMeta, "expanding assignment with desired peers")
 	}
@@ -8130,6 +8917,14 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 	slices.Sort(current)
 	slices.Sort(actualPeers)
 	peersMatch := slices.Equal(current, actualPeers)
+
+	// Report new members to the meta leader before handing off leadership or removing ourselves.
+	// Every member was caught up on the log before it was added.
+	if desiredMembers != nil && hasNewMembers(actualPeers, desiredMembers) {
+		update.MetaPeers, update.Members = current, actualPeers
+		sendMetaUpdate()
+		return mstat(MigrationStatusMeta, "reporting membership to meta leader")
+	}
 
 	// Remove peers not in our desired peer set.
 	var remaining []string
@@ -8143,17 +8938,33 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 	if len(remaining) > 0 && peersMatch {
 		// Step down and perform a leader transfer if we'd remove ourselves. We are
 		// selected last, so leadership changes at most once, and every remaining
-		// member is already in the desired peer set so any successor works.
-		remove := s.selectPeerToRemove(ourPeerId, actual, remaining, nil)
+		// member is already in the desired peer set.
+		remove := s.selectPeerToRemove(n, ourPeerId, actual, remaining, nil)
 		if remove == _EMPTY_ {
 			return mstat(MigrationStatusBlocked, "waiting to select a peer to remove")
+		}
+		// A peer only counts once we caught it up on the log since becoming leader.
+		var caughtUpDesired int
+		for _, p := range actual {
+			if slices.Contains(desiredPeers, p.ID) && n.IsFollowerCaughtUp(p.ID) {
+				caughtUpDesired++
+			}
+		}
+		if caughtUpDesired < len(desiredPeers)/2+1 {
+			return mstat(MigrationStatusCatchup, "waiting for desired peers to catch up")
 		}
 		// The group left after the removal must still be able to commit.
 		if !s.canRemovePeer(ourPeerId, remove, actual) {
 			return mstat(MigrationStatusQuorum, "waiting for quorum to remove peer")
 		}
 		if remove == ourPeerId {
-			err := n.StepDown()
+			// Wait for a successor that holds the stream's data, rather than leave it to an election.
+			candidates := stepDownCandidates(ourPeerId, actual, desiredPeers, streamMembers)
+			preferred := s.selectStepDownPreferred(n, ourPeerId, actual, candidates)
+			if preferred == _EMPTY_ {
+				return mstat(MigrationStatusMembership, "waiting for a desired peer to step down to")
+			}
+			err := n.StepDown(preferred)
 			return mstat(MigrationStatusMembership, "stepping down before removing ourselves").withErr(err)
 		}
 		err := n.ProposeRemovePeer(remove)
@@ -8164,11 +8975,134 @@ func (js *jetStream) runConsumerMigration(o *consumer, ca *consumerAssignment, n
 		return mstat(MigrationStatusMembership, "removing peer %s", name).withErr(err)
 	}
 
+	// The meta layer can only finalize the R1 assignment once we update locally.
+	if peersMatch && len(current) == 1 && replicas == 1 && o.IsClustered() {
+		return mstat(MigrationStatusCatchup, "waiting to switch to local updates")
+	}
+
 	// We're a step closer to being done.
-	update.MetaPeers = actualPeers
+	update.MetaPeers, update.Members = actualPeers, actualPeers
 	update.PeersMatch = peersMatch
 	sendMetaUpdate()
 	return mstat(MigrationStatusMeta, "waiting for peer set to settle")
+}
+
+// switchConsumerToLocal keeps updates queued, applies everything left in the log, then applies the queued updates
+// locally, and switches updates to the store directly.
+func (js *jetStream) switchConsumerToLocal(o *consumer, n RaftNode, term uint64, apply func() error) (err error) {
+	o.mu.Lock()
+	if !o.isClustered() {
+		o.mu.Unlock()
+		return nil
+	}
+	o.switching = true
+	defer func() {
+		// Updates are local now, so lead as a local R1.
+		// Deferred, so it runs after the applied updates are finished.
+		if err == nil {
+			js.processConsumerLeaderChange(o, true, 0)
+			return
+		}
+		// On failure, propose the updates that were kept queued for the switch.
+		// Only possible if we failed before applying them, otherwise they were cleared.
+		o.mu.Lock()
+		o.switching = false
+		if o.phead != nil && o.pch != nil {
+			select {
+			case o.pch <- struct{}{}:
+			default:
+			}
+		}
+		o.mu.Unlock()
+	}()
+	// Wait for the proposals being forwarded and the log to be drained.
+	// This is bounded, since we're the only member and nothing new is proposed while updates are queued.
+	for {
+		// Stop if we lost leadership, proposals of our term could still be committed later.
+		drained, derr := n.LogDrained(term)
+		if derr != nil {
+			o.mu.Unlock()
+			return derr
+		} else if drained && o.forwarding == 0 {
+			break
+		}
+		o.mu.Unlock()
+		if err = apply(); err != nil {
+			return err
+		}
+		o.mu.Lock()
+	}
+	// Our node was deleted or replaced by an assignment update meanwhile.
+	// Queued updates were never replicated, so they must not be applied locally.
+	if o.node != n || n.IsDeleted() {
+		o.mu.Unlock()
+		return errNodeChanged
+	}
+	// Snapshot what was applied from the log, before the queued updates are applied locally.
+	// The applied entry is only unavailable if our last snapshot is at it, which already holds our state.
+	if snap, serr := o.store.EncodedState(); serr != nil {
+		err = serr
+	} else if err = n.InstallSnapshot(snap, true); errors.Is(err, errNoSnapAvailable) {
+		err = nil
+	}
+	if err != nil {
+		o.mu.Unlock()
+		return err
+	}
+	// Queued updates are applied under the lock, so no new ones are queued before switching.
+	var post []func()
+	for p := o.phead; p != nil && err == nil; p = p.next {
+		var f func()
+		if f, err = js.applyConsumerMsgOpLocked(o, p.data); f != nil {
+			post = append(post, f)
+		}
+	}
+	// Also cleared on a partial failure, the applied ones were never replicated.
+	// Proposing the remainder would leave a gap in the log. The write error steps us down instead.
+	o.phead, o.ptail = nil, nil
+	if err == nil {
+		o.local, o.switching = true, false
+	} else if err != errConsumerClosed {
+		o.setWriteErrLocked(err)
+	}
+	o.mu.Unlock()
+	// Finish the applied updates that need the lock to be released, like acking messages on the stream.
+	for _, f := range post {
+		f()
+	}
+	return err
+}
+
+// switchConsumerToReplicated snapshots the consumer's state and switches updates to go through the log.
+// If our state can hold updates the log doesn't, the snapshot is sent through the log so all peers catch up to them.
+func (js *jetStream) switchConsumerToReplicated(o *consumer, n RaftNode, term uint64, send bool) error {
+	o.mu.Lock()
+	wasReplicated := o.isClustered()
+	var err error
+	if o.node != n || n.IsDeleted() {
+		// Our node was deleted or replaced by an assignment update meanwhile.
+		err = errNodeChanged
+	} else if snap, serr := o.store.EncodedState(); serr != nil {
+		err = serr
+	} else if send {
+		err = n.SendSnapshot(term, snap)
+	} else {
+		err = n.InstallSnapshot(snap, true)
+	}
+	// Already clustered after a restart, we only needed the snapshot.
+	if err == nil && !wasReplicated {
+		// Like the stream, we stay leader without a teardown, so pending state and queued updates are kept.
+		// Updates from now on are proposed in our term.
+		o.local, o.term = false, term
+		// A forwarder from before is replaced, and exits.
+		o.pch = make(chan struct{}, 1)
+		go o.loopAndForwardProposals(n, o.qch, o.pch, term)
+		if o.phead != nil {
+			o.pch <- struct{}{}
+		}
+	}
+	o.mu.Unlock()
+	return err
 }
 
 // Determine if we are migrating
@@ -8282,162 +9216,197 @@ func (js *jetStream) applyConsumerEntries(o *consumer, ce *CommittedEntry, isLea
 			}
 		} else if e.Type == EntryAddPeer {
 			// Ignore for now.
-		} else {
-			buf := e.Data
-			if len(buf) == 0 {
-				return errBadEntryOp
-			}
-			switch entryOp(buf[0]) {
-			case updateDeliveredOp:
-				dseq, sseq, dc, ts, err := decodeDeliveredUpdate(buf[1:])
-				if err != nil {
-					if mset, node := o.streamAndNode(); mset != nil && node != nil {
-						s := js.srv
-						s.Errorf("JetStream cluster could not decode consumer delivered update for '%s > %s > %s' [%s]",
-							mset.account(), mset.name(), o, node.Group())
-					}
-					return err
-				}
-				// Make sure to update delivered under the lock.
-				o.mu.Lock()
-				err = o.store.UpdateDelivered(dseq, sseq, dc, ts)
-				o.ldt = time.Now()
-				// Need to send message to the client, since we have quorum to do so now.
-				if pmsg, ok := o.pendingDeliveries[sseq]; ok {
-					// Copy delivery subject and sequence first, as the send returns it to the pool and clears it.
-					dsubj, seq := pmsg.dsubj, pmsg.seq
-					o.outq.send(pmsg)
-					delete(o.pendingDeliveries, sseq)
-
-					// Might need to send a request timeout after sending the last replicated delivery.
-					if wd, ok := o.waitingDeliveries[dsubj]; ok && wd.seq == seq {
-						if wd.pn > 0 || wd.pb > 0 {
-							hdr := fmt.Appendf(nil, "NATS/1.0 408 Request Timeout\r\n%s: %d\r\n%s: %d\r\n\r\n", JSPullRequestPendingMsgs, wd.pn, JSPullRequestPendingBytes, wd.pb)
-							o.outq.send(newJSPubMsg(dsubj, _EMPTY_, _EMPTY_, hdr, nil, nil, 0))
-						}
-						wd.recycle()
-						delete(o.waitingDeliveries, dsubj)
-					}
-				}
-				o.mu.Unlock()
-				if err != nil {
-					return err
-				}
-			case updateAcksOp:
-				dseq, sseq, err := decodeAckUpdate(buf[1:])
-				if err != nil {
-					if mset, node := o.streamAndNode(); mset != nil && node != nil {
-						s := js.srv
-						s.Errorf("JetStream cluster could not decode consumer ack update for '%s > %s > %s' [%s]",
-							mset.account(), mset.name(), o, node.Group())
-					}
-					return err
-				}
-				if err := o.processReplicatedAck(dseq, sseq); err == errConsumerClosed {
-					return err
-				}
-			case updateSkipOp:
-				sseq, err := decodeSkipUpdate(buf[1:])
-				if err != nil {
-					return err
-				}
-				o.mu.Lock()
-				if !o.isLeader() && sseq > o.sseq {
-					o.sseq = sseq
-				}
-				if o.dseq == 0 {
-					o.dseq = 1
-				}
-				if o.store != nil {
-					o.store.UpdateStarting(sseq - 1)
-				}
-				o.mu.Unlock()
-			case resetSeqOp:
-				sseq, reply, err := decodeResetUpdate(buf[1:])
-				if err != nil {
-					return err
-				}
-				o.mu.Lock()
-				recalcPending := o.resetLocalStartingSeq(sseq)
-				if o.store != nil {
-					o.store.Reset(sseq - 1)
-				}
-				// Cleanup messages that lost interest.
-				if o.retention == InterestPolicy {
-					if mset := o.mset; mset != nil {
-						o.mu.Unlock()
-						ss := mset.state()
-						o.checkStateForInterestStream(&ss)
-						o.mu.Lock()
-					}
-				}
-				// Recalculate pending, and re-trigger message delivery.
-				if !o.isLeader() {
-					o.mu.Unlock()
-				} else {
-					if recalcPending {
-						o.streamNumPending()
-					}
-					o.signalNewMessages()
-					s, a := o.srv, o.acc
-					if reply == _EMPTY_ {
-						o.mu.Unlock()
-					} else if rr, ok := o.rsm[reply]; !ok {
-						o.mu.Unlock()
-					} else {
-						delete(o.rsm, reply)
-						o.mu.Unlock()
-
-						// Check if the reset request needs to be answered on the system account.
-						// This will happen for replicated sourcing consumers that get reset as part of a create/update.
-						if rr.internal {
-							a = nil
-						}
-						var resp = JSApiConsumerResetResponse{ApiResponse: ApiResponse{Type: JSApiConsumerResetResponseType}}
-						if resp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.info()); resp.ConsumerInfo == nil {
-							// The consumer was closed before we could respond.
-							resp.Error = NewJSConsumerInvalidResetError(errConsumerClosed)
-							s.sendInternalAccountMsg(a, reply, s.jsonResponse(&resp))
-						} else {
-							resp.ResetSeq = sseq
-							if rr.identity {
-								rhdr := genHeader(nil, JSStreamIdentity, o.streamIdentity())
-								s.sendInternalAccountMsgWithReply(a, reply, _EMPTY_, rhdr, s.jsonResponse(&resp), false)
-							} else {
-								s.sendInternalAccountMsg(a, reply, s.jsonResponse(&resp))
-							}
-						}
-					}
-				}
-			case addPendingRequest:
-				o.mu.Lock()
-				if !o.isLeader() {
-					if o.prm == nil {
-						o.prm = make(map[string]struct{})
-					}
-					o.prm[string(buf[1:])] = struct{}{}
-				}
-				o.mu.Unlock()
-			case removePendingRequest:
-				o.mu.Lock()
-				if !o.isLeader() {
-					if o.prm != nil {
-						delete(o.prm, string(buf[1:]))
-					}
-				}
-				o.mu.Unlock()
-			default:
-				return fmt.Errorf("unknown consumer entry op type: %v", entryOp(buf[0]))
-			}
+		} else if err := js.applyConsumerMsgOp(o, e.Data); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+// applyConsumerMsgOp applies an update proposed by the consumer.
+func (js *jetStream) applyConsumerMsgOp(o *consumer, buf []byte) error {
+	o.mu.Lock()
+	afterUnlock, err := js.applyConsumerMsgOpLocked(o, buf)
+	o.mu.Unlock()
+	if afterUnlock != nil {
+		afterUnlock()
+	}
+	return err
+}
+
+// applyConsumerMsgOpLocked applies an update proposed by the consumer.
+// Consumer lock must be held, and the returned func must be called after releasing it.
+func (js *jetStream) applyConsumerMsgOpLocked(o *consumer, buf []byte) (afterUnlock func(), err error) {
+	logDecodeErr := func(update string) {
+		if o.mset != nil && o.node != nil {
+			js.srv.Errorf("JetStream cluster could not decode consumer %s update for '%s > %s > %s' [%s]",
+				update, o.acc.Name, o.stream, o.name, o.node.Group())
+		}
+	}
+
+	if len(buf) == 0 {
+		return nil, errBadEntryOp
+	}
+	switch entryOp(buf[0]) {
+	case updateDeliveredOp:
+		dseq, sseq, dc, ts, err := decodeDeliveredUpdate(buf[1:])
+		if err != nil {
+			logDecodeErr("delivered")
+			return nil, err
+		}
+		err = o.store.UpdateDelivered(dseq, sseq, dc, ts)
+		o.ldt = time.Now()
+		// Need to send message to the client, since we have quorum to do so now.
+		if pmsg, ok := o.pendingDeliveries[sseq]; ok {
+			// Copy delivery subject and sequence first, as the send returns it to the pool and clears it.
+			dsubj, seq := pmsg.dsubj, pmsg.seq
+			o.outq.send(pmsg)
+			delete(o.pendingDeliveries, sseq)
+
+			// Might need to send a request timeout after sending the last replicated delivery.
+			if wd, ok := o.waitingDeliveries[dsubj]; ok && wd.seq == seq {
+				if wd.pn > 0 || wd.pb > 0 {
+					hdr := fmt.Appendf(nil, "NATS/1.0 408 Request Timeout\r\n%s: %d\r\n%s: %d\r\n\r\n", JSPullRequestPendingMsgs, wd.pn, JSPullRequestPendingBytes, wd.pb)
+					o.outq.send(newJSPubMsg(dsubj, _EMPTY_, _EMPTY_, hdr, nil, nil, 0))
+				}
+				wd.recycle()
+				delete(o.waitingDeliveries, dsubj)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	case updateAcksOp:
+		dseq, sseq, err := decodeAckUpdate(buf[1:])
+		if err != nil {
+			logDecodeErr("ack")
+			return nil, err
+		}
+		mset, ackAllSeqs, err := o.processReplicatedAckLocked(dseq, sseq)
+		if err == errConsumerClosed {
+			return nil, err
+		}
+		if mset == nil {
+			return nil, nil
+		}
+		// The stream checks interest of all consumers, so our lock must be released first.
+		return func() {
+			mset.ackMsg(o, sseq)
+			for _, seq := range ackAllSeqs {
+				mset.ackMsg(o, seq)
+			}
+		}, nil
+	case updateSkipOp:
+		sseq, err := decodeSkipUpdate(buf[1:])
+		if err != nil {
+			return nil, err
+		}
+		if !o.isLeader() && sseq > o.sseq {
+			o.sseq = sseq
+		}
+		if o.dseq == 0 {
+			o.dseq = 1
+		}
+		if o.store != nil {
+			o.store.UpdateStarting(sseq - 1)
+		}
+	case resetSeqOp:
+		sseq, reply, err := decodeResetUpdate(buf[1:])
+		if err != nil {
+			return nil, err
+		}
+		// A lookup failure rejects the reset, but must not fail application of the committed entry.
+		recalcPending, resetErr := o.resetLocalStartingSeq(sseq)
+		if resetErr == nil && o.store != nil {
+			o.store.Reset(sseq - 1)
+		}
+		// Cleanup messages that lost interest, once our lock is released.
+		var checkInterest func()
+		if resetErr == nil && o.retention == InterestPolicy {
+			if mset := o.mset; mset != nil {
+				checkInterest = func() {
+					ss := mset.state()
+					o.checkStateForInterestStream(&ss)
+				}
+			}
+		}
+		// Recalculate pending, and re-trigger message delivery.
+		var respond func()
+		if o.isLeader() {
+			if recalcPending {
+				o.streamNumPending()
+			}
+			if resetErr == nil {
+				o.signalNewMessages()
+			}
+			if rr, ok := o.rsm[reply]; ok && reply != _EMPTY_ {
+				delete(o.rsm, reply)
+				s, a := o.srv, o.acc
+				respond = func() {
+					// Check if the reset request needs to be answered on the system account.
+					// This will happen for replicated sourcing consumers that get reset as part of a create/update.
+					if rr.internal {
+						a = nil
+					}
+					var resp = JSApiConsumerResetResponse{ApiResponse: ApiResponse{Type: JSApiConsumerResetResponseType}}
+					if resetErr != nil {
+						resp.Error = NewJSConsumerInvalidResetError(resetErr)
+						s.sendInternalAccountMsg(a, reply, s.jsonResponse(&resp))
+					} else if resp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.resetInfo(sseq)); resp.ConsumerInfo == nil {
+						// The consumer was closed before we could respond.
+						resp.Error = NewJSConsumerInvalidResetError(errConsumerClosed)
+						s.sendInternalAccountMsg(a, reply, s.jsonResponse(&resp))
+					} else {
+						resp.ResetSeq = sseq
+						if rr.identity {
+							rhdr := genHeader(nil, JSStreamIdentity, o.streamIdentity())
+							s.sendInternalAccountMsgWithReply(a, reply, _EMPTY_, rhdr, s.jsonResponse(&resp), false)
+						} else {
+							s.sendInternalAccountMsg(a, reply, s.jsonResponse(&resp))
+						}
+					}
+				}
+			}
+		}
+		if resetErr != nil && respond == nil {
+			o.srv.Warnf("Consumer '%s > %s > %s' reset failed: %v", o.acc.Name, o.stream, o.name, resetErr)
+		}
+		if checkInterest == nil && respond == nil {
+			return nil, nil
+		}
+		return func() {
+			if checkInterest != nil {
+				checkInterest()
+			}
+			if respond != nil {
+				respond()
+			}
+		}, nil
+	case addPendingRequest:
+		if !o.isLeader() {
+			if o.prm == nil {
+				o.prm = make(map[string]struct{})
+			}
+			o.prm[string(buf[1:])] = struct{}{}
+		}
+	case removePendingRequest:
+		if !o.isLeader() {
+			if o.prm != nil {
+				delete(o.prm, string(buf[1:]))
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unknown consumer entry op type: %v", entryOp(buf[0]))
+	}
+	return nil, nil
+}
+
 var errConsumerClosed = errors.New("consumer closed")
 
-func (o *consumer) processReplicatedAck(dseq, sseq uint64) error {
-	o.mu.Lock()
+// processReplicatedAckLocked stores a replicated ack.
+// Returns the stream if the acked messages must still be acked on it, after the lock is released.
+// Lock should be held.
+func (o *consumer) processReplicatedAckLocked(dseq, sseq uint64) (*stream, []uint64, error) {
 	// Update activity.
 	o.lat = time.Now()
 
@@ -8466,12 +9435,10 @@ func (o *consumer) processReplicatedAck(dseq, sseq uint64) error {
 
 	mset := o.mset
 	if o.closed || mset == nil {
-		o.mu.Unlock()
-		return errConsumerClosed
+		return nil, nil, errConsumerClosed
 	}
 	if mset.closed.Load() {
-		o.mu.Unlock()
-		return errStreamClosed
+		return nil, nil, errStreamClosed
 	}
 
 	// Check if we have a reply that was requested.
@@ -8481,16 +9448,9 @@ func (o *consumer) processReplicatedAck(dseq, sseq uint64) error {
 	}
 
 	if o.retention == LimitsPolicy {
-		o.mu.Unlock()
-		return nil
+		return nil, nil, nil
 	}
-	o.mu.Unlock()
-
-	mset.ackMsg(o, sseq)
-	for _, seq := range ackAllSeqs {
-		mset.ackMsg(o, seq)
-	}
-	return nil
+	return mset, ackAllSeqs, nil
 }
 
 var errBadEntryOp = errors.New("jetstream cluster bad replicated entry")
@@ -8590,7 +9550,7 @@ func (js *jetStream) processConsumerLeaderChangeWithAssignment(o *consumer, ca *
 		// Only log if the consumer is replicated and/or durable.
 		// Logging about R1 ephemerals, like KV watchers, is mostly noise since the leader will always be known.
 		o.mu.RLock()
-		isReplicated, durable := o.node != nil, o.isDurable()
+		isReplicated, durable := o.isClustered(), o.isDurable()
 		o.mu.RUnlock()
 		if isReplicated || durable {
 			s.Noticef("JetStream cluster new consumer leader for '%s > %s > %s'", ca.Client.serviceAccount(), streamName, consumerName)
@@ -8629,7 +9589,7 @@ func (js *jetStream) processConsumerLeaderChangeWithAssignment(o *consumer, ca *
 				rresp.Error = NewJSConsumerInvalidResetError(err)
 				s.sendAPIErrResponse(client, acc, subject, reply, _EMPTY_, s.jsonResponse(&rresp))
 			} else if canRespond {
-				if rresp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.info()); rresp.ConsumerInfo == nil {
+				if rresp.ConsumerInfo = setDynamicConsumerInfoMetadata(o.resetInfo(resetSeq)); rresp.ConsumerInfo == nil {
 					// The consumer was closed before we could respond.
 					rresp.Error = NewJSConsumerInvalidResetError(errConsumerClosed)
 					s.sendAPIErrResponse(client, acc, subject, reply, _EMPTY_, s.jsonResponse(&rresp))
@@ -8780,7 +9740,9 @@ func (js *jetStream) processStreamAssignmentResults(sub *subscription, c *client
 	}
 
 	if sa := js.streamAssignmentOrInflight(result.Account, result.Stream); sa != nil && !sa.reassigning {
-		canDelete := !result.Update && time.Since(sa.Created) < 5*time.Second
+		// A delayed restore failure may refer to an earlier assignment with the same name.
+		// Leave failed restore assignments for explicit cleanup.
+		canDelete := !result.Update && result.Restore == nil && time.Since(sa.Created) < 5*time.Second
 
 		// See if we should retry in case this cluster is full but there are others.
 		if cfg, ci := sa.Config, sa.Client; cfg != nil && ci != nil && isInsufficientResourcesErr(result.Response) && canDelete {
@@ -8908,6 +9870,7 @@ type desiredAssignmentUpdate struct {
 	// The below fields are mutually exclusive.
 	ScaleDownPeers []string `json:"scale_down_peers,omitempty"` // If the desired state was about scaledown, this is the selected peer set.
 	MetaPeers      []string `json:"meta_peers,omitempty"`       // Which peers the assignment should be updated to.
+	Members        []string `json:"members,omitempty"`          // Raft members holding the group's data, sent along with MetaPeers.
 
 	PeersMatch bool `json:"match,omitempty"` // Actual peer set matches with the passed MetaPeers.
 }
@@ -9099,6 +10062,10 @@ func (rg *raftGroup) reconcileDesiredState(reconcile desiredAssignmentUpdate, re
 		ng = rg.withDesired(ng)
 		ng.Desired.Term = reconcile.Term
 		ng.Desired.Move = legacyMove
+		// Only the peers a legacy move started from are known to hold the data.
+		if legacyMove {
+			ng.Desired.Members = copyStrings(rg.Peers[:replicas])
+		}
 		return ng
 	}
 
@@ -9170,12 +10137,29 @@ func (rg *raftGroup) reconcileDesiredState(reconcile desiredAssignmentUpdate, re
 		if len(ng.Peers) >= replicas {
 			ng.Excluded = nil
 		}
-		// Don't reset ScaleUp here. If it was set, we'll want each replica to know
-		// about it until it unsets it as part of recovery.
+		// The scale up is over, every replica runs its node by now.
+		ng.ScaleUp = false
 	} else {
+		// Members only grow with the reported ones, a peer leaves together with the assignment.
+		var membersChanged bool
+		if reconcile.Members != nil && (ng.Desired.Members != nil || ng.Desired.Origin != nil) {
+			before := len(ng.Desired.Members)
+			// A desired state predating Members only knows its origin peers hold the data.
+			if ng.Desired.Members == nil {
+				ng.Desired.Members = copyStrings(ng.Desired.Origin.Peers)
+			}
+			members := slices.DeleteFunc(ng.Desired.Members, func(p string) bool { return !slices.Contains(ng.Peers, p) })
+			membersChanged = len(members) != before
+			for _, p := range reconcile.Members {
+				if slices.Contains(ng.Peers, p) && !slices.Contains(members, p) {
+					members, membersChanged = append(members, p), true
+				}
+			}
+			ng.Desired.Members = members
+		}
 		// Skip if the peer set is unchanged.
 		slices.Sort(prevPeers)
-		if slices.Equal(metaPeers, prevPeers) {
+		if slices.Equal(metaPeers, prevPeers) && !membersChanged {
 			return nil
 		}
 		// If new peers are added, mark this assignment for scale up.
@@ -9363,7 +10347,7 @@ func (js *jetStream) processConsumerAssignmentCreate(_ *subscription, _ *client,
 		return
 	}
 	// Pick a preferred leader.
-	rg.setPreferred(s)
+	rg.setPreferredMember(s, sa.Group.Desired)
 	// Inherit cluster from stream.
 	rg.Cluster = sa.Group.Cluster
 	ca.Group = rg
@@ -9628,9 +10612,12 @@ func (js *jetStream) processLeaderChange(isLeader bool, term uint64) {
 		cc.streamsCheck = false
 	}
 
+	// Per-peer asset counts are only kept on the meta leader.
+	js.cluster.peerAssets = nil
 	// Reconcile assignments for missing or stale peers, for all peers.
 	js.seedNewPeers(isLeader)
 	if isLeader {
+		js.cluster.rebuildAssetCounts()
 		js.reconcilePeerAssignments(nil)
 	}
 }
@@ -9760,7 +10747,8 @@ func (cc *jetStreamCluster) reassignStreamPeers(sa *streamAssignment, peers []st
 	var newPeers []string
 	var placementError *selectPeerError
 	for r := target; ; r-- {
-		newPeers, placementError = cc.selectPeerGroup(r, baseCluster, sa.Config, retain, 0, skip)
+		// System-level repair ignores max_ha_assets, since we'd rather have the group fully operational.
+		newPeers, placementError = cc.selectPeerGroup(r, baseCluster, sa.Config, retain, 0, skip, 0, nil)
 		if placementError == nil || r <= len(retain)+1 {
 			break
 		}
@@ -9778,9 +10766,11 @@ func (cc *jetStreamCluster) reassignStreamPeers(sa *streamAssignment, peers []st
 	// Preserve how the group is meant to converge.
 	if d := sa.Group.Desired; d != nil {
 		csa.Group.Desired.ScaleDown = d.ScaleDown
-	} else if sa.legacyMoveOrigin() != nil {
+	} else if legacy := sa.legacyMoveOrigin(); legacy != nil {
 		// A legacy move absorbed into desired state must keep counting as a move in flight.
 		csa.Group.Desired.Move = true
+		// Only the peers it started from are known to hold the data.
+		csa.Group.Desired.Members = copyStrings(legacy.Peers)
 	}
 	if remove {
 		removeFrom := func(from []string) []string {
@@ -9789,6 +10779,7 @@ func (cc *jetStreamCluster) reassignStreamPeers(sa *streamAssignment, peers []st
 		csa.Group.Peers = removeFrom(csa.Group.Peers)
 		csa.Group.Desired.Peers = removeFrom(csa.Group.Desired.Peers)
 		csa.Group.Desired.addRemoved(peers)
+		csa.Group.Desired.removeMembers(peers, csa.Group.Peers)
 	}
 	// Don't allow moving to an empty set.
 	if len(csa.Group.Desired.Peers) == 0 {
@@ -9817,6 +10808,9 @@ func (cc *jetStreamCluster) reassignStreamPeers(sa *streamAssignment, peers []st
 	if len(csa.Group.Peers) == 0 {
 		csa.Group.Peers = csa.Group.Desired.Peers
 		csa.Group.Cluster = csa.Group.Desired.Cluster
+		// Nobody is left to add them, they start the group as members.
+		csa.Group.Desired.Members = copyStrings(csa.Group.Peers)
+		csa.Group.ScaleUp = false
 	}
 	return csa, replaced
 }
@@ -9859,6 +10853,9 @@ func (ca *consumerAssignment) targetReplicas(scfg *StreamConfig) int {
 func (js *jetStream) remapConsumerAssignments(accName string, sa *streamAssignment) (consumers, deleted []*consumerAssignment, done bool) {
 	targetPeers := sa.targetPeers()
 	done = true
+	// Consumers only move once all desired peers are stream peers, and a quorum of them are members holding its data.
+	d := sa.Group.Desired
+	holdMoves := d != nil && !d.ScaleDown && d.Members != nil && !d.membersQuorum(sa.Group.Peers)
 	for ca := range js.consumerAssignmentsOrInflightSeq(accName, sa.Config.Name) {
 		if ca.Config == nil || ca.unsupported != nil {
 			continue
@@ -9892,20 +10889,23 @@ func (js *jetStream) remapConsumerAssignments(accName string, sa *streamAssignme
 		} else if size > target {
 			size = target
 		}
-		// Leave the consumer alone if its peer set is unaffected.
-		if kept == len(consumerPeers) && kept == size {
-			// If the consumer has any peers the stream no longer has, or that still need
-			// to be peer-removed, we can't skip.
-			removals := slices.ContainsFunc(ca.Group.Peers, func(p string) bool {
-				if !slices.Contains(sa.Group.Peers, p) {
-					return true
-				}
-				return sa.Group.Desired != nil && slices.Contains(sa.Group.Desired.Removed, p) &&
-					(ca.Group.Desired == nil || !slices.Contains(ca.Group.Desired.Removed, p))
-			})
-			if !removals {
-				continue
+		// If the consumer has any peers the stream no longer has, or that still need
+		// to be peer-removed, we can't skip.
+		removals := slices.ContainsFunc(ca.Group.Peers, func(p string) bool {
+			if !slices.Contains(sa.Group.Peers, p) {
+				return true
 			}
+			return sa.Group.Desired != nil && slices.Contains(sa.Group.Desired.Removed, p) &&
+				(ca.Group.Desired == nil || !slices.Contains(ca.Group.Desired.Removed, p))
+		})
+		// Leave the consumer alone if its peer set is unaffected.
+		if kept == len(consumerPeers) && kept == size && !removals {
+			continue
+		}
+		// Removals can't wait, but a move is held until enough desired peers are members.
+		if holdMoves && !removals {
+			done = false
+			continue
 		}
 
 		// Drop peers that are no longer part of the stream. If moving, the tail MUST be the new peer set.
@@ -9919,6 +10919,8 @@ func (js *jetStream) remapConsumerAssignments(accName string, sa *streamAssignme
 		if len(newPeers) < target {
 			backfill := copyStrings(targetPeers)
 			rand.Shuffle(len(backfill), func(i, j int) { backfill[i], backfill[j] = backfill[j], backfill[i] })
+			// Members hold the stream's data, the other desired peers only fill up what's left.
+			sa.Group.Desired.preferMembers(backfill)
 			for _, p := range backfill {
 				if len(newPeers) >= target {
 					break
@@ -9969,6 +10971,7 @@ func (js *jetStream) remapConsumerAssignments(accName string, sa *streamAssignme
 			return true
 		})
 		cca.Group.Desired.addRemoved(dropped)
+		cca.Group.Desired.removeMembers(dropped, cca.Group.Peers)
 		// If a consumer lost all of its peers to removal.
 		if len(cca.Group.Peers) == 0 {
 			// Delete it if ephemeral.
@@ -9978,6 +10981,9 @@ func (js *jetStream) remapConsumerAssignments(accName string, sa *streamAssignme
 			}
 			// Durable immediately jumps to the desired peers.
 			cca.Group.Peers = newPeers
+			// Nobody is left to add them, they start the group as members.
+			cca.Group.Desired.Members = copyStrings(cca.Group.Peers)
+			cca.Group.ScaleUp = false
 		}
 		// We can not propose here before the stream itself so we collect them.
 		consumers = append(consumers, cca)
@@ -10085,8 +11091,10 @@ func (e *selectPeerError) accumulate(eAdd *selectPeerError) {
 
 // selectPeerGroup will select a group of peers to start a raft group.
 // when peers exist already the unique tag prefix check for the replaceFirstExisting will be skipped
+// haCost is charged to each newly selected peer, minus haCounted, to enforce max_ha_assets, a zero cost skips it.
+// Enforcement is best-effort, system-driven peer-removes, cancel move rollbacks and consumer remaps may exceed it.
 // js lock should be held.
-func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamConfig, existing []string, replaceFirstExisting int, ignore []string) ([]string, *selectPeerError) {
+func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamConfig, existing []string, replaceFirstExisting int, ignore []string, haCost int, haCounted map[string]int) ([]string, *selectPeerError) {
 	if cluster == _EMPTY_ || cfg == nil {
 		return nil, &selectPeerError{misc: true}
 	}
@@ -10117,8 +11125,21 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 		id    string
 		avail uint64
 		off   bool
+		lag   bool
 		ha    int
 		ns    int
+	}
+	// Prefer online servers to offline ones, and caught up servers to lagging ones.
+	cmpAvailability := func(i, j wn) int {
+		rank := func(n wn) int {
+			if n.off {
+				return 2
+			} else if n.lag {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Compare(rank(i), rank(j))
 	}
 
 	var nodes []wn
@@ -10180,25 +11201,6 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 		ip = make(map[string]struct{})
 		for _, p := range ignore {
 			ip[p] = struct{}{}
-		}
-	}
-
-	// Grab the number of streams and HA assets currently assigned to each peer.
-	// HAAssets under usage is async, so calculate here in realtime based on assignments.
-	peerStreams := make(map[string]int, len(peers))
-	peerHA := make(map[string]int, len(peers))
-	for _, asa := range cc.streams {
-		for _, sa := range asa {
-			if sa.unsupported != nil {
-				continue
-			}
-			isHA := len(sa.Group.Peers) > 1
-			for _, peer := range sa.Group.Peers {
-				peerStreams[peer]++
-				if isHA {
-					peerHA[peer]++
-				}
-			}
 		}
 	}
 
@@ -10301,10 +11303,12 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 			err.noStorage = true
 			continue
 		}
-		// HAAssets contain _meta_ which we want to ignore, hence > and not >=.
-		if maxHaAssets > 0 && ni.stats != nil && ni.stats.HAAssets > maxHaAssets {
+		// Only HA (R>1) assets count towards max_ha_assets.
+		pa := cc.peerAssets[p.ID]
+		ha := pa.ha
+		if maxHaAssets > 0 && haCost > 0 && ha-haCounted[p.ID]+haCost > maxHaAssets {
 			s.Warnf("Peer selection: discard %s@%s (HA Asset Count: %d) exceeds max ha asset limit of %d for stream placement",
-				ni.name, ni.cluster, ni.stats.HAAssets, maxHaAssets)
+				ni.name, ni.cluster, ha-haCounted[p.ID], maxHaAssets)
 			err.misc = true
 			continue
 		}
@@ -10323,7 +11327,7 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 			}
 		}
 		// Add to our list of potential nodes.
-		nodes = append(nodes, wn{p.ID, available, ni.offline, peerHA[p.ID], peerStreams[p.ID]})
+		nodes = append(nodes, wn{p.ID, available, ni.offline, !cc.meta.IsFollowerCaughtUp(p.ID), ha, pa.streams})
 		if !ni.offline {
 			onlinePeers++
 		}
@@ -10344,13 +11348,8 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 	}
 	// Sort based on available from most to least, breaking ties by number of total streams assigned to the peer.
 	slices.SortFunc(nodes, func(i, j wn) int {
-		// Prefer online servers to offline ones.
-		if i.off != j.off {
-			if i.off {
-				return 1
-			} else {
-				return -1
-			}
+		if c := cmpAvailability(i, j); c != 0 {
+			return c
 		}
 		if i.avail == j.avail {
 			return cmp.Compare(i.ns, j.ns)
@@ -10360,13 +11359,8 @@ func (cc *jetStreamCluster) selectPeerGroup(r int, cluster string, cfg *StreamCo
 	// If we are placing a replicated stream, let's sort based on HAAssets, as that is more important to balance.
 	if cfg.Replicas > 1 {
 		slices.SortStableFunc(nodes, func(i, j wn) int {
-			// Prefer online servers to offline ones.
-			if i.off != j.off {
-				if i.off {
-					return 1
-				} else {
-					return -1
-				}
+			if c := cmpAvailability(i, j); c != 0 {
+				return c
 			}
 			return cmp.Compare(i.ha, j.ha)
 		})
@@ -10419,6 +11413,12 @@ func (js *jetStream) tieredStreamAndReservationCount(accName, tier string, cfg *
 // createGroupForStream will create a group for assignment for the stream.
 // Lock should be held.
 func (js *jetStream) createGroupForStream(ci *ClientInfo, cfg *StreamConfig) (*raftGroup, *selectPeerError) {
+	return js.createGroupForStreamWithHACounted(ci, cfg, nil)
+}
+
+// createGroupForStreamWithHACounted is createGroupForStream, without charging the HA assets in haCounted again.
+// Lock should be held.
+func (js *jetStream) createGroupForStreamWithHACounted(ci *ClientInfo, cfg *StreamConfig, haCounted map[string]int) (*raftGroup, *selectPeerError) {
 	replicas := cfg.Replicas
 	if replicas == 0 {
 		replicas = 1
@@ -10438,8 +11438,9 @@ func (js *jetStream) createGroupForStream(ci *ClientInfo, cfg *StreamConfig) (*r
 
 	// Need to create a group here.
 	errs := &selectPeerError{}
+	haCost := cc.streamHACost(ci.serviceAccount(), cfg)
 	for _, cn := range clusters {
-		peers, err := cc.selectPeerGroup(replicas, cn, cfg, nil, 0, nil)
+		peers, err := cc.selectPeerGroup(replicas, cn, cfg, nil, 0, nil, haCost, haCounted)
 		if len(peers) < replicas {
 			errs.accumulate(err)
 			continue
@@ -10517,18 +11518,15 @@ func (s *Server) jsClusteredStreamRequest(ci *ClientInfo, acc *Account, subject,
 
 	// Capture if we have existing/inflight assignment first.
 	if osa := js.streamAssignmentOrInflight(acc.Name, cfg.Name); osa != nil {
+		// The config of an unsupported stream may only be partially decoded.
+		if osa.unsupported != nil {
+			resp.Error = NewJSStreamOfflineReasonError(errors.New(osa.unsupported.reason))
+			s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
+			return
+		}
 		copyStreamMetadata(cfg, osa.Config)
 		// Set the index name on both to ensure the DeepEqual works
-		currentIName := make(map[string]struct{})
-		for _, s := range osa.Config.Sources {
-			currentIName[s.iname] = struct{}{}
-		}
-		for _, s := range cfg.Sources {
-			s.setIndexName()
-			if _, ok := currentIName[s.iname]; !ok {
-				s.iname = _EMPTY_
-			}
-		}
+		matchSourceIndexNames(cfg, osa.Config)
 		if !reflect.DeepEqual(osa.Config, cfg) {
 			resp.Error = NewJSStreamNameExistError()
 			s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
@@ -10683,6 +11681,8 @@ func (s *Server) jsClusteredStreamCancelMoveLocked(osa *streamAssignment, accNam
 	// Record it, so the rollback reports the same target while it converges.
 	if csa.Group.Desired.Origin == nil {
 		csa.Group.Desired.Origin = origin
+		// Only the peers it started from are known to hold the data.
+		csa.Group.Desired.Members = copyStrings(origin.Peers)
 	}
 	if err := cc.meta.Propose(cc.term, encodeUpdateStreamAssignment(csa)); err != nil {
 		return
@@ -10717,6 +11717,13 @@ func (s *Server) jsClusteredStreamUpdateRequestLocked(ci *ClientInfo, acc *Accou
 	osa := js.streamAssignmentOrInflight(acc.Name, cfg.Name)
 	if osa == nil {
 		resp.Error = NewJSStreamNotFoundError()
+		s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
+		return
+	}
+
+	// The config of an unsupported stream may only be partially decoded.
+	if osa.unsupported != nil {
+		resp.Error = NewJSStreamOfflineReasonError(errors.New(osa.unsupported.reason))
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
 		return
 	}
@@ -10846,7 +11853,8 @@ func (s *Server) jsClusteredStreamUpdateRequestLocked(ci *ClientInfo, acc *Accou
 	}
 	if isMoveRequest {
 		if len(peerSet) == 0 {
-			nrg, err := js.createGroupForStream(ci, newCfg)
+			// Peers that already host the stream don't gain its HA assets again.
+			nrg, err := js.createGroupForStreamWithHACounted(ci, newCfg, cc.streamHAAssetsByPeer(acc.Name, newCfg.Name))
 			if err != nil {
 				resp.Error = NewJSClusterNoPeersError(err)
 				s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
@@ -10891,7 +11899,18 @@ func (s *Server) jsClusteredStreamUpdateRequestLocked(ci *ClientInfo, acc *Accou
 					rg.Cluster = ci.Cluster
 				}
 			}
-			peers, err := cc.selectPeerGroup(newCfg.Replicas, rg.Cluster, newCfg, currentPeers, 0, nil)
+			// If the stream wasn't HA yet, the existing peers also gain HA assets.
+			haCost := cc.streamHACost(acc.Name, newCfg)
+			if osa.Config.Replicas <= 1 {
+				if peer, exceeded := cc.exceedsMaxHAAssets(currentPeers, haCost); exceeded {
+					s.Warnf("%s (HA Asset Count: %d) exceeds max ha asset limit for stream '%s > %s' scale up",
+						s.serverNameForNode(peer), cc.peerAssets[peer].ha, acc.Name, newCfg.Name)
+					resp.Error = NewJSInsufficientResourcesError()
+					s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
+					return
+				}
+			}
+			peers, err := cc.selectPeerGroup(newCfg.Replicas, rg.Cluster, newCfg, currentPeers, 0, nil, haCost, nil)
 			if err != nil {
 				resp.Error = NewJSClusterNoPeersError(err)
 				s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
@@ -10929,6 +11948,15 @@ func (s *Server) jsClusteredStreamUpdateRequestLocked(ci *ClientInfo, acc *Accou
 
 	// A retention change must go through desired state, so consumers (if any) can be scaled first.
 	if isRetentionChange {
+		// Consumers remapped to the stream's replicas are reserved on the stream's peers as soon as it's proposed,
+		// those aren't checked by a scale up. A pending scale down keeps all its peers until the leader selects.
+		if peer, exceeded := cc.exceedsMaxHAAssetsForConsumers(acc.Name, osa, &streamAssignment{Group: rg, Config: newCfg}); exceeded {
+			s.Warnf("%s (HA Asset Count: %d) exceeds max ha asset limit for stream '%s > %s' retention change",
+				s.serverNameForNode(peer), cc.peerAssets[peer].ha, acc.Name, newCfg.Name)
+			resp.Error = NewJSInsufficientResourcesError()
+			s.sendAPIErrResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(&resp))
+			return
+		}
 		var converged bool
 		// Only register the retention if any consumers need to be remapped (or we already had desired state).
 		if rg.Desired == nil {
@@ -11005,16 +12033,19 @@ func (s *Server) jsClusteredStreamPurgeRequest(
 		return
 	}
 
-	if n := sa.Group.node; n != nil {
+	js.mu.Unlock()
+
+	// Keep the write mode until the purge is done or proposed.
+	mset.writeMu.RLock()
+	defer mset.writeMu.RUnlock()
+	mset.mu.RLock()
+	n, term := mset.clusteredNode(), mset.term
+	mset.mu.RUnlock()
+	if n != nil {
 		sp := encodeStreamPurge(&streamPurge{Stream: stream, LastSeq: mset.state().LastSeq, Subject: subject, Reply: reply, Client: ci, Request: preq})
-		js.mu.Unlock()
-		mset.mu.RLock()
-		term := mset.term
-		mset.mu.RUnlock()
 		n.Propose(term, sp)
 		return
 	}
-	js.mu.Unlock()
 
 	var resp = JSApiStreamPurgeResponse{ApiResponse: ApiResponse{Type: JSApiStreamPurgeResponseType}}
 	purged, err := mset.purge(preq)
@@ -11079,6 +12110,10 @@ func (s *Server) jsClusteredStreamRestoreRequest(
 	sa := &streamAssignment{Group: rg, Sync: syncSubjForStream(), Config: &cfg, Subject: subject, Reply: reply, Client: ci, Created: time.Now().UTC()}
 	// Now add in our restore state and pre-select a peer to handle the actual receipt of the snapshot.
 	sa.Restore = &req.State
+	// Set ScaleUp to prevent other members from winning the initial election.
+	// The preferred node clears its ScaleUp state through CampaignImmediately
+	// in createRaftGroup.
+	rg.ScaleUp = true
 	if err := cc.meta.Propose(cc.term, encodeAddStreamAssignment(sa)); err != nil {
 		return
 	}
@@ -11105,9 +12140,10 @@ func (s *Server) allPeersOffline(rg *raftGroup) bool {
 // they are to keep when scaling a raft group down, most preferable first:
 //  1. the current leader, if known and a candidate
 //  2. peers in the current peer set that are online, least lag first
-//  3. peers in the current peer set that are offline, least lag first
-//  4. peers not in the current peer set, these are treated as offline
-func (s *Server) sortScaleDownPeers(curLeader string, current []*Peer, candidates []string) []string {
+//  3. peers not in the current peer set that are caught up on our log
+//  4. peers in the current peer set that are offline, least lag first
+//  5. peers not in the current peer set, these are treated as offline
+func (s *Server) sortScaleDownPeers(n RaftNode, curLeader string, current []*Peer, candidates []string) []string {
 	peers := make(map[string]*Peer, len(current))
 	for _, p := range current {
 		peers[p.ID] = p
@@ -11127,7 +12163,12 @@ func (s *Server) sortScaleDownPeers(curLeader string, current []*Peer, candidate
 		}
 		p := peers[id]
 		if p == nil {
-			ranks[id] = rank{tier: 3}
+			// A caught up learner holds the log, so it's kept over a member that's offline.
+			if n.IsFollowerCaughtUp(id) {
+				ranks[id] = rank{tier: 2}
+			} else {
+				ranks[id] = rank{tier: 4}
+			}
 			continue
 		}
 		// Unknown peers are treated as offline.
@@ -11136,7 +12177,7 @@ func (s *Server) sortScaleDownPeers(curLeader string, current []*Peer, candidate
 			offline = si.(nodeInfo).offline
 		}
 		if offline {
-			ranks[id] = rank{tier: 2, lag: p.Lag}
+			ranks[id] = rank{tier: 3, lag: p.Lag}
 		} else {
 			ranks[id] = rank{tier: 1, lag: p.Lag}
 		}
@@ -11155,10 +12196,10 @@ func (s *Server) sortScaleDownPeers(curLeader string, current []*Peer, candidate
 
 // Select the peers to keep when scaling a raft group down to replicas.
 // The current leader, if known and a candidate, is always kept. Online peers
-// with the least lag are preferred, but we will fall back to offline peers to
-// honor the requested replica count.
-func (s *Server) selectScaleDownPeers(curLeader string, current []*Peer, peers []string, replicas int) []string {
-	sorted := s.sortScaleDownPeers(curLeader, current, peers)
+// with the least lag are preferred, then caught up learners, but we will fall
+// back to offline peers to honor the requested replica count.
+func (s *Server) selectScaleDownPeers(n RaftNode, curLeader string, current []*Peer, peers []string, replicas int) []string {
+	sorted := s.sortScaleDownPeers(n, curLeader, current, peers)
 	if len(sorted) > replicas {
 		sorted = sorted[:replicas]
 	}
@@ -11169,7 +12210,7 @@ func (s *Server) selectScaleDownPeers(curLeader string, current []*Peer, peers [
 // remove during scale-down: peers unknown to the group first, then offline
 // peers, then online peers with the most lag. The current leader, if among the
 // candidates, is picked last so leadership is transferred at most once.
-func (s *Server) selectPeerToRemove(curLeader string, current []*Peer, remaining, hosted []string) string {
+func (s *Server) selectPeerToRemove(n RaftNode, curLeader string, current []*Peer, remaining, hosted []string) string {
 	// A peer that still hosts a consumer keeps serving the stream's data until the
 	// consumer has migrated off, so it's not up for removal yet.
 	remaining = slices.DeleteFunc(remaining, func(peer string) bool {
@@ -11178,7 +12219,7 @@ func (s *Server) selectPeerToRemove(curLeader string, current []*Peer, remaining
 	if len(remaining) == 0 {
 		return _EMPTY_
 	}
-	sorted := s.sortScaleDownPeers(curLeader, current, remaining)
+	sorted := s.sortScaleDownPeers(n, curLeader, current, remaining)
 	if len(sorted) == 0 {
 		return _EMPTY_
 	}
@@ -11190,13 +12231,12 @@ func (s *Server) selectPeerToRemove(curLeader string, current []*Peer, remaining
 // voters; we always count ourselves. This is the removal counterpart to the
 // quorum check in selectPeerToAdd.
 func (s *Server) canRemovePeer(ourPeerId, remove string, actual []*Peer) bool {
-	cutoff := time.Now().Add(-hbInterval * 3)
 	var voters int
 	for _, p := range actual {
 		if p.ID == remove {
 			continue
 		}
-		heard := p.ID == ourPeerId || (!p.Last.IsZero() && p.Last.After(cutoff))
+		heard := p.ID == ourPeerId || withinLiveWindow(p.Last)
 		if p.Current && heard {
 			voters++
 		}
@@ -11205,55 +12245,82 @@ func (s *Server) canRemovePeer(ourPeerId, remove string, actual []*Peer) bool {
 }
 
 // selectPeerToAdd picks the peer from candidates that is most preferable to
-// add during a migration: the one we heard from most recently. An unheard
-// candidate is only picked if the live members still form a quorum in the
-// grown group, so adding an offline peer can't stall it. Empty if no peer
-// can be added safely right now.
-func (s *Server) selectPeerToAdd(n RaftNode, ourPeerId string, current []*Peer, candidates []string) string {
+// add during a migration: the caught up one we heard from most recently. An
+// unheard candidate is only picked if the live members still form a quorum in
+// the grown group, so adding an offline peer can't stall it. Empty if no peer
+// can be added safely right now, also reporting if that's because a live
+// candidate is still catching up.
+func (s *Server) selectPeerToAdd(n RaftNode, ourPeerId string, current []*Peer, candidates []string) (string, bool) {
 	if len(candidates) == 0 {
-		return _EMPTY_
+		return _EMPTY_, false
 	}
-	cutoff := time.Now().Add(-hbInterval * 3)
-	heard := func(ts time.Time) bool { return !ts.IsZero() && ts.After(cutoff) }
 	online := func(peer string) bool {
 		si, ok := s.nodeToInfo.Load(peer)
 		return ok && si != nil && !si.(nodeInfo).offline
 	}
-	// Prefer the candidate we've heard from most recently.
-	add, last := _EMPTY_, time.Time{}
+	// As the only member our writes don't wait on anyone, so a learner may never catch up while they continue.
+	soleMember := len(current) == 1 && current[0].ID == ourPeerId
+	// Prefer the most caught up candidate, then the one we've heard from most recently.
+	add, most, last, catchingUp := _EMPTY_, uint64(0), time.Time{}, false
 	for _, peer := range candidates {
-		if ts := n.LastHeardFromPeer(peer); online(peer) && heard(ts) && ts.After(last) {
-			add, last = peer, ts
+		if ts := n.LastHeardFromFollower(peer); online(peer) && withinLiveWindow(ts) {
+			index, since := n.LearnerProgress(peer)
+			// Only added once caught up as a learner, so a lagging member doesn't hold up quorum.
+			caughtUp := n.IsFollowerCaughtUp(peer)
+			// As the only member, replication may be too slow to catch up with our writes.
+			// So we eventually add the first peer anyway.
+			if !caughtUp && soleMember {
+				caughtUp = index > 0 && !since.IsZero() && time.Since(since) >= migrateFirstPeerGrace
+			}
+			if !caughtUp {
+				catchingUp = true
+			} else if add == _EMPTY_ || index > most || (index == most && ts.After(last)) {
+				add, most, last = peer, index, ts
+			}
 		}
 	}
 	if add != _EMPTY_ {
-		return add
+		return add, false
+	} else if catchingUp {
+		return _EMPTY_, true
 	}
 	// Otherwise, only add a peer if the members we've recently heard from can
 	// still reach quorum after the group has grown.
 	live := 0
 	for _, p := range current {
-		if p.ID == ourPeerId || (online(p.ID) && heard(p.Last)) {
+		if p.ID == ourPeerId || (online(p.ID) && withinLiveWindow(p.Last)) {
 			live++
 		}
 	}
 	if quorum := (len(current)+1)/2 + 1; live >= quorum {
-		return candidates[0]
+		return candidates[0], false
 	}
-	return _EMPTY_
+	return _EMPTY_, false
+}
+
+// stepDownCandidates returns the current desired peers, other than ourselves, that hold the stream's
+// data. Nil members means the stream isn't converging, so all of its peers hold it.
+func stepDownCandidates(ourPeerId string, actual []*Peer, desiredPeers, members []string) []string {
+	var candidates []string
+	for _, p := range actual {
+		if p.ID != ourPeerId && p.Current && slices.Contains(desiredPeers, p.ID) && (members == nil || slices.Contains(members, p.ID)) {
+			candidates = append(candidates, p.ID)
+		}
+	}
+	return candidates
 }
 
 // selectStepDownPreferred picks the peer to transfer leadership to before the
 // current leader removes itself from the group: the most preferable member of
 // the desired peer set. Empty if no desired peer is part of the group yet.
-func (s *Server) selectStepDownPreferred(ourPeerId string, current []*Peer, desired []string) string {
+func (s *Server) selectStepDownPreferred(n RaftNode, ourPeerId string, current []*Peer, desired []string) string {
 	var candidates []string
 	for _, p := range current {
 		if p.ID != ourPeerId && slices.Contains(desired, p.ID) {
 			candidates = append(candidates, p.ID)
 		}
 	}
-	sorted := s.sortScaleDownPeers(_EMPTY_, current, candidates)
+	sorted := s.sortScaleDownPeers(n, _EMPTY_, current, candidates)
 	if len(sorted) == 0 {
 		return _EMPTY_
 	}
@@ -11653,19 +12720,22 @@ func (s *Server) jsClusteredMsgDeleteRequest(ci *ClientInfo, acc *Account, mset 
 		return
 	}
 
-	// Check for single replica items.
-	if n := sa.Group.node; n != nil {
-		md := encodeMsgDelete(&streamMsgDelete{Seq: req.Seq, NoErase: req.NoErase, Stream: stream, Subject: subject, Reply: reply, Client: ci})
-		js.mu.Unlock()
-		mset.mu.RLock()
-		term := mset.term
-		mset.mu.RUnlock()
-		n.Propose(term, md)
-		return
-	}
 	js.mu.Unlock()
 
 	if mset == nil {
+		return
+	}
+
+	// Keep the write mode until the delete is done or proposed.
+	mset.writeMu.RLock()
+	defer mset.writeMu.RUnlock()
+	mset.mu.RLock()
+	n, term := mset.clusteredNode(), mset.term
+	mset.mu.RUnlock()
+	// Check for single replica items.
+	if n != nil {
+		md := encodeMsgDelete(&streamMsgDelete{Seq: req.Seq, NoErase: req.NoErase, Stream: stream, Subject: subject, Reply: reply, Client: ci})
+		n.Propose(term, md)
 		return
 	}
 
@@ -11687,10 +12757,21 @@ func (s *Server) jsClusteredMsgDeleteRequest(ci *ClientInfo, acc *Account, mset 
 	s.sendAPIResponse(ci, acc, subject, reply, string(rmsg), s.jsonResponse(resp))
 }
 
+// proposalConfigJSON returns the stream config to include in a proposal.
+// The config of an unsupported stream may only be partially decoded.
+// Its original JSON is kept instead.
+func (sa *streamAssignment) proposalConfigJSON() json.RawMessage {
+	if sa.unsupported != nil {
+		return sa.ConfigJSON
+	}
+	cfg, _ := json.Marshal(sa.Config)
+	return cfg
+}
+
 func encodeAddStreamAssignment(sa *streamAssignment) []byte {
 	csa := sa.clone()
 	csa.Client = csa.Client.forProposal()
-	csa.ConfigJSON, _ = json.Marshal(sa.Config)
+	csa.ConfigJSON = sa.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(assignStreamOp))
 	json.NewEncoder(&bb).Encode(csa)
@@ -11700,7 +12781,7 @@ func encodeAddStreamAssignment(sa *streamAssignment) []byte {
 func encodeUpdateStreamAssignment(sa *streamAssignment) []byte {
 	csa := sa.clone()
 	csa.Client = csa.Client.forProposal()
-	csa.ConfigJSON, _ = json.Marshal(sa.Config)
+	csa.ConfigJSON = sa.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(updateStreamOp))
 	json.NewEncoder(&bb).Encode(csa)
@@ -11710,7 +12791,7 @@ func encodeUpdateStreamAssignment(sa *streamAssignment) []byte {
 func encodeDeleteStreamAssignment(sa *streamAssignment) []byte {
 	csa := sa.clone()
 	csa.Client = csa.Client.forProposal()
-	csa.ConfigJSON, _ = json.Marshal(sa.Config)
+	csa.ConfigJSON = sa.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(removeStreamOp))
 	json.NewEncoder(&bb).Encode(csa)
@@ -11729,23 +12810,16 @@ func decodeStreamAssignment(s *Server, buf []byte) (*streamAssignment, error) {
 }
 
 func decodeStreamAssignmentConfig(s *Server, sa *streamAssignment) error {
-	var unsupported bool
-	var cfg StreamConfig
-	var err error
-	decoder := json.NewDecoder(bytes.NewReader(sa.ConfigJSON))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&cfg); err != nil {
-		unsupported = true
-		cfg = StreamConfig{}
-		if err2 := json.Unmarshal(sa.ConfigJSON, &cfg); err2 != nil {
-			return err2
-		}
+	cfg, strictErr, err := decodeConfig[StreamConfig](sa.ConfigJSON)
+	if err != nil {
+		return err
 	}
 	sa.Config = &cfg
 	fixCfgMirrorWithDedupWindow(sa.Config)
+	fixCfgUnsetStorage(sa.Config)
 
-	if unsupported || (sa.Config != nil && !supportsRequiredApiLevel(sa.Config.Metadata)) {
-		sa.unsupported = newUnsupportedStreamAssignment(s, sa, err)
+	if strictErr != nil || !supportsRequiredApiLevel(sa.Config.Metadata) {
+		sa.unsupported = newUnsupportedStreamAssignment(s, sa, strictErr)
 	}
 	return nil
 }
@@ -11768,12 +12842,12 @@ func decodeDeleteRange(buf []byte) (*DeleteRange, error) {
 
 // createGroupForConsumer will create a new group from same peer set as the stream.
 func (cc *jetStreamCluster) createGroupForConsumer(cfg *ConsumerConfig, sa *streamAssignment) (*raftGroup, *selectPeerError) {
-	if len(sa.Group.Peers) == 0 || cfg.Replicas > len(sa.Group.Peers) {
+	replicas := cfg.replicas(sa.Config)
+	// While the stream converges, a consumer must not span the peers it moves from and to.
+	peers := sa.placementPeers()
+	if len(peers) == 0 || cfg.Replicas > len(sa.Group.Peers) || replicas > len(peers) {
 		return nil, &selectPeerError{misc: true}
 	}
-
-	replicas := cfg.replicas(sa.Config)
-	peers := copyStrings(sa.Group.Peers)
 	var _ss [5]string
 	active := _ss[:0]
 
@@ -11798,6 +12872,16 @@ func (cc *jetStreamCluster) createGroupForConsumer(cfg *ConsumerConfig, sa *stre
 		}
 		// First shuffle the active peers and then select to account for replica = 1.
 		rand.Shuffle(len(active), func(i, j int) { active[i], active[j] = active[j], active[i] })
+		// Prefer caught up peers, since lagging ones would respond late.
+		n := 0
+		for i, peer := range active {
+			if cc.meta.IsFollowerCaughtUp(peer) {
+				active[i], active[n] = active[n], active[i]
+				n++
+			}
+		}
+		// While the stream converges, prefer its desired peers that are members, as they hold its data.
+		sa.Group.Desired.preferMembers(active)
 		peers = active[:replicas]
 	}
 	storage := sa.Config.Storage
@@ -11867,6 +12951,13 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 	sa := js.streamAssignmentOrInflight(acc.Name, stream)
 	if sa == nil {
 		resp.Error = NewJSStreamNotFoundError()
+		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+		return
+	}
+
+	// The config of an unsupported stream may only be partially decoded.
+	if sa.unsupported != nil {
+		resp.Error = NewJSStreamOfflineReasonError(errors.New(sa.unsupported.reason))
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
 		return
 	}
@@ -11965,6 +13056,12 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 	// if name was set by the user.
 	if oname != _EMPTY_ {
 		if ca = js.consumerAssignmentOrInflight(acc.Name, stream, oname); ca != nil {
+			// The config of an unsupported consumer may only be partially decoded.
+			if ca.unsupported != nil {
+				resp.Error = NewJSConsumerOfflineReasonError(errors.New(ca.unsupported.reason))
+				s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+				return
+			}
 			// Provided config might miss metadata, copy from existing config.
 			copyConsumerMetadata(cfg, ca.Config)
 
@@ -12020,7 +13117,7 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 			return
 		}
 		// Pick a preferred leader.
-		rg.setPreferred(s)
+		rg.setPreferredMember(s, sa.Group.Desired)
 
 		// Inherit cluster from stream.
 		rg.Cluster = sa.Group.Cluster
@@ -12040,22 +13137,14 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 				}
 			}
 		}
-		if len(rg.Peers) > 1 {
-			if maxHaAssets := s.getOpts().JetStreamLimits.MaxHAAssets; maxHaAssets != 0 {
-				for _, peer := range rg.Peers {
-					if ni, ok := s.nodeToInfo.Load(peer); ok {
-						ni := ni.(nodeInfo)
-						if stats := ni.stats; stats != nil && stats.HAAssets > maxHaAssets {
-							resp.Error = NewJSInsufficientResourcesError()
-							s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
-							s.Warnf("%s@%s (HA Asset Count: %d) exceeds max ha asset limit of %d"+
-								" for (durable) consumer %s placement on stream %s",
-								ni.name, ni.cluster, ni.stats.HAAssets, maxHaAssets, oname, stream)
-							return
-						}
-					}
-				}
-			}
+		// Check the peers the consumer is counted on, which can be the stream's desired peers if it's scaling up or moving.
+		if peer, exceeded := cc.exceedsMaxHAAssets(consumerHAPeers(sa, &consumerAssignment{Config: cfg, Group: rg}), 1); exceeded {
+			s.Warnf("%s (HA Asset Count: %d) exceeds max ha asset limit"+
+				" for consumer %s placement on stream %s",
+				s.serverNameForNode(peer), cc.peerAssets[peer].ha, oname, stream)
+			resp.Error = NewJSInsufficientResourcesError()
+			s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+			return
 		}
 
 		// Check if we are work queue policy.
@@ -12147,6 +13236,20 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 					}
 				}
 			}
+			// Peers not yet counting the consumer gain an HA asset, or all peers if it wasn't counted as HA yet.
+			// Interest and workqueue streams already count it on the stream's peers, before it's remapped.
+			haPeers := newPeerSet
+			if counted := consumerHAPeers(sa, ca); len(counted) > 0 {
+				haPeers = slices.DeleteFunc(copyStrings(newPeerSet), func(p string) bool { return slices.Contains(counted, p) })
+			}
+			if peer, exceeded := cc.exceedsMaxHAAssets(haPeers, 1); exceeded {
+				s.Warnf("%s (HA Asset Count: %d) exceeds max ha asset limit"+
+					" for consumer %s scale up on stream %s",
+					s.serverNameForNode(peer), cc.peerAssets[peer].ha, oname, stream)
+				resp.Error = NewJSInsufficientResourcesError()
+				s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+				return
+			}
 			// Single nodes are not recorded by the NRG layer so we can rename.
 			if len(ca.Group.Peers) == 1 && ca.Group.Desired == nil {
 				nca.Group.Name = groupNameForConsumer(newPeerSet, nca.Group.Storage)
@@ -12174,10 +13277,21 @@ func (s *Server) jsClusteredConsumerRequest(ci *ClientInfo, acc *Account, subjec
 	cc.trackInflightConsumerProposal(acc.Name, stream, ca, false)
 }
 
+// proposalConfigJSON returns the consumer config to include in a proposal.
+// The config of an unsupported consumer may only be partially decoded.
+// Its original JSON is kept instead.
+func (ca *consumerAssignment) proposalConfigJSON() json.RawMessage {
+	if ca.unsupported != nil {
+		return ca.ConfigJSON
+	}
+	cfg, _ := json.Marshal(ca.Config)
+	return cfg
+}
+
 func encodeAddConsumerAssignment(ca *consumerAssignment) []byte {
 	cca := ca.clone()
 	cca.Client = cca.Client.forProposal()
-	cca.ConfigJSON, _ = json.Marshal(ca.Config)
+	cca.ConfigJSON = ca.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(assignConsumerOp))
 	json.NewEncoder(&bb).Encode(cca)
@@ -12187,7 +13301,7 @@ func encodeAddConsumerAssignment(ca *consumerAssignment) []byte {
 func encodeDeleteConsumerAssignment(ca *consumerAssignment) []byte {
 	cca := ca.clone()
 	cca.Client = cca.Client.forProposal()
-	cca.ConfigJSON, _ = json.Marshal(ca.Config)
+	cca.ConfigJSON = ca.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(removeConsumerOp))
 	json.NewEncoder(&bb).Encode(cca)
@@ -12206,21 +13320,13 @@ func decodeConsumerAssignment(buf []byte) (*consumerAssignment, error) {
 }
 
 func decodeConsumerAssignmentConfig(ca *consumerAssignment) error {
-	var unsupported bool
-	var cfg ConsumerConfig
-	var err error
-	decoder := json.NewDecoder(bytes.NewReader(ca.ConfigJSON))
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&cfg); err != nil {
-		unsupported = true
-		cfg = ConsumerConfig{}
-		if err2 := json.Unmarshal(ca.ConfigJSON, &cfg); err2 != nil {
-			return err2
-		}
+	cfg, strictErr, err := decodeConfig[ConsumerConfig](ca.ConfigJSON)
+	if err != nil {
+		return err
 	}
 	ca.Config = &cfg
-	if unsupported || (ca.Config != nil && !supportsRequiredApiLevel(ca.Config.Metadata)) {
-		ca.unsupported = newUnsupportedConsumerAssignment(ca, err)
+	if strictErr != nil || !supportsRequiredApiLevel(ca.Config.Metadata) {
+		ca.unsupported = newUnsupportedConsumerAssignment(ca, strictErr)
 	}
 	return nil
 }
@@ -12228,7 +13334,7 @@ func decodeConsumerAssignmentConfig(ca *consumerAssignment) error {
 func encodeAddConsumerAssignmentCompressed(ca *consumerAssignment) []byte {
 	cca := ca.clone()
 	cca.Client = cca.Client.forProposal()
-	cca.ConfigJSON, _ = json.Marshal(ca.Config)
+	cca.ConfigJSON = ca.proposalConfigJSON()
 	var bb bytes.Buffer
 	bb.WriteByte(byte(assignCompressedConsumerOp))
 	s2e := s2.NewWriter(&bb)
@@ -12496,7 +13602,7 @@ func (mset *stream) processClusteredInboundMsg(subject, reply string, hdr, msg [
 	canRespond := !mset.cfg.NoAck && len(reply) > 0
 	name, stype := mset.cfg.Name, mset.cfg.Storage
 	discard, discardNewPer, maxMsgs, maxMsgsPer, maxBytes := mset.cfg.Discard, mset.cfg.DiscardNewPer, mset.cfg.MaxMsgs, mset.cfg.MaxMsgsPer, mset.cfg.MaxBytes
-	s, js, jsa, st, r, tierName, outq, node, term := mset.srv, mset.js, mset.jsa, mset.cfg.Storage, mset.cfg.Replicas, mset.tier, mset.outq, mset.node, mset.term
+	s, js, jsa, st, r, tierName, outq, node, term := mset.srv, mset.js, mset.jsa, mset.cfg.Storage, mset.cfg.Replicas, mset.tier, mset.outq, mset.clusteredNode(), mset.term
 	maxMsgSize, lseq := int(mset.cfg.MaxMsgSize), mset.lseq
 	isLeader, isSealed, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules := mset.isLeader(), mset.cfg.Sealed, mset.cfg.AllowRollup, mset.cfg.DenyPurge, mset.cfg.AllowMsgTTL, mset.cfg.AllowMsgCounter, mset.cfg.AllowMsgSchedules
 
@@ -12828,18 +13934,49 @@ func (mset *stream) catchupPeers() []string {
 // peerPositions is what the members of a group have told the leader about their stream state.
 // Owned by the stream's monitor routine, so it needs no locking.
 type peerPositions struct {
-	bar     uint64            // Minimum sequence peers must store to be considered caught up.
-	asked   time.Time         // When we last asked, so we don't request on every tick.
-	seqs    map[string]uint64 // Where each peer last said its store was.
-	retried bool              // Whether the free first retry is used up, later ones wait out migratePosAskInterval.
-	reply   string            // Inbox the answers come back on, empty while not listening.
-	sub     *subscription     // Subscription used to receive replies.
+	bar      uint64            // Minimum sequence peers must store to be considered caught up.
+	asked    time.Time         // When we last asked, so we don't request on every tick.
+	progress time.Time         // When a peer that's behind last reported progress, zero while not holding.
+	seqs     map[string]uint64 // Where each peer last said its store was.
+	retried  bool              // Whether the free first retry is used up, later ones wait out migratePosAskInterval.
+	reply    string            // Inbox the answers come back on, empty while not listening.
+	sub      *subscription     // Subscription used to receive replies.
 }
 
 // isCaughtUp reports whether a peer has caught up to at least the recorded bar.
 func (pos *peerPositions) isCaughtUp(peer string) bool {
 	seq, ok := pos.seqs[peer]
 	return ok && seq >= pos.bar
+}
+
+// isBehind reports whether a peer told us its store is short of the recorded bar.
+func (pos *peerPositions) isBehind(peer string) bool {
+	seq, ok := pos.seqs[peer]
+	return ok && seq < pos.bar
+}
+
+// holdForCatchup reports whether removing a live peer should wait for live desired peers
+// that are still catching up, for as long as they keep making progress.
+func (pos *peerPositions) holdForCatchup(ourPeerId, remove string, actual []*Peer, desiredPeers, catchups []string) bool {
+	live := func(p *Peer) bool { return p.ID == ourPeerId || withinLiveWindow(p.Last) }
+	var removeLive, behind bool
+	for _, p := range actual {
+		if p.ID == remove {
+			removeLive = live(p)
+		} else if p.ID != ourPeerId && live(p) && slices.Contains(desiredPeers, p.ID) &&
+			(slices.Contains(catchups, p.ID) || pos.isBehind(p.ID)) {
+			behind = true
+		}
+	}
+	// Removing a peer that's down doesn't cost us a copy.
+	if !removeLive || !behind {
+		pos.progress = time.Time{}
+		return false
+	}
+	if pos.progress.IsZero() {
+		pos.progress = time.Now()
+	}
+	return time.Since(pos.progress) < migrateCatchupStall
 }
 
 // record folds an answer in, reporting whether a peer we could not vouch for now is.
@@ -12850,6 +13987,10 @@ func (pos *peerPositions) record(resp *clusterStreamInfoResponse) bool {
 	was := pos.isCaughtUp(resp.Peer)
 	if pos.seqs == nil {
 		pos.seqs = make(map[string]uint64)
+	}
+	// A peer that's behind storing more than before is making progress.
+	if seq, ok := pos.seqs[resp.Peer]; ok && seq < pos.bar && resp.State.LastSeq > seq {
+		pos.progress = time.Now()
 	}
 	pos.seqs[resp.Peer] = resp.State.LastSeq
 	return !was && pos.isCaughtUp(resp.Peer)
@@ -12863,7 +14004,10 @@ func (pos *peerPositions) request(mset *stream, accName, streamName string) {
 	if pos.asked.IsZero() {
 		pos.bar = mset.state().LastSeq
 	} else if !pos.retried {
-		// The first retry isn't delayed, a fast catch up must not be penalized for the full timeout.
+		// The first retry comes sooner, a fast catch up must not be penalized for the full timeout.
+		if time.Since(pos.asked) < migratePosAskInterval/5 {
+			return
+		}
 		pos.retried = true
 	} else if time.Since(pos.asked) < migratePosAskInterval {
 		// Wait for timeout.
@@ -12892,7 +14036,7 @@ func (mset *stream) isCatchingUp() bool {
 // Determine if a non-leader is current.
 // Lock should be held.
 func (mset *stream) isCurrent() bool {
-	if mset.node == nil {
+	if !mset.isClustered() {
 		return true
 	}
 	return mset.node.Current() && !mset.catchup.Load()
