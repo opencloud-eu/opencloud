@@ -34,9 +34,14 @@ func init() {
 }
 
 type config struct {
-	Prefix                     string `mapstructure:"prefix"`
-	GatewaySvc                 string `mapstructure:"gatewaysvc"                    validate:"required"`
-	ExposeRecipientDisplayName bool   `mapstructure:"expose_recipient_display_name"`
+	Prefix                     string              `mapstructure:"prefix"`
+	GatewaySvc                 string              `mapstructure:"gatewaysvc"                    validate:"required"`
+	ExposeRecipientDisplayName bool                `mapstructure:"expose_recipient_display_name"`
+	StandardNotifications      bool                `docs:"false;Enable signed standard OCM notification ingress." mapstructure:"standard_notifications"`
+	NotificationsSignatureMode string              `docs:"permissive;Set strict to reject unsigned legacy notifications." mapstructure:"notifications_signature_mode"`
+	PublicURL                  string              `docs:";Public HTTPS URL used to verify notification request targets." mapstructure:"oc_url"`
+	Insecure                   bool                `docs:"false;Skip TLS certificate verification for outbound notification metadata requests." mapstructure:"insecure"`
+	NotificationPrivatePeers   map[string][]string `docs:";Map sender domains to explicit private IP addresses and ports allowed for notification metadata requests." mapstructure:"notification_private_peers"`
 }
 
 func (c *config) ApplyDefaults() {
@@ -96,6 +101,10 @@ func (s *svc) routerInit() error {
 // Close performs cleanup.
 func (s *svc) Close() error {
 	return nil
+}
+
+func (s *svc) NotificationIngressEnabled() bool {
+	return s.Conf.StandardNotifications
 }
 
 func (s *svc) Prefix() string {
