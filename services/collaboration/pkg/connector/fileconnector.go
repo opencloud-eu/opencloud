@@ -51,6 +51,14 @@ const (
 	lastModifiedTimeFormat = "2006-01-02T15:04:05.0000000Z"
 )
 
+// collaboraLastModifiedTime formats an mtime for Collabora's CheckFileInfo and
+// linkaccess. Collabora compares the times of a linked file as strings: from
+// CheckFileInfo, from linkaccess and from the web client, which registers the
+// file with its WebDAV mtime in whole seconds. So all of them use whole seconds.
+func collaboraLastModifiedTime(mtime *typesv1beta1.Timestamp) string {
+	return utils.TSToTime(mtime).UTC().Truncate(time.Second).Format(lastModifiedTimeFormat)
+}
+
 // FileConnectorService is the interface to implement the "Files"
 // endpoint. Basically lock operations on the file plus the CheckFileInfo.
 // All operations need a context containing a WOPI context and, optionally,
@@ -75,6 +83,9 @@ type FileConnectorService interface {
 	UnLock(ctx context.Context, lockID string) (*ConnectorResponse, error)
 	// CheckFileInfo will return the file information of the target file
 	CheckFileInfo(ctx context.Context) (*ConnectorResponse, error)
+	// LinkAccess resolves the persistent links of linked slides (Collabora
+	// remote links) to files the user can read.
+	LinkAccess(ctx context.Context, persistentLinks []string) (*ConnectorResponse, error)
 	// PutRelativeFileSuggested will create a new file based on the contents of the
 	// current file. Target is the filename that will be used for this
 	// new file.
@@ -1340,6 +1351,18 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
 		infoMap[fileinfo.KeyEditModePostMessage] = true
+
+		// whole seconds, the same time linkaccess answers with
+		if mtime := statRes.GetInfo().GetMtime(); mtime != nil {
+			infoMap[fileinfo.KeyLastModifiedTime] = collaboraLastModifiedTime(mtime)
+		}
+
+		// presentations can contain linked slides, which are resolved via linkaccess.
+		// Collabora only resolves them in views that can change the document.
+		if isPresentation(statRes.GetInfo().GetPath()) &&
+			wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+			infoMap[fileinfo.KeySupportsLinkAccess] = true
+		}
 	}
 
 	switch wopiContext.ViewMode {
