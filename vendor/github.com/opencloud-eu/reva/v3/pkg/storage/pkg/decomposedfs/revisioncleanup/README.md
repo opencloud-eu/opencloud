@@ -36,8 +36,8 @@ Each `X` is either
 
 - a plain number, which is a **number of revisions**, always counting from the newest one, or
 - a number with a unit suffix, which is a **duration**: `w` weeks, `d` days, `h` hours, `m` minutes, `s` seconds.
-  Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight (server time) instead of from now:
-  `1d` means the last 24 hours, `1D` means since yesterday 00:00, `0D` since today 00:00.
+  Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight instead of from now:
+  `1d` means the last 24 hours, `1D` means since yesterday 00:00, `0D` since today 00:00, in the local time zone of the server (see [Time zone](#time-zone)).
 
 | Strategy | Meaning | Example |
 |---|---|---|
@@ -61,11 +61,24 @@ Rules worth knowing:
   | last 30 days | one per day |
   | older | one per week |
 
+  The slots follow the calendar and the clock in the local time zone of the server (see [Time zone](#time-zone)): a day starts at midnight, also on the days with 23 or 25 hours when daylight saving time begins or ends, a week on Monday at midnight, and an hour at the full hour.
+
 - **A number of revisions is a total**, the protected revisions included: `7d, 10` keeps 10 revisions in total, not 10 on top of the ones from the last 7 days. Revisions within the protected range are never deleted, though, even if there are more of them.
 - **In `auto, N`, the number `N` applies first, then `auto` thins out what is left.** So `auto, 10` keeps *at most* 10 revisions, usually fewer, and sometimes fewer than `auto` alone: if the 10 newest revisions were all saved within the same minute yesterday, `auto, 10` keeps a single revision, while `auto` keeps one of those plus one per day before. It does *not* mean "thin out first, then keep the 10 newest of what is left". The same goes for a number in `X1, auto, N`.
 - **Two values of the same kind are rejected** in `X1, X2`, because one of them would have no effect: `5, 10` is the same as `10`, and `7d, 30d` is the same as `30d`. The error message names the equivalent single value.
 - **In `X1, auto, X2` with two values of the same kind, `X1` must be smaller than `X2`**, otherwise `auto` would never apply.
 - **`0` deletes all revisions.** Unlike `disable_versioning`, which only stops creating new revisions, this also removes the ones that have accumulated, over time (see [When the cleanup runs](#when-the-cleanup-runs) below).
+
+### Time zone
+
+All times of the cleanup are in the local time zone of the process that runs it: midnight for `D` and `W`, and the slots of `auto`.
+That time zone is the one of the `TZ` environment variable, or else the time zone of the system (`/etc/localtime`), or else UTC.
+To use UTC on a system with another time zone, run the process with `TZ=UTC`.
+Container images often have no time zone configured, and then use UTC.
+
+The times in the reasons of the cleanup (see [Logging](#logging)) are written with their offset to UTC, e.g. `2026-11-19T00:00:00+01:00`.
+
+An on-demand cleanup (`opencloud storage-users revisions cleanup`) runs in a process of its own: give it the same time zone as the server, otherwise it puts revisions into other slots than the server, and decides differently.
 
 ## How the age of a revision is measured
 
@@ -152,9 +165,9 @@ sum(increase(reva_revision_cleanup_purge_failures_total[1h])) > 0
 - At startup with background workers: one info line `revision cleanup: running in the background` with the strategy, workers, queue size, queue full policy and timeout.
 - Per cleaned file: one info line `revision cleanup: purged old revisions` with the strategy (`config`), the number and size of the deleted revisions, and how many revisions the file had. Nothing is logged for files where nothing was deleted.
 - Every deleted revision is logged at debug level (`revision cleanup: purged revision`), with its `size` and the `reason`: which rule of the strategy deleted it, and the boundary it was evaluated with. This is particularly useful to understand the time slots of `auto`. Examples:
-  - `deleted by "30d": older than 2026-09-14T10:00:00Z`
+  - `deleted by "30d": older than 2026-09-14T12:00:00+02:00`
   - `deleted by "10": beyond the 10 newest, counting the 3 protected ones`
-  - `deleted by "auto" (last hour): its slot of 1 minute starting 2026-10-14T09:05:00Z already keeps an older revision`
+  - `deleted by "auto" (last hour): its slot of 1 minute starting 2026-10-14T11:05:00+02:00 already keeps an older revision`
 - A revision dated in the future is logged as a warning (`revision cleanup: revision dated in the future, it counts as the newest one`), every time its file is cleaned up, and its reason ends in `dated in the future (...), so it counts as the newest`. Its time is when it was created, by the clock of the server, so this only happens when that clock was set back. Such a revision takes the first places of a number of revisions to keep, and no duration deletes it before its date has passed, which can make the cleanup delete the actual newest revisions instead: check the clock of the server.
 - With `drop`, or when `block` gives up after its timeout, a skipped cleanup is logged as a warning; on shutdown, the number of abandoned queued cleanups is logged.
 
