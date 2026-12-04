@@ -80,10 +80,42 @@ var defaultPolicy = []bucketPolicy{
 	},
 }
 
+// mondayEpoch is the number of the calendar day 2001-01-01, a Monday, counted from 1970-01-01:
+// slots of days are counted from it, so that slots of 7 days start on Mondays.
+var mondayEpoch = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC).Unix() / 86400
+
+// slotOf returns the start of the slot of the given length that t falls into, in the time zone
+// loc, and a key that tells the slots of that length apart.
+//
+// The slots follow the calendar and the wall clock of loc, not the UTC time: a slot of a day
+// starts at midnight in loc, also on days with 23 or 25 hours when daylight saving time begins or
+// ends, a slot of 7 days starts on Monday at midnight, and a slot of an hour starts at the full
+// hour of the wall clock, also in time zones with an offset of half an hour. When the clocks are
+// set back, the hour that repeats is a single slot of two hours.
+func slotOf(t time.Time, interval time.Duration, loc *time.Location) (time.Time, int64) {
+	const day = 24 * time.Hour
+	t = t.In(loc)
+	year, month, dayOfMonth := t.Date()
+	if interval >= day && interval%day == 0 {
+		days := int64(interval / day)
+		n := time.Date(year, month, dayOfMonth, 0, 0, 0, 0, time.UTC).Unix()/86400 - mondayEpoch
+		first := n - ((n%days)+days)%days
+		return time.Date(2001, time.January, 1+int(first), 0, 0, 0, 0, loc), first
+	}
+	// the wall clock time of t, written as UTC, so that Truncate cuts it at the full minutes or
+	// hours of the wall clock
+	wall := time.Date(year, month, dayOfMonth, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC).Truncate(interval)
+	start := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc)
+	return start, wall.UnixNano()
+}
+
 // evaluateRetention thins revisions across dynamic time tiers based on interval slots.
 // Every decision in the returned Plan comes with a reason that names the tier and, for tiers
 // with slots, the slot, so that the outcome of this not quite trivial bucket system can be
 // explained (e.g. in the debug log or in verbose output).
+//
+// The slots are those of the time zone of now, i.e. the local time zone of the server (see
+// slotOf), like the midnight of "1D" (see computeCutoffFromRetention).
 func evaluateRetention(revisions []Revision, policies []bucketPolicy, now time.Time) Plan {
 	// First, iterate over all revisions to group/sort them into discrete,
 	// mutually exclusive buckets (one revision can only ever be in one bucket).
@@ -148,8 +180,7 @@ func evaluateRetention(revisions []Revision, policies []bucketPolicy, now time.T
 			// duration of ${interval}, and then count the number of revisions in each slot
 			// to determine which to delete (or not)
 
-			// we will use unix nano timestamps as the keys for the map of slots,
-			// just as a performance improvement to avoid using time.Duration objects
+			// the number of revisions kept in each slot, by the key of the slot (see slotOf)
 			slotCounts := make(map[int64]int)
 
 			// The oldest revisions of each slot are kept, so the revisions are visited oldest
@@ -159,12 +190,11 @@ func evaluateRetention(revisions []Revision, policies []bucketPolicy, now time.T
 			// for months as soon as the file is saved twice within the same slot, keeping only
 			// the content of the few seconds in between.
 			for _, rev := range slices.Backward(items) {
-				// we take the revision's time, but truncate it to the interval for this
-				// bucket (e.g. 1m or 1h), in order to count how many revisions we have
-				// in each slot within the bucket; note that we also transform the
-				// time.Duration into an int64 to use that as the key in the slot map
-				slotKey := rev.CreationTime().Truncate(policy.interval).UnixNano()
-				slot := fmt.Sprintf("its slot of %s starting %s", humanDuration(policy.interval), formatTime(time.Unix(0, slotKey).UTC()))
+				// the slot of the interval of this bucket (e.g. 1m or 1h) that the revision
+				// was created in, in order to count how many revisions we have in each slot
+				// within the bucket
+				start, slotKey := slotOf(rev.CreationTime(), policy.interval, now.Location())
+				slot := fmt.Sprintf("its slot of %s starting %s", humanDuration(policy.interval), formatTime(start))
 
 				count := slotCounts[slotKey]
 				switch {
