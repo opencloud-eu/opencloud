@@ -32,6 +32,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/wellknown"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification/peer"
 	"github.com/pkg/errors"
 )
 
@@ -92,31 +93,10 @@ func refuseNonPublicAddr(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !isPublicIP(ip) {
+	if ip == nil || !peer.IsPublicIP(ip) {
 		return errtypes.BadRequest("refusing to connect to non-public address " + address)
 	}
 	return nil
-}
-
-// 64:ff9b::/96 embeds an IPv4 address in its low 32 bits (RFC 6052), so on a
-// NAT64 network it can still reach internal hosts.
-var nat64WellKnownPrefix = net.IPNet{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)}
-
-func isPublicIP(ip net.IP) bool {
-	if nat64WellKnownPrefix.Contains(ip) {
-		v6 := ip.To16()
-		return isPublicIP(net.IPv4(v6[12], v6[13], v6[14], v6[15]))
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
-		return false
-	}
-	// 100.64.0.0/10 is carrier-grade NAT, which net.IP.IsPrivate does not cover
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1]&0xc0 == 64 {
-		return false
-	}
-	return true
 }
 
 // Discover returns the OCM discovery information for a remote endpoint.

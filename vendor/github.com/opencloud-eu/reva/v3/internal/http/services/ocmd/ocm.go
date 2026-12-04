@@ -34,9 +34,14 @@ func init() {
 }
 
 type config struct {
-	Prefix                     string `mapstructure:"prefix"`
-	GatewaySvc                 string `mapstructure:"gatewaysvc"                    validate:"required"`
-	ExposeRecipientDisplayName bool   `mapstructure:"expose_recipient_display_name"`
+	Prefix                     string              `mapstructure:"prefix"`
+	GatewaySvc                 string              `mapstructure:"gatewaysvc"                    validate:"required"`
+	ExposeRecipientDisplayName bool                `mapstructure:"expose_recipient_display_name"`
+	HTTPSig                    bool                `docs:"false;Enable OCM HTTP signature verification." mapstructure:"http_sig"`
+	HTTPSigMode                string              `docs:"permissive;Set the OCM HTTP signature verification policy to permissive or strict." mapstructure:"http_sig_mode"`
+	Endpoint                   string              `docs:";Public HTTPS endpoint used to verify OCM request targets." mapstructure:"endpoint"`
+	Insecure                   bool                `docs:"false;Skip TLS certificate verification for outbound OCM metadata requests." mapstructure:"insecure"`
+	HTTPSigPrivatePeers        map[string][]string `docs:";Map sender domains to explicit private IP addresses and ports allowed for OCM metadata requests." mapstructure:"http_sig_private_peers"`
 }
 
 func (c *config) ApplyDefaults() {
@@ -96,6 +101,10 @@ func (s *svc) routerInit() error {
 // Close performs cleanup.
 func (s *svc) Close() error {
 	return nil
+}
+
+func (s *svc) NotificationIngressEnabled() bool {
+	return s.Conf.HTTPSig
 }
 
 func (s *svc) Prefix() string {

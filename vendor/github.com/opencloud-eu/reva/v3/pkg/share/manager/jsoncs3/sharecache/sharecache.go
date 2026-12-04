@@ -258,7 +258,7 @@ func (c *Cache) List(ctx context.Context, id utils.FilenameEncoder) (map[string]
 
 	for ssid, cached := range us.UserShares {
 		r[ssid] = SpaceShareIDs{
-			IDs: maps.Clone(cached.IDs),
+			IDs: maps.Clone(cached.IDs), //nolint:govet // The inline analyzer cannot handle inferred type parameters here.
 		}
 	}
 	return r, nil

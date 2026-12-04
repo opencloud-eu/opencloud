@@ -91,7 +91,7 @@ func getSystemInfoMetricsLabels(root string, i interface{}) sysInfoMetricsLabels
 
 		// Check if the field is either a struct or a pointer to a struct; in that case, process the field recursively
 		f := v.Field(i)
-		if f.Kind() == reflect.Struct || (f.Kind() == reflect.Ptr && f.Elem().Kind() == reflect.Struct) {
+		if f.Kind() == reflect.Struct || (f.Kind() == reflect.Pointer && f.Elem().Kind() == reflect.Struct) {
 			// Merge labels recursively
 			for key, val := range getSystemInfoMetricsLabels(fieldName, f.Interface()) {
 				labels[key] = val

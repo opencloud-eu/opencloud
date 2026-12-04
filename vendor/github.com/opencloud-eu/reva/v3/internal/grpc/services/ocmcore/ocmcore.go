@@ -32,11 +32,13 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
+	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/rs/zerolog"
@@ -70,6 +72,7 @@ type service struct {
 	conf        *config
 	repo        share.Repository
 	eventStream events.Stream
+	attester    *notification.Attester
 	log         *zerolog.Logger
 }
 
@@ -102,10 +105,13 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 		return nil, err
 	}
 
+	// Legacy deployments can run without an attestation key. Their RPCs reject attestations.
+	attester, _ := notification.NewAttester(sharedconf.GetJWTSecret(""))
 	service := &service{
-		conf: &c,
-		repo: repo,
-		log:  log,
+		attester: attester,
+		conf:     &c,
+		repo:     repo,
+		log:      log,
 	}
 
 	if c.Events.Endpoint != "" {
@@ -150,8 +156,8 @@ func (s *service) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCM
 				UserId: req.ShareWith,
 			},
 		},
-		ResourceType: req.ResourceType,
-		ShareType:    req.ShareType,
+		ResourceType: req.ResourceType, //nolint:staticcheck // Preserve the resource type for legacy CS3 OCM consumers.
+		ShareType:    req.ShareType,    //nolint:staticcheck // Preserve the share type for legacy CS3 OCM consumers.
 		Owner:        req.Owner,
 		Creator:      req.Sender,
 		Protocols:    req.Protocols,
@@ -199,6 +205,10 @@ func (s *service) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCM
 }
 
 func (s *service) UpdateOCMCoreShare(ctx context.Context, req *ocmcore.UpdateOCMCoreShareRequest) (*ocmcore.UpdateOCMCoreShareResponse, error) {
+	if claims, attested := s.notificationClaims(req.GetOpaque(), notification.PermissionChange); attested {
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: s.updateAttestedShare(ctx, claims)}, nil
+	}
+
 	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
 	if grantee == "" {
 		return nil, errtypes.UserRequired("missing remote user id in a metadata")
@@ -254,18 +264,26 @@ func (s *service) mergeWebDAVPermissions(ctx context.Context, user *userpb.User,
 		}
 	}
 
-	protocols := make([]*ocm.Protocol, 0, len(rs.GetProtocols()))
-	for _, p := range rs.GetProtocols() {
+	return replaceWebDAVPermissions(rs.GetProtocols(), permissions), nil
+}
+
+func replaceWebDAVPermissions(stored []*ocm.Protocol, permissions *ocm.SharePermissions) []*ocm.Protocol {
+	protocols := make([]*ocm.Protocol, 0, len(stored))
+	for _, p := range stored {
 		if p.GetWebdavOptions() != nil && permissions != nil {
 			p = proto.Clone(p).(*ocm.Protocol)
 			p.GetWebdavOptions().Permissions = permissions
 		}
 		protocols = append(protocols, p)
 	}
-	return protocols, nil
+	return protocols
 }
 
 func (s *service) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCMCoreShareRequest) (*ocmcore.DeleteOCMCoreShareResponse, error) {
+	if claims, attested := s.notificationClaims(req.GetOpaque(), notification.Unshare); attested {
+		return &ocmcore.DeleteOCMCoreShareResponse{Status: s.deleteAttestedShare(ctx, claims)}, nil
+	}
+
 	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
 	if grantee == "" {
 		return nil, errtypes.UserRequired("missing remote user id in a metadata")
@@ -301,20 +319,7 @@ func (s *service) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCM
 	if err == nil {
 		res.Status = status.NewOK(ctx)
 
-		if s.eventStream != nil {
-			if err := events.Publish(ctx, s.eventStream, events.OCMCoreShareDelete{
-				ShareID:      share.Id.OpaqueId,
-				Executant:    share.GetCreator(),
-				Sharer:       share.GetOwner(),
-				Grantee:      ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee}),
-				ResourceName: share.Name,
-				CTime:        &typespb.Timestamp{Seconds: uint64(time.Now().Unix())},
-			}); err != nil {
-				s.log.Error().Err(err).
-					Msg("failed to publish the ocmcore share deleted event")
-			}
-		}
-
+		s.publishShareDelete(ctx, share, granteeUser.GetId())
 	} else {
 		var notFound errtypes.NotFound
 		if errors.As(err, &notFound) {

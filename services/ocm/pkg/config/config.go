@@ -26,8 +26,14 @@ type Config struct {
 	ServiceAccount ServiceAccount        `yaml:"service_account"`
 	Events         Events                `yaml:"-"`
 
-	TokenManager                 *TokenManager                `yaml:"token_manager"`
-	Reva                         *shared.Reva                 `yaml:"reva"`
+	TokenManager   *TokenManager `yaml:"token_manager"`
+	Reva           *shared.Reva  `yaml:"reva"`
+	HTTPSigEnabled bool          `yaml:"http_sig_enabled" env:"OCM_HTTP_SIG_ENABLED" desc:"Enable signing and verification of OCM HTTP requests. Disabled by default." introductionVersion:"%%NEXT%%"`
+	HTTPSigMode    string        `yaml:"http_sig_mode" env:"OCM_HTTP_SIG_MODE" desc:"OCM HTTP signature verification mode. Permissive is the default. Strict requires valid signatures and OCM_HTTP_SIG_ENABLED=true." introductionVersion:"%%NEXT%%"`
+	HTTPSigKeyFile string        `yaml:"http_sig_key_file" env:"OCM_HTTP_SIG_KEY_FILE" desc:"Path to the PKCS#8 Ed25519 PEM key for OCM HTTP signatures. The service creates a key if needed when signing is enabled. Defaults to $OC_BASE_DATA_PATH/ocm/httpsig-ed25519.pem." introductionVersion:"%%NEXT%%"`
+	// HTTPSigPrivatePeers maps peer authorities to allowed private IP:port sockets.
+	HTTPSigPrivatePeers map[string][]string `yaml:"http_sig_private_peers"`
+
 	OCMD                         OCMD                         `yaml:"ocmd"`
 	ScienceMesh                  ScienceMesh                  `yaml:"sciencemesh"`
 	OCMInviteManager             OCMInviteManager             `yaml:"ocm_invite_manager"`
