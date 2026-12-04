@@ -464,6 +464,14 @@ func (g Webdav) handlePublicLinkAuthError(w http.ResponseWriter, r *http.Request
 		renderError(w, r, newErrResponse(http.StatusGone, "public link has expired"))
 		return
 	}
+	if errors.Is(err, workflow.ErrPublicLinkBlocked) {
+		// The link is blocked for a while after too many failed password
+		// attempts: not a server error, and the same status as for the
+		// other requests for a blocked link.
+		logger.Debug().Err(err).Msg("public link is blocked")
+		renderError(w, r, errTooManyRequests("public link is blocked"))
+		return
+	}
 	logger.Error().Err(err).Msg("could not authenticate public link")
 	renderError(w, r, errInternalError("could not authenticate public link"))
 }
