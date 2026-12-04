@@ -12,8 +12,6 @@ import (
 )
 
 var _ = Describe("with previews disabled", func() {
-	// the routes stay registered, so a missing one cannot let the REPORT
-	// patterns answer a thumbnail request with 405
 	It("answers a thumbnail request with 404 before anything is parsed", func() {
 		g := Webdav{config: &config.Config{DisablePreviews: true}}
 		rec := httptest.NewRecorder()

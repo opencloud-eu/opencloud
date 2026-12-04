@@ -391,9 +391,6 @@
         "mimeType": {
           "type": "string"
         },
-        "permissions": {
-          "type": "string"
-        },
         "type": {
           "type": "string",
           "format": "uint64"

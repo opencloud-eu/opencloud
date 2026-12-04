@@ -41,9 +41,8 @@ func DefaultConfig() *config.Config {
 		Service: config.Service{
 			Name: "webdav",
 		},
-		OpenCloudPublicURL: "https://localhost:9200",
-		WebdavNamespace:    "/users/{{.Id.OpaqueId}}",
-		RevaGateway:        shared.DefaultRevaConfig().Address,
+		WebdavNamespace: "/users/{{.Id.OpaqueId}}",
+		RevaGateway:     shared.DefaultRevaConfig().Address,
 
 		TikaThumbnailPreset:    "thumbnail",
 		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,

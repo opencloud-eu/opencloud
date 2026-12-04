@@ -94,7 +94,8 @@ message Entity {
 	uint64 size = 5;
 	google.protobuf.Timestamp last_modified_time = 6;
 	string mime_type = 7;
-	string permissions = 8;
+	reserved 8;
+	reserved "permissions";
 	uint64 type = 9;
 	bool deleted = 10;
 	string shareRootName = 11;

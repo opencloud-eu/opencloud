@@ -15,8 +15,6 @@ import (
 	"time"
 
 	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
-	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/render"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
@@ -26,7 +24,6 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
-	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/constants"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/dav/requests"
@@ -44,11 +41,6 @@ var (
 		http.StatusMethodNotAllowed: "Sabre\\DAV\\Exception\\MethodNotAllowed",
 	}
 )
-
-// register the REPORT method at init so it cannot race with concurrent route setup in other services.
-func init() {
-	chi.RegisterMethod("REPORT")
-}
 
 // Service defines the extension handlers.
 type Service interface {
@@ -102,7 +94,6 @@ func NewService(opts ...Option) (Service, error) {
 		sourceTypes:     sourceTypes,
 		log:             options.Logger,
 		mux:             m,
-		searchClient:    searchsvc.NewSearchProviderService("eu.opencloud.api.search", conf.GrpcClient),
 		workflow:        wf,
 		gatewaySelector: gatewaySelector,
 	}
@@ -120,11 +111,6 @@ func NewService(opts ...Option) (Service, error) {
 			r.Get("/remote.php/dav/files/{id}/*", svc.Thumbnail)
 			r.Get("/dav/files/{id}", svc.Thumbnail)
 			r.Get("/dav/files/{id}/*", svc.Thumbnail)
-
-			r.MethodFunc("REPORT", "/remote.php/dav/spaces*", svc.Search)
-			r.MethodFunc("REPORT", "/dav/spaces*", svc.Search)
-			r.MethodFunc("REPORT", "/remote.php/dav/files*", svc.Search)
-			r.MethodFunc("REPORT", "/dav/files*", svc.Search)
 		})
 
 		r.Group(func(r chi.Router) {
@@ -142,9 +128,6 @@ func NewService(opts ...Option) (Service, error) {
 
 			r.Get("/remote.php/webdav/*", svc.Thumbnail)
 			r.Get("/webdav/*", svc.Thumbnail)
-
-			r.MethodFunc("REPORT", "/remote.php/webdav*", svc.Search)
-			r.MethodFunc("REPORT", "/webdav*", svc.Search)
 		})
 	})
 
@@ -235,7 +218,6 @@ type Webdav struct {
 	config          *config.Config
 	log             log.Logger
 	mux             *chi.Mux
-	searchClient    searchsvc.SearchProviderService
 	workflow        *workflow.ThumbnailWorkflow
 	gatewaySelector pool.Selectable[gatewayv1beta1.GatewayAPIClient]
 }
@@ -318,8 +300,6 @@ func (g Webdav) requestLogger(r *http.Request) log.Logger {
 func (g Webdav) parseThumbnailRequest(w http.ResponseWriter, r *http.Request, logger log.Logger) (*requests.ThumbnailRequest, bool) {
 	if g.config.DisablePreviews {
 		// every thumbnail path answers 404, which is what the setting promises.
-		// The routes stay registered: the REPORT patterns match the same paths,
-		// so without them chi would answer a thumbnail request with 405.
 		http.NotFound(w, r)
 
 		return nil, false
@@ -374,19 +354,6 @@ func (g Webdav) PublicThumbnail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	g.writeThumbnail(w, r, tr, auth, logger)
-}
-
-func whoami(gatewayClient gatewayv1beta1.GatewayAPIClient, ctx context.Context, token string) (*userv1beta1.User, error) {
-	userRes, err := gatewayClient.WhoAmI(ctx, &gatewayv1beta1.WhoAmIRequest{
-		Token: token,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if userRes.Status.Code != rpcv1beta1.Code_CODE_OK {
-		return nil, fmt.Errorf("could not get user: %s", userRes.GetStatus().GetMessage())
-	}
-	return userRes.GetUser(), nil
 }
 
 func (g Webdav) PublicThumbnailHead(w http.ResponseWriter, r *http.Request) {
