@@ -42,12 +42,12 @@ import (
 var validate = validator.New()
 
 type sharesHandler struct {
-	gatewayClient gateway.GatewayAPIClient
+	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
 }
 
 func (h *sharesHandler) init(c *config) error {
 	var err error
-	h.gatewayClient, err = pool.GetGatewayServiceClient(c.GatewaySvc)
+	h.gatewaySelector, err = pool.GatewaySelector(c.GatewaySvc)
 	return err
 }
 
@@ -72,7 +72,14 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	statRes, err := h.gatewayClient.Stat(ctx, &providerpb.StatRequest{
+	// resolve the gateway per request so that an address change is picked up
+	gatewayClient, err := h.gatewaySelector.Next()
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error selecting gateway client", err)
+		return
+	}
+
+	statRes, err := gatewayClient.Stat(ctx, &providerpb.StatRequest{
 		Ref: &providerpb.Reference{
 			Path: req.SourcePath,
 		},
@@ -89,7 +96,7 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recipientProviderInfo, err := h.gatewayClient.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
+	recipientProviderInfo, err := gatewayClient.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
 		Domain: req.RecipientHost,
 	})
 	if err != nil {
@@ -104,7 +111,7 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 	perm, viewMode := getPermissionsByRole(req.Role)
 
 	log.Debug().Msg("calling gatewayClient.CreateOCMShare from sciencemesh/share.go")
-	shareRes, err := h.gatewayClient.CreateOCMShare(ctx, &ocm.CreateOCMShareRequest{
+	shareRes, err := gatewayClient.CreateOCMShare(ctx, &ocm.CreateOCMShareRequest{
 		ResourceId: statRes.Info.Id,
 		Grantee: &providerpb.Grantee{
 			Type: providerpb.GranteeType_GRANTEE_TYPE_USER,
