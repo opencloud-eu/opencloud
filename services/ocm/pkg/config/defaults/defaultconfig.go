@@ -93,8 +93,10 @@ func DefaultConfig() *config.Config {
 			Prefix:             "sciencemesh",
 			InviteAcceptDialog: "/open-cloud-mesh/accept-invite",
 		},
+		HTTPSigKeyFile: filepath.Join(defaults.BaseDataPath(), "ocm", "httpsig-ed25519.pem"),
 		OCMD: config.OCMD{
-			Prefix: "ocm",
+			Prefix:                     "ocm",
+			NotificationsSignatureMode: "permissive",
 		},
 		OCMInviteManager: config.OCMInviteManager{
 			Driver: "json",

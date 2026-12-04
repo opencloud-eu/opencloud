@@ -2,6 +2,7 @@ package parser
 
 import (
 	"errors"
+	"fmt"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
@@ -36,6 +37,20 @@ func ParseConfig(cfg *config.Config) error {
 
 // Validate validates the config
 func Validate(cfg *config.Config) error {
+	switch cfg.OCMD.NotificationsSignatureMode {
+	case "", "permissive":
+		cfg.OCMD.NotificationsSignatureMode = "permissive"
+	case "strict":
+		if !cfg.OCMD.StandardNotifications {
+			return errors.New("OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE=strict requires OCM_OCMD_STANDARD_NOTIFICATIONS=true")
+		}
+	default:
+		return fmt.Errorf(
+			"invalid OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE %q (expected permissive or strict)",
+			cfg.OCMD.NotificationsSignatureMode,
+		)
+	}
+
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
 	}

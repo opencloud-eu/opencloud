@@ -24,6 +24,11 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 		providerDomain = u.Host
 	}
 
+	keyFile := ""
+	if cfg.OCMD.StandardNotifications {
+		keyFile = cfg.HTTPSigKeyFile
+	}
+
 	return map[string]any{
 		"shared": map[string]any{
 			"jwt_secret":           cfg.TokenManager.JWTSecret,
@@ -69,6 +74,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 						"invite_accept_dialog": cfg.ScienceMesh.InviteAcceptDialog,
 						"enable_webapp":        false,
 						"enable_datatx":        false,
+						"http_sig_key_file":    keyFile,
 					},
 				},
 				"sciencemesh": map[string]any{
@@ -93,6 +99,10 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"prefix":                        cfg.OCMD.Prefix,
 					"gatewaysvc":                    cfg.Reva.Address,
 					"expose_recipient_display_name": cfg.OCMD.ExposeRecipientDisplayName,
+					"oc_url":                        cfg.Commons.OpenCloudURL,
+					"standard_notifications":        cfg.OCMD.StandardNotifications,
+					"notifications_signature_mode":  cfg.OCMD.NotificationsSignatureMode,
+					"notification_private_peers":    cfg.OCMD.NotificationPrivatePeers,
 				},
 				"dataprovider": map[string]any{
 					"prefix":           "data",
@@ -162,12 +172,16 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 							"file": cfg.OCMShareProvider.Drivers.JSON.File,
 						},
 					},
-					"gatewaysvc":              cfg.Reva.Address,
-					"provider_domain":         providerDomain,
-					"webdav_endpoint":         cfg.Commons.OpenCloudURL,
-					"webapp_template":         cfg.OCMShareProvider.WebappTemplate,
-					"client_insecure":         cfg.OCMShareProvider.Insecure,
-					"disable_new_user_shares": cfg.OCMShareProvider.DisableNewUserShares,
+					"gatewaysvc":                   cfg.Reva.Address,
+					"provider_domain":              providerDomain,
+					"webdav_endpoint":              cfg.Commons.OpenCloudURL,
+					"webapp_template":              cfg.OCMShareProvider.WebappTemplate,
+					"client_insecure":              cfg.OCMShareProvider.Insecure,
+					"disable_new_user_shares":      cfg.OCMShareProvider.DisableNewUserShares,
+					"standard_notifications":       cfg.OCMD.StandardNotifications,
+					"notifications_signature_mode": cfg.OCMD.NotificationsSignatureMode,
+					"notification_private_peers":   cfg.OCMD.NotificationPrivatePeers,
+					"http_sig_key_file":            keyFile,
 				},
 				"ocmcore": map[string]any{
 					"driver": cfg.OCMCore.Driver,
