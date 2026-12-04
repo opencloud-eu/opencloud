@@ -13,3 +13,14 @@ updates:
     open-pull-requests-limit: 4
     cooldown:
       default-days: 1
+
+  - package-ecosystem: "composer"
+    directories:
+      - "/"
+      - "/vendor-bin/behat"
+      - "/vendor-bin/opencloud-codestyle"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 4
+    cooldown:
+      default-days: 7

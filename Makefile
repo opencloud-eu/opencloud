@@ -110,7 +110,7 @@ help:
 
 .PHONY: clean-tests
 clean-tests:
-	@rm -Rf vendor-bin/**/vendor vendor-bin/**/composer.lock tests/acceptance/output
+	@rm -Rf vendor-bin/**/vendor tests/acceptance/output
 
 BEHAT_BIN=vendor-bin/behat/vendor/bin/behat
 
@@ -118,19 +118,15 @@ BEHAT_BIN=vendor-bin/behat/vendor/bin/behat
 test-acceptance-api: vendor-bin/behat/vendor
 	BEHAT_BIN=$(BEHAT_BIN) tests/acceptance/scripts/run.sh
 
+# The composer.lock files are committed: install exactly what they pin, and
+# fail if a composer.json was changed without updating its lock file.
 vendor/bamarni/composer-bin-plugin: composer.lock
+	composer validate --no-check-publish --no-check-all
 	composer install
 
 vendor-bin/behat/vendor: vendor/bamarni/composer-bin-plugin vendor-bin/behat/composer.lock
+	composer bin behat validate --no-check-publish --no-check-all
 	composer bin behat install --no-progress
-
-vendor-bin/behat/composer.lock: vendor-bin/behat/composer.json
-	@echo behat composer.lock is not up to date.
-	@rm vendor-bin/behat/composer.lock || true
-
-composer.lock: composer.json
-	@echo composer.lock is not up to date.
-	@rm composer.lock || true
 
 .PHONY: generate
 generate: generate-prod # production is always the default
@@ -310,7 +306,5 @@ test-php-style-fix: vendor-bin/opencloud-codestyle/vendor
 	$(PHP_CODEBEAUTIFIER) --cache --runtime-set ignore_warnings_on_exit --standard=phpcs.xml tests/acceptance
 
 vendor-bin/opencloud-codestyle/vendor: vendor/bamarni/composer-bin-plugin vendor-bin/opencloud-codestyle/composer.lock
+	composer bin opencloud-codestyle validate --no-check-publish --no-check-all
 	composer bin opencloud-codestyle install --no-progress
-
-vendor-bin/opencloud-codestyle/composer.lock: vendor-bin/opencloud-codestyle/composer.json
-	@echo opencloud-codestyle composer.lock is not up to date.
