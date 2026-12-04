@@ -163,10 +163,10 @@ func (s *Service) processEvent(event events.Event) {
 
 	// ocm share related, the grantee is always a local user
 	case events.OCMCoreShareCreated:
-		executant = e.Sharer
+		executant = e.Executant
 		users = append(users, e.GranteeUserID.GetOpaqueId())
 	case events.OCMCoreShareDelete:
-		executant = e.Sharer
+		executant = e.Executant
 		users = append(users, e.Grantee.GetOpaqueId())
 	}
 
