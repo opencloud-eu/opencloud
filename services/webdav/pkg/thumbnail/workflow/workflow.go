@@ -988,10 +988,16 @@ var ErrPublicLinkPasswordRequired = errors.New("public link requires a password"
 // Callers should surface this as HTTP 410 Gone.
 var ErrPublicLinkExpired = errors.New("public link has expired")
 
+// ErrPublicLinkBlocked is returned when a public link is blocked because of
+// too many failed password attempts. Callers should surface this as HTTP 429
+// Too Many Requests.
+var ErrPublicLinkBlocked = errors.New("public link is blocked")
+
 // ResolvePublicLinkAuth authenticates a public link token via the gateway. It
-// returns ErrPublicLinkPasswordRequired or ErrPublicLinkExpired (wrapped) when
-// the gateway reports the corresponding gRPC status code, so callers can branch
-// on the error type instead of matching error text.
+// returns ErrPublicLinkPasswordRequired, ErrPublicLinkExpired or
+// ErrPublicLinkBlocked (wrapped) when the gateway reports the corresponding
+// gRPC status code, so callers can branch on the error type instead of
+// matching error text.
 func ResolvePublicLinkAuth(ctx context.Context, r *http.Request, publicLinkToken string, selector gatewaySelector) (string, error) {
 	gatewayClient, err := selector.Next()
 	if err != nil {
@@ -1030,6 +1036,8 @@ func ResolvePublicLinkAuth(ctx context.Context, r *http.Request, publicLinkToken
 		return "", fmt.Errorf("%w: %s", ErrPublicLinkPasswordRequired, rsp.GetStatus().GetMessage())
 	case rpcv1beta1.Code_CODE_FAILED_PRECONDITION:
 		return "", fmt.Errorf("%w: %s", ErrPublicLinkExpired, rsp.GetStatus().GetMessage())
+	case rpcv1beta1.Code_CODE_RESOURCE_EXHAUSTED:
+		return "", fmt.Errorf("%w: %s", ErrPublicLinkBlocked, rsp.GetStatus().GetMessage())
 	default:
 		return "", fmt.Errorf("public link authentication failed: code=%s message=%s", rsp.GetStatus().GetCode(), rsp.GetStatus().GetMessage())
 	}
