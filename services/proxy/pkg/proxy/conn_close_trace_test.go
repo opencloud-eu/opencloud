@@ -72,3 +72,51 @@ func TestCloseTracingTransportLogsWhereTheConnectionWasClosed(t *testing.T) {
 		}
 	}
 }
+
+// failingReader returns its data, then err.
+type failingReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestCloseTracingTransportLogsWhyWritingTheRequestFailed(t *testing.T) {
+	previousLevel := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.TraceLevel)
+	t.Cleanup(func() { zerolog.SetGlobalLevel(previousLevel) })
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	defer backend.Close()
+
+	var buf bytes.Buffer
+	transport := closeTracingTransport{
+		base:   &http.Transport{DialContext: closeTracingDial((&net.Dialer{}).DialContext)},
+		logger: log.Logger{Logger: zerolog.New(&buf)},
+	}
+
+	bodyErr := errors.New("the request body broke")
+	req, _ := http.NewRequest(http.MethodPost, backend.URL, io.NopCloser(&failingReader{data: []byte("01234"), err: bodyErr}))
+	req.ContentLength = 100
+	res, err := transport.RoundTrip(req)
+	if err == nil {
+		_ = res.Body.Close()
+		t.Fatal("expected the round trip to fail")
+	}
+
+	out := buf.String()
+	for _, want := range []string{"issue 4211: writing the request to the backend failed", "the request body broke", "\"request_body_err\"", "\"request_body_read\":5", "\"request_content_length\":100"} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("log entry lacks %q: %s", want, out)
+		}
+	}
+}
