@@ -524,8 +524,7 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 //     is announced and not taken by Tika) is streamed straight through from
 //     storage undecoded; the generator decides whether it can read it.
 //   - a type Tika takes has its image extracted there.
-//   - text/plain is rendered to an image here, audio and geogebra sources have
-//     their embedded image extracted to bytes.
+//   - text/plain is rendered to an image here.
 func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta1.Reference, auth, mimeType, filename, checksum string, logger log.Logger) (io.Reader, string, func(), error) {
 	m, _, _ := mime.ParseMediaType(mimeType)
 
@@ -533,10 +532,9 @@ func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta
 	// is handed to the generator as it is, which is the case for every type it
 	// reads itself.
 	converter := preprocessor.ForType(mimeType, preprocessor.Options{
-		FontMapFile:  w.fontMapFile,
-		MaxImageSize: w.maxInputSize,
-		Tika:         w.tika,
-		Filename:     filename,
+		FontMapFile: w.fontMapFile,
+		Tika:        w.tika,
+		Filename:    filename,
 	})
 
 	// what the extraction found is remembered per file, so a second size does

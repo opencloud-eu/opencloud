@@ -26,11 +26,6 @@ var DefaultTypeMapping = []string{
 	"image/x-icon:image/png",
 	"application/x-msdownload:image/png",
 	"text/plain:image/jpeg",
-	"audio/flac:image/jpeg",
-	"audio/mpeg:image/jpeg",
-	"audio/ogg:image/jpeg",
-	"application/vnd.geogebra.slides:image/jpeg",
-	"application/vnd.geogebra.pinboard:image/jpeg",
 }
 
 // TypeMapping says which type a thumbnail of an image is returned in, for the

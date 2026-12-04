@@ -23,11 +23,6 @@ var GeneratorImageTypes = []string{
 // without further configuration.
 var DefaultSourceTypes = slices.Concat(GeneratorImageTypes, []string{
 	"text/plain",
-	"audio/flac",
-	"audio/mpeg",
-	"audio/ogg",
-	"application/vnd.geogebra.slides",
-	"application/vnd.geogebra.pinboard",
 })
 
 // SourceTypes are the types a preview is announced and attempted for: the

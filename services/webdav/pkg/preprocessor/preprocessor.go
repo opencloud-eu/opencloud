@@ -1,11 +1,8 @@
 package preprocessor
 
 import (
-	"archive/zip"
 	"bufio"
 	"bytes"
-	"encoding/base64"
-	"encoding/json"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 	"image"
 	"image/draw"
@@ -13,15 +10,12 @@ import (
 	"io"
 	"math"
 	"mime"
-	"net/http"
 	"strings"
 
 	"github.com/pkg/errors"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
-
-	"github.com/dhowden/tag"
 )
 
 // FileConverter is the interface for the file converter
@@ -37,91 +31,6 @@ type FileConverter interface {
 type Image struct {
 	ContentType string
 	Data        []byte
-}
-
-// GgsDecoder is a converter for the geogebra slides file.
-//
-// Deprecated: Tika provides the thumbnail; kept for setups without Tika.
-type GgsDecoder struct {
-	thumbnailpath string
-
-	// a deflated entry expands by orders of magnitude, so its own size says nothing
-	maxSize uint64
-}
-
-func (GgsDecoder) Name() string { return "oc-ggs" }
-
-// Convert reads the ggs file and returns the thumbnail image.
-//
-// TODO: this parses user-provided bytes in-process (archive/zip streams the
-// embedded thumbnail out of the .ggs container). The image itself is handed on
-// undecoded, but reading the container in webdav is an attack vector of its
-// own; Tika is the intended out-of-process extractor for embedded images.
-func (g GgsDecoder) Convert(r io.Reader) (*Image, error) {
-	var buf bytes.Buffer
-	_, err := io.Copy(&buf, r)
-	if err != nil {
-		return nil, err
-	}
-	zipReader, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
-	if err != nil {
-		return nil, err
-	}
-	for _, file := range zipReader.File {
-		if file.Name == g.thumbnailpath {
-			if file.UncompressedSize64 > g.maxSize {
-				return nil, errors.Errorf("the embedded image declares %d bytes, more than the %d allowed", file.UncompressedSize64, g.maxSize)
-			}
-
-			thumbnail, err := file.Open()
-			if err != nil {
-				return nil, err
-			}
-			// archive/zip holds the entry to its declared size while reading,
-			// so the bound here is what makes that declaration ours
-			data, err := io.ReadAll(io.LimitReader(thumbnail, int64(g.maxSize)+1))
-			if err != nil {
-				return nil, errors.Wrap(err, `could not read the embedded image`)
-			}
-			if uint64(len(data)) > g.maxSize {
-				return nil, errors.Errorf("the embedded image is larger than the %d bytes allowed", g.maxSize)
-			}
-
-			return &Image{ContentType: "image/png", Data: data}, nil
-		}
-	}
-	return nil, ErrNoThumbnail
-}
-
-// AudioDecoder is a converter for the audio file.
-//
-// Deprecated: Tika provides the cover art; kept for setups without Tika.
-type AudioDecoder struct{}
-
-func (AudioDecoder) Name() string { return "oc-audio" }
-
-// Convert reads the audio file and extracts the thumbnail image from the id3 tag.
-//
-// TODO: this parses user-provided bytes in-process (dhowden/tag reads the audio
-// metadata and pulls the embedded APIC picture). The picture itself is handed
-// on undecoded, but reading the metadata in webdav is an attack vector of its
-// own; Tika is the intended out-of-process extractor for embedded images.
-func (i AudioDecoder) Convert(r io.Reader) (*Image, error) {
-	b, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
-	}
-	m, err := tag.ReadFrom(bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-
-	picture := m.Picture()
-	if picture == nil || !strings.HasPrefix(picture.MIMEType, "image/") {
-		return nil, ErrNoThumbnail
-	}
-
-	return &Image{ContentType: picture.MIMEType, Data: picture.Data}, nil
 }
 
 // TxtToImageConverter is a converter for the text file
@@ -221,70 +130,6 @@ Scan: // Label for the scanner loop, so we can break it easily
 	return &Image{ContentType: "image/png", Data: buf.Bytes()}, nil
 }
 
-// GGPStruct is the layout of a ggp file (which is basically json)
-type GGPStruct struct {
-	Sections []struct {
-		Cards []struct {
-			Element struct {
-				Image struct {
-					Base64Image string
-				}
-			}
-		}
-	}
-}
-
-// GgpDecoder is a converter for the geogebra pinboard file.
-//
-// Deprecated: see GgsDecoder.
-type GgpDecoder struct{}
-
-func (GgpDecoder) Name() string { return "oc-ggp" }
-
-// Convert reads the ggp file and returns the first thumbnail image.
-//
-// TODO: this parses user-provided bytes in-process (JSON/base64 extraction of
-// the embedded image). The image itself is handed on undecoded, but reading the
-// document in webdav is an attack vector of its own; Tika is the intended
-// out-of-process extractor for embedded images.
-func (j GgpDecoder) Convert(r io.Reader) (*Image, error) {
-	ggp := &GGPStruct{}
-	err := json.NewDecoder(r).Decode(ggp)
-	if err != nil {
-		return nil, err
-	}
-
-	elem, err := extractBase64ImageFromGGP(ggp)
-	if err != nil {
-		return nil, err
-	}
-
-	b, err := base64.StdEncoding.DecodeString(elem)
-	if err != nil {
-		return nil, err
-	}
-
-	contentType := http.DetectContentType(b)
-	if !strings.HasPrefix(contentType, "image/") {
-		return nil, ErrNoThumbnail
-	}
-
-	return &Image{ContentType: contentType, Data: b}, nil
-}
-
-func extractBase64ImageFromGGP(ggp *GGPStruct) (string, error) {
-	if len(ggp.Sections) < 1 || len(ggp.Sections[0].Cards) < 1 {
-		return "", ErrNoThumbnail
-	}
-
-	raw := strings.Split(ggp.Sections[0].Cards[0].Element.Image.Base64Image, "base64,")
-	if len(raw) < 2 {
-		return "", ErrNoThumbnail
-	}
-
-	return raw[1], nil
-}
-
 // Draw the word in the canvas. The mixX and maxX defines the drawable range
 // (X axis) where the word can be drawn (in case the word is too big and doesn't
 // fit in the canvas), and the incY defines the increment in the Y axis if we
@@ -345,30 +190,13 @@ func drawWord(canvas *font.Drawer, word string, minX, maxX, incY, maxY fixed.Int
 	}
 }
 
-// defaultMaxExtractedSize bounds an image extracted from a container when the
-// caller passes no limit of its own.
-const defaultMaxExtractedSize = 50 << 20
-
-// maxExtractedSize is the caller's configured maximum input size, which bounds
-// what an extractor may produce as well. An unlimited input (0) still bounds
-// the extracted image, because the point of the limit here is the expansion
-// factor, not the size of the file the user uploaded.
-func maxExtractedSize(opts Options) uint64 {
-	if opts.MaxImageSize > 0 {
-		return opts.MaxImageSize
-	}
-
-	return defaultMaxExtractedSize
-}
-
 // Options carries what a converter needs from the caller. The zero value asks
 // for the defaults.
 type Options struct {
-	FontMapFile  string
-	FontFace     *opentype.FaceOptions
-	MaxImageSize uint64
-	Tika         thumbnail.Tika
-	Filename     string
+	FontMapFile string
+	FontFace    *opentype.FaceOptions
+	Tika        thumbnail.Tika
+	Filename    string
 }
 
 func toTika(opts Options, mimeType string) FileConverter {
@@ -384,7 +212,7 @@ func toTika(opts Options, mimeType string) FileConverter {
 //  1. a type the Tika list names goes to Tika, an image too, which is how a raw
 //     photo is extracted instead of being handed to a generator that cannot
 //     read it
-//  2. a type with a converter here is converted here
+//  2. plain text is rendered here
 //  3. an image goes to the generator
 //  4. what is left goes to Tika when it was told to take everything
 //  5. and otherwise to the generator
@@ -419,12 +247,6 @@ func ForType(mimeType string, opts Options) FileConverter {
 		}
 
 		return TxtToImageConverter{fontLoader: fontLoader}
-	case "application/vnd.geogebra.slides":
-		return GgsDecoder{thumbnailpath: "_slide0/geogebra_thumbnail.png", maxSize: maxExtractedSize(opts)}
-	case "application/vnd.geogebra.pinboard":
-		return GgpDecoder{}
-	case "audio/flac", "audio/mpeg", "audio/ogg":
-		return AudioDecoder{}
 	}
 
 	if strings.HasPrefix(mimeType, "image/") {

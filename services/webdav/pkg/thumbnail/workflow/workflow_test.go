@@ -811,58 +811,36 @@ var _ = Describe("ThumbnailWorkflow", func() {
 			Expect(captured.contentType).To(Equal("application/pdf"), "the generator sees the file's own type, not a guess")
 		})
 
-		It("converts audio to cover art before posting", func() {
-			mp3Bytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "empty.mp3"))
-			Expect(err).ToNot(HaveOccurred())
-
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "song.mp3", mp3Bytes)
+		It("keeps what a converter made, under one key for the whole file", func() {
+			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "text/plain", "notes.txt", []byte("some text"))
 
 			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "song.mp3"),
-				Filename: "song.mp3",
+				Ref:      spaceRef("storageid$spaceid!opaqueid", "notes.txt"),
+				Filename: "notes.txt",
 				Width:    64,
 				Height:   64,
 			}
 
-			_, err = wf2.Execute(context.Background(), tr, testToken, logger)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(captured.data).ToNot(BeEmpty())
-			Expect(captured.data).ToNot(Equal(mp3Bytes))
-		})
-
-		It("keeps what an extractor found, under one key for the whole file", func() {
-			mp3Bytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "empty.mp3"))
+			_, err := wf2.Execute(context.Background(), tr, testToken, logger)
 			Expect(err).ToNot(HaveOccurred())
 
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "song.mp3", mp3Bytes)
-
-			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "song.mp3"),
-				Filename: "song.mp3",
-				Width:    64,
-				Height:   64,
-			}
-
-			_, err = wf2.Execute(context.Background(), tr, testToken, logger)
+			cached, err := testCache.Get(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "text/plain", "oc-text"))
 			Expect(err).ToNot(HaveOccurred())
-
-			cached, err := testCache.Get(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"))
-			Expect(err).ToNot(HaveOccurred())
-			Expect(cached).To(Equal(captured.data), "the cover art is kept as the source, not per size")
+			Expect(cached).To(Equal(captured.data), "the rendered image is kept as the source, not per size")
 		})
 
 		It("sends the kept source instead of extracting a second time", func() {
 			pngBytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "noise.png"))
 			Expect(err).ToNot(HaveOccurred())
-			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"), pngBytes)).To(Succeed())
+			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "text/plain", "oc-text"), pngBytes)).To(Succeed())
 
-			//the file itself is not an mp3: extracting it would fail, so what
-			//reaches the generator can only come from the cache
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "song.mp3", []byte("not an mp3"))
+			//rendering the text would make another image, so what reaches the
+			//generator can only come from the cache
+			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "text/plain", "notes.txt", []byte("some text"))
 
 			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "song.mp3"),
-				Filename: "song.mp3",
+				Ref:      spaceRef("storageid$spaceid!opaqueid", "notes.txt"),
+				Filename: "notes.txt",
 				Width:    128,
 				Height:   128,
 			}
@@ -873,13 +851,13 @@ var _ = Describe("ThumbnailWorkflow", func() {
 		})
 
 		It("asks once for a file that carries nothing, whatever size follows", func() {
-			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "oc-audio"), nil)).To(Succeed())
+			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "text/plain", "oc-text"), nil)).To(Succeed())
 
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "song.mp3", []byte("not an mp3"))
+			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "text/plain", "notes.txt", []byte("some text"))
 
 			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "song.mp3"),
-				Filename: "song.mp3",
+				Ref:      spaceRef("storageid$spaceid!opaqueid", "notes.txt"),
+				Filename: "notes.txt",
 				Width:    256,
 				Height:   256,
 			}
@@ -888,46 +866,25 @@ var _ = Describe("ThumbnailWorkflow", func() {
 			Expect(err).To(MatchError(ErrNoThumbnail))
 			Expect(captured.data).To(BeEmpty(), "the generator is not asked at all")
 
-			_, err = testCache.Get(thumbnailStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", 256, 256, "jpg", "fill"))
+			_, err = testCache.Get(thumbnailStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "text/plain", 256, 256, "jpg", "fill"))
 			Expect(err).To(MatchError(cache.ErrCacheMiss), "only the source entry says there is nothing")
 		})
 
 		It("does not take another extractor's empty answer", func() {
-			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "audio/mpeg", "tika"), nil)).To(Succeed())
+			Expect(testCache.Put(sourceStorageKey("1f0c9f1b6e4b4b2a9c1d7f3e8a5b6c7d8e9f0a1b", "text/plain", "tika"), nil)).To(Succeed())
 
-			mp3Bytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "empty.mp3"))
-			Expect(err).ToNot(HaveOccurred())
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "song.mp3", mp3Bytes)
+			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "text/plain", "notes.txt", []byte("some text"))
 
 			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "song.mp3"),
-				Filename: "song.mp3",
+				Ref:      spaceRef("storageid$spaceid!opaqueid", "notes.txt"),
+				Filename: "notes.txt",
 				Width:    64,
 				Height:   64,
 			}
 
-			_, err = wf2.Execute(context.Background(), tr, testToken, logger)
+			_, err := wf2.Execute(context.Background(), tr, testToken, logger)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(captured.data).ToNot(BeEmpty())
-		})
-
-		It("extracts the embedded thumbnail from geogebra slides", func() {
-			ggsBytes, err := os.ReadFile(filepath.Join("..", "..", "preprocessor", "test_assets", "ggs_test.ggs"))
-			Expect(err).ToNot(HaveOccurred())
-
-			wf2, captured := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "application/vnd.geogebra.slides", "deck.ggs", ggsBytes)
-
-			tr := &requests.ThumbnailRequest{
-				Ref:      spaceRef("storageid$spaceid!opaqueid", "deck.ggs"),
-				Filename: "deck.ggs",
-				Width:    64,
-				Height:   64,
-			}
-
-			_, err = wf2.Execute(context.Background(), tr, testToken, logger)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(captured.data).ToNot(BeEmpty())
-			Expect(captured.data).ToNot(Equal(ggsBytes))
 		})
 
 		It("renders text files to an image", func() {
@@ -969,7 +926,13 @@ var _ = Describe("ThumbnailWorkflow", func() {
 		})
 
 		It("returns an error when the file cannot be converted to an image", func() {
+			tikaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer tikaSrv.Close()
+
 			wf2, _ := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "audio/mpeg", "bad.mp3", []byte("not a real audio file"))
+			wf2.tika = thumbnail.NewTika(tikaSrv.URL, "thumbnail", []string{"audio/mpeg"}, nil)
 
 			tr := &requests.ThumbnailRequest{
 				Ref:      spaceRef("storageid$spaceid!opaqueid", "bad.mp3"),
