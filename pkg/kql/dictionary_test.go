@@ -128,6 +128,122 @@ func TestParse_Spec(t *testing.T) {
 				},
 			},
 		},
+		// a word directly in front of a group is a word, only "key:(" and "key=(" name the group
+		{
+			name: `cat(dog OR fox)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+						&ast.OperatorNode{Value: kql.BoolOR},
+						&ast.StringNode{Value: "fox"},
+					}},
+				},
+			},
+		},
+		{
+			name: `name:cat(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "name", Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		{
+			name: `NOT(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.OperatorNode{Value: kql.BoolNOT},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		{
+			name: `cat AND(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		{
+			name: `cat OR(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		// a keyword is only an operator when the word ends there
+		{
+			name: `NOTHING`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "NOTHING"},
+				},
+			},
+		},
+		{
+			name: `cat ORANGE`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.StringNode{Value: "ORANGE"},
+				},
+			},
+		},
+		{
+			name: `ANDROID(dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "ANDROID"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
+		{
+			name: `cat NOT"dog"`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Value: "cat"},
+					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolNOT},
+					&ast.StringNode{Value: "dog"},
+				},
+			},
+		},
+		{
+			name: `name=(cat OR dog)`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.GroupNode{Key: "name", Nodes: []ast.Node{
+						&ast.StringNode{Value: "cat"},
+						&ast.OperatorNode{Value: kql.BoolOR},
+						&ast.StringNode{Value: "dog"},
+					}},
+				},
+			},
+		},
 		// 2.1.12 Parentheses
 		// 3.1.12 Parentheses
 		{
@@ -1032,7 +1148,7 @@ func TestParse_DottedKey(t *testing.T) {
 				},
 			},
 		},
-		// GroupNode also uses the Key rule via k:Key?.
+		// GroupNode also uses the Key rule.
 		{
 			name: `audio.artist:("Motörhead" OR Beatles)`,
 			ast: &ast.Ast{
