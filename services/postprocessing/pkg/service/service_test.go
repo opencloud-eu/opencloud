@@ -68,6 +68,16 @@ func (s failingStore) Read(string, ...microstore.ReadOption) ([]*microstore.Reco
 	return nil, s.err
 }
 
+// recordsStore returns recs from every Read, e.g. a broken or duplicated record.
+type recordsStore struct {
+	microstore.Store
+	recs []*microstore.Record
+}
+
+func (s recordsStore) Read(string, ...microstore.ReadOption) ([]*microstore.Record, error) {
+	return s.recs, nil
+}
+
 var _ = Describe("PostprocessingService", func() {
 	var (
 		cfg config.Postprocessing
@@ -297,6 +307,27 @@ var _ = Describe("PostprocessingService", func() {
 
 			It("still acks "+name+" when the upload is not in the store", func() {
 				withStore(store.Create())
+
+				err := pps.processEvent(newEvent())
+				Expect(errors.Is(err, ErrEvent)).To(BeTrue())
+				Expect(acked()).To(BeTrue())
+			})
+
+			It("still acks "+name+" when the stored record does not unmarshal", func() {
+				withStore(recordsStore{Store: store.Create(), recs: []*microstore.Record{
+					{Key: "up-1", Value: []byte("not json")},
+				}})
+
+				err := pps.processEvent(newEvent())
+				Expect(errors.Is(err, ErrEvent)).To(BeTrue())
+				Expect(acked()).To(BeTrue())
+			})
+
+			It("still acks "+name+" when the store has more than one record for the upload", func() {
+				withStore(recordsStore{Store: store.Create(), recs: []*microstore.Record{
+					{Key: "up-1", Value: []byte("{}")},
+					{Key: "up-1", Value: []byte("{}")},
+				}})
 
 				err := pps.processEvent(newEvent())
 				Expect(errors.Is(err, ErrEvent)).To(BeTrue())
