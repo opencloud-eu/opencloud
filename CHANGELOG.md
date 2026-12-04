@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix: say which time zone the revision cleanup uses [[#4203](https://github.com/opencloud-eu/opencloud/pull/4203)]
 - fix(storage-users): keep purging the trash-bin when one item fails [[#4208](https://github.com/opencloud-eu/opencloud/pull/4208)]
 - fix(kql): tell operators, words and group keys apart [[#4210](https://github.com/opencloud-eu/opencloud/pull/4210)]
 - fix(webdav): don't pass internal search errors on to clients [[#4192](https://github.com/opencloud-eu/opencloud/pull/4192)]
