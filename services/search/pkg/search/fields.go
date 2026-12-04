@@ -2,6 +2,7 @@ package search
 
 import (
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
@@ -24,4 +25,36 @@ func AggregatableFieldType(field string) string {
 		return ""
 	}
 	return FieldType(field)
+}
+
+// FieldIsGeopoint reports whether a field is indexed as a geopoint, so a geo
+// predicate can target its geopoint sibling.
+func FieldIsGeopoint(field string) bool {
+	return FieldType(field) == mapping.TypeGeopoint
+}
+
+// aliases are KQL spellings the derived index can't produce (fields are plural).
+var aliases = map[string]string{
+	"tag":      "Tags",
+	"favorite": "Favorites",
+	"driveid":  "RootID",
+}
+
+// fieldIndex maps a lowercased KQL key to its canonical field name ("" is the
+// bare-search default).
+var fieldIndex = sync.OnceValue(func() map[string]string {
+	idx := mapping.FieldNameIndex(reflect.TypeFor[Resource](), Resource{}.SearchFieldOverrides())
+	for k, v := range aliases {
+		idx[k] = v
+	}
+	idx[""] = idx["name"]
+	return idx
+})
+
+// ResolveField maps a KQL key to its canonical field name; unknown keys pass through.
+func ResolveField(name string) string {
+	if v, ok := fieldIndex()[strings.ToLower(name)]; ok {
+		return v
+	}
+	return name
 }

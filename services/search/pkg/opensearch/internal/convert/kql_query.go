@@ -6,6 +6,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/opensearch/internal/osu"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 var (
@@ -14,7 +15,7 @@ var (
 
 func KQLToOpenSearchBoolQuery(kqlAst *ast.Ast) (*osu.BoolQuery, error) {
 	// shared lowering: field resolution, media-type expansion, value lowercasing.
-	kqlAst = query.Normalize(kqlAst, query.ResolveField)
+	kqlAst = query.Normalize(kqlAst, search.ResolveField)
 
 	builder, err := TranspileKQLToOpenSearch(kqlAst.Nodes)
 	if err != nil {

@@ -4,41 +4,17 @@ import (
 	"math"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 
+	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
-
-// aliases are KQL spellings the derived index can't produce (fields are plural).
-var aliases = map[string]string{
-	"tag":      "Tags",
-	"favorite": "Favorites",
-	"driveid":  "RootID",
-}
-
-// fieldIndex maps a lowercased KQL key to its canonical field name ("" is the
-// bare-search default).
-var fieldIndex = sync.OnceValue(func() map[string]string {
-	idx := mapping.FieldNameIndex(reflect.TypeFor[search.Resource](), search.Resource{}.SearchFieldOverrides())
-	for k, v := range aliases {
-		idx[k] = v
-	}
-	idx[""] = idx["name"]
-	return idx
-})
 
 // siblingFields lists which search siblings every field carries, from the
 // resource struct and its overrides.
 var siblingFields = sync.OnceValue(func() map[string]mapping.Siblings {
 	return mapping.SearchSiblings(reflect.TypeFor[search.Resource](), search.Resource{}.SearchFieldOverrides())
-})
-
-// fieldTypes holds the mapping type of every field, from the resource struct
-// and its overrides.
-var fieldTypes = sync.OnceValue(func() map[string]string {
-	return mapping.FieldTypes(reflect.TypeFor[search.Resource](), search.Resource{}.SearchFieldOverrides())
 })
 
 // pathFields are hierarchical path fields (TypePath), derived from the overrides.
@@ -63,14 +39,6 @@ var fulltextFields = sync.OnceValue(func() map[string]struct{} {
 	}
 	return out
 })
-
-// ResolveField maps a KQL key to its canonical field name; unknown keys pass through.
-func ResolveField(name string) string {
-	if v, ok := fieldIndex()[strings.ToLower(name)]; ok {
-		return v
-	}
-	return name
-}
 
 // normalizedValueFields have their stored values normalized to lowercase at
 // index time, so query values fold to match even though the fields themselves
@@ -114,12 +82,12 @@ func FieldIsWordBroken(field string) bool {
 // FieldIsNumeric reports whether a field is indexed as a number, so a range
 // restriction can target it.
 func FieldIsNumeric(field string) bool {
-	return fieldTypes()[field] == mapping.TypeNumeric
+	return search.FieldType(field) == mapping.TypeNumeric
 }
 
 // FieldIsDatetime reports whether a field holds a point in time.
 func FieldIsDatetime(field string) bool {
-	return fieldTypes()[field] == mapping.TypeDatetime
+	return search.FieldType(field) == mapping.TypeDatetime
 }
 
 // ParseNumber reads the value of a restriction on a numeric field. ok is false
@@ -130,4 +98,13 @@ func ParseNumber(value string) (float64, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// GeopointField names the indexed geopoint sibling of a field, erroring when
+// the field is not a geopoint.
+func GeopointField(field string) (string, error) {
+	if !search.FieldIsGeopoint(field) {
+		return "", &kql.GeoFieldError{Key: field}
+	}
+	return field + mapping.GeopointSuffix, nil
 }
