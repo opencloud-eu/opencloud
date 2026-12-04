@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(kql): tell operators, words and group keys apart [[#4210](https://github.com/opencloud-eu/opencloud/pull/4210)]
 - fix(webdav): don't pass internal search errors on to clients [[#4192](https://github.com/opencloud-eu/opencloud/pull/4192)]
 - fix(search): repair the unit test build on main [[#4213](https://github.com/opencloud-eu/opencloud/pull/4213)]
 - fix(graph): list tags through a terms aggregation [[#4154](https://github.com/opencloud-eu/opencloud/pull/4154)]
