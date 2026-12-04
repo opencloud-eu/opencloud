@@ -6,6 +6,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // This is the single place the shared KQL lowering pass is tested (field
@@ -14,19 +15,8 @@ import (
 // it.
 
 func norm(nodes ...ast.Node) []ast.Node {
-	return query.Normalize(&ast.Ast{Nodes: nodes}, query.ResolveField).Nodes
+	return query.Normalize(&ast.Ast{Nodes: nodes}, search.ResolveField).Nodes
 }
-
-var _ = Describe("ResolveField", func() {
-	It("resolves keys to canonical field names", func() {
-		Expect(query.ResolveField("")).To(Equal("Name"))                             // empty -> free-text default
-		Expect(query.ResolveField("NAME")).To(Equal("Name"))                         // canonical, case-insensitive key match
-		Expect(query.ResolveField("tag")).To(Equal("Tags"))                          // singular alias
-		Expect(query.ResolveField("mimetype")).To(Equal("MimeType"))                 // real field
-		Expect(query.ResolveField("photo.CAMERAMAKE")).To(Equal("photo.cameraMake")) // facet, case-insensitive key match
-		Expect(query.ResolveField("unknown.field")).To(Equal("unknown.field"))       // unknown key: unchanged, becomes a dead query
-	})
-})
 
 var _ = Describe("FieldIsCaseInsensitive", func() {
 	It("reports the CaseInsensitive override fields", func() {

@@ -86,6 +86,25 @@ Not all parts are supported, the following list gives an overview of parts that 
 
 In [this ADR](https://github.com/owncloud/ocis/blob/docs/ocis/adr/0020-file-search-query-language.md) you can read why KQL was chosen.
 
+### KQL Extensions
+
+OpenCloud extends KQL with predicates that are not part of Microsoft's
+[KQL](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/keyword-query-language-kql-syntax-reference) specification.
+
+#### Geo queries
+
+KQL defines no geo operations; SharePoint only offers distance-based
+[result ranking via sort formulas](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/sorting-search-results-in-sharepoint#examples).
+OpenCloud supports filtering on geopoint fields (currently `location`) with geo predicates:
+
+*   `location:geo.distance(lat, lon, radius)` within `radius` of a point (units `km`, `m`, `mi`), e.g. `location:geo.distance(48.2, 16.3, 5km)`
+*   `location:geo.bbox(minLat, minLon, maxLat, maxLon)` inside a bounding box
+*   `location:geo.polygon(lat lon, lat lon, ...)` inside a polygon (at least three vertices)
+
+Like other values, predicates can share the field of a group: `location:(geo.distance(48.2, 16.3, 5km) OR geo.distance(52.5, 13.4, 5km))`.
+
+Latitudes outside -90..90, longitudes outside -180..180, a radius that is not greater than zero, a box without area and a polygon with fewer than three distinct points or a repeated point are rejected as a bad request.
+
 ### Quoting values
 
 Put a value in double quotes when it contains a space, a parenthesis or a double quote, or when it should not be read as an operator such as `AND`, `OR` or `NOT`: `name:"quarterly report"`, `tag:"draft (old)"`, `name:"rock AND roll"`.

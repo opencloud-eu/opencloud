@@ -54,3 +54,14 @@ var _ = Describe("AggregatableFieldType", func() {
 		Entry("unknown", "audio.nonexistent", ""),
 	)
 })
+
+var _ = Describe("ResolveField", func() {
+	It("resolves keys to canonical field names", func() {
+		Expect(search.ResolveField("")).To(Equal("Name"))                             // empty -> free-text default
+		Expect(search.ResolveField("NAME")).To(Equal("Name"))                         // canonical, case-insensitive key match
+		Expect(search.ResolveField("tag")).To(Equal("Tags"))                          // singular alias
+		Expect(search.ResolveField("mimetype")).To(Equal("MimeType"))                 // real field
+		Expect(search.ResolveField("photo.CAMERAMAKE")).To(Equal("photo.cameraMake")) // facet, case-insensitive key match
+		Expect(search.ResolveField("unknown.field")).To(Equal("unknown.field"))       // unknown key: unchanged, becomes a dead query
+	})
+})

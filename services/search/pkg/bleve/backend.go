@@ -65,7 +65,7 @@ func (i *serialIndex) Batch(b *bleve.Batch) error {
 
 // Search executes a search request operation within the index.
 func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.IndexResult, error) {
-	createdQuery, err := bleveQuery.Compiler{}.Compile(searchQuery.Normalize(sir.Query, searchQuery.ResolveField))
+	createdQuery, err := bleveQuery.Compiler{}.Compile(searchQuery.Normalize(sir.Query, search.ResolveField))
 	if err != nil {
 		return nil, err
 	}
