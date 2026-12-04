@@ -37,11 +37,11 @@ type config struct {
 	Prefix                     string              `mapstructure:"prefix"`
 	GatewaySvc                 string              `mapstructure:"gatewaysvc"                    validate:"required"`
 	ExposeRecipientDisplayName bool                `mapstructure:"expose_recipient_display_name"`
-	StandardNotifications      bool                `docs:"false;Enable signed standard OCM notification ingress." mapstructure:"standard_notifications"`
-	NotificationsSignatureMode string              `docs:"permissive;Set strict to reject unsigned legacy notifications." mapstructure:"notifications_signature_mode"`
-	PublicURL                  string              `docs:";Public HTTPS URL used to verify notification request targets." mapstructure:"oc_url"`
-	Insecure                   bool                `docs:"false;Skip TLS certificate verification for outbound notification metadata requests." mapstructure:"insecure"`
-	NotificationPrivatePeers   map[string][]string `docs:";Map sender domains to explicit private IP addresses and ports allowed for notification metadata requests." mapstructure:"notification_private_peers"`
+	HTTPSig                    bool                `docs:"false;Enable OCM HTTP signature verification." mapstructure:"http_sig"`
+	HTTPSigMode                string              `docs:"permissive;Set the OCM HTTP signature verification policy to permissive or strict." mapstructure:"http_sig_mode"`
+	Endpoint                   string              `docs:";Public HTTPS endpoint used to verify OCM request targets." mapstructure:"endpoint"`
+	Insecure                   bool                `docs:"false;Skip TLS certificate verification for outbound OCM metadata requests." mapstructure:"insecure"`
+	HTTPSigPrivatePeers        map[string][]string `docs:";Map sender domains to explicit private IP addresses and ports allowed for OCM metadata requests." mapstructure:"http_sig_private_peers"`
 }
 
 func (c *config) ApplyDefaults() {
@@ -104,7 +104,7 @@ func (s *svc) Close() error {
 }
 
 func (s *svc) NotificationIngressEnabled() bool {
-	return s.Conf.StandardNotifications
+	return s.Conf.HTTPSig
 }
 
 func (s *svc) Prefix() string {

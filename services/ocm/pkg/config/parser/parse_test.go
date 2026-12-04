@@ -8,11 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParseNotificationConfig(t *testing.T) {
+func TestParseHTTPSigConfig(t *testing.T) {
 	t.Setenv("OC_CONFIG_DIR", t.TempDir())
 	t.Setenv("OC_SERVICE_ACCOUNT_ID", "test-id")
 	t.Setenv("OC_SERVICE_ACCOUNT_SECRET", "test-secret")
-	for _, name := range []string{"OCM_OCMD_STANDARD_NOTIFICATIONS", "OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE"} {
+	for _, name := range []string{"OCM_HTTP_SIG_ENABLED", "OCM_HTTP_SIG_MODE"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
@@ -26,20 +26,20 @@ func TestParseNotificationConfig(t *testing.T) {
 		{name: "permissive enabled", enabled: "true", mode: "permissive"},
 		{name: "strict enabled", enabled: "true", mode: "strict"},
 		{
-			name: "strict without standard notifications", enabled: "false", mode: "strict",
-			wantError: "OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE=strict requires OCM_OCMD_STANDARD_NOTIFICATIONS=true",
+			name: "strict while disabled", enabled: "false", mode: "strict",
+			wantError: "OCM_HTTP_SIG_MODE=strict requires OCM_HTTP_SIG_ENABLED=true",
 		},
 		{
 			name: "unknown mode", enabled: "true", mode: "unknown",
-			wantError: "invalid OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE",
+			wantError: "invalid OCM_HTTP_SIG_MODE",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.enabled != "" {
-				t.Setenv("OCM_OCMD_STANDARD_NOTIFICATIONS", tc.enabled)
+				t.Setenv("OCM_HTTP_SIG_ENABLED", tc.enabled)
 			}
 			if tc.mode != "" || tc.setEmptyMode {
-				t.Setenv("OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE", tc.mode)
+				t.Setenv("OCM_HTTP_SIG_MODE", tc.mode)
 			}
 			cfg := defaults.DefaultConfig()
 			err := ParseConfig(cfg)
@@ -48,12 +48,12 @@ func TestParseNotificationConfig(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.enabled == "true", cfg.OCMD.StandardNotifications)
+			require.Equal(t, tc.enabled == "true", cfg.HTTPSigEnabled)
 			mode := tc.mode
 			if mode == "" {
 				mode = "permissive"
 			}
-			require.Equal(t, mode, cfg.OCMD.NotificationsSignatureMode)
+			require.Equal(t, mode, cfg.HTTPSigMode)
 		})
 	}
 }

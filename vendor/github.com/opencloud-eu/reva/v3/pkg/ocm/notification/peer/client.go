@@ -48,13 +48,13 @@ func New(insecure bool, timeout time.Duration, privatePeers map[string][]string)
 	for provider, addresses := range privatePeers {
 		domain, err := providerdomain.CanonicalOCMHost(provider)
 		if err != nil {
-			return nil, errors.New("invalid provider in notification_private_peers")
+			return nil, errors.New("invalid provider in http_sig_private_peers")
 		}
 		for _, address := range addresses {
 			socket, err := netip.ParseAddrPort(address)
 			if err != nil || socket.Port() == 0 || socket.Addr().Zone() != "" ||
 				socket.Addr().IsUnspecified() || socket.Addr().IsMulticast() {
-				return nil, errors.New("notification_private_peers requires explicit IP addresses and ports")
+				return nil, errors.New("http_sig_private_peers requires explicit IP addresses and ports")
 			}
 			c.privatePeers[domain] = append(c.privatePeers[domain], netip.AddrPortFrom(socket.Addr().Unmap(), socket.Port()))
 		}
@@ -83,6 +83,7 @@ func ParseURL(raw string) (*url.URL, error) {
 // discoveryMetadata projects only the notification fields. Other resource
 // protocols can use wire formats that differ across OCM providers.
 type discoveryMetadata struct {
+	domain       string
 	Enabled      bool     `json:"enabled"`
 	Endpoint     string   `json:"endPoint"`
 	Capabilities []string `json:"capabilities"`
@@ -104,6 +105,7 @@ func (c *Client) Discover(ctx context.Context, domain string) (discoveryMetadata
 	if err := json.Unmarshal(data, &discovery); err != nil || !discovery.Enabled {
 		return discovery, errors.New("invalid OCM discovery response")
 	}
+	discovery.domain = domain
 	return discovery, nil
 }
 
@@ -149,7 +151,12 @@ func (c *Client) JWKS(ctx context.Context, domain string, directory Directory) (
 	if err != nil {
 		return nil, err
 	}
-	target, private, err := c.jwksTarget(ctx, domain, discovery, directory)
+	return c.FetchJWKS(ctx, discovery, directory)
+}
+
+// FetchJWKS retrieves keys using the sender and metadata captured by Discover.
+func (c *Client) FetchJWKS(ctx context.Context, discovery discoveryMetadata, directory Directory) ([]byte, error) {
+	target, private, err := c.jwksTarget(ctx, discovery.domain, discovery, directory)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +186,7 @@ func (c *Client) HTTPClient(domain string) *http.Client {
 
 func (c *Client) httpClient(private []netip.AddrPort) *http.Client {
 	transport := &http.Transport{
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: c.insecure},
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: c.insecure},
 		ForceAttemptHTTP2: true,
 		DialContext: (&net.Dialer{
 			Timeout: c.timeout,

@@ -27,9 +27,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
-
 	"strings"
-	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
@@ -40,7 +38,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
 	ocmnotification "github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification/peer"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
@@ -51,14 +48,10 @@ const (
 	SHARE_CHANGE_PERMISSION = "SHARE_CHANGE_PERMISSION"
 )
 
-const maxNotificationBytes = 1 << 20
-
 type notifHandler struct {
 	gatewayClient func() (gateway.GatewayAPIClient, error)
 	attester      *ocmnotification.Attester
-	client        *peer.Client
-	publicURL     string
-	strict        bool
+	signatures    *inboundSignatures
 }
 
 func (h *notifHandler) init(c *config) error {
@@ -67,26 +60,11 @@ func (h *notifHandler) init(c *config) error {
 		return err
 	}
 	h.gatewayClient = func() (gateway.GatewayAPIClient, error) { return gatewaySelector.Next() }
-	switch c.NotificationsSignatureMode {
-	case "", "permissive":
-	case "strict":
-		h.strict = true
-	default:
-		return errors.New("notifications_signature_mode must be permissive or strict")
-	}
-	if !c.StandardNotifications {
-		return nil
-	}
-	endpoint, err := peer.ParseURL(c.PublicURL)
-	if err != nil {
-		return errors.New("standard_notifications requires an absolute HTTPS oc_url")
-	}
-	h.publicURL = endpoint.String()
-	h.attester, err = ocmnotification.NewAttester(sharedconf.GetJWTSecret(""))
-	if err != nil {
+	h.signatures, err = newInboundSignatures(c)
+	if err != nil || h.signatures == nil {
 		return err
 	}
-	h.client, err = peer.New(c.Insecure, 5*time.Second, c.NotificationPrivatePeers)
+	h.attester, err = ocmnotification.NewAttester(sharedconf.GetJWTSecret(""))
 	return err
 }
 
@@ -130,7 +108,7 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 		renderErrorBadRequest(w, r, http.StatusBadRequest, "expected application/json")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxNotificationBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxOCMRequestBytes))
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -148,11 +126,9 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 		h.standardNotification(w, r, body, envelope)
 		return
 	}
-	if len(r.Header.Values("Signature")) != 0 || len(r.Header.Values("Signature-Input")) != 0 {
-		renderErrorBadRequest(w, r, http.StatusBadRequest, "legacy notifications do not support signatures")
-		return
-	}
-	if h.strict {
+	// Legacy envelopes identify the recipient and grant. Only permissive
+	// or disabled ingress accepts them, independently of signature headers.
+	if h.signatures != nil && h.signatures.strict {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -199,7 +175,7 @@ func writeNotificationStatus(w http.ResponseWriter, r *http.Request, status *rpc
 		w.WriteHeader(http.StatusNotFound)
 		return
 	case rpc.Code_CODE_INVALID_ARGUMENT:
-		renderErrorBadRequest(w, r, http.StatusBadRequest, status.GetMessage())
+		renderErrorBadRequest(w, r, http.StatusBadRequest, errInvalidNotification.Error())
 		return
 	case rpc.Code_CODE_UNAUTHENTICATED:
 		w.WriteHeader(http.StatusUnauthorized)
@@ -273,6 +249,16 @@ func (h *notifHandler) standardNotification(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusNotImplemented)
 		return
 	}
+	signature, err := httpsig.ParseRequestSignature(r)
+	if err != nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	claims.SenderDomain, err = senderAuthority(claims.SenderDomain)
+	if err != nil {
+		renderErrorBadRequest(w, r, http.StatusBadRequest, errInvalidNotification.Error())
+		return
+	}
 	ctx := r.Context()
 	gatewayClient, err := h.gatewayClient()
 	if err != nil {
@@ -292,9 +278,8 @@ func (h *notifHandler) standardNotification(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if err := httpsig.Verify(r, body, h.publicURL, func() ([]byte, error) {
-		return h.client.JWKS(ctx, claims.SenderDomain, gatewayClient)
-	}); err != nil {
+	verified, err := h.signatures.verify(ctx, signature, body, claims.SenderDomain, gatewayClient)
+	if err != nil || !verified {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}

@@ -19,12 +19,15 @@
 package wellknown
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification/peer"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/rs/zerolog"
@@ -66,20 +69,37 @@ func New(m map[string]interface{}, log *zerolog.Logger) (global.Service, error) 
 }
 
 func (s *svc) routerInit(log *zerolog.Logger) error {
+	provider := &s.Conf.OCMProvider
+	switch provider.HTTPSigMode {
+	case "", "permissive":
+	case "strict":
+		if provider.SigningKey == "" {
+			return errors.New("wellknown.ocmprovider: strict http_sig_mode requires signing_key")
+		}
+	default:
+		return errors.New("wellknown.ocmprovider.http_sig_mode must be permissive or strict")
+	}
+
 	s.ocm = new(wkocmHandler)
-	s.ocm.init(&s.Conf.OCMProvider)
-	if path := s.Conf.OCMProvider.HTTPSigKeyFile; path != "" {
-		key, err := httpsig.LoadKey(path)
+	s.ocm.init(provider)
+	if provider.SigningKey != "" {
+		endpoint, err := peer.ParseURL(provider.Endpoint)
 		if err != nil {
-			return fmt.Errorf("load OCM HTTP signature key: %w", err)
+			return errors.New("wellknown.ocmprovider.endpoint must be an absolute HTTPS URL with a valid host and port and no credentials or fragment")
+		}
+		key, err := httpsig.LoadKey(provider.SigningKey)
+		if err != nil {
+			return fmt.Errorf("load wellknown.ocmprovider.signing_key: %w", err)
 		}
 		log.Info().Str("kid", key.ID).Msg("Loaded OCM discovery signing key")
 		jwks, err := key.JWKS()
 		if err != nil {
 			return fmt.Errorf("encode OCM JWKS: %w", err)
 		}
-		if s.ocm.data.JWKSURI == "" {
-			log.Warn().Msg("Set wellknown.ocmprovider.endpoint to an absolute HTTPS URL with a valid host and port and no credentials to advertise jwksUri")
+		s.ocm.data.JWKSURI = (&url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: jwksPath}).String()
+		s.ocm.data.Capabilities = append(s.ocm.data.Capabilities, "http-sig")
+		if provider.HTTPSigMode == "strict" {
+			s.ocm.data.Criteria = append(s.ocm.data.Criteria, "must-use-http-sig")
 		}
 		s.router.Get(jwksPath, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/jwk-set+json")
@@ -110,7 +130,7 @@ func (s *svc) Prefix() string {
 
 func (s *svc) Unprotected() []string {
 	paths := []string{"/", "/.well-known/ocm", "/ocm-provider"}
-	if s.Conf.OCMProvider.HTTPSigKeyFile != "" {
+	if s.Conf.OCMProvider.SigningKey != "" {
 		paths = append(paths, jwksPath)
 	}
 	return paths

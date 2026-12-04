@@ -35,55 +35,40 @@ type notificationSender struct {
 	peers   *peer.Client
 	key     *httpsig.Key
 	timeout time.Duration
-	strict  bool
 }
 
 type outboundNotification struct {
 	peer         string
 	endpoint     *url.URL
-	signed       bool
+	standard     bool
 	resourceType string
 }
 
 func newNotificationSender(c *config, log *zerolog.Logger) (*notificationSender, error) {
-	switch c.NotificationsSignatureMode {
-	case "", "permissive", "strict":
-	default:
-		return nil, errors.New("notifications_signature_mode must be permissive or strict")
-	}
-	strict := c.NotificationsSignatureMode == "strict"
-	if !c.StandardNotifications && !strict {
+	if c.SigningKey == "" {
 		return nil, nil
 	}
-	sender := &notificationSender{timeout: time.Duration(c.ClientTimeout) * time.Second, strict: strict}
-	if !c.StandardNotifications {
-		return sender, nil
+	timeout := time.Duration(c.ClientTimeout) * time.Second
+	if timeout <= 0 {
+		return nil, errors.New("signing_key requires a positive client_timeout")
 	}
-	if sender.timeout <= 0 {
-		return nil, errors.New("standard_notifications requires a positive client_timeout")
-	}
-	var err error
-	sender.domain, err = providerdomain.CanonicalOCMHost(c.ProviderDomain)
+	domain, err := providerdomain.CanonicalOCMHost(c.ProviderDomain)
 	if err != nil {
-		return nil, errors.New("standard_notifications requires a valid provider_domain")
+		return nil, errors.New("signing_key requires a valid provider_domain")
 	}
-	if _, err := peer.ParseURL("https://" + sender.domain); err != nil {
-		return nil, errors.New("standard_notifications requires a valid provider_domain")
+	if _, err := peer.ParseURL("https://" + domain); err != nil {
+		return nil, errors.New("signing_key requires a valid provider_domain")
 	}
-	sender.peers, err = peer.New(c.ClientInsecure, sender.timeout, c.NotificationPrivatePeers)
+	peers, err := peer.New(c.ClientInsecure, timeout, c.HTTPSigPrivatePeers)
 	if err != nil {
 		return nil, err
 	}
-	if c.HTTPSigKeyFile != "" {
-		sender.key, err = httpsig.LoadKey(c.HTTPSigKeyFile)
-		if err != nil {
-			return nil, errors.New("could not load OCM signing key from http_sig_key_file")
-		}
-		log.Info().Str("kid", sender.key.ID).Msg("Loaded OCM notification signing key")
-	} else {
-		log.Warn().Msg("Set ocmshareprovider.http_sig_key_file to enable standard notification delivery")
+	key, err := httpsig.LoadKey(c.SigningKey)
+	if err != nil {
+		return nil, errors.New("could not load OCM signing key from ocmshareprovider.signing_key")
 	}
-	return sender, nil
+	log.Info().Str("kid", key.ID).Msg("Loaded OCM notification signing key")
+	return &notificationSender{domain: domain, peers: peers, key: key, timeout: timeout}, nil
 }
 
 func shareIDReference(sh *ocm.Share) *ocm.ShareReference {
@@ -91,9 +76,6 @@ func shareIDReference(sh *ocm.Share) *ocm.ShareReference {
 }
 
 func (s *service) prepareNotification(ctx context.Context, sh *ocm.Share, needResourceType bool) (*outboundNotification, error) {
-	if s.notifications.peers == nil {
-		return nil, errors.New("strict OCM notification policy requires standard_notifications")
-	}
 	g, err := s.gatewaySelector.Next()
 	if err != nil {
 		return nil, errors.New("could not contact the OCM gateway")
@@ -119,7 +101,7 @@ func (s *notificationSender) prepare(ctx context.Context, g gateway.GatewayAPICl
 		return nil, errors.New("OCM notification signing key is unavailable")
 	}
 	if slices.Contains(discovery.Capabilities, "notifications") {
-		notice := &outboundNotification{peer: domain, endpoint: endpoint, signed: true}
+		notice := &outboundNotification{peer: domain, endpoint: endpoint, standard: true}
 		if !needResourceType {
 			return notice, nil
 		}
@@ -139,10 +121,6 @@ func (s *notificationSender) prepare(ctx context.Context, g gateway.GatewayAPICl
 		return notice, nil
 	}
 
-	if s.strict || slices.Contains(discovery.Capabilities, "http-sig") || slices.Contains(discovery.Capabilities, "http-request-signatures") ||
-		slices.Contains(discovery.Criteria, "must-use-http-sig") || slices.Contains(discovery.Criteria, "http-request-signatures") {
-		return nil, errors.New("OCM peer has no usable signed notification endpoint")
-	}
 	// Use directory entries directly, as GetInfoByDomain can synthesize
 	// an entry from a regex match.
 	info, err := g.ListAllProviders(ctx, &ocmprovider.ListAllProvidersRequest{})
@@ -234,8 +212,8 @@ func (s *service) sendNotification(ctx context.Context, notice *outboundNotifica
 
 	var outcome client.DeliveryOutcome
 	var err error
-	if !notice.signed {
-		outcome, err = client.NotifyLegacyPeer(ctx, hc, notice.endpoint, s.legacyNotification(ctx, kind, sh))
+	if !notice.standard {
+		outcome, err = client.NotifySignedLegacyPeer(ctx, hc, notice.endpoint, sender.key, s.legacyNotification(ctx, kind, sh))
 	} else {
 		file := client.StandardNotificationFile{ProviderID: sh.GetId().GetOpaqueId(), Permissions: permissions}
 		outcome, err = client.NotifySignedPeer(ctx, hc, notice.endpoint, sender.key, client.StandardNotification{
@@ -281,7 +259,7 @@ func (s *service) updateWithNotification(ctx context.Context, user *userpb.User,
 	}
 
 	ref := shareIDReference(current)
-	if notice.signed && !permissionUpdate {
+	if notice.standard && !permissionUpdate {
 		// Standard notifications carry permission snapshots. Expiry is local.
 		if _, _, err := repository.UpdateShareWithPrevious(noticeCtx, user, ref, req.Field...); err != nil {
 			return shareUpdateError(ctx, err), nil
@@ -291,7 +269,7 @@ func (s *service) updateWithNotification(ctx context.Context, user *userpb.User,
 
 	var previous, written *ocm.Share
 	var permissions *[]string
-	if !notice.signed {
+	if !notice.standard {
 		previous, written, err = repository.UpdateShareWithPrevious(noticeCtx, user, ref, req.Field...)
 	} else {
 		validating, ok := repository.(share.ValidatingVersionedRepository)
@@ -321,7 +299,7 @@ func (s *service) updateWithNotification(ctx context.Context, user *userpb.User,
 	if err != nil {
 		return shareUpdateError(ctx, err), nil
 	}
-	if notice.signed && permissions == nil {
+	if notice.standard && permissions == nil {
 		return shareUpdateWarning(ctx, written, "OCM standard notifications cannot convey a Webapp permission change"), nil
 	}
 	outcome := s.sendNotification(noticeCtx, notice, client.SHARE_CHANGE_PERMISSION, written, permissions)

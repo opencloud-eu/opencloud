@@ -154,17 +154,16 @@ func (k *Key) Sign(r *http.Request, body []byte) error {
 // send it to us with its own Host. jwks returns the JWK Set of the signer. Verify calls it
 // only for a signed request, thus an unsigned request does not cause a fetch.
 func Verify(r *http.Request, body []byte, endpoint string, jwks func() ([]byte, error)) error {
-	sig, err := httpsign.RequestDetailsByTag(r, tag)
-	if errors.Is(err, httpsign.ErrSignatureTagNotFound) {
-		return ErrUnsigned
-	}
+	signature, err := ParseRequestSignature(r)
 	if err != nil {
 		return err
 	}
-	if sig.KeyID == nil {
-		return errors.New("the OCM signature has no keyid")
-	}
+	return signature.Verify(body, endpoint, jwks)
+}
 
+// Verify authenticates the parsed request using its sender's published keys.
+func (s *RequestSignature) Verify(body []byte, endpoint string, jwks func() ([]byte, error)) error {
+	sig := s.details
 	data, err := jwks()
 	if err != nil {
 		return err
@@ -203,12 +202,12 @@ func Verify(r *http.Request, body []byte, endpoint string, jwks func() ([]byte, 
 	}
 
 	rc := io.NopCloser(bytes.NewReader(body))
-	if err := httpsign.ValidateContentDigestHeader(r.Header.Values("Content-Digest"), &rc, []string{httpsign.DigestSha256, httpsign.DigestSha512}); err != nil {
+	if err := httpsign.ValidateContentDigestHeader(s.request.Header.Values("Content-Digest"), &rc, []string{httpsign.DigestSha256, httpsign.DigestSha512}); err != nil {
 		return err
 	}
 
 	// rhttp removes the service prefix from r.URL, but the signer signed the full URI.
-	target, err := url.ParseRequestURI(r.RequestURI)
+	target, err := url.ParseRequestURI(s.request.RequestURI)
 	if err != nil {
 		return err
 	}
@@ -216,8 +215,10 @@ func Verify(r *http.Request, body []byte, endpoint string, jwks func() ([]byte, 
 	if err != nil {
 		return err
 	}
-	target.Scheme, target.Host = ep.Scheme, ep.Host
-	req := r.Clone(r.Context())
-	req.URL = target
+	req := s.request.Clone(s.request.Context())
+	req.URL = &url.URL{
+		Scheme: ep.Scheme, Host: ep.Host, Path: target.Path, RawPath: target.RawPath,
+		RawQuery: target.RawQuery, ForceQuery: target.ForceQuery,
+	}
 	return httpsign.VerifyRequest(sig.Label, *verifier, req)
 }

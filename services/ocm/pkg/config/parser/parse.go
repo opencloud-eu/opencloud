@@ -37,17 +37,17 @@ func ParseConfig(cfg *config.Config) error {
 
 // Validate validates the config
 func Validate(cfg *config.Config) error {
-	switch cfg.OCMD.NotificationsSignatureMode {
+	switch cfg.HTTPSigMode {
 	case "", "permissive":
-		cfg.OCMD.NotificationsSignatureMode = "permissive"
+		cfg.HTTPSigMode = "permissive"
 	case "strict":
-		if !cfg.OCMD.StandardNotifications {
-			return errors.New("OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE=strict requires OCM_OCMD_STANDARD_NOTIFICATIONS=true")
+		if !cfg.HTTPSigEnabled {
+			return errors.New("OCM_HTTP_SIG_MODE=strict requires OCM_HTTP_SIG_ENABLED=true")
 		}
 	default:
 		return fmt.Errorf(
-			"invalid OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE %q (expected permissive or strict)",
-			cfg.OCMD.NotificationsSignatureMode,
+			"invalid OCM_HTTP_SIG_MODE %q (expected permissive or strict)",
+			cfg.HTTPSigMode,
 		)
 	}
 

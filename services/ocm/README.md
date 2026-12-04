@@ -21,6 +21,27 @@ To enable OpenCloudMesh, you have to set the following environment variable.
 OC_ENABLE_OCM=true
 ```
 
+## HTTP signatures
+
+Set `OCM_HTTP_SIG_ENABLED=true` to sign outbound OCM invite acceptances, shares, and notifications and verify signatures on incoming OCM requests. Signing is disabled by default. Keep `OC_ENABLE_OCM=true` and configure `OC_URL` with the public HTTPS address peers use to reach this instance. When enabled, OCM discovery publishes the `http-sig` capability and a public JWKS URL.
+
+`OCM_HTTP_SIG_MODE` defaults to `permissive`. This mode accepts unsigned invite acceptances and shares from eligible peers that do not advertise `http-sig`. For compatibility with older peers, it also accepts legacy notifications and ignores their signature headers because the legacy format has no sender identity. Standard notifications require valid signatures. Set the mode to `strict` to require valid signatures on incoming OCM requests and refuse legacy notifications. Strict mode requires `OCM_HTTP_SIG_ENABLED=true` and publishes the `must-use-http-sig` discovery criterion.
+
+`OCM_HTTP_SIG_KEY_FILE` points to a persistent PKCS#8 Ed25519 PEM private key and defaults to `$OC_BASE_DATA_PATH/ocm/httpsig-ed25519.pem`. The service creates this key at startup when signing is enabled and the file is absent. Disabling signing leaves the file on disk for reuse. Keep each peer's private key on persistent storage so it retains the same key ID across restarts.
+
+For explicitly trusted peers whose HTTPS endpoints resolve to private sockets, configure the allowed addresses in the top-level `http_sig_private_peers` map in `ocm.yaml`. The map is YAML-only and applies to peer discovery, JWKS retrieval, and notification delivery. Use the same authority, including its port when present, as in the peer's HTTPS URL.
+
+```yaml
+http_sig_enabled: true
+http_sig_mode: strict
+http_sig_private_peers:
+  "peer.example:9443":
+    - "192.168.10.3:9443"
+    - "[fd00::10]:9443"
+```
+
+TLS certificate verification for signature metadata uses the system trust store. The existing per-client TLS settings for the invitation manager, share provider, storage provider, and ScienceMesh remain independent.
+
 ## Trust Between Instances
 
 The `ocm` services implements an invitation workflow which needs to be followed before creating federated shares. Invitations are limited to trusted instances, however.

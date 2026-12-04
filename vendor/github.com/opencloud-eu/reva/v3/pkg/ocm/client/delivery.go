@@ -4,7 +4,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"sync/atomic"
 
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification/peer"
 	"go.opencensus.io/plugin/ochttp"
 )
 
@@ -42,28 +42,39 @@ func (c *OCMClient) NotifyRemoteWithOutcome(ctx context.Context, endpoint string
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return DeliveryNotSent, errors.New("invalid OCM notification endpoint")
 	}
-	target, err := url.JoinPath(endpoint, "notifications")
-	if err != nil {
-		return DeliveryNotSent, errors.New("invalid OCM notification endpoint")
+	if c.signingKey != nil {
+		if _, err := peer.ParseURL(endpoint); err != nil {
+			return DeliveryNotSent, errors.New("signed OCM notification requires a valid HTTPS endpoint")
+		}
 	}
 	if ctx.Err() != nil {
 		return DeliveryNotSent, errors.New("OCM notification canceled before dispatch")
 	}
-	body, err := r.ToJSON()
-	if err != nil {
-		return DeliveryNotSent, errors.New("could not encode OCM notification")
-	}
-
-	return postNotification(ctx, c.client, target, body, nil)
+	return notifyLegacyPeer(ctx, c.client, u, c.signingKey, r)
 }
 
 // NotifyLegacyPeer sends the legacy envelope over the authorized peer transport.
 func NotifyLegacyPeer(ctx context.Context, hc *http.Client, endpoint *url.URL, r *NotificationRequest) (DeliveryOutcome, error) {
-	body, err := r.ToJSON()
+	return notifyLegacyPeer(ctx, hc, endpoint, nil, r)
+}
+
+// NotifySignedLegacyPeer signs a legacy envelope for an authorized HTTPS peer.
+func NotifySignedLegacyPeer(ctx context.Context, hc *http.Client, endpoint *url.URL, key *httpsig.Key, r *NotificationRequest) (DeliveryOutcome, error) {
+	if key == nil {
+		return DeliveryNotSent, errors.New("signed OCM notification requires a signing key")
+	}
+	return notifyLegacyPeer(ctx, hc, endpoint, key, r)
+}
+
+func notifyLegacyPeer(ctx context.Context, hc *http.Client, endpoint *url.URL, key *httpsig.Key, r *NotificationRequest) (DeliveryOutcome, error) {
+	if endpoint == nil {
+		return DeliveryNotSent, errors.New("invalid OCM notification endpoint")
+	}
+	body, err := encodePayload(r)
 	if err != nil {
 		return DeliveryNotSent, errors.New("could not encode OCM notification")
 	}
-	return postNotification(ctx, hc, endpoint.JoinPath("notifications").String(), body, nil)
+	return postNotification(ctx, hc, endpoint.JoinPath("notifications").String(), body.Bytes(), key)
 }
 
 // StandardNotification is the standard OCM notification wire format.
@@ -86,22 +97,24 @@ type StandardNotificationFile struct {
 
 // NotifySignedPeer signs the exact bytes that are sent to the authorized peer.
 func NotifySignedPeer(ctx context.Context, hc *http.Client, endpoint *url.URL, key *httpsig.Key, notice StandardNotification) (DeliveryOutcome, error) {
-	if endpoint.Scheme != "https" || key == nil {
+	if endpoint == nil || endpoint.Scheme != "https" || key == nil {
 		return DeliveryNotSent, errors.New("signed OCM notification requires HTTPS and a signing key")
 	}
 	body, err := json.Marshal(notice)
 	if err != nil {
 		return DeliveryNotSent, errors.New("could not encode OCM notification")
 	}
-	return postNotification(ctx, hc, endpoint.JoinPath("notifications").String(), bytes.NewReader(body), func(req *http.Request) error {
-		req.GetBody = nil
-		return key.Sign(req, body)
-	})
+	return postNotification(ctx, hc, endpoint.JoinPath("notifications").String(), body, key)
 }
 
-func postNotification(ctx context.Context, hc *http.Client, target string, body io.Reader, sign func(*http.Request) error) (DeliveryOutcome, error) {
+func postNotification(ctx context.Context, hc *http.Client, target string, body []byte, key *httpsig.Key) (DeliveryOutcome, error) {
 	if ctx.Err() != nil {
 		return DeliveryNotSent, errors.New("OCM notification canceled before dispatch")
+	}
+	if key != nil {
+		if _, err := peer.ParseURL(target); err != nil {
+			return DeliveryNotSent, errors.New("signed OCM notification requires a valid HTTPS endpoint")
+		}
 	}
 
 	var failedBeforeDispatch, possibleDispatch atomic.Bool
@@ -117,17 +130,15 @@ func postNotification(ctx context.Context, hc *http.Client, target string, body 
 		GotConn:          func(httptrace.GotConnInfo) { possibleDispatch.Store(true) },
 		WroteHeaders:     func() { possibleDispatch.Store(true) },
 	}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, target, body)
+	req, err := newJSONPostRequest(httptrace.WithClientTrace(ctx, trace), target, body, key)
+	if errors.Is(err, errSignPost) {
+		return DeliveryNotSent, errors.New("could not sign OCM notification")
+	}
 	if err != nil {
 		return DeliveryNotSent, errors.New("could not prepare OCM notification")
 	}
-	req.Header.Set("Content-Type", "application/json")
 
-	if sign != nil && sign(req) != nil {
-		return DeliveryNotSent, errors.New("could not sign OCM notification")
-	}
-
-	resp, err := hc.Do(req)
+	resp, err := dispatchPost(hc, req, key != nil)
 	if err != nil {
 		if usesStandardNotificationTransport(hc.Transport) && failedBeforeDispatch.Load() && !possibleDispatch.Load() {
 			return DeliveryNotSent, errors.New("could not connect to OCM notification peer")

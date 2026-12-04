@@ -2585,8 +2585,8 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         tls_dir = "%s/.ocm-signed-tls" % dirs["base"]
         peer_domain = OC_DOMAIN if deploy_type == "federation" else OC_FED_DOMAIN
         environment.update({
-            "OCM_OCMD_STANDARD_NOTIFICATIONS": True,
-            "OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE": "strict",
+            "OCM_HTTP_SIG_ENABLED": True,
+            "OCM_HTTP_SIG_MODE": "strict",
             "OCM_OCM_INVITE_MANAGER_INSECURE": False,
             "OCM_OCM_SHARE_PROVIDER_INSECURE": False,
             "OCM_OCM_STORAGE_PROVIDER_INSECURE": False,

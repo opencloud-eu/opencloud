@@ -38,6 +38,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/client"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
@@ -58,19 +59,17 @@ func init() {
 }
 
 type config struct {
-	Driver                     string                            `mapstructure:"driver"`
-	Drivers                    map[string]map[string]interface{} `mapstructure:"drivers"`
-	ClientTimeout              int                               `mapstructure:"client_timeout"`
-	ClientInsecure             bool                              `mapstructure:"client_insecure"`
-	GatewaySVC                 string                            `mapstructure:"gatewaysvc"      validate:"required"`
-	ProviderDomain             string                            `mapstructure:"provider_domain" validate:"required" docs:"The same domain registered in the provider authorizer"`
-	WebDAVEndpoint             string                            `mapstructure:"webdav_endpoint" validate:"required"`
-	WebappTemplate             string                            `mapstructure:"webapp_template"`
-	StandardNotifications      bool                              `mapstructure:"standard_notifications" docs:"false;Discover peers before sending signed standard OCM notifications."`
-	NotificationsSignatureMode string                            `mapstructure:"notifications_signature_mode" docs:"permissive;Set strict to prohibit unsigned OCM notifications."`
-	HTTPSigKeyFile             string                            `mapstructure:"http_sig_key_file" docs:";Use the same PKCS#8 Ed25519 key as wellknown.ocmprovider.http_sig_key_file."`
-	NotificationPrivatePeers   map[string][]string               `mapstructure:"notification_private_peers" docs:";Map peer domains to explicit private IP addresses and ports."`
-	DisableNewUserShares       bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new federated shares. Existing shares are not affected."`
+	Driver               string                            `mapstructure:"driver"`
+	Drivers              map[string]map[string]interface{} `mapstructure:"drivers"`
+	ClientTimeout        int                               `mapstructure:"client_timeout"`
+	ClientInsecure       bool                              `mapstructure:"client_insecure"`
+	GatewaySVC           string                            `mapstructure:"gatewaysvc"      validate:"required"`
+	ProviderDomain       string                            `mapstructure:"provider_domain" validate:"required" docs:"The same domain registered in the provider authorizer"`
+	WebDAVEndpoint       string                            `mapstructure:"webdav_endpoint" validate:"required"`
+	WebappTemplate       string                            `mapstructure:"webapp_template"`
+	SigningKey           string                            `mapstructure:"signing_key" docs:";Use the same PKCS#8 Ed25519 key as wellknown.ocmprovider.signing_key."`
+	HTTPSigPrivatePeers  map[string][]string               `mapstructure:"http_sig_private_peers" docs:";Map peer domains to explicit private IP addresses and ports."`
+	DisableNewUserShares bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new federated shares. Existing shares are not affected."`
 }
 
 type service struct {
@@ -125,10 +124,14 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 		return nil, err
 	}
 
-	client := client.New(&client.Config{
+	var signingKey *httpsig.Key
+	if notifications != nil {
+		signingKey = notifications.key
+	}
+	ocmClient := client.NewWithSigningKey(&client.Config{
 		Timeout:  time.Duration(c.ClientTimeout) * time.Second,
 		Insecure: c.ClientInsecure,
-	})
+	}, signingKey)
 
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {
@@ -144,7 +147,7 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 	service := &service{
 		conf:            &c,
 		repo:            repo,
-		client:          client,
+		client:          ocmClient,
 		gatewaySelector: gatewaySelector,
 		webappTmpl:      tpl,
 		walker:          walker,

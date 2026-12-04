@@ -26,15 +26,17 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
-		},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if cfg.OCMD.StandardNotifications {
-				err := ensureOCMSigningKeyExists(cfg.HTTPSigKeyFile)
-				if err != nil {
-					return fmt.Errorf("initialize OCM notification signing key: %w", err)
+			if err := parser.ParseConfig(cfg); err != nil {
+				return configlog.ReturnFatal(err)
+			}
+			if cfg.HTTPSigEnabled {
+				if err := ensureOCMSigningKeyExists(cfg.HTTPSigKeyFile); err != nil {
+					return fmt.Errorf("initialize OCM HTTP signing key: %w", err)
 				}
 			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
 			traceProvider, err := tracing.GetTraceProvider(cmd.Context(), cfg.Commons.TracesExporter, cfg.Service.Name)
 			if err != nil {

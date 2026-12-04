@@ -26,9 +26,14 @@ type Config struct {
 	ServiceAccount ServiceAccount        `yaml:"service_account"`
 	Events         Events                `yaml:"-"`
 
-	TokenManager                 *TokenManager                `yaml:"token_manager"`
-	Reva                         *shared.Reva                 `yaml:"reva"`
-	HTTPSigKeyFile               string                       `yaml:"http_sig_key_file" env:"OCM_HTTP_SIG_KEY_FILE" desc:"The PKCS#8 Ed25519 PEM key for standard OCM notifications. The service creates a key if needed. Defaults to $OC_BASE_DATA_PATH/ocm/httpsig-ed25519.pem." introductionVersion:"%%NEXT%%"`
+	TokenManager   *TokenManager `yaml:"token_manager"`
+	Reva           *shared.Reva  `yaml:"reva"`
+	HTTPSigEnabled bool          `yaml:"http_sig_enabled" env:"OCM_HTTP_SIG_ENABLED" desc:"Enable signing and verification of OCM HTTP requests. Disabled by default." introductionVersion:"%%NEXT%%"`
+	HTTPSigMode    string        `yaml:"http_sig_mode" env:"OCM_HTTP_SIG_MODE" desc:"OCM HTTP signature verification mode. Permissive is the default. Strict requires valid signatures and OCM_HTTP_SIG_ENABLED=true." introductionVersion:"%%NEXT%%"`
+	HTTPSigKeyFile string        `yaml:"http_sig_key_file" env:"OCM_HTTP_SIG_KEY_FILE" desc:"Path to the PKCS#8 Ed25519 PEM key for OCM HTTP signatures. The service creates a key if needed when signing is enabled. Defaults to $OC_BASE_DATA_PATH/ocm/httpsig-ed25519.pem." introductionVersion:"%%NEXT%%"`
+	// HTTPSigPrivatePeers maps peer authorities to allowed private IP:port sockets.
+	HTTPSigPrivatePeers map[string][]string `yaml:"http_sig_private_peers"`
+
 	OCMD                         OCMD                         `yaml:"ocmd"`
 	ScienceMesh                  ScienceMesh                  `yaml:"sciencemesh"`
 	OCMInviteManager             OCMInviteManager             `yaml:"ocm_invite_manager"`
@@ -93,10 +98,6 @@ type ScienceMesh struct {
 type OCMD struct {
 	Prefix                     string `yaml:"prefix" env:"OCM_OCMD_PREFIX" desc:"URL path prefix for the OCMD service. Note that the string must not start with '/'." introductionVersion:"1.0.0"`
 	ExposeRecipientDisplayName bool   `yaml:"expose_recipient_display_name" env:"OCM_OCMD_EXPOSE_RECIPIENT_DISPLAY_NAME" desc:"Expose the display name of OCM share recipients." introductionVersion:"1.0.0"`
-	StandardNotifications      bool   `yaml:"standard_notifications" env:"OCM_OCMD_STANDARD_NOTIFICATIONS" desc:"Enable signed standard OCM notification sending and receiving. Disabled by default." introductionVersion:"%%NEXT%%"`
-	NotificationsSignatureMode string `yaml:"notifications_signature_mode" env:"OCM_OCMD_NOTIFICATIONS_SIGNATURE_MODE" desc:"Control legacy unsigned OCM notifications. Permissive (the default) allows eligible legacy peers. Strict rejects unsigned notifications and requires OCM_OCMD_STANDARD_NOTIFICATIONS=true." introductionVersion:"%%NEXT%%"`
-	// Map each peer authority to the exact private IP:port sockets allowed for its notifications and metadata.
-	NotificationPrivatePeers map[string][]string `yaml:"notification_private_peers"`
 }
 
 type OCMInviteManager struct {

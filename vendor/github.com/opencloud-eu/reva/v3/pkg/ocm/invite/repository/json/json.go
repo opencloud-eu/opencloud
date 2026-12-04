@@ -35,6 +35,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/providerdomain"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/list"
@@ -196,15 +197,21 @@ func (m *manager) AddRemoteUser(ctx context.Context, initiator *userpb.UserId, r
 
 func idpsEqual(idp1, idp2 string) bool {
 	normalizeIDP := func(s string) (string, error) {
+		if host, err := providerdomain.CanonicalOCMHost(s); err == nil {
+			return host, nil
+		}
 		u, err := url.Parse(s)
 		if err != nil {
 			return "", errors.New("could not parse url")
 		}
 
-		if u.Scheme == "" {
-			return strings.ToLower(u.Path), nil // the string is just a hostname
+		if u.Host != "" {
+			return strings.ToLower(u.Host), nil
 		}
-		return strings.ToLower(u.Hostname()), nil
+		if u.Scheme == "" {
+			return strings.ToLower(u.Path), nil
+		}
+		return "", errors.New("could not parse provider authority")
 	}
 
 	domain1, err := normalizeIDP(idp1)

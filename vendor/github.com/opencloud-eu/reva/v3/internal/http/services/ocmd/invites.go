@@ -21,7 +21,6 @@ package ocmd
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 
@@ -35,10 +34,12 @@ import (
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 type invitesHandler struct {
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	signatures      *inboundSignatures
 }
 
 func (h *invitesHandler) init(c *config) error {
@@ -49,7 +50,8 @@ func (h *invitesHandler) init(c *config) error {
 		return err
 	}
 	h.gatewaySelector = gatewaySelector
-	return nil
+	h.signatures, err = newInboundSignatures(c)
+	return err
 }
 
 type acceptInviteRequest struct {
@@ -63,12 +65,18 @@ type acceptInviteRequest struct {
 // AcceptInvite informs about an accepted invitation so that the users
 // can initiate the OCM share creation.
 func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
+	r, body, ok := h.signatures.capture(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
 
-	req, err := getAcceptInviteRequest(r)
+	signature, signatureErr := h.signatures.inspect(r)
+	req, err := getAcceptInviteRequest(r, h.signatures != nil, signature != nil)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "missing parameters in request", err)
+		message := h.signatures.diagnostic("missing parameters in request", "invalid OCM invite request")
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, message, nil)
 		return
 	}
 
@@ -76,10 +84,22 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "token, userID and recipientProvider must not be null", nil)
 		return
 	}
+	if h.signatures != nil {
+		req.RecipientProvider, err = senderAuthority(req.RecipientProvider)
+		if err != nil {
+			reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "invalid OCM recipient provider", nil)
+			return
+		}
+	}
+	if signatureErr != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "invalid HTTP signature", nil)
+		return
+	}
 
 	clientIP, err := utils.GetClientIP(r)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, fmt.Sprintf("error retrieving client IP from request: %s", r.RemoteAddr), err)
+		message := h.signatures.diagnostic("error retrieving client IP from request: "+r.RemoteAddr, "error retrieving client IP from request")
+		reqres.WriteError(w, r, reqres.APIErrorServerError, message, errors.New("invalid client socket address"))
 		return
 	}
 
@@ -93,18 +113,27 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	gatewayClient, err := h.gatewaySelector.Next()
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error getting gateway client", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error getting gateway client", ingressRPCError("GatewaySelector.Next", grpcstatus.Code(err)))
 		return
 	}
 	providerAllowedResp, err := gatewayClient.IsProviderAllowed(ctx, &ocmprovider.IsProviderAllowedRequest{
 		Provider: &providerInfo,
 	})
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc is provider allowed request", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc is provider allowed request", ingressRPCError("IsProviderAllowed", grpcstatus.Code(err)))
 		return
 	}
-	if providerAllowedResp.Status.Code != rpc.Code_CODE_OK {
-		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "provider not trusted", errors.New(providerAllowedResp.Status.Message))
+	if code := providerAllowedResp.GetStatus().GetCode(); code != rpc.Code_CODE_OK {
+		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "provider not trusted", ingressRPCError("IsProviderAllowed", code))
+		return
+	}
+	_, err = h.signatures.verify(ctx, signature, body, req.RecipientProvider, gatewayClient)
+	if errors.Is(err, errSenderDiscovery) {
+		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, errSenderDiscovery.Error(), nil)
+		return
+	}
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "invalid HTTP signature", nil)
 		return
 	}
 
@@ -125,11 +154,11 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	acceptInviteResponse, err := gatewayClient.AcceptInvite(ctx, acceptInviteRequest)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc accept invite request", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc accept invite request", ingressRPCError("AcceptInvite", grpcstatus.Code(err)))
 		return
 	}
-	if acceptInviteResponse.Status.Code != rpc.Code_CODE_OK {
-		switch acceptInviteResponse.Status.Code {
+	if code := acceptInviteResponse.GetStatus().GetCode(); code != rpc.Code_CODE_OK {
+		switch code {
 		case rpc.Code_CODE_NOT_FOUND:
 			reqres.WriteError(w, r, reqres.APIErrorNotFound, "token not found", nil)
 			return
@@ -140,7 +169,7 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 			reqres.WriteError(w, r, reqres.APIErrorAlreadyExist, "user already known", nil)
 			return
 		default:
-			reqres.WriteError(w, r, reqres.APIErrorServerError, "unexpected error: "+acceptInviteResponse.Status.Message, errors.New(acceptInviteResponse.Status.Message))
+			reqres.WriteError(w, r, reqres.APIErrorServerError, "unexpected OCM invite error", ingressRPCError("AcceptInvite", code))
 			return
 		}
 	}
@@ -150,13 +179,13 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		Email:  acceptInviteResponse.Email,
 		Name:   acceptInviteResponse.DisplayName,
 	}); err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error encoding response", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error encoding response", errors.New("EncodeInviteResponse failed"))
 		return
 	}
 	w.WriteHeader(http.StatusOK)
 	w.Header().Set("Content-Type", "application/json")
 
-	log.Info().Str("user", fmt.Sprintf("%s@%s", userObj.Id.OpaqueId, userObj.Id.Idp)).Str("token", req.Token).Msg("added to accepted users")
+	log.Info().Msg("added to accepted OCM users")
 }
 
 type user struct {
@@ -165,16 +194,44 @@ type user struct {
 	Name   string `json:"name"`
 }
 
-func getAcceptInviteRequest(r *http.Request) (*acceptInviteRequest, error) {
-	var req acceptInviteRequest
+func getAcceptInviteRequest(r *http.Request, complete, signed bool) (*acceptInviteRequest, error) {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err == nil && contentType == "application/json" {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	isJSON := err == nil && contentType == "application/json"
+	if signed && !isJSON {
+		return nil, errors.New("signed invites require application/json")
+	}
+	if isJSON {
+		var req *acceptInviteRequest
+		if err := decodeOCMJSON(r.Body, &req, complete || signed); err != nil {
 			return nil, err
 		}
-	} else {
-		req.Token, req.UserID, req.RecipientProvider = r.FormValue("token"), r.FormValue("userID"), r.FormValue("recipientProvider")
-		req.Name, req.Email = r.FormValue("name"), r.FormValue("email")
+		if req == nil {
+			if signed {
+				return nil, errors.New("signed invites require a JSON object")
+			}
+			return &acceptInviteRequest{}, nil
+		}
+		return req, nil
 	}
-	return &req, nil
+
+	if complete {
+		if contentType == "multipart/form-data" {
+			err = r.ParseMultipartForm(maxOCMRequestBytes)
+			if r.MultipartForm != nil {
+				defer func() { _ = r.MultipartForm.RemoveAll() }()
+			}
+		} else {
+			err = r.ParseForm()
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &acceptInviteRequest{
+		Token:             r.FormValue("token"),
+		UserID:            r.FormValue("userID"),
+		RecipientProvider: r.FormValue("recipientProvider"),
+		Name:              r.FormValue("name"),
+		Email:             r.FormValue("email"),
+	}, nil
 }

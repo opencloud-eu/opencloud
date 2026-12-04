@@ -33,9 +33,9 @@ type User struct {
 	Name   string `json:"name"`
 }
 
-func (r *InviteAcceptedRequest) toJSON() (io.Reader, error) {
+func encodePayload(payload any) (*bytes.Buffer, error) {
 	var b bytes.Buffer
-	if err := json.NewEncoder(&b).Encode(r); err != nil {
+	if err := json.NewEncoder(&b).Encode(payload); err != nil {
 		return nil, err
 	}
 	return &b, nil
@@ -55,14 +55,6 @@ type NewShareRequest struct {
 	Expiration        uint64         `json:"expiration"`
 	ResourceType      string         `json:"resourceType"`
 	Protocols         ocmd.Protocols `json:"protocol"`
-}
-
-func (r *NewShareRequest) toJSON() (io.Reader, error) {
-	var b bytes.Buffer
-	if err := json.NewEncoder(&b).Encode(r); err != nil {
-		return nil, err
-	}
-	return &b, nil
 }
 
 // Capabilities contains a set of properties exposed by
@@ -105,11 +97,11 @@ type Notification struct {
 
 // ToJSON returns the JSON io.Reader of the NotificationRequest.
 func (r *NotificationRequest) ToJSON() (io.Reader, error) {
-	var b bytes.Buffer
-	if err := json.NewEncoder(&b).Encode(r); err != nil {
+	body, err := encodePayload(r)
+	if err != nil {
 		return nil, err
 	}
-	return &b, nil
+	return body, nil
 }
 
 // NewShareResponse is the response returned when creating a new share.

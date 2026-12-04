@@ -30,6 +30,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/client"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
@@ -54,6 +55,7 @@ type config struct {
 	TokenExpiration   string                            `mapstructure:"token_expiration"`
 	OCMClientTimeout  int                               `mapstructure:"ocm_timeout"`
 	OCMClientInsecure bool                              `mapstructure:"ocm_insecure"`
+	SigningKey        string                            `mapstructure:"signing_key" docs:";Use the same PKCS#8 Ed25519 key as wellknown.ocmprovider.signing_key."`
 	GatewaySVC        string                            `mapstructure:"gatewaysvc"       validate:"required"`
 	ProviderDomain    string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
 
@@ -102,6 +104,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 	}
 	c.tokenExpiration = p
 
+	var signingKey *httpsig.Key
+	if c.SigningKey != "" {
+		signingKey, err = httpsig.LoadKey(c.SigningKey)
+		if err != nil {
+			return nil, errors.Wrap(err, "load ocminvitemanager.signing_key")
+		}
+	}
+
 	repo, err := getInviteRepository(&c)
 	if err != nil {
 		return nil, err
@@ -115,10 +125,10 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 	service := &service{
 		conf: &c,
 		repo: repo,
-		ocmClient: client.New(&client.Config{
+		ocmClient: client.NewWithSigningKey(&client.Config{
 			Timeout:  time.Duration(c.OCMClientTimeout) * time.Second,
 			Insecure: c.OCMClientInsecure,
-		}),
+		}, signingKey),
 		gatewaySelector: gatewaySelector,
 	}
 	return service, nil

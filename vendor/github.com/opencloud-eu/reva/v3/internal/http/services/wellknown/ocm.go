@@ -23,11 +23,8 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strconv"
-	"strings"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/providerdomain"
 )
 
 const OCMAPIVersion = "1.2.0"
@@ -41,7 +38,8 @@ type OcmProviderConfig struct {
 	InviteAcceptDialog string `docs:"/open-cloud-mesh/accept-invite;The frontend URL where to land when receiving an invitation" mapstructure:"invite_accept_dialog"`
 	EnableWebapp       bool   `docs:"false;Whether web apps are enabled in OCM shares."                                          mapstructure:"enable_webapp"`
 	EnableDatatx       bool   `docs:"false;Whether data transfers are enabled in OCM shares."                                    mapstructure:"enable_datatx"`
-	HTTPSigKeyFile     string `docs:";Path to a PKCS#8 Ed25519 private key in PEM format for OCM HTTP signatures."               mapstructure:"http_sig_key_file"`
+	SigningKey         string `docs:";Path to the PKCS#8 Ed25519 private key in PEM format whose public key is published for OCM." mapstructure:"signing_key"`
+	HTTPSigMode        string `docs:"permissive;Set the OCM HTTP signature verification policy to permissive or strict." mapstructure:"http_sig_mode"`
 }
 
 type OcmDiscoveryData struct {
@@ -135,25 +133,7 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 	// for now, we hardcoded the capabilities, as this is currently only advisory
 	d.Capabilities = []string{"invites", "webdav-uri", "protocol-object", "invite-wayf"}
 	d.InviteAcceptDialog, _ = url.JoinPath(c.Endpoint, c.InviteAcceptDialog)
-	if c.HTTPSigKeyFile != "" {
-		d.JWKSURI = jwksURI(endpointURL)
-	}
 	h.data = d
-}
-
-func jwksURI(endpoint *url.URL) string {
-	if endpoint.Scheme != "https" || endpoint.User != nil || strings.HasSuffix(endpoint.Host, ":") {
-		return ""
-	}
-	if _, err := providerdomain.CanonicalOCMHost(endpoint.Host); err != nil {
-		return ""
-	}
-	if port := endpoint.Port(); port != "" {
-		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
-			return ""
-		}
-	}
-	return (&url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: jwksPath}).String()
 }
 
 // Ocm handles the OCM discovery endpoint specified in

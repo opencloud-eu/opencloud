@@ -36,9 +36,9 @@ peer)
 		exit 1
 	fi
 	{
-		printf 'ocmd:\n  notification_private_peers:\n    "%s":\n' "$authority"
+		printf 'http_sig_private_peers:\n  "%s":\n' "$authority"
 		while IFS= read -r ip; do
-			printf '      - "%s:%s"\n' "$ip" "$port"
+			printf '    - "%s:%s"\n' "$ip" "$port"
 		done <<< "$ips"
 	} > "$OC_CONFIG_DIR/ocm.yaml"
 	;;
