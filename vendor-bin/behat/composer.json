@@ -11,5 +11,10 @@
     "swaggest/json-schema": "^0.12",
     "splitbrain/php-archive": "^1.5",
     "symfony/http-foundation": "^8.1"
+  },
+  "config": {
+    "platform": {
+      "php": "8.4.1"
+    }
   }
 }
