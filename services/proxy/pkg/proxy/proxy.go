@@ -108,5 +108,18 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 }
 
 func (p *MultiHostReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The transport forwards the request body while the response is already
+	// on its way back: for a body with a Content-Length, it reads the body
+	// once more after the last byte, to see the EOF. Without full duplex, the
+	// HTTP/1.1 server consumes and closes what is left of the request body
+	// when the response headers go out, and if that happens before the
+	// transport's last read, the read fails and the transport closes the
+	// backend connection, cutting off the response it is still copying.
+	// See https://github.com/opencloud-eu/opencloud/issues/4211
+	// HTTP/2 is always full duplex.
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+		// only happens when a middleware wraps the ResponseWriter without Unwrap
+		p.logger.Warn().Err(err).Msg("could not enable full duplex for the proxied request")
+	}
 	p.ReverseProxy.ServeHTTP(w, r)
 }
