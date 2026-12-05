@@ -46,6 +46,8 @@ var (
 	ErrEvent = errors.New("event error")
 	// ErrNotFound is returned when a postprocessing is not found in the store.
 	ErrNotFound = errors.New("postprocessing not found")
+	// ErrStoreRead is returned when reading a postprocessing from the store fails.
+	ErrStoreRead = errors.New("cannot read postprocessing from store")
 )
 
 // NewPostprocessingService returns a new instance of a postprocessing service
@@ -219,6 +221,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 		next = pp.NextStep(ev)
@@ -258,6 +263,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 		pp.Delay(func(next any) {
@@ -274,6 +282,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 
@@ -379,7 +390,7 @@ func (pps *PostprocessingService) getPP(sto store.Store, uploadID string) (*post
 			return nil, ErrNotFound
 		}
 		pps.log.Error().Str("uploadID", uploadID).Err(err).Msg("reading from store: upload store read error")
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrStoreRead, err)
 	}
 
 	if len(recs) == 0 {
