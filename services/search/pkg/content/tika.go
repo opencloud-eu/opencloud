@@ -47,11 +47,16 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 	}
 
 	tk := tika.NewClient(nil, cfg.Extractor.Tika.TikaURL)
-	tkv, err := tk.Version(context.Background())
+	// the version is only logged, a tika that is not up yet must not fail the
+	// start: extractions retry an unreachable tika on their own
+	versionCtx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	tkv, err := tk.Version(versionCtx)
+	cancel()
 	if err != nil {
-		return nil, err
+		logger.Warn().Err(err).Str("url", cfg.Extractor.Tika.TikaURL).Msg("could not get the tika version, starting anyway")
+	} else {
+		logger.Info().Msgf("Tika version: %s", tkv)
 	}
-	logger.Info().Msgf("Tika version: %s", tkv)
 
 	return &Tika{
 		Basic:                      basic,

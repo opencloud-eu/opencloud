@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -419,6 +420,66 @@ var _ = Describe("Tika", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(doc.Content).To(Equal(body))
+		})
+	})
+
+	Describe("start", func() {
+		newExtractor := func(url string) (*content.Tika, error) {
+			cfg := conf.DefaultConfig()
+			cfg.Extractor.Tika.TikaURL = url
+			return content.NewTikaExtractor(nil, log.NopLogger(), cfg)
+		}
+
+		It("starts while tika is not up yet and extracts once it is", func() {
+			var up atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if !up.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if req.URL.Path == "/rmeta/text" {
+					_, _ = w.Write([]byte(`[{"X-TIKA:content":"any body"}]`))
+				}
+			}))
+			DeferCleanup(srv.Close)
+
+			tika, err := newExtractor(srv.URL)
+			Expect(err).ToNot(HaveOccurred())
+
+			retriever := &contentMocks.Retriever{}
+			retriever.On("Retrieve", mock.Anything, mock.Anything, mock.Anything).Return(io.NopCloser(strings.NewReader("any body")), nil)
+			tika.Retriever = retriever
+
+			up.Store(true)
+			doc, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+				Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+				Size: 1,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Content).To(Equal("any body"))
+		})
+
+		It("starts when nothing listens on the tika url", func() {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+
+			_, err := newExtractor(srv.URL)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("does not wait for a hanging tika", func() {
+			DeferCleanup(content.SetProbeTimeout(10 * time.Millisecond))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				<-req.Context().Done()
+			}))
+			DeferCleanup(srv.Close)
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := newExtractor(srv.URL)
+				done <- err
+			}()
+			Eventually(done, 5*time.Second).Should(Receive(BeNil()))
 		})
 	})
 })
