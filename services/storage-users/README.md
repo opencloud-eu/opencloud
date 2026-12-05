@@ -475,6 +475,66 @@ Things to keep in mind:
 
 The exit code is `0` when the cleanup is done, `1` if the cleanup or any file failed, or if Ctrl-C (or `SIGTERM`) interrupted it, and `2` if `--timeout` stopped the cleanup before all files were cleaned up, and nothing failed.
 
+#### Metrics
+
+The `storage-users` service exports the metrics of the revisions it deletes, for Prometheus to scrape, among them:
+
+| Metric | Meaning |
+|---|---|
+| `reva_revision_cleanup_revisions_deleted_total{space_type}` | the number of revisions deleted |
+| `reva_revision_cleanup_bytes_deleted_total{space_type}` | their size in bytes |
+| `reva_revision_cleanup_purge_failures_total{space_type}` | the number of revisions that could not be deleted |
+
+`space_type` is `personal`, `project` or `other`.
+
+The `revisions cleanup` command counts what it deletes in the same counters, but it runs in a process of its own and ends when it is done, so Prometheus can't scrape it. It can report its runs in two ways, both off by default, and both possible at the same time:
+
+* **With remote write**, to a receiver of the [Prometheus remote write protocol](https://prometheus.io/docs/specs/prw/remote_write_spec/): Prometheus itself, if it runs with [`--web.enable-remote-write-receiver`](https://prometheus.io/docs/prometheus/latest/querying/api/#remote-write-receiver), or [Grafana Mimir](https://grafana.com/docs/mimir/latest/), [Thanos Receive](https://thanos.io/tip/components/receive.md/), [VictoriaMetrics](https://docs.victoriametrics.com/victoriametrics/integrations/prometheus/) or [Grafana Cloud](https://grafana.com/docs/grafana-cloud/send-data/metrics/metrics-prometheus/). The command writes the counters every 15 seconds while it runs and once more at its end, with a `job` label of its own (`opencloud-revisions-cleanup` by default) and an `instance` label (the host name by default). As the counters have the same names as those of the server, a single query adds up the space freed by the server and by the command, and `job` tells them apart:
+
+  ```promql
+  sum by (job) (increase(reva_revision_cleanup_bytes_deleted_total[1d]))
+  ```
+
+  Prometheus sets the `job` label of the server's metrics itself when it scrapes them, from the `job_name` of its scrape configuration, so its value differs between installations. To select the command or the server in a query, filter by the job of the command, e.g. `job="opencloud-revisions-cleanup"` or `job!="opencloud-revisions-cleanup"`, rather than by the job of the server.
+
+  The counters of each run start at zero, which Prometheus takes as a reset of the counter: `increase()` and `rate()` handle that. The `instance` label keeps the runs on several hosts apart. In a Kubernetes CronJob, the host name is the name of the pod, which changes with every run: set a fixed instance there, e.g. `--metrics-instance cleanup`, so that the series of the runs follow each other. Two runs at the same time with the same labels write into the same series, which Prometheus rejects in parts.
+
+* **To a file**, at the end of the run, for the [textfile collector](https://github.com/prometheus/node_exporter#textfile-collector) of the [node exporter](https://github.com/prometheus/node_exporter) (`--collector.textfile.directory`): `--metrics-file /var/lib/node_exporter/textfile/opencloud_revisions_cleanup.prom`. The file has no `job` and `instance` labels, as the node exporter adds its own. Each run adds its counts to the counters already in the file, so they only grow, as Prometheus expects of a counter. The file is replaced as a whole, by renaming a new file in the same directory, so the node exporter never reads a partial file.
+
+At the end of a run, the command adds gauges about the run:
+
+| Metric | Meaning |
+|---|---|
+| `reva_revision_cleanup_last_run_timestamp_seconds` | when the last run ended, in seconds since the epoch |
+| `reva_revision_cleanup_last_success_timestamp_seconds` | when the last run ended that didn't fail; a run stopped by `--timeout` counts as a success |
+| `reva_revision_cleanup_last_run_duration_seconds` | how long the last run took |
+| `reva_revision_cleanup_last_run_outcome{outcome}` | `1` for the outcome of the last run, `done`, `failed` or `stopped`, `0` for the other two |
+
+With remote write, these gauges are written only once per run. A plain query only finds a value for the 5 minutes Prometheus looks back by default, so query them with a range that covers the time between two runs. For example, an alert when no run succeeded for two days, also when no run reported at all:
+
+```promql
+time() - last_over_time(reva_revision_cleanup_last_success_timestamp_seconds{job="opencloud-revisions-cleanup"}[3d]) > 2 * 86400
+  or absent_over_time(reva_revision_cleanup_last_success_timestamp_seconds{job="opencloud-revisions-cleanup"}[3d])
+```
+
+A failed write of the metrics, e.g. when the receiver can't be reached, is logged as a warning and doesn't change the result or the exit code of the cleanup. A dry run deletes nothing and writes no metrics.
+
+| Flag | Environment variable | Meaning |
+|---|---|---|
+| `--remote-write-url` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_URL` | The URL of the remote write receiver, e.g. `http://prometheus:9090/api/v1/write`. |
+| `--remote-write-username` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_USERNAME` | The username for basic auth. |
+| | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD` | The password for basic auth. |
+| `--remote-write-password-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD_FILE` | A file with the password, instead. |
+| | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN` | A bearer token, instead of basic auth. |
+| `--remote-write-bearer-token-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN_FILE` | A file with the bearer token, instead. |
+| `--remote-write-ca-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_CA_FILE` | The certificates of the authorities to trust for an `https` URL, instead of those of the system. |
+| `--remote-write-insecure` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_INSECURE` | Don't verify the certificate of an `https` URL. Only for tests. |
+| `--metrics-job` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_JOB` | The `job` label, `opencloud-revisions-cleanup` by default. |
+| `--metrics-instance` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_INSTANCE` | The `instance` label, the host name by default. |
+| `--metrics-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_FILE` | The file for the textfile collector. |
+
+The password and the token have no flags, as the arguments of a command can be seen by all users of the system, e.g. with `ps`. A newline at the end of a file with a secret is ignored. A flag replaces the environment variable, and a file given as a flag also replaces a password or token given as an environment variable.
+
 #### Command Examples
 
 ```bash
@@ -495,6 +555,12 @@ opencloud storage-users revisions cleanup --all --timeout 1h --shuffle
 
 # the same with the short flags
 opencloud storage-users revisions cleanup -a -t 1h --shuffle
+
+# the nightly cron job, reporting to Prometheus with remote write
+opencloud storage-users revisions cleanup --all --timeout 1h --shuffle --remote-write-url http://prometheus:9090/api/v1/write
+
+# the nightly cron job, reporting to the textfile collector of the node exporter
+opencloud storage-users revisions cleanup --all --timeout 1h --shuffle --metrics-file /var/lib/node_exporter/textfile/opencloud_revisions_cleanup.prom
 ```
 
 ## Caching
