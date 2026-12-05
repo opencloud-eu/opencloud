@@ -1,10 +1,10 @@
 # Changelog
 
-## [10.0.0](https://github.com/opencloud-eu/opencloud/releases/tag/v10.0.0) - 2026-12-04
+## [10.0.0](https://github.com/opencloud-eu/opencloud/releases/tag/v10.0.0) - 2026-12-05
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @JammingBen, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @junkerderprovinz, @maki5, @micbar, @michaelstingl, @pbleser-oc, @v-scharf, @zerox80
+@AlexAndBear, @JammingBen, @RyoKusnadi, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @junkerderprovinz, @maki5, @micbar, @michaelstingl, @pbleser-oc, @v-scharf, @zerox80
 
 ### 💥 Breaking changes
 
