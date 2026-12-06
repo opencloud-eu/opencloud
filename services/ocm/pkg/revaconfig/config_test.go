@@ -9,6 +9,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
+	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config/parser"
 )
@@ -85,6 +86,21 @@ http_sig_private_peers:
 		t.Setenv("OCM_HTTP_SIG_ENABLED", "true")
 		assertWiring(t, parse(t), true, "permissive", filepath.Join(root, "env.pem"), peers)
 	})
+}
+
+func TestInviteManagerUsesExistingOCMEventSettings(t *testing.T) {
+	cfg := defaults.DefaultConfig()
+	cfg.Commons = &shared.Commons{OpenCloudURL: "https://local.example"}
+	defaults.EnsureDefaults(cfg)
+	cfg.Events = config.Events{
+		Endpoint: "broker.example:4222", Cluster: "test-cluster",
+		EnableTLS: true, TLSInsecure: true, TLSRootCACertificate: "/example/ca.pem",
+		AuthUsername: "test-user", AuthPassword: "test-password",
+	}
+	mapped := OCMConfigFromStruct(cfg, log.NopLogger())
+	mesh := mapAt(t, mapped, "http", "services", "sciencemesh", "events")
+	require.Equal(t, mesh, mapAt(t, mapped, "grpc", "services", "ocminvitemanager", "events"))
+	require.Equal(t, "", mapAt(t, mapped, "grpc", "services", "ocminvitemanager")["signing_key"])
 }
 
 func mapAt(t *testing.T, data map[string]any, keys ...string) map[string]any {

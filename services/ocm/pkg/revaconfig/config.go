@@ -29,6 +29,16 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 		keyFile = cfg.HTTPSigKeyFile
 	}
 
+	eventOptions := map[string]any{
+		"natsaddress":          cfg.Events.Endpoint,
+		"natsclusterid":        cfg.Events.Cluster,
+		"enabletls":            cfg.Events.EnableTLS,
+		"tlsinsecure":          cfg.Events.TLSInsecure,
+		"tlsrootcacertificate": cfg.Events.TLSRootCACertificate,
+		"authusername":         cfg.Events.AuthUsername,
+		"authpassword":         cfg.Events.AuthPassword,
+	}
+
 	return map[string]any{
 		"shared": map[string]any{
 			"jwt_secret":           cfg.TokenManager.JWTSecret,
@@ -86,15 +96,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"directory_service_urls": cfg.ScienceMesh.DirectoryServiceURLs,
 					"ocm_client_insecure":    cfg.ScienceMesh.OCMClientInsecure,
 					"provider_domain":        providerDomain,
-					"events": map[string]any{
-						"natsaddress":          cfg.Events.Endpoint,
-						"natsclusterid":        cfg.Events.Cluster,
-						"enabletls":            cfg.Events.EnableTLS,
-						"tlsinsecure":          cfg.Events.TLSInsecure,
-						"tlsrootcacertificate": cfg.Events.TLSRootCACertificate,
-						"authusername":         cfg.Events.AuthUsername,
-						"authpassword":         cfg.Events.AuthPassword,
-					},
+					"events":                 eventOptions,
 				},
 				"ocmd": map[string]any{
 					"prefix":                        cfg.OCMD.Prefix,
@@ -159,6 +161,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"ocm_insecure":           cfg.OCMInviteManager.Insecure,
 					"http_sig_private_peers": cfg.HTTPSigPrivatePeers,
 					"signing_key":            keyFile,
+					"events":                 eventOptions,
 				},
 				"ocmproviderauthorizer": map[string]any{
 					"driver": cfg.OCMProviderAuthorizerDriver,
