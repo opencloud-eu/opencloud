@@ -47,7 +47,7 @@ func (ulf userlogFilter) filterUsersBySettings(ctx context.Context, users []stri
 	var settingId string
 	// map type to settings key
 	switch event.Event.(type) {
-	case events.ShareCreated, events.OCMCoreShareCreated:
+	case events.ShareCreated, events.OCMCoreShareCreated, events.OCMCoreShareUpdated:
 		settingId = defaults.SettingUUIDProfileEventShareCreated
 	case events.ShareRemoved, events.OCMCoreShareDelete:
 		settingId = defaults.SettingUUIDProfileEventShareRemoved

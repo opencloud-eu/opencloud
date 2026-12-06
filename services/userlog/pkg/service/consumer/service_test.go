@@ -109,6 +109,10 @@ var _ = Describe("Userlog consumer", func() {
 			consumersvc.ValueClient(&vc),
 			consumersvc.RegisteredEvents([]events.Unmarshaller{
 				events.SpaceDisabled{},
+				events.OCMCoreShareCreated{},
+				events.OCMCoreShareUpdated{},
+				events.OCMCoreShareDelete{},
+				events.OCMContactRemoved{},
 			}),
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -136,6 +140,47 @@ var _ = Describe("Userlog consumer", func() {
 		Expect(len(storedIDs)).To(Equal(1))
 		_, exists := ids[storedIDs[0]]
 		Expect(exists).To(BeTrue())
+	})
+
+	It("stores OCM events only for their local recipient even when the actor shares its opaque ID", func() {
+		done := make(chan error, 1)
+		go func() { done <- cs.Run() }()
+		DeferCleanup(func() {
+			cs.Close()
+			Eventually(done).Should(Receive(Succeed()))
+		})
+
+		local := &user.UserId{OpaqueId: "recipient", Idp: "https://local.example", Type: user.UserType_USER_TYPE_PRIMARY}
+		remote := &user.UserId{OpaqueId: local.OpaqueId, Idp: "remote.example", Type: user.UserType_USER_TYPE_FEDERATED}
+		otherActor := &user.UserId{OpaqueId: "remote-actor", Idp: remote.Idp, Type: remote.Type}
+		bus.Push(events.OCMCoreShareCreated{Executant: otherActor})
+		bus.Push(events.OCMCoreShareUpdated{Executant: otherActor, Grantee: &user.UserId{}})
+		bus.Push(events.OCMCoreShareDelete{Executant: otherActor})
+		bus.Push(events.OCMContactRemoved{Executant: otherActor, Recipient: &user.UserId{}})
+		valid := []any{
+			events.OCMCoreShareCreated{Executant: remote, GranteeUserID: local},
+			events.OCMCoreShareUpdated{Executant: remote, Grantee: local},
+			events.OCMCoreShareDelete{Executant: remote, Grantee: local},
+			events.OCMContactRemoved{Executant: remote, Recipient: local},
+		}
+
+		// Read back each delivery before sending the next, as the existing
+		// userlog store does not combine concurrent appends to one feed.
+		var want []string
+		for _, event := range valid {
+			want = append(want, bus.Push(event))
+			Eventually(func(g Gomega) {
+				recs, err := sto.Read(local.OpaqueId)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(recs).To(HaveLen(1))
+				var ids []string
+				g.Expect(json.Unmarshal(recs[0].Value, &ids)).To(Succeed())
+				g.Expect(ids).To(Equal(want))
+			}).Should(Succeed())
+		}
+		keys, err := sto.List()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(keys).To(ConsistOf(local.OpaqueId))
 	})
 
 	AfterEach(func() {

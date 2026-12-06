@@ -19,6 +19,7 @@ import (
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -36,6 +37,7 @@ var (
 	_resourceTypeResource = "resource"
 	_resourceTypeSpace    = "storagespace"
 	_resourceTypeShare    = "share"
+	_resourceTypeContact  = "contact"
 	_resourceTypeGlobal   = "global"
 
 	_domain = "userlog"
@@ -135,8 +137,12 @@ func (c *Converter) ConvertEvent(eventid string, event any) (OC10Notification, e
 	// ocm share related
 	case events.OCMCoreShareCreated:
 		return c.ocmShareMessage(eventid, ocmShareCreatedTemplates, ev.Executant, ev.GranteeUserID, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMCoreShareUpdated:
+		return c.ocmShareMessage(eventid, ocmShareUpdatedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
 	case events.OCMCoreShareDelete:
 		return c.ocmShareMessage(eventid, ocmShareRemovedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMContactRemoved:
+		return c.ocmContactRemovedMessage(eventid, ev.Executant.GetIdp(), utils.TSToTime(ev.Timestamp))
 
 	// misc
 	case ocEvents.ResourceMention:
@@ -376,6 +382,37 @@ func (c *Converter) ocmShareMessage(eventid string, nts ocmTemplates, sharer *us
 		Message:        msg,
 		MessageRaw:     msgraw,
 		MessageDetails: details,
+	}, nil
+}
+
+// ocmContactRemovedMessage names only a safe provider authority. The contact
+// has already been removed, so rendering needs no directory or contact lookup.
+func (c *Converter) ocmContactRemovedMessage(eventid, provider string, ts time.Time) (OC10Notification, error) {
+	nt := ContactRemoved
+	host, err := invite.ContactProvider(provider)
+	if err == nil && _hostname.MatchString(host) {
+		nt = ContactRemovedByProvider
+	} else {
+		host = ""
+	}
+
+	subj, subjraw, msg, msgraw, err := composeMessage(nt, c.locale, c.defaultLanguage, c.translationPath, map[string]any{
+		"provider": host,
+	})
+	if err != nil {
+		return OC10Notification{}, err
+	}
+
+	return OC10Notification{
+		EventID:        eventid,
+		Service:        c.serviceName,
+		Timestamp:      ts.Format(time.RFC3339Nano),
+		ResourceType:   _resourceTypeContact,
+		Subject:        subj,
+		SubjectRaw:     subjraw,
+		Message:        msg,
+		MessageRaw:     strings.ReplaceAll(msgraw, "{provider}", host),
+		MessageDetails: make(map[string]any),
 	}, nil
 }
 

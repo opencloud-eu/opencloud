@@ -149,6 +149,21 @@ var _ = Describe("Converter", func() {
 			Expect(n.MessageRaw).To(Equal("Someone shared {resource} with you"))
 		})
 
+		It("renders a permission change for the received share", func() {
+			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(&invitepb.GetAcceptedUserResponse{
+				Status: &rpc.Status{Code: rpc.Code_CODE_NOT_FOUND},
+			}, nil)
+
+			n, err := converter.ConvertEvent("eventid", events.OCMCoreShareUpdated{
+				ShareID: "shareid", Executant: sharer, Grantee: grantee, ResourceName: "relativity", CTime: ctime,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(n.Subject).To(Equal("Share permissions changed"))
+			Expect(n.Message).To(Equal("Someone at remote.example.org changed your permissions for relativity"))
+			Expect(n.ResourceID).To(Equal("shareid"))
+			Expect(n.MessageDetails["resource"]).To(Equal(map[string]string{"name": "relativity"}))
+		})
+
 		It("looks up a sharer that cannot be resolved only once", func() {
 			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(nil, context.DeadlineExceeded).Once()
 
@@ -166,4 +181,27 @@ var _ = Describe("Converter", func() {
 			gatewayClient.AssertNumberOfCalls(GinkgoT(), "GetAcceptedUser", 1)
 		})
 	})
+
+	DescribeTable("renders contact removal without looking up the removed contact",
+		func(provider, message string) {
+			event := events.OCMContactRemoved{
+				Executant: &user.UserId{OpaqueId: "private-remote-id", Idp: provider},
+				Recipient: grantee,
+				Timestamp: ctime,
+			}
+			n, err := converter.ConvertEvent("eventid", event)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(n.Subject).To(Equal("Contact removed"))
+			Expect(n.Message).To(Equal(message))
+			Expect(n.MessageRaw).To(Equal(message))
+			Expect(n.Timestamp).To(Equal("2023-11-14T22:13:20Z"))
+			Expect(n.ResourceID).To(BeEmpty())
+			Expect(n.MessageDetails).To(BeEmpty())
+			gatewayClient.AssertNotCalled(GinkgoT(), "GetAcceptedUser", mock.Anything, mock.Anything)
+			gatewayClient.AssertNotCalled(GinkgoT(), "GetUser", mock.Anything, mock.Anything)
+		},
+		Entry("safe provider authority", "https://Remote.Example.org:8443/ocm", "Someone at remote.example.org:8443 removed you from their contacts"),
+		Entry("unsafe provider falls back to generic text", `<img src=x onerror="alert(1)">`, "Someone removed you from their contacts"),
+	)
+
 })

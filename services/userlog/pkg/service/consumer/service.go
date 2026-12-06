@@ -83,9 +83,10 @@ func (s *Service) processEvent(event events.Event) {
 	// for each event we need to:
 	// I) find users eligible to receive the event
 	var (
-		users     []string
-		executant *user.UserId
-		err       error
+		users        []string
+		executant    *user.UserId
+		ocmRecipient *user.UserId
+		err          error
 	)
 
 	gwc, err := s.gatewaySelector.Next()
@@ -161,13 +162,20 @@ func (s *Service) processEvent(event events.Event) {
 	case events.ShareExpired:
 		users, err = utils.ResolveID(ctx, e.GranteeUserID, e.GranteeGroupID, gwc)
 
-	// ocm share related, the grantee is always a local user
+	// OCM recipients are local users selected by the publisher. A remote
+	// executant's opaque ID cannot identify a local user for self-filtering.
 	case events.OCMCoreShareCreated:
-		executant = e.Executant
-		users = append(users, e.GranteeUserID.GetOpaqueId())
+		ocmRecipient = e.GranteeUserID
+	case events.OCMCoreShareUpdated:
+		ocmRecipient = e.Grantee
 	case events.OCMCoreShareDelete:
-		executant = e.Executant
-		users = append(users, e.Grantee.GetOpaqueId())
+		ocmRecipient = e.Grantee
+	case events.OCMContactRemoved:
+		ocmRecipient = e.Recipient
+	}
+
+	if id := ocmRecipient.GetOpaqueId(); id != "" {
+		users = append(users, id)
 	}
 
 	if err != nil {

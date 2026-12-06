@@ -75,6 +75,33 @@ var (
 		Message: l10n.Template("Someone unshared {resource} with you"),
 	}
 
+	// These variants keep a permission change readable when the actor's contact
+	// is unavailable, including after unlink.
+	ShareUpdated = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("{user} changed your permissions for {resource}"),
+	}
+
+	ShareUpdatedByProvider = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("Someone at {provider} changed your permissions for {resource}"),
+	}
+
+	ShareUpdatedBySomeone = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("Someone changed your permissions for {resource}"),
+	}
+
+	ContactRemoved = NotificationTemplate{
+		Subject: l10n.Template("Contact removed"),
+		Message: l10n.Template("Someone removed you from their contacts"),
+	}
+
+	ContactRemovedByProvider = NotificationTemplate{
+		Subject: l10n.Template("Contact removed"),
+		Message: l10n.Template("Someone at {provider} removed you from their contacts"),
+	}
+
 	Mention = NotificationTemplate{
 		Subject: l10n.Template("You have been mentioned"),
 		Message: l10n.Template("{user} mentioned you in {resource}"),
@@ -101,6 +128,7 @@ type ocmTemplates struct {
 
 var (
 	ocmShareCreatedTemplates = ocmTemplates{user: ShareCreated, provider: ShareCreatedByProvider, unknown: ShareCreatedBySomeone}
+	ocmShareUpdatedTemplates = ocmTemplates{user: ShareUpdated, provider: ShareUpdatedByProvider, unknown: ShareUpdatedBySomeone}
 	ocmShareRemovedTemplates = ocmTemplates{user: ShareRemoved, provider: ShareRemovedByProvider, unknown: ShareRemovedBySomeone}
 )
 
