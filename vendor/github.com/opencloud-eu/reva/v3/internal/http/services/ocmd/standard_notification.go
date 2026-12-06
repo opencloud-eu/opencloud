@@ -112,6 +112,42 @@ func (n notificationEnvelope) standardClaims() (ocmnotification.Claims, bool, er
 	if err != nil {
 		return claims, false, errInvalidNotification
 	}
+	for _, key := range []string{"providerId", "collectionId"} {
+		if raw, ok := n.fields[key]; ok {
+			var value *string
+			if json.Unmarshal(raw, &value) != nil || value == nil || hasLoneSurrogate(raw, *value) {
+				return claims, false, errInvalidNotification
+			}
+		}
+	}
+
+	switch claims.Type {
+	case "REQUEST_SHARE":
+		err = n.validateCollection(claims)
+	case "SHARE_DECLINED":
+		if claims.ResourceType == "collection" {
+			err = n.validateCollection(claims)
+		} else {
+			err = n.validateShareState(&claims)
+		}
+	case ocmnotification.PermissionChange, ocmnotification.Unshare, "SHARE_ACCEPTED", "REQUEST_RESHARE":
+		err = n.validateShareState(&claims)
+	case "CONTACT_REMOVED", "USER_REMOVED", "GROUP_REMOVED":
+		err = n.validateRecipient(claims)
+	case "OCM_SERVER_ADDED", "OCM_SERVER_REMOVED", "OCM_SERVER_LEFT":
+		err = n.validateFederation(claims)
+	default:
+		// Unknown types have no known payload schema. The envelope still
+		// requires an object when notification is present.
+		return claims, false, nil
+	}
+	if err != nil {
+		return claims, true, err
+	}
+	return claims, true, n.validateKnownPayload()
+}
+
+func (n notificationEnvelope) validateKnownPayload() error {
 	for key, value := range n.payload {
 		switch key {
 		case "owner", "grantee", "sharedSecret", "expiration", "protocol":
@@ -119,27 +155,65 @@ func (n notificationEnvelope) standardClaims() (ocmnotification.Claims, bool, er
 		case "message":
 			var message *string
 			if json.Unmarshal(value, &message) != nil || message == nil {
-				return claims, false, errInvalidNotification
+				return errInvalidNotification
 			}
 		default:
 			if _, err := notificationObject(value); err != nil {
-				return claims, false, err
+				return err
 			}
 		}
 	}
 
-	switch claims.Type {
-	case ocmnotification.PermissionChange, ocmnotification.Unshare, "SHARE_ACCEPTED", "SHARE_DECLINED", "REQUEST_RESHARE":
-		err = n.validateShareState(&claims)
-	case "CONTACT_REMOVED", "USER_REMOVED", "GROUP_REMOVED":
-		err = n.validateRecipient(claims)
-	case "OCM_SERVER_ADDED", "OCM_SERVER_REMOVED", "OCM_SERVER_LEFT":
-		err = n.validateFederation(claims)
-	case "REQUEST_SHARE":
-	default:
-		return claims, false, nil
+	return nil
+}
+
+func (n notificationEnvelope) validateCollection(claims ocmnotification.Claims) error {
+	if claims.ResourceType != "collection" {
+		return errInvalidNotification
 	}
-	return claims, true, err
+	if _, err := notificationString(n.fields["collectionId"]); err != nil {
+		return err
+	}
+	if _, present := n.fields["collectionSize"]; present {
+		return errInvalidNotification
+	}
+	collection, err := notificationObject(n.payload["collection"])
+	if err != nil {
+		return err
+	}
+	if err := validateNotificationAddress(collection["shareWith"]); err != nil {
+		return err
+	}
+	if claims.Type == "SHARE_DECLINED" {
+		return nil
+	}
+	if claims.ShareType == "" {
+		return errInvalidNotification
+	}
+	if err := validateNotificationAddress(collection["owner"]); err != nil {
+		return err
+	}
+	_, err = notificationPermissions(collection["permissions"])
+	return err
+}
+
+// matchesCollectionAuthorities runs after shape and signature validation.
+func (n notificationEnvelope) matchesCollectionAuthorities(claims ocmnotification.Claims, endpoint string) bool {
+	localURL, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	local, err := senderAuthority(localURL.Host)
+	if err != nil {
+		return false
+	}
+	collection, _ := notificationObject(n.payload["collection"])
+	recipient, _ := notificationAddressHost(collection["shareWith"])
+	if claims.Type == "SHARE_DECLINED" {
+		return recipient == local
+	}
+	owner, _ := notificationAddressHost(collection["owner"])
+	return owner == local && recipient == claims.SenderDomain
 }
 
 func (n notificationEnvelope) validateShareState(claims *ocmnotification.Claims) error {
@@ -161,20 +235,28 @@ func (n notificationEnvelope) validateShareState(claims *ocmnotification.Claims)
 		}
 	}
 	if raw, ok := file["permissions"]; ok {
-		var permissions []string
-		if err := json.Unmarshal(raw, &permissions); err != nil || permissions == nil {
-			return errInvalidNotification
-		}
-		for _, permission := range permissions {
-			switch permission {
-			case "read", "write", "share", "create", "update", "delete", "view":
-			default:
-				return errInvalidNotification
-			}
+		permissions, err := notificationPermissions(raw)
+		if err != nil {
+			return err
 		}
 		claims.Permissions = &permissions
 	}
 	return nil
+}
+
+func notificationPermissions(raw json.RawMessage) ([]string, error) {
+	var permissions []string
+	if err := json.Unmarshal(raw, &permissions); err != nil || permissions == nil {
+		return nil, errInvalidNotification
+	}
+	for _, permission := range permissions {
+		switch permission {
+		case "read", "write", "share", "create", "update", "delete", "view":
+		default:
+			return nil, errInvalidNotification
+		}
+	}
+	return permissions, nil
 }
 
 func (n notificationEnvelope) validateRecipient(claims ocmnotification.Claims) error {
@@ -254,14 +336,20 @@ func (n notificationEnvelope) validateFederation(claims ocmnotification.Claims) 
 }
 
 func validateNotificationAddress(raw json.RawMessage) error {
+	_, err := notificationAddressHost(raw)
+	return err
+}
+
+func notificationAddressHost(raw json.RawMessage) (string, error) {
 	address, err := notificationString(raw)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, _, err := providerdomain.ParseOCMAddress(address); err != nil {
-		return errInvalidNotification
+	_, host, err := providerdomain.ParseOCMAddress(address)
+	if err != nil {
+		return "", errInvalidNotification
 	}
-	return nil
+	return host, nil
 }
 
 func notificationString(raw json.RawMessage) (string, error) {

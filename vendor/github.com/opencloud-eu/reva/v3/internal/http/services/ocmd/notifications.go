@@ -294,10 +294,18 @@ func (h *notifHandler) standardNotification(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	switch claims.Type {
-	case ocmnotification.ContactRemoved:
+	switch {
+	case known && claims.ResourceType == "collection":
+		if !envelope.matchesCollectionAuthorities(claims, h.signatures.endpoint) {
+			renderErrorBadRequest(w, r, http.StatusBadRequest, errInvalidNotification.Error())
+			return
+		}
+		// A collection decline reports request intent and never selects a
+		// share, including when notification.file carries a providerId.
+		w.WriteHeader(http.StatusNotImplemented)
+	case claims.Type == ocmnotification.ContactRemoved:
 		h.removeNotifiedContact(w, r, gatewayClient, envelope, body, claims.SenderDomain)
-	case ocmnotification.PermissionChange, ocmnotification.Unshare:
+	case claims.Type == ocmnotification.PermissionChange || claims.Type == ocmnotification.Unshare:
 		claims.BodyDigest = strings.Join(r.Header.Values("Content-Digest"), ", ")
 		code, err := h.applyStandardNotification(ctx, gatewayClient, claims)
 		if err != nil {
