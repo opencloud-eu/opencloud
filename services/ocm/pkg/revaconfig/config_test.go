@@ -56,6 +56,7 @@ func TestHTTPSigConfigReachesRevaServices(t *testing.T) {
 		if peers != nil {
 			require.Equal(t, peers, receiver["http_sig_private_peers"])
 			require.Equal(t, peers, shares["http_sig_private_peers"])
+			require.Equal(t, peers, invites["http_sig_private_peers"])
 		}
 	}
 
