@@ -133,7 +133,7 @@ func (n notificationEnvelope) standardClaims() (ocmnotification.Claims, bool, er
 		err = n.validateShareState(&claims)
 	case "CONTACT_REMOVED", "USER_REMOVED", "GROUP_REMOVED":
 		err = n.validateRecipient(claims)
-	case "OCM_SERVER_ADDED", "OCM_SERVER_REMOVED":
+	case "OCM_SERVER_ADDED", "OCM_SERVER_REMOVED", "OCM_SERVER_LEFT":
 		err = n.validateFederation(claims)
 	case "REQUEST_SHARE":
 	default:
@@ -220,6 +220,24 @@ func (n notificationEnvelope) validateFederation(claims ocmnotification.Claims) 
 	if json.Unmarshal(federation["federationId"], &id) != nil || id == nil {
 		return errInvalidNotification
 	}
+	for _, field := range []string{"name", "mlsGroupId"} {
+		if raw, ok := federation[field]; ok {
+			var value *string
+			if json.Unmarshal(raw, &value) != nil || value == nil {
+				return errInvalidNotification
+			}
+		}
+	}
+	if claims.Type != "OCM_SERVER_REMOVED" {
+		if *id == "" || strings.Trim(*id, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return errInvalidNotification
+		}
+		// Current notices need no URL. A leave notice concerns the verified
+		// senderDomain, and an older sender can still include a URL on ADDED.
+		if claims.Type == "OCM_SERVER_LEFT" || federation["url"] == nil {
+			return nil
+		}
+	}
 	location, err := notificationString(federation["url"])
 	if err != nil || strings.ContainsAny(location, "?#") {
 		return errInvalidNotification
@@ -231,14 +249,6 @@ func (n notificationEnvelope) validateFederation(claims ocmnotification.Claims) 
 	}
 	if _, err := providerdomain.CanonicalOCMHost(u.Host); err != nil {
 		return errInvalidNotification
-	}
-	for _, field := range []string{"name", "mlsGroupId"} {
-		if raw, ok := federation[field]; ok {
-			var value *string
-			if json.Unmarshal(raw, &value) != nil || value == nil {
-				return errInvalidNotification
-			}
-		}
 	}
 	return nil
 }

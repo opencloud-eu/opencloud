@@ -24,20 +24,22 @@ import (
 	"fmt"
 	"time"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	providerpb "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/opencloud-eu/reva/v3/internal/ocmnotify"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
+	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
@@ -51,35 +53,30 @@ func init() {
 	rgrpc.Register("ocmcore", New)
 }
 
-// EventOptions are the configurable options for events
-type EventOptions struct {
-	Endpoint             string `mapstructure:"natsaddress"`
-	Cluster              string `mapstructure:"natsclusterid"`
-	TLSInsecure          bool   `mapstructure:"tlsinsecure"`
-	TLSRootCACertificate string `mapstructure:"tlsrootcacertificate"`
-	EnableTLS            bool   `mapstructure:"enabletls"`
-	AuthUsername         string `mapstructure:"authusername"`
-	AuthPassword         string `mapstructure:"authpassword"`
-}
+// EventOptions are the configurable options for events.
+type EventOptions = ocmnotify.EventOptions
 
 type config struct {
-	Driver  string                            `mapstructure:"driver"`
-	Drivers map[string]map[string]interface{} `mapstructure:"drivers"`
-	Events  EventOptions                      `mapstructure:"events"`
+	Driver     string                            `mapstructure:"driver"`
+	Drivers    map[string]map[string]interface{} `mapstructure:"drivers"`
+	Events     EventOptions                      `mapstructure:"events"`
+	GatewaySVC string                            `mapstructure:"gatewaysvc"`
 }
 
 type service struct {
-	conf        *config
-	repo        share.Repository
-	eventStream events.Stream
-	attester    *notification.Attester
-	log         *zerolog.Logger
+	conf            *config
+	repo            share.Repository
+	eventStream     events.Stream
+	attester        *notification.Attester
+	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	log             *zerolog.Logger
 }
 
 func (c *config) ApplyDefaults() {
 	if c.Driver == "" {
 		c.Driver = "json"
 	}
+	c.GatewaySVC = sharedconf.GetGatewaySVC(c.GatewaySVC)
 }
 
 func (s *service) Register(ss *grpc.Server) {
@@ -114,12 +111,16 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 		log:      log,
 	}
 
-	if c.Events.Endpoint != "" {
-		es, err := stream.NatsFromConfig("ocmcore-handler", false, stream.NatsConfig(c.Events))
+	if c.GatewaySVC != "" {
+		selector, err := pool.GatewaySelector(c.GatewaySVC)
 		if err != nil {
 			return nil, err
 		}
-		service.eventStream = es
+		service.gatewaySelector = selector
+	}
+	service.eventStream, err = c.Events.OpenStream("ocmcore-handler")
+	if err != nil {
+		return nil, err
 	}
 
 	return service, nil

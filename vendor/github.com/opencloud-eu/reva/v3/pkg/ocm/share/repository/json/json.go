@@ -702,39 +702,58 @@ func (m *mgr) DeleteReceivedShare(ctx context.Context, user *userpb.User, ref *o
 	return errtypes.NotFound(ref.String())
 }
 
-func (m *mgr) UpdateReceivedShare(ctx context.Context, user *userpb.User, share *ocm.ReceivedShare, fieldMask *field_mask.FieldMask) (*ocm.ReceivedShare, error) {
+var _ share.ReceivedVersionedRepository = (*mgr)(nil)
+
+func (m *mgr) UpdateReceivedShare(ctx context.Context, user *userpb.User, requested *ocm.ReceivedShare, fieldMask *field_mask.FieldMask) (*ocm.ReceivedShare, error) {
+	_, written, err := m.updateReceivedShare(ctx, user, requested, fieldMask, false)
+	return written, err
+}
+
+func (m *mgr) UpdateReceivedShareWithPrevious(ctx context.Context, user *userpb.User, requested *ocm.ReceivedShare, fieldMask *field_mask.FieldMask) (*ocm.ReceivedShare, *ocm.ReceivedShare, error) {
+	return m.updateReceivedShare(ctx, user, requested, fieldMask, true)
+}
+
+func (m *mgr) updateReceivedShare(ctx context.Context, user *userpb.User, requested *ocm.ReceivedShare, fieldMask *field_mask.FieldMask, requireExactRecipient bool) (*ocm.ReceivedShare, *ocm.ReceivedShare, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unlock()
 	if err := m.load(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	ref := &ocm.ShareReference{Spec: &ocm.ShareReference_Id{Id: share.Id}}
-	rs, err := m.getReceivedShare(user, ref)
+	ref := &ocm.ShareReference{Spec: &ocm.ShareReference_Id{Id: requested.GetId()}}
+	previous, err := m.getReceivedShare(user, ref)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if requireExactRecipient && !proto.Equal(user.GetId(), previous.GetGrantee().GetUserId()) {
+		return nil, nil, share.ErrShareNotFound
 	}
 
-	for _, mask := range fieldMask.Paths {
+	candidate := proto.CloneOf(previous)
+	for _, mask := range fieldMask.GetPaths() {
 		switch mask {
 		case "state":
-			rs.State = share.State
-			m.model.ReceivedShares[rs.Id.OpaqueId].State = share.State
+			candidate.State = requested.GetState()
 		case "protocols":
-			m.model.ReceivedShares[rs.Id.OpaqueId].Protocols = share.Protocols
-		// TODO case "mount_point":
+			candidate.Protocols = requested.GetProtocols()
 		default:
-			return nil, errtypes.NotSupported("updating " + mask + " is not supported")
+			return nil, nil, errtypes.NotSupported("updating " + mask + " is not supported")
 		}
 	}
-	m.model.ReceivedShares[rs.Id.OpaqueId].Mtime = &typespb.Timestamp{Seconds: uint64(time.Now().Second())}
-
+	if proto.Equal(previous, candidate) {
+		return previous, candidate, nil
+	}
+	candidate.Mtime, err = nextShareMtime(previous.GetMtime())
+	if err != nil {
+		return nil, nil, err
+	}
+	m.model.ReceivedShares[candidate.GetId().GetOpaqueId()] = candidate
 	if err := m.save(); err != nil {
-		return nil, errors.Wrap(err, "error saving model")
+		return nil, nil, errors.Wrap(err, "error saving model")
 	}
 
-	return rs, nil
+	return previous, candidate, nil
 }

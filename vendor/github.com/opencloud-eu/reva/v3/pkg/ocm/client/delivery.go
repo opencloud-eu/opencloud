@@ -81,18 +81,24 @@ func notifyLegacyPeer(ctx context.Context, hc *http.Client, endpoint *url.URL, k
 type StandardNotification struct {
 	NotificationType string                      `json:"notificationType"`
 	SenderDomain     string                      `json:"senderDomain"`
-	ResourceType     string                      `json:"resourceType"`
+	ResourceType     string                      `json:"resourceType,omitempty"`
 	ShareType        string                      `json:"shareType"`
 	Notification     StandardNotificationPayload `json:"notification"`
 }
 
 type StandardNotificationPayload struct {
-	File StandardNotificationFile `json:"file"`
+	File StandardNotificationFile  `json:"file,omitzero"`
+	User *StandardNotificationUser `json:"user,omitempty"`
 }
 
 type StandardNotificationFile struct {
 	ProviderID  string    `json:"providerId"`
 	Permissions *[]string `json:"permissions,omitempty"`
+}
+
+type StandardNotificationUser struct {
+	UserID       string `json:"userId"`
+	TargetUserID string `json:"targetUserId"`
 }
 
 // NotifySignedPeer signs the exact bytes that are sent to the authorized peer.

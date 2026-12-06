@@ -20,26 +20,31 @@ package ocmshares
 
 import (
 	"context"
+	"crypto/subtle"
+	"strings"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/app/provider/v1beta1"
 	authpb "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	ocminvite "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
+	storage "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/auth"
 	"github.com/opencloud-eu/reva/v3/pkg/auth/manager/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
+	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/proto"
 )
 
 func init() {
@@ -84,6 +89,9 @@ func (m *manager) Configure(ml map[string]interface{}) error {
 }
 
 func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret string) (*userpb.User, map[string]*authpb.Scope, error) {
+	if strings.TrimSpace(ocmshare) == "" || sharedSecret == "" {
+		return nil, nil, errtypes.InvalidCredentials("invalid shared secret")
+	}
 	log := appctx.GetLogger(ctx).With().Str("ocmshare", ocmshare).Logger()
 	gwc, err := m.gw.Next()
 	if err != nil {
@@ -99,6 +107,8 @@ func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret strin
 	case err != nil:
 		log.Error().Err(err).Msg("error getting ocm share by token")
 		return nil, nil, err
+	case shareRes.GetStatus() == nil:
+		return nil, nil, errtypes.InternalError("missing OCM share response status")
 	case shareRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
 		log.Debug().Msg("ocm share not found")
 		return nil, nil, errtypes.NotFound(shareRes.Status.Message)
@@ -110,64 +120,45 @@ func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret strin
 		return nil, nil, errtypes.InternalError(shareRes.Status.Message)
 	}
 
-	// compare ocm share id
-	if shareRes.GetShare().GetId().GetOpaqueId() != ocmshare {
-		log.Error().Str("persisted", ocmshare).Str("requested", shareRes.GetShare().GetId().GetOpaqueId()).Msg("mismatching ocm share id for existing secret")
+	grant := shareRes.GetShare()
+	if grant.GetId().GetOpaqueId() != ocmshare ||
+		subtle.ConstantTimeCompare([]byte(grant.GetToken()), []byte(sharedSecret)) != 1 {
 		return nil, nil, errtypes.InvalidCredentials("invalid shared secret")
 	}
+	creator := grant.GetCreator()
+	if strings.TrimSpace(creator.GetOpaqueId()) == "" || strings.TrimSpace(grant.GetResourceId().GetOpaqueId()) == "" {
+		return nil, nil, errtypes.InvalidCredentials("OCM share has no issuer or resource")
+	}
+	if caller, ok := ctxpkg.ContextGetUser(ctx); ok && !proto.Equal(caller.GetId(), creator) {
+		return nil, nil, errtypes.InvalidCredentials("OCM share issuer does not match the caller")
+	}
+	grantee := grant.GetGrantee()
+	recipient := grantee.GetUserId()
+	if grantee.GetType() != storage.GranteeType_GRANTEE_TYPE_USER ||
+		strings.TrimSpace(recipient.GetOpaqueId()) == "" ||
+		(recipient.GetType() != userpb.UserType_USER_TYPE_FEDERATED && recipient.GetType() != userpb.UserType_USER_TYPE_INVALID) {
+		return nil, nil, errtypes.InvalidCredentials("OCM share has no federated user recipient")
+	}
+	if _, err := invite.ContactProvider(recipient.GetIdp()); err != nil {
+		return nil, nil, errtypes.InvalidCredentials("OCM share has no recipient provider")
+	}
 
-	// the user authenticated using the ocmshares authentication method
-	// is the recipient of the share
-	u := shareRes.Share.Grantee.GetUserId()
-
-	d, err := utils.MarshalProtoV1ToJSON(shareRes.GetShare().Creator)
+	role, roleStr := getRole(grant)
+	if role == authpb.Role_ROLE_INVALID {
+		return nil, nil, errtypes.InvalidCredentials("OCM share grants no supported access")
+	}
+	scopes, err := scope.AddOCMShareScope(grant, role, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	o := &types.Opaque{
-		Map: map[string]*types.OpaqueEntry{
-			"user-filter": {
-				Decoder: "json",
-				Value:   d,
-			},
-		},
-	}
+	id := proto.CloneOf(recipient)
+	id.Type = userpb.UserType_USER_TYPE_FEDERATED
+	user := &userpb.User{Id: id, Username: id.GetOpaqueId(), DisplayName: id.GetOpaqueId()}
+	opaque := utils.AppendPlainToOpaque(&types.Opaque{}, "ocm-share-role", roleStr)
+	user.Opaque = utils.AppendJSONToOpaque(opaque, "impersonating-user", user)
 
-	userRes, err := gwc.GetAcceptedUser(ctx, &ocminvite.GetAcceptedUserRequest{
-		RemoteUserId: u,
-		Opaque:       o,
-	})
-
-	switch {
-	case err != nil:
-		return nil, nil, err
-	case userRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
-		return nil, nil, errtypes.NotFound(shareRes.Status.Message)
-	case userRes.Status.Code != rpc.Code_CODE_OK:
-		return nil, nil, errtypes.InternalError(userRes.Status.Message)
-	}
-
-	role, roleStr := getRole(shareRes.Share)
-
-	scope, err := scope.AddOCMShareScope(shareRes.Share, role, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	user := userRes.RemoteUser
-	user.Opaque = &types.Opaque{
-		Map: map[string]*types.OpaqueEntry{
-			"ocm-share-role": {
-				Decoder: "plain",
-				Value:   []byte(roleStr),
-			},
-		},
-	}
-
-	user.Opaque = utils.AppendJSONToOpaque(user.Opaque, "impersonating-user", userRes.RemoteUser)
-
-	return user, scope, nil
+	return user, scopes, nil
 }
 
 func getRole(s *ocm.Share) (authpb.Role, string) {
@@ -176,18 +167,24 @@ func getRole(s *ocm.Share) (authpb.Role, string) {
 	// webapp is only view mode for example
 	// this implementation considers only the simple case in which when a client creates
 	// a share with multiple access methods, the permissions are matching in all of them.
-	for _, m := range s.AccessMethods {
-		switch v := m.Term.(type) {
+	for _, m := range s.GetAccessMethods() {
+		switch v := m.GetTerm().(type) {
 		case *ocm.AccessMethod_WebdavOptions:
-			p := v.WebdavOptions.Permissions
-			if p.InitiateFileUpload {
+			if v == nil {
+				continue
+			}
+			p := v.WebdavOptions.GetPermissions()
+			if p.GetInitiateFileUpload() {
 				return authpb.Role_ROLE_EDITOR, "editor"
 			}
-			if p.InitiateFileDownload {
+			if p.GetInitiateFileDownload() {
 				return authpb.Role_ROLE_VIEWER, "viewer"
 			}
 		case *ocm.AccessMethod_WebappOptions:
-			viewMode := v.WebappOptions.ViewMode
+			if v == nil {
+				continue
+			}
+			viewMode := v.WebappOptions.GetViewMode()
 			if viewMode == provider.ViewMode_VIEW_MODE_VIEW_ONLY ||
 				viewMode == provider.ViewMode_VIEW_MODE_READ_ONLY ||
 				viewMode == provider.ViewMode_VIEW_MODE_PREVIEW {

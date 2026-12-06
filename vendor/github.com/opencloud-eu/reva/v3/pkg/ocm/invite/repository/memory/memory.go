@@ -30,6 +30,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/list"
+	"google.golang.org/protobuf/proto"
 )
 
 func init() {
@@ -39,15 +40,24 @@ func init() {
 // New returns a new invite manager.
 func New(m map[string]interface{}) (invite.Repository, error) {
 	return &manager{
-		Invites:       sync.Map{},
-		AcceptedUsers: sync.Map{},
+		acceptedUsers: make(map[string][]*userpb.User),
+		contactOwners: make(invite.ContactOwners),
 	}, nil
 }
 
 type manager struct {
-	Invites       sync.Map
-	AcceptedUsers sync.Map
+	Invites sync.Map
+
+	mu            sync.RWMutex
+	acceptedUsers map[string][]*userpb.User
+	contactOwners invite.ContactOwners
 }
+
+var (
+	_ invite.VerifiedContactRepository = (*manager)(nil)
+	_ invite.ExactContactRepository    = (*manager)(nil)
+	_ invite.ContactIdentityRepository = (*manager)(nil)
+)
 
 func (m *manager) AddToken(ctx context.Context, token *invitepb.InviteToken) error {
 	m.Invites.Store(token.GetToken(), token)
@@ -73,51 +83,45 @@ func (m *manager) ListTokens(ctx context.Context, initiator *userpb.UserId) ([]*
 	return tokens, nil
 }
 
-func (m *manager) AddRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUser *userpb.User) error {
-	usersList, ok := m.AcceptedUsers.Load(initiator)
-	acceptedUsers := usersList.([]*userpb.User)
-	if ok {
-		for _, acceptedUser := range acceptedUsers {
-			if acceptedUser.Id.GetOpaqueId() == remoteUser.Id.OpaqueId && acceptedUser.Id.GetIdp() == remoteUser.Id.Idp {
-				return invite.ErrUserAlreadyAccepted
-			}
-		}
-
-		acceptedUsers = append(acceptedUsers, remoteUser)
-		m.AcceptedUsers.Store(initiator.GetOpaqueId(), acceptedUsers)
-	} else {
-		acceptedUsers := []*userpb.User{remoteUser}
-		m.AcceptedUsers.Store(initiator.GetOpaqueId(), acceptedUsers)
+func (m *manager) AddRemoteUser(_ context.Context, local *userpb.UserId, remoteUser *userpb.User) error {
+	remote := remoteUser.GetId()
+	if err := invite.ValidateContact(local, remote); err != nil {
+		return err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	key := local.GetOpaqueId()
+	users := m.acceptedUsers[key]
+	if err := m.contactOwners.CheckAdmission(local, remote, users); err != nil {
+		return err
+	}
+	m.acceptedUsers[key] = append(users, proto.CloneOf(remoteUser))
+	m.contactOwners[invite.ContactOwnerKey(key, remote)] = proto.CloneOf(local)
 	return nil
 }
 
-func (m *manager) GetRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUserID *userpb.UserId) (*userpb.User, error) {
-	usersList, ok := m.AcceptedUsers.Load(initiator)
-	if !ok {
-		return nil, errtypes.NotFound(remoteUserID.OpaqueId)
-	}
+func (m *manager) GetRemoteUser(_ context.Context, local *userpb.UserId, remote *userpb.UserId) (*userpb.User, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 
-	acceptedUsers := usersList.([]*userpb.User)
-	for _, acceptedUser := range acceptedUsers {
-		if (acceptedUser.Id.GetOpaqueId() == remoteUserID.OpaqueId) && (remoteUserID.Idp == "" || acceptedUser.Id.GetIdp() == remoteUserID.Idp) {
-			return acceptedUser, nil
+	for _, user := range m.acceptedUsers[local.GetOpaqueId()] {
+		id := user.GetId()
+		if id.GetOpaqueId() == remote.GetOpaqueId() && (remote.GetIdp() == "" || id.GetIdp() == remote.GetIdp()) {
+			return proto.CloneOf(user), nil
 		}
 	}
-	return nil, errtypes.NotFound(remoteUserID.OpaqueId)
+	return nil, errtypes.NotFound(remote.GetOpaqueId())
 }
 
-func (m *manager) FindRemoteUsers(ctx context.Context, initiator *userpb.UserId, query string) ([]*userpb.User, error) {
-	usersList, ok := m.AcceptedUsers.Load(initiator)
-	if !ok {
-		return []*userpb.User{}, nil
-	}
+func (m *manager) FindRemoteUsers(_ context.Context, local *userpb.UserId, query string) ([]*userpb.User, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 
 	users := []*userpb.User{}
-	acceptedUsers := usersList.([]*userpb.User)
-	for _, acceptedUser := range acceptedUsers {
-		if query == "" || userContains(acceptedUser, query) {
-			users = append(users, acceptedUser)
+	for _, user := range m.acceptedUsers[local.GetOpaqueId()] {
+		if query == "" || userContains(user, query) {
+			users = append(users, proto.CloneOf(user))
 		}
 	}
 	return users, nil
@@ -129,18 +133,40 @@ func userContains(u *userpb.User, query string) bool {
 		strings.Contains(strings.ToLower(u.Mail), query) || strings.Contains(strings.ToLower(u.Id.OpaqueId), query)
 }
 
-func (m *manager) DeleteRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUser *userpb.UserId) error {
-	usersList, ok := m.AcceptedUsers.Load(initiator)
-	if !ok {
-		return nil
-	}
+func (m *manager) GetContactIdentity(_ context.Context, local, remote *userpb.UserId) (*userpb.UserId, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.contactOwners.Resolve(local, remote, m.acceptedUsers[local.GetOpaqueId()])
+}
 
-	acceptedUsers := usersList.([]*userpb.User)
-	for i, user := range acceptedUsers {
-		if (user.Id.GetOpaqueId() == remoteUser.OpaqueId) && (remoteUser.Idp == "" || user.Id.GetIdp() == remoteUser.Idp) {
-			m.AcceptedUsers.Store(initiator, list.Remove(acceptedUsers, i))
-			return nil
-		}
+func (m *manager) DeleteRemoteUser(ctx context.Context, local, remote *userpb.UserId) error {
+	_, err := m.DeleteRemoteUserWithReceipt(ctx, local, remote)
+	return err
+}
+
+func (m *manager) DeleteRemoteUserWithReceipt(ctx context.Context, local, remote *userpb.UserId) (*invite.RemoteUserRemoval, error) {
+	return m.DeleteVerifiedRemoteUser(ctx, local, remote, invite.ContactRemovalOptions{})
+}
+
+func (m *manager) DeleteVerifiedRemoteUser(_ context.Context, local, remote *userpb.UserId, options invite.ContactRemovalOptions) (*invite.RemoteUserRemoval, error) {
+	if err := invite.ValidateContact(local, remote); err != nil {
+		return nil, err
 	}
-	return nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	key := local.GetOpaqueId()
+	users := m.acceptedUsers[key]
+	index, err := m.contactOwners.SelectRemoval(local, remote, users, options)
+	if err != nil {
+		return nil, err
+	}
+	if index < 0 {
+		return &invite.RemoteUserRemoval{}, nil
+	}
+	stored := users[index].GetId()
+	ownerKey := invite.ContactOwnerKey(key, stored)
+	m.acceptedUsers[key] = list.Remove(users, index)
+	delete(m.contactOwners, ownerKey)
+	return &invite.RemoteUserRemoval{Changed: true, Initiator: proto.CloneOf(local), RemoteUser: proto.CloneOf(stored)}, nil
 }

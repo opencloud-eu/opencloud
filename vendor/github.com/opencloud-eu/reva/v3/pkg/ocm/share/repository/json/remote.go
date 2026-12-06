@@ -5,16 +5,18 @@ package json
 
 import (
 	"context"
-	"time"
 
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/providerdomain"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
+	"google.golang.org/protobuf/proto"
 )
 
-var _ share.RemoteRepository = (*mgr)(nil)
+var (
+	_ share.RemoteRepository                  = (*mgr)(nil)
+	_ share.RemotePermissionReceiptRepository = (*mgr)(nil)
+)
 
 func (m *mgr) GetReceivedShareByRemote(ctx context.Context, ref share.RemoteShare) (*ocm.ReceivedShare, error) {
 	unlock, err := m.lock(ctx)
@@ -27,23 +29,43 @@ func (m *mgr) GetReceivedShareByRemote(ctx context.Context, ref share.RemoteShar
 }
 
 func (m *mgr) UpdateReceivedShareByRemote(ctx context.Context, ref share.RemoteShare, update func(*ocm.ReceivedShare) ([]*ocm.Protocol, error)) error {
+	_, err := m.UpdateReceivedShareByRemoteWithReceipt(ctx, ref, update)
+	return err
+}
+
+func (m *mgr) UpdateReceivedShareByRemoteWithReceipt(ctx context.Context, ref share.RemoteShare, update func(*ocm.ReceivedShare) ([]*ocm.Protocol, error)) (*share.ReceivedPermissionUpdate, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
-	_, received, err := m.lookupRemote(ref)
+	id, received, err := m.lookupRemote(ref)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	protocols, err := update(received)
-	if err != nil || protocols == nil {
-		return err
+
+	protocols, err := update(proto.CloneOf(received))
+	if err != nil {
+		return nil, err
 	}
-	received.Protocols = protocols
-	now := time.Now()
-	received.Mtime = &typespb.Timestamp{Seconds: uint64(now.Unix()), Nanos: uint32(now.Nanosecond())}
-	return m.save()
+	if protocols == nil {
+		return &share.ReceivedPermissionUpdate{}, nil
+	}
+	candidate := proto.CloneOf(received)
+	candidate.Protocols = protocols
+	if proto.Equal(candidate, received) {
+		return &share.ReceivedPermissionUpdate{}, nil
+	}
+	candidate.Mtime, err = nextShareMtime(received.GetMtime())
+	if err != nil {
+		return nil, err
+	}
+	m.model.ReceivedShares[id] = candidate
+	if err := m.save(); err != nil {
+		m.model.ReceivedShares[id] = received
+		return nil, err
+	}
+	return &share.ReceivedPermissionUpdate{Changed: true, Share: proto.CloneOf(candidate)}, nil
 }
 
 func (m *mgr) DeleteReceivedShareByRemote(ctx context.Context, ref share.RemoteShare) (*ocm.ReceivedShare, error) {

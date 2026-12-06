@@ -49,9 +49,10 @@ const (
 )
 
 type notifHandler struct {
-	gatewayClient func() (gateway.GatewayAPIClient, error)
-	attester      *ocmnotification.Attester
-	signatures    *inboundSignatures
+	gatewayClient   func() (gateway.GatewayAPIClient, error)
+	attester        *ocmnotification.Attester
+	contactAttester *ocmnotification.ContactAttester
+	signatures      *inboundSignatures
 }
 
 func (h *notifHandler) init(c *config) error {
@@ -64,7 +65,12 @@ func (h *notifHandler) init(c *config) error {
 	if err != nil || h.signatures == nil {
 		return err
 	}
-	h.attester, err = ocmnotification.NewAttester(sharedconf.GetJWTSecret(""))
+	secret := sharedconf.GetJWTSecret("")
+	h.attester, err = ocmnotification.NewAttester(secret)
+	if err != nil {
+		return err
+	}
+	h.contactAttester, err = ocmnotification.NewContactAttester(secret)
 	return err
 }
 
@@ -267,6 +273,10 @@ func (h *notifHandler) standardNotification(w http.ResponseWriter, r *http.Reque
 	}
 
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if claims.Type == ocmnotification.ContactRemoved && net.ParseIP(ip) == nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	allowed, err := gatewayClient.IsProviderAllowed(ctx, &ocmprovider.IsProviderAllowedRequest{
 		Provider: &ocmprovider.ProviderInfo{Domain: claims.SenderDomain, Services: []*ocmprovider.Service{{Host: ip}}},
 	})
@@ -285,6 +295,8 @@ func (h *notifHandler) standardNotification(w http.ResponseWriter, r *http.Reque
 	}
 
 	switch claims.Type {
+	case ocmnotification.ContactRemoved:
+		h.removeNotifiedContact(w, r, gatewayClient, envelope, body, claims.SenderDomain)
 	case ocmnotification.PermissionChange, ocmnotification.Unshare:
 		claims.BodyDigest = strings.Join(r.Header.Values("Content-Digest"), ", ")
 		code, err := h.applyStandardNotification(ctx, gatewayClient, claims)

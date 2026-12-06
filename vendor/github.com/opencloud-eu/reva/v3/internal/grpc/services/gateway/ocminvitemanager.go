@@ -124,6 +124,11 @@ func (s *svc) FindAcceptedUsers(ctx context.Context, req *invitepb.FindAcceptedU
 }
 
 func (s *svc) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAcceptedUserRequest) (*invitepb.DeleteAcceptedUserResponse, error) {
+	if _, err := s.contactAttester.AuthorizeDelete(ctx, req); err != nil {
+		return &invitepb.DeleteAcceptedUserResponse{
+			Status: status.NewPermissionDenied(ctx, nil, "invalid contact removal credential"),
+		}, nil
+	}
 	c, err := pool.GetOCMInviteManagerClient(s.c.OCMInviteManagerEndpoint)
 	if err != nil {
 		return &invitepb.DeleteAcceptedUserResponse{

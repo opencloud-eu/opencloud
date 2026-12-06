@@ -1376,7 +1376,7 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.0.2-0.20261204173424-158a1ffbcae6
+# github.com/opencloud-eu/reva/v3 v3.0.2-0.20261206081343-5b6afb23d56d
 ## explicit; go 1.27.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
@@ -1469,6 +1469,7 @@ github.com/opencloud-eu/reva/v3/internal/http/services/reverseproxy
 github.com/opencloud-eu/reva/v3/internal/http/services/sciencemesh
 github.com/opencloud-eu/reva/v3/internal/http/services/sysinfo
 github.com/opencloud-eu/reva/v3/internal/http/services/wellknown
+github.com/opencloud-eu/reva/v3/internal/ocmnotify
 github.com/opencloud-eu/reva/v3/pkg/app
 github.com/opencloud-eu/reva/v3/pkg/app/provider/demo
 github.com/opencloud-eu/reva/v3/pkg/app/provider/loader

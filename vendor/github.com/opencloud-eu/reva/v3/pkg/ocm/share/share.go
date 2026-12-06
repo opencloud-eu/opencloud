@@ -62,6 +62,16 @@ type Repository interface {
 	UpdateReceivedShare(ctx context.Context, user *userpb.User, share *ocm.ReceivedShare, fieldMask *field_mask.FieldMask) (*ocm.ReceivedShare, error)
 }
 
+// ExplicitDeclineKey carries recipient intent through the authenticated CS3 update
+// used by the OCS decline action.
+const ExplicitDeclineKey = "ocm-explicit-decline"
+
+// ReceivedVersionedRepository returns the persisted versions of an update to an
+// exact recipient share. A failed or unconfirmed save must return an error.
+type ReceivedVersionedRepository interface {
+	UpdateReceivedShareWithPrevious(context.Context, *userpb.User, *ocm.ReceivedShare, *field_mask.FieldMask) (before, written *ocm.ReceivedShare, err error)
+}
+
 // VersionedRepository supports conditional rollback of an outgoing share update.
 type VersionedRepository interface {
 	UpdateShareWithPrevious(ctx context.Context, user *userpb.User, ref *ocm.ShareReference, fields ...*ocm.UpdateOCMShareRequest_UpdateField) (previous, written *ocm.Share, err error)
@@ -99,6 +109,18 @@ type RemoteShare struct {
 	ProviderID   string
 	ResourceType provider.ResourceType
 	ShareType    ocm.ShareType
+}
+
+// ReceivedPermissionUpdate is the acknowledged result of a remote permission update.
+type ReceivedPermissionUpdate struct {
+	Changed bool
+	Share   *ocm.ReceivedShare
+}
+
+// RemotePermissionReceiptRepository provides the stored recipient and snapshot
+// from the same transaction that applied the permissions.
+type RemotePermissionReceiptRepository interface {
+	UpdateReceivedShareByRemoteWithReceipt(context.Context, RemoteShare, func(*ocm.ReceivedShare) ([]*ocm.Protocol, error)) (*ReceivedPermissionUpdate, error)
 }
 
 // RemoteRepository supports operations that select and mutate a received share

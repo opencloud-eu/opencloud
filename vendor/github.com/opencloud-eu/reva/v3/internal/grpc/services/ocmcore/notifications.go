@@ -13,6 +13,7 @@ import (
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/opencloud-eu/reva/v3/internal/ocmnotify"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
@@ -70,7 +71,9 @@ func (s *service) updateAttestedShare(ctx context.Context, claims *notification.
 	}
 	if claims.Permissions != nil {
 		for _, permission := range *claims.Permissions {
-			if permission != "read" && permission != "write" {
+			switch permission {
+			case "read", "write", "create", "update":
+			default:
 				return status.NewUnimplemented(ctx, nil, "notification permission is not supported")
 			}
 		}
@@ -83,12 +86,22 @@ func (s *service) updateAttestedShare(ctx context.Context, claims *notification.
 		_, err := repo.GetReceivedShareByRemote(ctx, ref)
 		return remoteMutationStatus(ctx, err)
 	}
-	err := repo.UpdateReceivedShareByRemote(ctx, ref, func(received *ocm.ReceivedShare) ([]*ocm.Protocol, error) {
+	update := func(received *ocm.ReceivedShare) ([]*ocm.Protocol, error) {
 		folder := received.GetResourceType() == provider.ResourceType_RESOURCE_TYPE_CONTAINER //nolint:staticcheck // CS3 compatibility field
-		perms := notificationPermissions(*claims.Permissions, folder)
+		perms, err := notificationPermissions(*claims.Permissions, folder)
+		if err != nil {
+			return nil, err
+		}
 		return updateWebDAVSnapshot(received.GetProtocols(), perms)
-	})
-	return remoteMutationStatus(ctx, err)
+	}
+	if receipts, ok := repo.(share.RemotePermissionReceiptRepository); ok && s.eventStream != nil {
+		receipt, err := receipts.UpdateReceivedShareByRemoteWithReceipt(ctx, ref, update)
+		if err == nil && receipt != nil && receipt.Changed {
+			s.publishShareUpdate(ctx, receipt.Share)
+		}
+		return remoteMutationStatus(ctx, err)
+	}
+	return remoteMutationStatus(ctx, repo.UpdateReceivedShareByRemote(ctx, ref, update))
 }
 
 func updateWebDAVSnapshot(stored []*ocm.Protocol, permissions *ocm.SharePermissions) ([]*ocm.Protocol, error) {
@@ -107,8 +120,9 @@ func updateWebDAVSnapshot(stored []*ocm.Protocol, permissions *ocm.SharePermissi
 	return nil, nil
 }
 
-func notificationPermissions(values []string, folder bool) *ocm.SharePermissions {
+func notificationPermissions(values []string, folder bool) (*ocm.SharePermissions, error) {
 	p := &provider.ResourcePermissions{}
+	var write, create, update bool
 	for _, permission := range values {
 		switch permission {
 		case "read":
@@ -119,14 +133,24 @@ func notificationPermissions(values []string, folder bool) *ocm.SharePermissions
 			p.ListRecycle = true
 			p.Stat = true
 		case "write":
-			p.InitiateFileUpload = true
-			p.RestoreRecycleItem = true
-			p.Move = folder
-			p.CreateContainer = folder
-			p.Delete = folder
+			write = true
+		case "create":
+			create = true
+		case "update":
+			update = true
 		}
 	}
-	return &ocm.SharePermissions{Permissions: p}
+	// A folder upload can both create and overwrite files. A file grant has
+	// no child resources to create.
+	if (!folder && create) || (folder && !write && create != update) {
+		return nil, errtypes.NotSupported("notification create and update rights are not representable")
+	}
+	p.InitiateFileUpload = write || update
+	p.RestoreRecycleItem = write
+	p.CreateContainer = folder && (write || create)
+	p.Move = folder && write
+	p.Delete = folder && write
+	return &ocm.SharePermissions{Permissions: p}, nil
 }
 
 func (s *service) deleteAttestedShare(ctx context.Context, claims *notification.Claims) *rpc.Status {
@@ -143,7 +167,9 @@ func (s *service) deleteAttestedShare(ctx context.Context, claims *notification.
 	}
 	received, err := repo.DeleteReceivedShareByRemote(ctx, ref)
 	if err == nil {
-		s.publishShareDelete(ctx, received, received.GetGrantee().GetUserId())
+		if grantee := s.receivedEventRecipient(ctx, received); grantee != nil {
+			s.publishShareDelete(ctx, received, grantee)
+		}
 	}
 	return remoteMutationStatus(ctx, err)
 }
@@ -159,6 +185,46 @@ func remoteMutationStatus(ctx context.Context, err error) *rpc.Status {
 		return status.NewUnimplemented(ctx, nil, "received share does not support permission updates")
 	}
 	return status.NewInternal(ctx, "error applying OCM notification")
+}
+
+func (s *service) receivedEventRecipient(ctx context.Context, received *ocm.ReceivedShare) *userpb.UserId {
+	if s.eventStream == nil || received.GetGrantee().GetType() != provider.GranteeType_GRANTEE_TYPE_USER ||
+		received.GetRecipientType() == ocm.RecipientType_RECIPIENT_TYPE_GROUP ||
+		received.GetShareType() == ocm.ShareType_SHARE_TYPE_GROUP { //nolint:staticcheck // Existing received grants use the compatibility field.
+		return nil
+	}
+	switch received.GetResourceType() { //nolint:staticcheck // Existing received grants use the compatibility field.
+	case provider.ResourceType_RESOURCE_TYPE_FILE, provider.ResourceType_RESOURCE_TYPE_CONTAINER:
+		return ocmnotify.VerifiedLocalRecipient(ctx, s.gatewaySelector, received.GetGrantee().GetUserId())
+	default:
+		return nil
+	}
+}
+
+func (s *service) publishShareUpdate(ctx context.Context, received *ocm.ReceivedShare) {
+	grantee := s.receivedEventRecipient(ctx, received)
+	if grantee == nil {
+		return
+	}
+
+	var permissions *provider.ResourcePermissions
+	for _, protocol := range received.GetProtocols() {
+		if webDAV := protocol.GetWebdavOptions(); webDAV != nil {
+			permissions = webDAV.GetPermissions().GetPermissions()
+			break
+		}
+	}
+	if err := events.Publish(ctx, s.eventStream, events.OCMCoreShareUpdated{
+		ShareID:      received.GetId().GetOpaqueId(),
+		Executant:    received.GetCreator(),
+		Sharer:       received.GetOwner(),
+		Grantee:      grantee,
+		ResourceName: received.GetName(),
+		Permissions:  permissions,
+		CTime:        received.GetMtime(),
+	}); err != nil {
+		s.log.Error().Err(err).Msg("failed to publish the ocmcore permission change event")
+	}
 }
 
 func (s *service) publishShareDelete(ctx context.Context, received *ocm.ReceivedShare, grantee *userpb.UserId) {

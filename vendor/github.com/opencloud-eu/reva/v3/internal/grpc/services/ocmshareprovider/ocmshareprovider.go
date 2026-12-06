@@ -22,6 +22,7 @@ import (
 	"context"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -446,7 +447,7 @@ func (s *service) GetOCMShareByToken(ctx context.Context, req *ocm.GetOCMShareBy
 		},
 	})
 	if err != nil {
-		if errors.Is(err, share.ErrShareNotFound) {
+		if errors.As(err, new(errtypes.IsNotFound)) {
 			return &ocm.GetOCMShareByTokenResponse{
 				Status: status.NewNotFound(ctx, "share does not exist"),
 			}, nil
@@ -577,7 +578,17 @@ func (s *service) ListReceivedOCMShares(ctx context.Context, req *ocm.ListReceiv
 
 func (s *service) UpdateReceivedOCMShare(ctx context.Context, req *ocm.UpdateReceivedOCMShareRequest) (*ocm.UpdateReceivedOCMShareResponse, error) {
 	user := ctxpkg.ContextMustGetUser(ctx)
-	_, err := s.repo.UpdateReceivedShare(ctx, user, req.Share, req.UpdateMask)
+	var before, written *ocm.ReceivedShare
+	var err error
+	versioned, ok := s.repo.(share.ReceivedVersionedRepository)
+	if s.notifications != nil && ok && slices.Contains(req.GetUpdateMask().GetPaths(), "state") {
+		before, written, err = versioned.UpdateReceivedShareWithPrevious(ctx, user, req.GetShare(), req.GetUpdateMask())
+		if err == nil && (before == nil || written == nil) {
+			err = errors.New("received share update was not acknowledged")
+		}
+	} else {
+		_, err = s.repo.UpdateReceivedShare(ctx, user, req.GetShare(), req.GetUpdateMask())
+	}
 	if err != nil {
 		if errors.Is(err, share.ErrShareNotFound) {
 			return &ocm.UpdateReceivedOCMShareResponse{
@@ -588,6 +599,9 @@ func (s *service) UpdateReceivedOCMShare(ctx context.Context, req *ocm.UpdateRec
 			Status: status.NewInternal(ctx, "error updating received share"),
 		}, nil
 	}
+
+	decline := req.GetOpaque().GetMap()[share.ExplicitDeclineKey]
+	s.notifyReceivedState(ctx, user, before, written, decline.GetDecoder() == "plain" && string(decline.GetValue()) == "true")
 
 	res := &ocm.UpdateReceivedOCMShareResponse{
 		Status: status.NewOK(ctx),
