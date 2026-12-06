@@ -36,5 +36,8 @@ func Validate(cfg *config.Config) error {
 	if cfg.TikaThumbnailPreset == "" {
 		return errors.New("OC_TIKA_THUMBNAIL_PRESET must not be empty")
 	}
+	if cfg.Thumbnails.VideoGeneratorURL != "" && cfg.Thumbnails.VideoResolution <= 0 {
+		return errors.New("WEBDAV_THUMBNAILS_VIDEO_RESOLUTION must be greater than 0")
+	}
 	return nil
 }

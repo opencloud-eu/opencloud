@@ -57,6 +57,14 @@ var _ = Describe("TypeMapping from the configuration", func() {
 		Expect(generator.NewFormats(nil).For("image/vnd.microsoft.icon")).To(BeEmpty())
 	})
 
+	It("maps a whole family, which the exact type wins over", func() {
+		m := thumbnail.NewTypeMapping([]string{"video/*:image/gif", "video/mp4:image/webp"})
+
+		Expect(m.TargetFor("video/quicktime")).To(Equal("image/gif"))
+		Expect(m.TargetFor("video/mp4")).To(Equal("image/webp"))
+		Expect(m.TargetFor("audio/mpeg")).To(BeEmpty(), "another family is not mapped")
+	})
+
 	It("takes an empty target as back to the default", func() {
 		m := thumbnail.NewTypeMapping([]string{"image/png:"})
 

@@ -1100,6 +1100,166 @@ var _ = Describe("ThumbnailWorkflow", func() {
 		})
 	})
 
+	Describe("video", func() {
+		var (
+			videoBytes []byte
+			frame      []byte
+			extracts   []capturedUpload
+			videoSrv   *httptest.Server
+		)
+
+		// videoWorkflow is a workflow for clip.mp4 with a video generator that
+		// answers every extraction with the frame.
+		videoWorkflow := func(filters ...string) (*ThumbnailWorkflow, *capturedUpload) {
+			wf2, resized := setupPreprocessTest(GinkgoT(), gatewayClient, logger, testCache, "video/mp4", "clip.mp4", videoBytes)
+			wf2.video = thumbnail.NewVideo(videoSrv.URL, 512, filters)
+			wf2.videoHTTPClient = videoSrv.Client()
+
+			return wf2, resized
+		}
+
+		request := func(edge int32) *requests.ThumbnailRequest {
+			return &requests.ThumbnailRequest{
+				Ref:      spaceRef("storageid$spaceid!opaqueid", "clip.mp4"),
+				Filename: "clip.mp4",
+				Width:    edge,
+				Height:   edge,
+			}
+		}
+
+		BeforeEach(func() {
+			videoBytes = []byte("not really a video, the generator is a fake")
+			frame = testJPEG(8, 8)
+			extracts = nil
+
+			videoSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upload := capturedUpload{path: r.URL.Path}
+				mr, err := r.MultipartReader()
+				Expect(err).ToNot(HaveOccurred())
+				part, err := mr.NextPart()
+				Expect(err).ToNot(HaveOccurred())
+				upload.contentType = part.Header.Get("Content-Type")
+				upload.data, _ = io.ReadAll(part)
+				extracts = append(extracts, upload)
+
+				_, _ = w.Write(frame)
+			}))
+			DeferCleanup(videoSrv.Close)
+		})
+
+		It("has the video generator extract a frame and the generator resize it", func() {
+			wf2, resized := videoWorkflow(thumbnail.DefaultVideoFilters...)
+
+			result, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ContentType).To(Equal("image/jpeg"))
+
+			Expect(extracts).To(HaveLen(1))
+			Expect(extracts[0].path).To(Equal("/unsafe/fit-in/512x512/filters:no_upscale():format(jpg)/"))
+			Expect(extracts[0].contentType).To(Equal("video/mp4"))
+			Expect(extracts[0].data).To(Equal(videoBytes), "the video reaches the generator as it is stored")
+
+			Expect(resized.data).To(Equal(frame), "the resize works on the frame, not on the video")
+			Expect(resized.contentType).To(Equal("image/jpeg"))
+			Expect(resized.path).To(Equal("/unsafe/64x64/smart/filters:no_upscale():format(jpg)/"),
+				"a box beyond the frame must not blow it up")
+		})
+
+		It("extracts once for all sizes", func() {
+			wf2, resized := videoWorkflow(thumbnail.DefaultVideoFilters...)
+
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = wf2.Execute(context.Background(), request(128), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(extracts).To(HaveLen(1))
+			Expect(resized.path).To(ContainSubstring("/128x128/"))
+			Expect(resized.data).To(Equal(frame))
+		})
+
+		It("extracts again when the filters change", func() {
+			wf2, _ := videoWorkflow("video/*")
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+
+			wf2.video = thumbnail.NewVideo(videoSrv.URL, 512, []string{"video/*:seek(0.5)"})
+			_, err = wf2.Execute(context.Background(), request(128), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(extracts).To(HaveLen(2))
+			Expect(extracts[1].path).To(Equal("/unsafe/fit-in/512x512/filters:no_upscale():seek(0.5):format(jpg)/"))
+		})
+
+		It("extracts an animation in the type the thumbnail is returned in", func() {
+			wf2, resized := videoWorkflow("video/*:gif(12,4)")
+			wf2.typeMapping = thumbnail.NewTypeMapping([]string{"video/*:image/gif"})
+
+			result, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ContentType).To(Equal("image/gif"))
+
+			Expect(extracts[0].path).To(Equal("/unsafe/fit-in/512x512/filters:no_upscale():gif(12,4):format(gif)/"))
+			Expect(resized.path).To(ContainSubstring("format(gif)"))
+		})
+
+		It("leaves a format the filters name alone", func() {
+			wf2, resized := videoWorkflow("video/*:gif(12,4):format(webp)")
+			wf2.typeMapping = thumbnail.NewTypeMapping([]string{"video/*:image/gif"})
+
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(extracts[0].path).To(Equal("/unsafe/fit-in/512x512/filters:no_upscale():gif(12,4):format(webp)/"))
+			Expect(resized.path).To(ContainSubstring("format(gif)"), "the thumbnail still has the type it is cached under")
+		})
+
+		It("measures a video against the limit for videos", func() {
+			wf2, _ := videoWorkflow(thumbnail.DefaultVideoFilters...)
+			wf2.maxInputSize = 1
+
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(err).ToNot(HaveOccurred(), "the limit for images does not apply")
+
+			wf2.videoMaxInputSize = uint64(len(videoBytes)) - 1
+			_, err = wf2.Execute(context.Background(), request(128), testToken, logger)
+			Expect(errors.Is(err, ErrImageTooLarge)).To(BeTrue())
+		})
+
+		It("answers a video the generator cannot read as an unsupported type", func() {
+			refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusNotAcceptable)
+			}))
+			defer refusing.Close()
+
+			wf2, resized := videoWorkflow(thumbnail.DefaultVideoFilters...)
+			wf2.video = thumbnail.NewVideo(refusing.URL, 512, thumbnail.DefaultVideoFilters)
+
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(errors.Is(err, ErrUnsupportedFileType)).To(BeTrue())
+			Expect(resized.path).To(BeEmpty(), "nothing is left to resize")
+		})
+
+		It("makes no preview of a video without a video generator", func() {
+			wf2, _ := videoWorkflow(thumbnail.DefaultVideoFilters...)
+			wf2.video = thumbnail.NewVideo("", 512, thumbnail.DefaultVideoFilters)
+
+			_, err := wf2.Execute(context.Background(), request(64), testToken, logger)
+			Expect(errors.Is(err, ErrUnsupportedFileType)).To(BeTrue())
+			Expect(extracts).To(BeEmpty())
+		})
+
+		It("leaves a type the Tika list names to Tika", func() {
+			wf2, _ := videoWorkflow(thumbnail.DefaultVideoFilters...)
+			Expect(wf2.takesVideo("video/mp4")).To(BeTrue())
+
+			wf2.tika = thumbnail.NewTika("http://tika", "thumbnail", []string{"video/mp4"}, nil)
+			Expect(wf2.takesVideo("video/mp4")).To(BeFalse())
+			Expect(wf2.takesVideo("video/webm")).To(BeTrue())
+		})
+	})
+
 	Describe("file size rejection", func() {
 		It("should return error for files exceeding max input size", func() {
 			wfWithLimit, err := NewWorkflow(
@@ -1709,7 +1869,7 @@ var _ = Describe("postToGenerator", func() {
 		defer srv.Close()
 
 		wf := &ThumbnailWorkflow{httpClient: srv.Client()}
-		out, outType, err := wf.postToGenerator(context.Background(), srv.URL, strings.NewReader("payload"), `we"ird.png`, "image/png")
+		out, outType, err := wf.postToGenerator(context.Background(), srv.Client(), srv.URL, strings.NewReader("payload"), `we"ird.png`, "image/png")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(out)).To(Equal("thumb"))
 		Expect(outType).To(HavePrefix("text/plain"), "the generator's own answer, whatever it says")

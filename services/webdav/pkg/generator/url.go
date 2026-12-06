@@ -113,3 +113,57 @@ func ParsePairs(defaults, entries []string) map[string]string {
 
 	return out
 }
+
+// BuildExtractURL constructs the URL a video is posted to for the image a
+// thumbnail is made of: one frame, or an animation when the filters ask for
+// one. The frame is fitted into a square box of the given edge without being
+// enlarged, so the aspect ratio of the video survives and the crop is left to
+// the resize of each requested size. The filters are handed on as they were
+// configured, they are the generator's own.
+func BuildExtractURL(baseURL string, edge int, filters string) string {
+	base := strings.TrimRight(baseURL, "/")
+
+	chain := "no_upscale()"
+	if filters != "" {
+		chain += ":" + filters
+	}
+
+	return fmt.Sprintf("%s/unsafe/%s/%dx%d/filters:%s/", base, operationSegment(OpFitIn), edge, edge, chain)
+}
+
+// LookupType finds the entry for a type in a mapping that may name a whole
+// family with a wildcard, like "video/*". The exact type wins over its family.
+func LookupType[V any](byType map[string]V, mimeType string) (V, bool) {
+	if value, ok := byType[mimeType]; ok {
+		return value, true
+	}
+
+	if family, _, ok := strings.Cut(mimeType, "/"); ok {
+		if value, ok := byType[family+"/*"]; ok {
+			return value, true
+		}
+	}
+
+	var none V
+
+	return none, false
+}
+
+// JoinCalls puts entries back together that a comma-separated list tore apart
+// inside a pair of parentheses. A filter call like gif(12,4) carries a comma of
+// its own, and the environment variable it is configured in is split at every
+// comma before anything here sees it.
+func JoinCalls(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	open := 0
+	for _, entry := range entries {
+		if open > 0 {
+			out[len(out)-1] += "," + entry
+		} else {
+			out = append(out, entry)
+		}
+		open = max(open+strings.Count(entry, "(")-strings.Count(entry, ")"), 0)
+	}
+
+	return out
+}

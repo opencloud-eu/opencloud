@@ -42,14 +42,16 @@ func NewTypeMapping(entries []string) TypeMapping {
 }
 
 // TargetFor is the type a thumbnail of this type is returned in, "" when
-// nothing is mapped and the caller keeps what it had.
+// nothing is mapped and the caller keeps what it had. An entry can name a
+// whole family, video/*, which the exact type wins over.
 func (m TypeMapping) TargetFor(contentType string) string {
 	parsed, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return ""
 	}
+	target, _ := generator.LookupType(m.byType, parsed)
 
-	return m.byType[parsed]
+	return target
 }
 
 // Targets lists the type a thumbnail is returned in, by source type.
