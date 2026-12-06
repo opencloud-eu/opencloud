@@ -67,3 +67,22 @@ func (v Video) lookup(mimeType string) (string, bool) {
 
 	return generator.LookupType(v.filters, m)
 }
+
+// JoinFilterCalls puts entries back together that a comma-separated list tore apart
+// inside a pair of parentheses. A filter call like gif(12,4) carries a comma of
+// its own, and the environment variable it is configured in is split at every
+// comma before anything here sees it.
+func JoinFilterCalls(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	open := 0
+	for _, entry := range entries {
+		if open > 0 {
+			out[len(out)-1] += "," + entry
+		} else {
+			out = append(out, entry)
+		}
+		open = max(open+strings.Count(entry, "(")-strings.Count(entry, ")"), 0)
+	}
+
+	return out
+}

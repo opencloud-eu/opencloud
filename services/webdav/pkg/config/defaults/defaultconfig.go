@@ -7,7 +7,6 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/structs"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/config"
-	"github.com/opencloud-eu/opencloud/services/webdav/pkg/generator"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 )
 
@@ -93,7 +92,7 @@ func Sanitize(cfg *config.Config) {
 
 	// a filter call like gif(12,4) has a comma of its own, which the list of an
 	// environment variable is split at as well
-	cfg.Thumbnails.VideoFilters = generator.JoinCalls(cfg.Thumbnails.VideoFilters)
+	cfg.Thumbnails.VideoFilters = thumbnail.JoinFilterCalls(cfg.Thumbnails.VideoFilters)
 
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here

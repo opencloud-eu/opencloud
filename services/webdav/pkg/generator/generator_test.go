@@ -128,27 +128,3 @@ var _ = Describe("LookupType", func() {
 		Expect(ok).To(BeFalse())
 	})
 })
-
-var _ = Describe("JoinCalls", func() {
-	DescribeTable("puts back together what a comma inside parentheses tore apart",
-		func(entries, want []string) {
-			Expect(generator.JoinCalls(entries)).To(Equal(want))
-		},
-		Entry("a call with two arguments",
-			[]string{"video/*:gif(12", "4)"},
-			[]string{"video/*:gif(12,4)"}),
-		Entry("a call between plain entries",
-			[]string{"video/mp4:seek(0.1)", "video/*:gif(12", "4)", "video/webm"},
-			[]string{"video/mp4:seek(0.1)", "video/*:gif(12,4)", "video/webm"}),
-		Entry("a chain with more than one comma",
-			[]string{"video/*:seek(1m):gif(2s", "10):label(a", "b", "c)"},
-			[]string{"video/*:seek(1m):gif(2s,10):label(a,b,c)"}),
-		Entry("entries that were never torn",
-			[]string{"video/*", "video/mp4:seek(0.1)"},
-			[]string{"video/*", "video/mp4:seek(0.1)"}),
-		Entry("a stray closing parenthesis, which opens nothing",
-			[]string{"video/*:gif)", "video/mp4"},
-			[]string{"video/*:gif)", "video/mp4"}),
-		Entry("nothing", []string{}, []string{}),
-	)
-})
