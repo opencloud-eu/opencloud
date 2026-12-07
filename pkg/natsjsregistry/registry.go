@@ -176,10 +176,13 @@ func (n *storeregistry) reconnected(c *nats.Conn) {
 	fmt.Printf("reconnected to nats, but cannot check the registry bucket: %v\n", err)
 }
 
-// bucketGone reports whether err means that the registry bucket no longer
-// exists on the server, as opposed to a temporary failure.
+// bucketGone reports whether err means that the registry bucket may no longer
+// exist on the server, as opposed to a temporary failure. An empty bucket
+// (ErrNoKeysFound) counts too: replacing the store then only reuses it.
 func bucketGone(err error) bool {
-	return errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, nats.ErrBucketNotFound)
+	return errors.Is(err, nats.ErrStreamNotFound) ||
+		errors.Is(err, nats.ErrBucketNotFound) ||
+		errors.Is(err, nats.ErrNoKeysFound)
 }
 
 // replaceStore creates a new store, which creates the bucket again, and closes
