@@ -47,6 +47,7 @@ type OpenCloudConfig struct {
 	AuthService       AuthService           `yaml:"auth_service"`
 	Clientlog         Clientlog             `yaml:"clientlog"`
 	Activitylog       Activitylog           `yaml:"activitylog"`
+	GRPCClientTLS     *GRPCClientTLS        `yaml:"grpc_client_tls,omitempty"`
 }
 
 // Activitylog is the configuration for the activitylog service
@@ -98,6 +99,11 @@ type Collaboration struct {
 // Events is the configuration for events
 type Events struct {
 	TLSInsecure bool `yaml:"tls_insecure"`
+}
+
+// GRPCClientTLS is the TLS configuration for the grpc clients
+type GRPCClientTLS struct {
+	Insecure bool `yaml:"insecure"`
 }
 
 // FrontendService is the configuration for the frontend service
