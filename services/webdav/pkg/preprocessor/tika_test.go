@@ -163,7 +163,7 @@ var _ = Describe("ForType with a Tika server", func() {
 	}{
 		{"a named document goes to Tika", named, "application/pdf", tika},
 		{"a named image goes to Tika too", named, "image/x-nikon-nef", tika},
-		{"a named audio goes to Tika", named, "audio/mpeg", tika},
+		{"a named type with a converter goes to Tika", named, "audio/mpeg", tika},
 		{"a converter takes what the list does not name", named, "text/plain", BeAssignableToTypeOf(TxtToImageConverter{})},
 		{"an image goes to the generator", named, "image/png", generator},
 		{"an unnamed image goes to the generator", named, "image/heic", generator},
@@ -172,11 +172,10 @@ var _ = Describe("ForType with a Tika server", func() {
 		{"the catch-all takes a document", everything, "application/x-anything", tika},
 		{"the catch-all never takes an image", everything, "image/x-nikon-nef", generator},
 		{"nor a jpeg", everything, "image/jpeg", generator},
-		{"nor what a converter takes", everything, "text/plain", BeAssignableToTypeOf(TxtToImageConverter{})},
+		{"nor what a converter takes", everything, "audio/mpeg", BeAssignableToTypeOf(AudioDecoder{})},
 
 		{"without a Tika URL nothing goes to Tika", off, "application/pdf", generator},
-		{"nor audio, which only Tika extracts", off, "audio/mpeg", generator},
-		{"and the converters are back", off, "text/plain", BeAssignableToTypeOf(TxtToImageConverter{})},
+		{"and the converters are back", off, "application/vnd.geogebra.slides", BeAssignableToTypeOf(GgsDecoder{})},
 	} {
 		It(c.name, func() {
 			Expect(ForType(c.mimeType, Options{Tika: c.tika})).To(c.taker)
