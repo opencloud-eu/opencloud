@@ -47,7 +47,8 @@ func NewGpfsWatchFolderWatcher(tree *Tree, kafkaBrokers []string, log *zerolog.L
 	}, nil
 }
 
-func (w *GpfsWatchFolderWatcher) Watch(topic string) {
+// Watch consumes the events of topic and scans the changes, until ctx is done.
+func (w *GpfsWatchFolderWatcher) Watch(ctx context.Context, topic string) {
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: w.brokers,
 		GroupID: "opencloud-posixfs",
@@ -55,7 +56,7 @@ func (w *GpfsWatchFolderWatcher) Watch(topic string) {
 	})
 
 	for {
-		m, err := r.ReadMessage(context.Background())
+		m, err := r.ReadMessage(ctx)
 		if err != nil {
 			break
 		}

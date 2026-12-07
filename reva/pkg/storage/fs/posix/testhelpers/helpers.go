@@ -351,8 +351,13 @@ func NewTestEnv(config map[string]interface{}) (*TestEnv, error) {
 	return env, err
 }
 
-// Cleanup removes all files from disk
+// Cleanup shuts the storage down, which stops its watcher, and removes all files from disk
 func (t *TestEnv) Cleanup() {
+	if t.Fs != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = t.Fs.Shutdown(ctx)
+		cancel()
+	}
 	for range 5 {
 		err := os.RemoveAll(t.Root)
 		if err == nil {

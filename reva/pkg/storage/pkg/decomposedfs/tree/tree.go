@@ -835,6 +835,11 @@ func (t *Tree) Propagate(ctx context.Context, n *node.Node, sizeDiff int64) (err
 	return t.propagator.Propagate(ctx, n, sizeDiff)
 }
 
+// Shutdown does nothing: the tree has no background work of its own.
+func (t *Tree) Shutdown(_ context.Context) error {
+	return nil
+}
+
 // WriteBlob writes a blob to the blobstore
 func (t *Tree) WriteBlob(node *node.Node, source string) error {
 	return t.blobstore.Upload(node, source, "")
