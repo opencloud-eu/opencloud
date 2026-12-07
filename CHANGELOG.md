@@ -10,6 +10,10 @@
 
 - feat(webdav)!: drop the built-in audio and GeoGebra extractors [[#4199](https://github.com/opencloud-eu/opencloud/pull/4199)]
 
+### ✨ Features
+
+- [full-ci] feat(userlog): notify users about received ocm shares [[#4071](https://github.com/opencloud-eu/opencloud/pull/4071)]
+
 ### 🐛 Bug Fixes
 
 - fix(proxy): keep reading the request body while forwarding the response [[#4244](https://github.com/opencloud-eu/opencloud/pull/4244)]
