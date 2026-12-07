@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(proxy): keep reading the request body while forwarding the response [[#4244](https://github.com/opencloud-eu/opencloud/pull/4244)]
 - fix: don't follow symlinks out of the asset directories [[#4157](https://github.com/opencloud-eu/opencloud/pull/4157)]
 - [full-ci] chore: bump reva to 80d7b8e06fb8 [[#4238](https://github.com/opencloud-eu/opencloud/pull/4238)]
 - [full-ci] chore: bump reva to 2a704e12acc3 [[#4229](https://github.com/opencloud-eu/opencloud/pull/4229)]
