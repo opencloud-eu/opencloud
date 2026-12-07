@@ -15,13 +15,13 @@ The webdav service provides various `GET` endpoints to get the thumbnails of a f
 Three parties can turn a file into a thumbnail:
 
 - the **generator** (imagor, or the thumbnails service in its place) scales images
-- the **built-in text converter** in the webdav service renders plain text
+- the **built-in converters** in the webdav service render plain text and extract audio cover art and GeoGebra thumbnails. The audio and GeoGebra extractors are deprecated in favour of Tika.
 - an **Apache Tika server**, when configured, extracts a preview image from documents, ebooks, office files, audio, camera raws and more
 
 A thumbnail is only attempted for a type that is announced (`OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES` plus the built-in list) or that Tika takes (named in the Tika list, or any type when the list contains `*`). Every other type answers `404` without the file being read. For the types that pass, the first rule that applies wins:
 
 1. a type the Tika list names goes to Tika, even an image (that is how camera raws get a preview: reva types them as images, and no generator reads them)
-2. plain text goes to the built-in text converter
+2. text, audio and GeoGebra go to the built-in converters
 3. an image goes to the generator as it is
 4. anything else goes to Tika if the Tika list contains `*`
 5. what is left is an announced type, and it goes to the generator as it is, which answers whether it can read it
@@ -35,8 +35,8 @@ So `*` never sends an image to Tika. An image type that only Tika can read has t
 | `photo.jpg`           | generator        | generator          | generator             | generator                | generator        |
 | `photo.nef` (raw)     | no preview       | Tika               | Tika                  | generator, 404           | no preview       |
 | `report.pdf`, `.docx` | no preview       | Tika               | Tika                  | Tika                     | no preview       |
-| `song.mp3`            | no preview       | Tika               | Tika                  | Tika                     | no preview       |
-| `board.ggs`           | no preview       | Tika               | Tika                  | Tika                     | no preview       |
+| `song.mp3`            | built-in         | Tika               | Tika                  | built-in                 | built-in         |
+| `board.ggs`           | built-in         | Tika               | Tika                  | built-in                 | built-in         |
 | `notes.txt`           | built-in         | built-in           | built-in              | built-in                 | built-in         |
 | `archive.zip`         | no preview       | no preview         | Tika                  | Tika                     | no preview       |
 
@@ -78,7 +78,7 @@ Announcing a type and sending it to Tika are separate settings:
 - `OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES` decides what `oc:has-preview` reports in a listing.
 - The Tika list decides who makes the image.
 
-A type that Tika takes is attempted even when it is not announced. A direct request can therefore get a preview that a listing reports as absent. Audio and GeoGebra are not announced by default, because only Tika extracts their previews. With Tika, add them to `OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES` (for example `audio/mpeg,audio/flac,audio/ogg,application/vnd.geogebra.slides,application/vnd.geogebra.pinboard`) so listings report their previews again.
+A type that Tika takes is attempted even when it is not announced. A direct request can therefore get a preview that a listing reports as absent.
 
 The thumbnail is written in the type that the **file's** own type maps to (`OC_THUMBNAILS_ADDITIONAL_OUTPUT_TYPES`), not in whatever Tika returns. The answer is the same before and after a cache hit. A Windows binary maps to `image/png` by default, because the icon Tika reads from it has transparency that a JPEG would flatten onto black.
 
@@ -98,7 +98,7 @@ The webdav service caches the thumbnails it generates. Choose a backend with `WE
 ##### What Is Cached
 
 - every generated thumbnail, one entry per size
-- once per file, the image Tika or the text converter made of it, so a second size does not extract again
+- once per file, the image an extractor (Tika or a built-in converter) got from it, so a second size does not extract again
 - the fact that a file holds no image at all, so the extractor is asked only once
 
 A failed extraction (Tika unreachable, preset not active, a broken file) is not cached and is retried on the next request.
@@ -159,7 +159,7 @@ Without a processor two things decide, in this order. An unconstrained axis is a
 
 #### Thumbnail Generator
 
-The thumbnails themselves are made by a generator the webdav service POSTs to, configured with `WEBDAV_THUMBNAILS_GENERATOR_URL` (and `WEBDAV_THUMBNAILS_GENERATOR_TIMEOUT`). The built-in thumbnails service speaks the imagor image endpoint, so a real [imagor](https://imagor.net) can be put in its place without changing anything else. A source the generator cannot read answers `404`, one that is too large `403`, and `WEBDAV_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` caps what is sent at all; `OC_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` sets this and the generator's own cap together, so one does not send what the other refuses. A generator that refuses because it is busy answers `429` with its own `Retry-After`, so a client can come back instead of treating it as a missing preview. A cropping resize asks the generator for a smart crop, so what survives is the region that carries the image; the built-in thumbnails service answers the same request with a centre crop.
+The thumbnails themselves are made by a generator the webdav service POSTs to, configured with `WEBDAV_THUMBNAILS_GENERATOR_URL` (and `WEBDAV_THUMBNAILS_GENERATOR_TIMEOUT`). The built-in thumbnails service speaks the imagor image endpoint, so a real [imagor](https://imagor.net) can be put in its place without changing anything else. A source the generator cannot read answers `404`, one that is too large `403`, and `WEBDAV_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` caps what is sent at all; `OC_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE` sets this and the generator's own cap together, so one does not send what the other refuses. A generator that refuses because it is busy answers `429` with its own `Retry-After`, so a client can come back instead of treating it as a missing preview. The same cap bounds an image webdav extracts itself, the cover of an audio file or the thumbnail inside a geogebra container, because a compressed entry says nothing about its size until it is read. A cropping resize asks the generator for a smart crop, so what survives is the region that carries the image; the built-in thumbnails service answers the same request with a centre crop.
 
 Three settings say what is made of what. Each one is merged onto the built-in defaults, which is what their `ADDITIONAL` says: naming one type does not take the answer away from the others, and an entry for a type the defaults already answer for replaces that one entry. The first takes bare mime types, the other two take `key:value` entries:
 
