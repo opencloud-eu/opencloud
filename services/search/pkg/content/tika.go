@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 	tkv, err := tk.Version(versionCtx)
 	cancel()
 	if err != nil {
-		logger.Warn().Err(err).Str("url", cfg.Extractor.Tika.TikaURL).Msg("could not get the tika version, starting anyway")
+		logger.Warn().Err(err).Str("url", redactURL(cfg.Extractor.Tika.TikaURL)).Msg("could not get the tika version, starting anyway")
 	} else {
 		logger.Info().Msgf("Tika version: %s", tkv)
 	}
@@ -67,6 +68,16 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 		CleanStopWords:             cfg.Extractor.Tika.CleanStopWords,
 		Timeout:                    cfg.Extractor.Tika.Timeout,
 	}, nil
+}
+
+// redactURL hides the password of a tika URL with basic auth, so that it can be
+// logged
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparsable)"
+	}
+	return u.Redacted()
 }
 
 // Extract loads a resource from its underlying storage, passes it to tika and processes the result into a Document.

@@ -1,6 +1,7 @@
 package content_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -457,6 +459,21 @@ var _ = Describe("Tika", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(doc.Content).To(Equal("any body"))
+		})
+
+		It("does not log the password of the tika url", func() {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+			u := strings.Replace(srv.URL, "http://", "http://user:secret@", 1)
+
+			var out bytes.Buffer
+			cfg := conf.DefaultConfig()
+			cfg.Extractor.Tika.TikaURL = u
+			_, err := content.NewTikaExtractor(nil, log.Logger{Logger: zerolog.New(&out)}, cfg)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("could not get the tika version"))
+			Expect(out.String()).To(ContainSubstring("user:xxxxx@"))
+			Expect(out.String()).ToNot(ContainSubstring("secret"))
 		})
 
 		It("starts when nothing listens on the tika url", func() {
