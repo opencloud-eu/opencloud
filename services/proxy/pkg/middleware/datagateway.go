@@ -75,6 +75,12 @@ func (m *DataGatewayMiddleware) Handler(next http.Handler) http.Handler {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			// The target goes directly to the storage backend without routing.
+			// Reject signed targets the backend could resolve differently.
+			if !isCanonicalPath(targetURL.Path) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 
 			r.URL.Scheme = targetURL.Scheme
 			r.URL.Host = targetURL.Host
