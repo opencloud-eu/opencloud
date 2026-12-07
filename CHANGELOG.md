@@ -4,10 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @micbar, @rhafer
+@AlexAndBear, @aduffeck, @micbar, @rhafer
 
 ### 🐛 Bug Fixes
 
+- [stable-7.2] Reindex disabled spaces once they get enabled again [[#3703](https://github.com/opencloud-eu/opencloud/pull/3703)]
 - [stable-7.2] fix(collaboration): use the edit action for Collabora in read/write mode [[#4234](https://github.com/opencloud-eu/opencloud/pull/4234)]
 - [stable-7.2] fix(graph): hide private user attributes from other users [[#4060](https://github.com/opencloud-eu/opencloud/pull/4060)]
 
