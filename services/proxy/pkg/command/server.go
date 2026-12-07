@@ -355,6 +355,9 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		middleware.Instrumenter(metrics),
 		middleware.AccessLog(logger),
 		middleware.ContextLogger(logger),
+		// Collapse repeated slashes and reject other non-canonical client paths
+		// before any redirect or path-dependent handling.
+		middleware.RejectNonCanonicalPath,
 		middleware.HTTPSRedirect,
 		middleware.Security(cspConfig),
 		router.Middleware(serviceSelector, cfg.PolicySelector, cfg.Policies, logger),

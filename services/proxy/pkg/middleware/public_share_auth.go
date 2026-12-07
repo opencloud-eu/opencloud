@@ -1,11 +1,14 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	cs3rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/webdav"
 	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
 	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
 	"go.opentelemetry.io/otel/attribute"
@@ -54,14 +57,23 @@ func isPublicShareAppOpen(r *http.Request) bool {
 // The public-files requests can also be made in authenticated context. In these cases the OIDCAuthenticator and
 // the BasicAuthenticator needs to ignore the request when the headerShareToken exist.
 func isPublicWithShareToken(r *http.Request) bool {
-	return (strings.HasPrefix(r.URL.Path, "/dav/public-files") || strings.HasPrefix(r.URL.Path, "/remote.php/dav/public-files")) &&
+	return isPublicFilesDAVPath(r.URL.Path) &&
 		(r.URL.Query().Get(headerShareToken) != "" || r.Header.Get(headerShareToken) != "")
+}
+
+func isPublicFilesDAVPath(path string) bool {
+	return strings.HasPrefix(path, "/dav/public-files/") || strings.HasPrefix(path, "/remote.php/dav/public-files/")
 }
 
 // Authenticate implements the authenticator interface to authenticate requests via public share auth.
 func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, bool) {
+	req, ok, _ := a.authenticateWithStatus(r)
+	return req, ok
+}
+
+func (a PublicShareAuthenticator) authenticateWithStatus(r *http.Request) (*http.Request, bool, int) {
 	if !isPublicPath(r.URL.Path) && !isPublicShareArchive(r) && !isPublicShareAppOpen(r) {
-		return nil, false
+		return nil, false, 0
 	}
 
 	query := r.URL.Query()
@@ -73,7 +85,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, 
 	if shareToken == "" {
 		// If the share token is not set then we don't need to inject the user to
 		// the request context so we can just continue with the request.
-		return r, true
+		return r, true, 0
 	}
 
 	var sharePassword string
@@ -81,7 +93,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, 
 		expiration := query.Get(_paramExpiration)
 		if expiration == "" {
 			a.Logger.Warn().Str("signature", signature).Msg("cannot do signature auth without the expiration")
-			return nil, false
+			return nil, false, http.StatusUnauthorized
 		}
 		sharePassword = strings.Join([]string{"signature", signature, expiration}, "|")
 	} else {
@@ -102,7 +114,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, 
 			Str("public_share_token", shareToken).
 			Str("path", r.URL.Path).
 			Msg("could not select next gateway client")
-		return nil, false
+		return nil, false, http.StatusInternalServerError
 	}
 
 	authResp, err := client.Authenticate(r.Context(), &gateway.AuthenticateRequest{
@@ -118,10 +130,28 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, 
 			Str("public_share_token", shareToken).
 			Str("path", r.URL.Path).
 			Msg("failed to authenticate request")
-		return nil, false
+		return nil, false, http.StatusInternalServerError
 	}
 
-	r.Header.Add(headerRevaAccessToken, authResp.Token)
+	code := authResp.GetStatus().GetCode()
+	switch code {
+	case cs3rpc.Code_CODE_OK:
+		if authResp.GetToken() == "" {
+			a.Logger.Error().Str("authenticator", "public_share").Msg("public share authentication returned no access token")
+			return nil, false, http.StatusInternalServerError
+		}
+	case cs3rpc.Code_CODE_PERMISSION_DENIED, cs3rpc.Code_CODE_UNAUTHENTICATED:
+		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share credentials rejected")
+		return nil, false, http.StatusUnauthorized
+	case cs3rpc.Code_CODE_NOT_FOUND:
+		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share not found")
+		return nil, false, http.StatusNotFound
+	default:
+		a.Logger.Error().Str("authenticator", "public_share").Str("status", code.String()).Msg("unexpected public share authentication status")
+		return nil, false, http.StatusInternalServerError
+	}
+
+	r.Header.Set(headerRevaAccessToken, authResp.GetToken())
 
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("enduser.id", "public"))
 
@@ -129,5 +159,29 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) (*http.Request, 
 		Str("authenticator", "public_share").
 		Str("path", r.URL.Path).
 		Msg("successfully authenticated request")
-	return r, true
+	return r, true, 0
+}
+
+// renderPublicShareFailure sends a Reva-style response for public-files DAV
+// requests and a plain status for other public-share requests.
+func renderPublicShareFailure(w http.ResponseWriter, r *http.Request, status int) error {
+	if status != http.StatusUnauthorized || !isPublicFilesDAVPath(r.URL.Path) {
+		w.WriteHeader(status)
+		return nil
+	}
+
+	if r.URL.Query().Get(_paramSignature) == "" && r.Header.Get("X-Requested-With") != "XMLHttpRequest" {
+		w.Header().Add(WwwAuthenticate, fmt.Sprintf(`Basic realm=%q, charset="UTF-8"`, r.Host))
+	}
+	message, code := "No 'Authorization: Basic' header found", "ERR_MISSING_BASIC_AUTH"
+	if _, _, ok := r.BasicAuth(); ok {
+		message, code = "Username or password was incorrect", "ERR_INVALID_CREDENTIALS"
+	}
+
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.WriteHeader(http.StatusUnauthorized)
+	return webdav.EncodeRevaException(w, webdav.Exception{
+		Code:    webdav.SabredavNotAuthenticated,
+		Message: message,
+	}, code)
 }
