@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"strings"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/proxy/policy"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
+	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
 	"github.com/rs/zerolog"
 
 	pkgmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
@@ -44,6 +46,7 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 	}
 
 	rp.Rewrite = func(r *httputil.ProxyRequest) {
+		var remoteUserHeader string
 		// Check if datagateway middleware already handled this request
 		if skip, _ := r.In.Context().Value(middleware.DatagatewaySkipRoutingKey).(bool); skip {
 			r.SetXForwarded()
@@ -51,6 +54,7 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 			// Fallback to standard service routing logic
 			ri := router.ContextRoutingInfo(r.In.Context())
 			ri.Rewrite()(r)
+			remoteUserHeader = ri.RemoteUserHeader()
 		}
 
 		// SetXForwarded uses the peer, which is the reverse proxy in front of us.
@@ -61,6 +65,21 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		// OC_CLIENT_IP_HEADER, must not get a value we ignored
 		if h := options.Config.ClientIP.Header; h != "" {
 			r.Out.Header.Set(h, client)
+		}
+
+		if remoteUserHeader != "" {
+			// On opted-in routes this header must come only from the resolved user.
+			// CGI/WSGI backends can map hyphens and underscores to the same variable.
+			name := strings.ReplaceAll(remoteUserHeader, "_", "-")
+			for k := range r.Out.Header {
+				if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), name) {
+					delete(r.Out.Header, k)
+				}
+			}
+			user, _ := revactx.ContextGetUser(r.In.Context())
+			if id := user.GetId().GetOpaqueId(); id != "" {
+				r.Out.Header.Set(remoteUserHeader, id)
+			}
 		}
 	}
 

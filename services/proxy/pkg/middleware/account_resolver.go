@@ -289,9 +289,6 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	span.SetAttributes(attribute.String("enduser.id", user.GetId().GetOpaqueId()))
 
 	ri := router.ContextRoutingInfo(ctx)
-	if ri.RemoteUserHeader() != "" {
-		req.Header.Set(ri.RemoteUserHeader(), user.GetId().GetOpaqueId())
-	}
 	if !ri.SkipXAccessToken() {
 		req.Header.Set(revactx.TokenHeader, token)
 	}
