@@ -67,11 +67,16 @@ func (iw *InotifyWatcher) Watch(path string) {
 	events := make(chan inotifywaitgo.FileEvent)
 	errors := make(chan error)
 
+	if err := markInotifywaits(); err != nil {
+		iw.log.Warn().Err(err).Msg("could not mark the inotifywait processes of this watcher, they can't be cleaned up after a crash")
+	}
+	iw.stopStaleInotifywaits(path)
 	go inotifywaitgo.WatchPath(&inotifywaitgo.Settings{
 		Dir:        path,
 		FileEvents: events,
 		ErrorChan:  errors,
-		KillOthers: true,
+		// not KillOthers, which ends every inotifywait of the user, see stopStaleInotifywaits
+		KillOthers: false,
 		Options: &inotifywaitgo.Options{
 			Recursive: true,
 			Events: []inotifywaitgo.EVENT{
