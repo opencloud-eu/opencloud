@@ -65,6 +65,9 @@ type storeregistry struct {
 	typ        string
 	defaultTTL time.Duration
 	lock       sync.RWMutex
+	// retired holds the connections that were replaced on purpose, so that
+	// closing them does not end the process
+	retired sync.Map
 }
 
 // Init inits the registry
@@ -136,6 +139,29 @@ func (n *storeregistry) Watch(...registry.WatchOption) (registry.Watcher, error)
 // String returns the name of the registry
 func (n *storeregistry) String() string {
 	return n.typ
+}
+
+// reconnected is called when a connection came back after a NATS restart. The
+// client re-subscribes on its own and keeps its KV handle, so there is nothing
+// to do as long as the bucket is still there. If it is gone (a memory bucket on
+// a single server that restarted), a new store creates it again. Its old
+// connection is closed so that it does not stay behind next to the new one.
+func (n *storeregistry) reconnected(c *nats.Conn) {
+	n.lock.RLock()
+	_, err := n.store.List()
+	n.lock.RUnlock()
+	if err == nil {
+		fmt.Println("reconnected to nats")
+		return
+	}
+
+	n.retired.Store(c, struct{}{})
+	err = n.Init()
+	if err != nil {
+		fmt.Println("cannot reconnect to nats")
+		os.Exit(1)
+	}
+	c.Close()
 }
 
 func (n *storeregistry) listServices(opts ...store.ListOption) ([]*registry.Service, error) {
@@ -211,13 +237,12 @@ func (n *storeregistry) storeOptions(opts registry.Options) []store.Option {
 	natsOptions := nats.GetDefaultOptions()
 	natsOptions.Name = generators.GenerateConnectionName(serviceName, generators.NTypeRegistry)
 	natsOptions.User, natsOptions.Password = getAuth()
-	natsOptions.ReconnectedCB = func(_ *nats.Conn) {
-		if err := n.Init(); err != nil {
-			fmt.Println("cannot reconnect to nats")
-			os.Exit(1)
+	natsOptions.ReconnectedCB = n.reconnected
+	natsOptions.ClosedCB = func(c *nats.Conn) {
+		if _, ok := n.retired.LoadAndDelete(c); ok {
+			// we closed this connection ourselves, see reconnected
+			return
 		}
-	}
-	natsOptions.ClosedCB = func(_ *nats.Conn) {
 		fmt.Println("nats connection closed")
 		os.Exit(1)
 	}
