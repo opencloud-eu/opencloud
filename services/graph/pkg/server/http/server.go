@@ -90,7 +90,7 @@ func Server(opts ...Option) (http.Service, error) {
 	var roleService svc.RoleService
 	var valueService settingssvc.ValueService
 	var gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
-	grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithTraceProvider(options.TraceProvider))...)
+	grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithTraceProvider(options.TraceProvider), grpc.WithLogger(options.Logger))...)
 	if err != nil {
 		return http.Service{}, err
 	}
