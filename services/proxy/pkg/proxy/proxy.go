@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"sync"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
@@ -28,6 +29,9 @@ type MultiHostReverseProxy struct {
 	PolicySelector policy.Selector
 	logger         log.Logger
 	config         *config.Config
+	// fullDuplexWarning logs that full duplex is unavailable only once: it
+	// fails for every request when it fails at all
+	fullDuplexWarning sync.Once
 }
 
 // NewMultiHostReverseProxy creates a new MultiHostReverseProxy
@@ -119,7 +123,9 @@ func (p *MultiHostReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	// HTTP/2 is always full duplex.
 	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
 		// only happens when a middleware wraps the ResponseWriter without Unwrap
-		p.logger.Warn().Err(err).Msg("could not enable full duplex for the proxied request")
+		p.fullDuplexWarning.Do(func() {
+			p.logger.Warn().Err(err).Msg("could not enable full duplex for proxied requests")
+		})
 	}
 	p.ReverseProxy.ServeHTTP(w, r)
 }

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
+	"github.com/rs/zerolog"
 )
 
 // gatedBody passes the request body through, but holds back the read after
@@ -109,5 +112,49 @@ func TestProxyKeepsReadingTheRequestBodyWhileForwardingTheResponse(t *testing.T)
 	}
 	if string(body) != "first,second" {
 		t.Errorf("expected the whole response, got %q", body)
+	}
+}
+
+// TestProxyWarnsOnceWhenFullDuplexIsUnavailable makes sure that a
+// ResponseWriter without full duplex support, e.g. behind a wrapper without
+// Unwrap, still gets the response, and is logged only once rather than for
+// every request.
+func TestProxyWarnsOnceWhenFullDuplexIsUnavailable(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer backend.Close()
+	backendURL, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the global level is raised elsewhere in the tests, see oidc_test.go
+	previousLevel := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.TraceLevel)
+	t.Cleanup(func() { zerolog.SetGlobalLevel(previousLevel) })
+
+	var logs bytes.Buffer
+	rp, err := NewMultiHostReverseProxy(Config(testConfig(nil)), Logger(log.Logger{Logger: zerolog.New(&logs)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 3 {
+		req := httptest.NewRequest(http.MethodPost, "/api/v0/settings/values-list", strings.NewReader("{}"))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.DatagatewaySkipRoutingKey, true))
+		req.URL.Scheme = backendURL.Scheme
+		req.URL.Host = backendURL.Host
+		// httptest.ResponseRecorder doesn't support full duplex
+		rec := httptest.NewRecorder()
+		rp.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+			t.Errorf("expected the backend's response, got %d %q", rec.Code, rec.Body.String())
+		}
+	}
+
+	if n := strings.Count(logs.String(), "could not enable full duplex"); n != 1 {
+		t.Errorf("expected one warning, got %d: %s", n, logs.String())
 	}
 }
