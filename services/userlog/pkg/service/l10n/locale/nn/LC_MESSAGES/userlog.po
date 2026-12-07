@@ -11,7 +11,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-11-18 23:16+0000\n"
+"POT-Creation-Date: 2026-12-07 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Roy-Magne Mo, 2026\n"
 "Language-Team: Norwegian Nynorsk (https://app.transifex.com/opencloud-eu/teams/204053/nn/)\n"
@@ -25,11 +25,11 @@ msgstr ""
 msgid "Access to Space {space} lost"
 msgstr "Mista tilgangen til rommet {space}"
 
-#: pkg/service/templates.go:59
+#: pkg/service/templates.go:85
 msgid "Access to {resource} expired"
 msgstr "Tilgangen til {resource} har gått ut"
 
-#: pkg/service/templates.go:64
+#: pkg/service/templates.go:90
 msgid ""
 "Attention! The instance will be shut down and deprovisioned on {date}. "
 "Download all your data before that date as no access past that date is "
@@ -38,7 +38,7 @@ msgstr ""
 "Merk! Instansen vert slått av og avvikla {date}. Last ned alle dataa dine "
 "før denne datoen, for etter det er det ikkje mogleg å få tilgang."
 
-#: pkg/service/templates.go:63
+#: pkg/service/templates.go:89
 msgid "Instance will be shut down and deprovisioned"
 msgstr "Instansen vert slått av og avvikla"
 
@@ -54,17 +54,35 @@ msgstr "Retningslinjene er handheva"
 msgid "Removed from Space"
 msgstr "Fjerna frå rommet"
 
-#: pkg/service/templates.go:43
+#: pkg/service/templates.go:43 pkg/service/templates.go:54
+#: pkg/service/templates.go:67
 msgid "Resource shared"
 msgstr "Ressurs delt"
 
-#: pkg/service/templates.go:48
+#: pkg/service/templates.go:48 pkg/service/templates.go:60
+#: pkg/service/templates.go:74
 msgid "Resource unshared"
 msgstr "Ressursen er ikkje delt lenger"
 
-#: pkg/service/templates.go:58
+#: pkg/service/templates.go:84
 msgid "Share expired"
 msgstr "Delinga har gått ut"
+
+#: pkg/service/templates.go:55
+msgid "Someone at {provider} shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:61
+msgid "Someone at {provider} unshared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:68
+msgid "Someone shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:75
+msgid "Someone unshared {resource} with you"
+msgstr ""
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"
@@ -96,7 +114,7 @@ msgstr "Fann virus"
 msgid "Virus found in {resource}. Upload not possible. Virus: {virus}"
 msgstr "Fann virus i {resource}. Opplasting er ikkje mogleg. Virus: {virus}"
 
-#: pkg/service/templates.go:53
+#: pkg/service/templates.go:79
 msgid "You have been mentioned"
 msgstr "Du er nemnd"
 
@@ -112,7 +130,7 @@ msgstr "{user} sletta rommet {space}"
 msgid "{user} disabled Space {space}"
 msgstr "{user} slo av rommet {space}"
 
-#: pkg/service/templates.go:54
+#: pkg/service/templates.go:80
 msgid "{user} mentioned you in {resource}"
 msgstr "{user} nemnde deg i {resource}"
 
