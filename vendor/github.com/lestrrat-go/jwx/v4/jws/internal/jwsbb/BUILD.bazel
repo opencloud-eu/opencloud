@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "jwsbb",
+    srcs = [
+        "ecdsacurve.go",
+        "header.go",
+    ],
+    importpath = "github.com/lestrrat-go/jwx/v4/jws/internal/jwsbb",
+    visibility = ["//jws:__subpackages__"],
+    deps = [
+        "//internal/base64",
+        "//internal/json",
+        "@com_github_lestrrat_go_dsig//:dsig",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":jwsbb",
+    visibility = ["//jws:__subpackages__"],
+)
+
+go_test(
+    name = "jwsbb_test",
+    srcs = [
+        "ecdsacurve_test.go",
+        "header_test.go",
+    ],
+    deps = [
+        ":jwsbb",
+        "@com_github_lestrrat_go_dsig//:dsig",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -52,7 +52,7 @@ func replaceEmptyInfoValues(i interface{}) {
 	for i := 0; i < v.NumField(); i++ {
 		// Check if the field is either a struct or a pointer to a struct; in that case, process the field recursively
 		f := v.Field(i)
-		if f.Kind() == reflect.Struct || (f.Kind() == reflect.Ptr && f.Elem().Kind() == reflect.Struct) {
+		if f.Kind() == reflect.Struct || (f.Kind() == reflect.Pointer && f.Elem().Kind() == reflect.Struct) {
 			replaceEmptyInfoValues(f.Interface())
 		} else if f.CanSet() { // Replace empty values with something more meaningful
 			if f.Kind() == reflect.String {

@@ -2,6 +2,7 @@ package svc
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
@@ -9,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 var (
@@ -24,34 +26,49 @@ type (
 	UpdateOCMShareClosure func(share *ocm.ReceivedShare, request *ocm.UpdateReceivedOCMShareRequest)
 )
 
-// GetOCMSharesForResource returns all federated shares for a given resourceID
+// GetOCMSharesForResource returns the single received grant identified by an OCM root.
 func (s DrivesDriveItemService) GetOCMSharesForResource(ctx context.Context, resourceID *storageprovider.ResourceId) ([]*ocm.ReceivedShare, error) {
-	// Find all accepted shares for this resource
+	spaceID := resourceID.GetSpaceId()
+	opaqueID := resourceID.GetOpaqueId()
+	// The historical driveItem.id uses the provider-side grant ID. It
+	// cannot identify a received grant without an issuer.
+	if resourceID.GetStorageId() != utils.OCMStorageProviderID ||
+		spaceID == "" || spaceID == utils.OCMStorageSpaceID || opaqueID == "" {
+		return nil, ErrNoShares
+	}
+
 	gatewayClient, err := s.gatewaySelector.Next()
 	if err != nil {
 		return nil, err
 	}
-
-	receivedOCMSharesResponse, err := gatewayClient.ListReceivedOCMShares(ctx, &ocm.ListReceivedOCMSharesRequest{
-		/* ocm has no filters, yet
-		Filters: append([]*collaboration.Filter{
-			{
-				Type: collaboration.Filter_TYPE_RESOURCE_ID,
-				Term: &collaboration.Filter_ResourceId{
-					ResourceId: resourceID,
-				},
-			},
-		}, filters...),
-		*/
-	})
-	switch {
-	case err != nil:
+	res, err := gatewayClient.ListReceivedOCMShares(ctx, &ocm.ListReceivedOCMSharesRequest{})
+	if err != nil {
 		return nil, err
-	case len(receivedOCMSharesResponse.GetShares()) == 0:
-		return nil, ErrNoShares
-	default:
-		return receivedOCMSharesResponse.GetShares(), errorcode.FromCS3Status(receivedOCMSharesResponse.GetStatus(), err)
 	}
+	if err := errorcode.FromCS3Status(res.GetStatus(), nil); err != nil {
+		return nil, err
+	}
+
+	var match *ocm.ReceivedShare
+	for _, received := range res.GetShares() {
+		if received.GetId().GetOpaqueId() != spaceID {
+			continue
+		}
+		if match != nil {
+			return nil, ErrNoShares
+		}
+		match = received
+	}
+	if match == nil {
+		return nil, ErrNoShares
+	}
+	// Older clients can send the mountpoint root or the OCS item source,
+	// both of which also carry the local received-share ID.
+	if opaqueID != ocmReceivedShareRoot(match).GetOpaqueId() &&
+		opaqueID != spaceID && opaqueID != base64.StdEncoding.EncodeToString([]byte("/")) {
+		return nil, ErrNoShares
+	}
+	return []*ocm.ReceivedShare{match}, nil
 }
 
 // UpdateShares updates multiple shares;
