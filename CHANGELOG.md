@@ -1,13 +1,14 @@
 # Changelog
 
-## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-11-24
+## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-12-07
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@micbar, @rhafer, @v-scharf
+@AlexAndBear, @micbar, @rhafer, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- [stable-9.1] fix(collaboration): use the edit action for Collabora in read/write mode [[#4233](https://github.com/opencloud-eu/opencloud/pull/4233)]
 - [stable-9.1] fix(graph): hide private user attributes from other users [[#4059](https://github.com/opencloud-eu/opencloud/pull/4059)]
 
 ## [9.1.1](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.1) - 2026-11-17
