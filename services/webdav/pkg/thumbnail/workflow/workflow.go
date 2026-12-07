@@ -145,22 +145,27 @@ func storageKeyPrefix(checksum, mimeType string) string {
 // ThumbnailWorkflow owns the complete thumbnail generation pipeline:
 // stat → validate → cache check → download → preprocess → generate → cache → respond.
 type ThumbnailWorkflow struct {
-	generatorURL   string
-	cache          cache.ThumbnailCache
-	httpClient     *http.Client
-	maxInputSize   uint64
-	sizes          *thumbnail.Sizes
-	typeMapping    thumbnail.TypeMapping
-	sourceTypes    thumbnail.SourceTypes
-	tika           thumbnail.Tika
-	formats        generator.Formats
-	webdavNS       string
-	fontMapFile    string
-	log            log.Logger
-	stater         Stater
-	fileDownloader FileDownloader
-	spaceLookup    SpaceLookup
-	userResolver   UserResolver
+	generatorURL string
+	cache        cache.ThumbnailCache
+	httpClient   *http.Client
+	maxInputSize uint64
+	sizes        *thumbnail.Sizes
+	typeMapping  thumbnail.TypeMapping
+	sourceTypes  thumbnail.SourceTypes
+	tika         thumbnail.Tika
+	video        thumbnail.Video
+	// the video generator gets a client and a size limit of its own: a video is
+	// larger than an image, and extracting from it takes longer than a resize
+	videoHTTPClient   *http.Client
+	videoMaxInputSize uint64
+	formats           generator.Formats
+	webdavNS          string
+	fontMapFile       string
+	log               log.Logger
+	stater            Stater
+	fileDownloader    FileDownloader
+	spaceLookup       SpaceLookup
+	userResolver      UserResolver
 }
 
 // NewWorkflow creates a ThumbnailWorkflow. generatorURL must be non-empty.
@@ -183,6 +188,10 @@ func NewWorkflow(opts ...Option) (*ThumbnailWorkflow, error) {
 
 	if w.fileDownloader == nil {
 		return nil, fmt.Errorf("file downloader is required")
+	}
+
+	if w.videoHTTPClient == nil {
+		w.videoHTTPClient = w.httpClient
 	}
 
 	return w, nil
@@ -241,6 +250,16 @@ func WithTypeMapping(m thumbnail.TypeMapping) Option {
 // WithTika sets the Tika server that thumbnails what webdav cannot read itself.
 func WithTika(t thumbnail.Tika) Option {
 	return func(w *ThumbnailWorkflow) { w.tika = t }
+}
+
+// WithVideo sets the video generator, the client it is called with and the
+// largest video that is sent to it, 0 for no limit.
+func WithVideo(v thumbnail.Video, client *http.Client, maxInputSize uint64) Option {
+	return func(w *ThumbnailWorkflow) {
+		w.video = v
+		w.videoHTTPClient = client
+		w.videoMaxInputSize = maxInputSize
+	}
 }
 
 // WithFontMapFile sets the font map file used for text thumbnail rendering.
@@ -329,8 +348,12 @@ func (w *ThumbnailWorkflow) statSource(ctx context.Context, ref *providerv1beta1
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedFileType, info.GetMimeType())
 	}
 
-	if w.maxInputSize > 0 && info.GetSize() > w.maxInputSize {
-		logger.Debug().Uint64("size", info.GetSize()).Uint64("max", w.maxInputSize).Msg("file too large for thumbnail")
+	maxInputSize := w.maxInputSize
+	if w.takesVideo(info.GetMimeType()) {
+		maxInputSize = w.videoMaxInputSize
+	}
+	if maxInputSize > 0 && info.GetSize() > maxInputSize {
+		logger.Debug().Uint64("size", info.GetSize()).Uint64("max", maxInputSize).Msg("file too large for thumbnail")
 
 		return nil, ErrImageTooLarge
 	}
@@ -445,6 +468,11 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 	// and must not share a cache entry. noUpscale reports whether the generator
 	// must not enlarge the source (fit-in only).
 	operation, noUpscale := w.matchOperation(tr, mimeType)
+	// what is extracted from a video is as large as its preview gets: a box
+	// beyond it would only blow the same pixels up, frame by frame
+	if w.takesVideo(mimeType) {
+		noUpscale = true
+	}
 
 	// webdav is the sizing brain: it snaps each axis of the requested size onto
 	// the configured ladder. It never inspects the image bytes; the generator is
@@ -475,7 +503,7 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 	// Produce the source to send to the generator, never decoding an image in
 	// webdav: what Tika or a converter here takes is turned into image bytes, the
 	// rest is streamed straight through undecoded.
-	imgStream, srcType, cleanup, err := w.sourceImage(ctx, ref, auth, mimeType, tr.Filename, checksum, logger)
+	imgStream, srcType, cleanup, err := w.sourceImage(ctx, ref, auth, mimeType, tr.Filename, checksum, outputFormat, logger)
 	if err != nil {
 		if errors.Is(err, ErrNoThumbnail) {
 			logger.Debug().Err(err).Msg("no source image for thumbnail")
@@ -494,7 +522,7 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 	// file rendered at a fixed canvas) to fill the snapped box, which is what
 	// imagor's default resize does.
 	genURL := generator.BuildURL(w.generatorURL, int32(box.Dx()), int32(box.Dy()), operation, outputFormat, noUpscale)
-	thumbBytes, thumbType, err := w.postToGenerator(ctx, genURL, imgStream, tr.Filename, srcType)
+	thumbBytes, thumbType, err := w.postToGenerator(ctx, w.httpClient, genURL, imgStream, tr.Filename, srcType)
 	if err != nil {
 		logger.Error().Err(err).Msg("could not generate thumbnail")
 		return Thumbnail{}, fmt.Errorf("generate: %w", err)
@@ -524,9 +552,15 @@ func (w *ThumbnailWorkflow) generate(ctx context.Context, ref *providerv1beta1.R
 //     is announced and not taken by Tika) is streamed straight through from
 //     storage undecoded; the generator decides whether it can read it.
 //   - a type Tika takes has its image extracted there.
+//   - a type the video generator takes has its image extracted there, in the
+//     format the thumbnail is returned in unless its filters name another.
 //   - text/plain is rendered to an image here.
-func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta1.Reference, auth, mimeType, filename, checksum string, logger log.Logger) (io.Reader, string, func(), error) {
+func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta1.Reference, auth, mimeType, filename, checksum, outputFormat string, logger log.Logger) (io.Reader, string, func(), error) {
 	m, _, _ := mime.ParseMediaType(mimeType)
+
+	if w.takesVideo(mimeType) {
+		return w.videoImage(ctx, ref, auth, m, filename, checksum, outputFormat, logger)
+	}
 
 	// the preprocessor decides what a type needs. No converter means the file
 	// is handed to the generator as it is, which is the case for every type it
@@ -585,6 +619,54 @@ func (w *ThumbnailWorkflow) sourceImage(ctx context.Context, ref *providerv1beta
 	return bytes.NewReader(img.Data), img.ContentType, func() {}, nil
 }
 
+// takesVideo reports whether a file of this type has its image extracted by
+// the video generator. A type the Tika list names stays with Tika, the same
+// way it is taken from every other party.
+func (w *ThumbnailWorkflow) takesVideo(mimeType string) bool {
+	return w.video.Supports(mimeType) && !w.tika.ConfiguredFor(mimeType)
+}
+
+// videoImage has the video generator extract the image all sizes of a
+// thumbnail are made of, a frame or an animation, and remembers it. The video
+// is streamed to the generator as it comes from storage, it is far too large to
+// hold here.
+func (w *ThumbnailWorkflow) videoImage(ctx context.Context, ref *providerv1beta1.Reference, auth, mimeType, filename, checksum, outputFormat string, logger log.Logger) (io.Reader, string, func(), error) {
+	// extracting in the type of the thumbnail keeps what that type is for, an
+	// animation most of all, unless the filters ask for a type of their own
+	filters := w.video.Filters(mimeType)
+	if !strings.Contains(filters, "format(") {
+		filters = strings.TrimPrefix(filters+":format("+outputFormat+")", ":")
+	}
+	extractURL := generator.BuildExtractURL(w.video.URL, w.video.Edge, filters)
+
+	// the filters and the box decide what is extracted, so a changed
+	// configuration does not serve what the old one made
+	var sourceKey string
+	if w.cache != nil {
+		recipe := sha256.Sum256([]byte(strings.TrimPrefix(extractURL, strings.TrimRight(w.video.URL, "/"))))
+		sourceKey = sourceStorageKey(checksum, mimeType, "video-"+hex.EncodeToString(recipe[:8]))
+		if cached, err := w.cache.Get(sourceKey); err == nil && len(cached) > 0 {
+			return bytes.NewReader(cached), http.DetectContentType(cached), func() {}, nil
+		}
+	}
+
+	body, err := w.fileDownloader.DownloadStream(ctx, ref, auth)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("download: %w", err)
+	}
+	defer body.Close()
+
+	img, _, err := w.postToGenerator(ctx, w.videoHTTPClient, extractURL, body, filename, mimeType)
+	if err != nil {
+		logger.Debug().Err(err).Msg("could not extract an image from the video")
+		return nil, "", nil, fmt.Errorf("extract: %w", err)
+	}
+	w.rememberSource(sourceKey, img)
+
+	// the type comes from the bytes, as it does on a cache hit
+	return bytes.NewReader(img), http.DetectContentType(img), func() {}, nil
+}
+
 // maxCachedSourceBytes bounds one remembered source image. A preview a camera
 // embeds is about a megabyte, a rendered page a few; the limit is what keeps
 // the memory backend, which evicts in insertion order, from throwing out the
@@ -604,7 +686,7 @@ func (w *ThumbnailWorkflow) rememberSource(key string, data []byte) {
 // supportsMimeType reports whether a preview is attempted for the type: the
 // announced source types plus whatever a configured Tika takes.
 func (w *ThumbnailWorkflow) supportsMimeType(mimeType string) bool {
-	return w.sourceTypes.Supports(mimeType) || w.tika.Supports(mimeType)
+	return w.sourceTypes.Supports(mimeType) || w.tika.Supports(mimeType) || w.video.Supports(mimeType)
 }
 
 // outputFor is the type a thumbnail of this source is written in and the name
@@ -661,7 +743,7 @@ var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
 // the form part on demand. No Content-Length is set, so the request uses chunked
 // transfer-encoding; both imagor and the thumbnailer parse the multipart body
 // without needing it (imagor enforces its size limit after reading the part).
-func (w *ThumbnailWorkflow) postToGenerator(ctx context.Context, url string, img io.Reader, filename, contentType string) ([]byte, string, error) {
+func (w *ThumbnailWorkflow) postToGenerator(ctx context.Context, client *http.Client, url string, img io.Reader, filename, contentType string) ([]byte, string, error) {
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
 
@@ -703,7 +785,7 @@ func (w *ThumbnailWorkflow) postToGenerator(ctx context.Context, url string, img
 		req.Header.Set("X-Request-ID", reqID)
 	}
 
-	httpRsp, err := w.httpClient.Do(req)
+	httpRsp, err := client.Do(req)
 	if err != nil {
 		pr.Close()
 		return nil, "", fmt.Errorf("generator request: %w", err)

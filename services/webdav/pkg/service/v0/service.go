@@ -181,6 +181,18 @@ func newThumbnailWorkflow(conf *config.Config, sourceTypes thumbnail.SourceTypes
 		return nil, fmt.Errorf("parse max input file size: %w", err)
 	}
 
+	videoTimeout, err := time.ParseDuration(conf.Thumbnails.VideoGeneratorTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("parse video generator timeout: %w", err)
+	}
+
+	videoMaxInputSize, err := generator.ParseMaxInputFileSize(conf.Thumbnails.VideoMaxInputFileSize)
+	if err != nil {
+		return nil, fmt.Errorf("parse max video input file size: %w", err)
+	}
+
+	video := thumbnail.NewVideo(conf.Thumbnails.VideoGeneratorURL, conf.Thumbnails.VideoResolution, conf.Thumbnails.VideoFilters)
+
 	typeMapping := thumbnail.NewTypeMapping(conf.Thumbnails.AdditionalOutputTypes)
 	formats := generator.NewFormats(conf.Thumbnails.AdditionalGeneratorFormats)
 
@@ -217,6 +229,7 @@ func newThumbnailWorkflow(conf *config.Config, sourceTypes thumbnail.SourceTypes
 		workflow.WithSizes(sizes),
 		workflow.WithSourceTypes(sourceTypes),
 		workflow.WithTika(thumbnail.NewTika(conf.TikaURL, conf.TikaThumbnailPreset, conf.TikaThumbnailMimeTypes, conf.AdditionalTikaThumbnailMimeTypes)),
+		workflow.WithVideo(video, &http.Client{Timeout: videoTimeout}, videoMaxInputSize),
 		workflow.WithFormats(formats),
 		workflow.WithTypeMapping(typeMapping),
 		workflow.WithWebdavNamespace(conf.WebdavNamespace),

@@ -12,19 +12,21 @@ The webdav service provides various `GET` endpoints to get the thumbnails of a f
 
 #### Who Makes a Thumbnail
 
-Three parties can turn a file into a thumbnail:
+Four parties can turn a file into a thumbnail:
 
 - the **generator** (imagor, or the thumbnails service in its place) scales images
 - the **built-in text converter** in the webdav service renders plain text
 - an **Apache Tika server**, when configured, extracts a preview image from documents, ebooks, office files, audio, camera raws and more
+- a **video generator** (imagorvideo), when configured, extracts a frame or an animation from videos, see [Videos](#videos)
 
-A thumbnail is only attempted for a type that is announced (`OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES` plus the built-in list) or that Tika takes (named in the Tika list, or any type when the list contains `*`). Every other type answers `404` without the file being read. For the types that pass, the first rule that applies wins:
+A thumbnail is only attempted for a type that is announced (`OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES` plus the built-in list), that Tika takes (named in the Tika list, or any type when the list contains `*`) or that the video generator takes. Every other type answers `404` without the file being read. For the types that pass, the first rule that applies wins:
 
 1. a type the Tika list names goes to Tika, even an image (that is how camera raws get a preview: reva types them as images, and no generator reads them)
-2. plain text goes to the built-in text converter
-3. an image goes to the generator as it is
-4. anything else goes to Tika if the Tika list contains `*`
-5. what is left is an announced type, and it goes to the generator as it is, which answers whether it can read it
+2. a type the video generator takes goes there
+3. plain text goes to the built-in text converter
+4. an image goes to the generator as it is
+5. anything else goes to Tika if the Tika list contains `*`
+6. what is left is an announced type, and it goes to the generator as it is, which answers whether it can read it
 
 So `*` never sends an image to Tika. An image type that only Tika can read has to be named in the Tika list.
 
@@ -176,6 +178,44 @@ The defaults return `image/png` for png, icon and windows binary sources, keep `
 Previews can be switched off entirely with `OC_DISABLE_PREVIEWS`. Search keeps working, every thumbnail path answers `404`, and nothing here is read or checked: a typo in the resolutions, the cache backend or the type mapping surfaces when previews are switched back on, not before.
 
 In the single binary nothing has to be set: the generator URL defaults to the built-in thumbnails service. A deployment that runs the services in separate containers has to point `WEBDAV_THUMBNAILS_GENERATOR_URL` at its thumbnails service or at an imagor, because `127.0.0.1` does not reach it from there. [MIGRATION.md](MIGRATION.md) says what else an existing deployment has to change.
+
+#### Videos
+
+Previews of videos are made by a second generator, an [imagorvideo](https://github.com/cshum/imagorvideo) or anything that answers the same URLs. Set `WEBDAV_THUMBNAILS_VIDEO_GENERATOR_URL` to switch them on. It is empty by default, and videos then get no preview. imagorvideo is an imagor with ffmpeg added, so one instance can serve both URLs. A separate instance keeps ffmpeg away from the images and lets the built-in thumbnails service stay the generator for them.
+
+A video is handled in two steps:
+
+1. The video is posted to the video generator once, which extracts an image from it: one frame, or an animation. The image is fitted into a box of `WEBDAV_THUMBNAILS_VIDEO_RESOLUTION` pixels (`512` by default) and kept in the thumbnail cache.
+2. Every requested size is scaled down from that image by the generator for images, like any other thumbnail. It is never enlarged, so a request for a larger box gets the image in the size it was extracted in.
+
+| Environment variable                          | Description                                                                                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `WEBDAV_THUMBNAILS_VIDEO_GENERATOR_URL`       | Base URL of the video generator, e.g. `http://imagorvideo:8000`. Empty switches previews of videos off                                           |
+| `WEBDAV_THUMBNAILS_VIDEO_FILTERS`             | The types sent there and the filters each is extracted with, as `type:filters` entries. `video/*` by default: every video, one frame            |
+| `WEBDAV_THUMBNAILS_VIDEO_RESOLUTION`          | Edge length of the box the image is extracted in, which is also the largest preview a video gets                                                 |
+| `WEBDAV_THUMBNAILS_VIDEO_MAX_INPUT_FILE_SIZE` | Largest video a preview is made of, `200MB` by default. A larger one answers `403` without being read                                            |
+| `WEBDAV_THUMBNAILS_VIDEO_GENERATOR_TIMEOUT`   | Timeout for the upload and the extraction together, `120s` by default                                                                            |
+
+The filters are a chain of calls in imagorvideo's own syntax, joined with a colon, and reach it unchanged:
+
+- `video/*` sends every video without a filter, and imagorvideo picks a frame itself
+- `video/*:seek(0.1)` takes the frame around a tenth into the video
+- `video/*:gif(12,4)` makes an animation of 12 frames spread over the video, played at 4 frames per second
+- `video/mp4:seek(1m):gif(2s,10),video/*` makes a two second clip of an mp4 and a frame of every other video
+
+A type can be a whole family like `video/*`, which an entry for the exact type wins over. Whatever the setting holds is the whole list, so a list without `video/*` only sends the types it names.
+
+An animation needs a second setting, because the type a thumbnail is returned in comes from the type of the file, as for every other source: `OC_THUMBNAILS_ADDITIONAL_OUTPUT_TYPES=video/*:image/gif`. Without it the thumbnail is a JPEG and shows the first frame only. For an animated WebP, map the videos to `image/webp` and add `image/webp:webp` to `OC_THUMBNAILS_ADDITIONAL_GENERATOR_FORMATS`, which needs an imagor as the generator for images.
+
+The image is extracted in the type the thumbnail is returned in. A `format(...)` in the filters names another one for the extraction alone, e.g. `video/*:gif(12,4):format(webp)` to keep the cached image small while the thumbnail stays a GIF. The generator for images has to read that type.
+
+Things to know:
+
+- **Announcing.** `oc:has-preview` and the graph API only announce the types named in `OC_THUMBNAILS_ADDITIONAL_SOURCE_TYPES`, which takes no families. Name the video types there as well, e.g. `video/mp4,video/quicktime,video/webm,video/x-matroska`, or a client that asks first never requests the preview.
+- **Uploads.** The whole video is uploaded to the video generator. imagor refuses an upload that is no image and one over its own size limit by default, so set `UPLOAD_LOADER_ACCEPT` and `UPLOAD_LOADER_MAX_ALLOWED_SIZE` on it to match.
+- **Animations are large.** Their size grows with the box and with every frame. An extracted image over 8 MB is not kept in the cache and is extracted again for every size, so keep `WEBDAV_THUMBNAILS_VIDEO_RESOLUTION` and the number of frames small.
+- **Changing the filters or the box** extracts every video again on its next request. Thumbnails that were already made stay in the cache until it is emptied (see Expiry above).
+- **Tika wins.** A video type the Tika list names goes to Tika, not to the video generator.
 
 ### Search
 

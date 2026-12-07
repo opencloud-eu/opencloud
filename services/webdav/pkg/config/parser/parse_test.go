@@ -71,6 +71,28 @@ var _ = Describe("ParseConfig", func() {
 		Expect(cfg.TikaThumbnailPreset).To(Equal("previews"))
 	})
 
+	It("makes no preview of a video by default", func() {
+		cfg := defaults.DefaultConfig()
+		Expect(parser.ParseConfig(cfg)).To(Succeed())
+		Expect(cfg.Thumbnails.VideoGeneratorURL).To(BeEmpty())
+		Expect(cfg.Thumbnails.VideoFilters).To(Equal([]string{"video/*"}))
+	})
+
+	It("keeps a filter call with a comma in one entry", func() {
+		GinkgoT().Setenv("WEBDAV_THUMBNAILS_VIDEO_FILTERS", "video/mp4:seek(0.1),video/*:gif(12,4)")
+
+		cfg := defaults.DefaultConfig()
+		Expect(parser.ParseConfig(cfg)).To(Succeed())
+		Expect(cfg.Thumbnails.VideoFilters).To(Equal([]string{"video/mp4:seek(0.1)", "video/*:gif(12,4)"}))
+	})
+
+	It("refuses a video generator without a box to extract in", func() {
+		GinkgoT().Setenv("WEBDAV_THUMBNAILS_VIDEO_GENERATOR_URL", "http://imagorvideo:8000")
+		GinkgoT().Setenv("WEBDAV_THUMBNAILS_VIDEO_RESOLUTION", "0")
+
+		Expect(parser.ParseConfig(defaults.DefaultConfig())).To(MatchError(ContainSubstring("WEBDAV_THUMBNAILS_VIDEO_RESOLUTION")))
+	})
+
 	It("refuses a Tika thumbnail preset of only blanks", func() {
 		GinkgoT().Setenv("OC_TIKA_THUMBNAIL_PRESET", "  ")
 

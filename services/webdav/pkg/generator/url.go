@@ -68,6 +68,23 @@ func BuildURL(baseURL string, width, height int32, operation, format string, noU
 	return fmt.Sprintf("%s/unsafe/%s/%s/%s/", base, segment, box, filterSegment)
 }
 
+// BuildExtractURL constructs the URL a video is posted to for the image a
+// thumbnail is made of: one frame, or an animation when the filters ask for
+// one. The frame is fitted into a square box of the given edge without being
+// enlarged, so the aspect ratio of the video survives and the crop is left to
+// the resize of each requested size. The filters are handed on as they were
+// configured, they are the generator's own.
+func BuildExtractURL(baseURL string, edge int, filters string) string {
+	base := strings.TrimRight(baseURL, "/")
+
+	chain := "no_upscale()"
+	if filters != "" {
+		chain += ":" + filters
+	}
+
+	return fmt.Sprintf("%s/unsafe/%s/%dx%d/filters:%s/", base, operationSegment(OpFitIn), edge, edge, chain)
+}
+
 // DefaultFormats are the types the built-in generator writes, by the name its
 // format filter uses for them. A generator behind the URL that writes more than
 // that is told so through the configuration.
@@ -112,4 +129,22 @@ func ParsePairs(defaults, entries []string) map[string]string {
 	}
 
 	return out
+}
+
+// LookupType finds the entry for a type in a mapping that may name a whole
+// family with a wildcard, like "video/*". The exact type wins over its family.
+func LookupType[V any](byType map[string]V, mimeType string) (V, bool) {
+	if value, ok := byType[mimeType]; ok {
+		return value, true
+	}
+
+	if family, _, ok := strings.Cut(mimeType, "/"); ok {
+		if value, ok := byType[family+"/*"]; ok {
+			return value, true
+		}
+	}
+
+	var none V
+
+	return none, false
 }

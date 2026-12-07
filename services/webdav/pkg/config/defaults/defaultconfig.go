@@ -53,6 +53,11 @@ func DefaultConfig() *config.Config {
 			GeneratorTimeout: "30s",
 			MaxInputFileSize: ocdefaults.ThumbnailsMaxInputImageFileSize,
 			CacheBackend:     "file",
+			// no URL, so videos get no preview until a deployment names one
+			VideoGeneratorTimeout: "120s",
+			VideoMaxInputFileSize: "200MB",
+			VideoResolution:       512,
+			VideoFilters:          thumbnail.DefaultVideoFilters,
 			Resolutions: []string{
 				"16", "32", "64", "128", "192", "256", "320", "384", "448",
 				"512", "640", "768", "1024", "1280", "1920", "2048",
@@ -84,6 +89,10 @@ func Sanitize(cfg *config.Config) {
 	}
 
 	cfg.TikaThumbnailPreset = strings.TrimSpace(cfg.TikaThumbnailPreset)
+
+	// a filter call like gif(12,4) has a comma of its own, which the list of an
+	// environment variable is split at as well
+	cfg.Thumbnails.VideoFilters = thumbnail.JoinFilterCalls(cfg.Thumbnails.VideoFilters)
 
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here
