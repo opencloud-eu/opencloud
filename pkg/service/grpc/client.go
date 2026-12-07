@@ -8,6 +8,7 @@ import (
 
 	mgrpcc "github.com/go-micro/plugins/v4/client/grpc"
 	mtracer "github.com/go-micro/plugins/v4/wrapper/trace/opentelemetry"
+	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"go-micro.dev/v4/client"
@@ -17,9 +18,11 @@ import (
 
 // ClientOptions represent options (e.g. tls settings) for the grpc clients
 type ClientOptions struct {
-	tlsMode string
-	caCert  string
-	tp      trace.TracerProvider
+	tlsMode     string
+	caCert      string
+	tlsInsecure bool
+	tp          trace.TracerProvider
+	logger      log.Logger
 }
 
 // Option is used to pass client options
@@ -39,6 +42,21 @@ func WithTLSCACert(v string) ClientOption {
 	}
 }
 
+// WithTLSInsecure allows the TLS mode 'insecure' for grpc clients, which
+// skips the verification of the server certificate
+func WithTLSInsecure(v bool) ClientOption {
+	return func(o *ClientOptions) {
+		o.tlsInsecure = v
+	}
+}
+
+// WithLogger allows setting the logger for grpc clients
+func WithLogger(l log.Logger) ClientOption {
+	return func(o *ClientOptions) {
+		o.logger = l
+	}
+}
+
 // WithTraceProvider allows to set the trace Provider for grpc clients
 func WithTraceProvider(tp trace.TracerProvider) ClientOption {
 	return func(o *ClientOptions) {
@@ -54,12 +72,15 @@ func GetClientOptions(t *shared.GRPCClientTLS) []ClientOption {
 	opts := []ClientOption{
 		WithTLSMode(t.Mode),
 		WithTLSCACert(t.CACert),
+		WithTLSInsecure(t.Insecure),
 	}
 	return opts
 }
 
 func NewClient(opts ...ClientOption) (client.Client, error) {
-	var options ClientOptions
+	options := ClientOptions{
+		logger: log.NopLogger(),
+	}
 	for _, opt := range opts {
 		opt(&options)
 	}
@@ -74,6 +95,12 @@ func NewClient(opts ...ClientOption) (client.Client, error) {
 	}
 	switch options.tlsMode {
 	case "insecure":
+		// Skipping the server certificate check is only meant for development
+		// setups, so it will have to be allowed explicitly. For now it only
+		// logs a warning, to give existing installations time to adapt.
+		if !options.tlsInsecure {
+			options.logger.Warn().Msg("grpc client TLS mode 'insecure' skips the server certificate check and will need OC_GRPC_CLIENT_TLS_INSECURE=true or grpc_client_tls.insecure: true in the config file in a future release; use OC_GRPC_CLIENT_TLS_MODE=on with a trusted certificate otherwise")
+		}
 		tlsConfig = &tls.Config{
 			InsecureSkipVerify: true,
 		}
