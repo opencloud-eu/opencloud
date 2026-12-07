@@ -6,21 +6,28 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
+	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
 	ocEvents "github.com/opencloud-eu/opencloud/pkg/events"
 	"github.com/opencloud-eu/opencloud/pkg/l10n"
+	"github.com/opencloud-eu/opencloud/pkg/log"
 )
 
 //go:embed l10n/locale
@@ -30,9 +37,16 @@ var (
 	_resourceTypeResource = "resource"
 	_resourceTypeSpace    = "storagespace"
 	_resourceTypeShare    = "share"
+	_resourceTypeContact  = "contact"
 	_resourceTypeGlobal   = "global"
 
 	_domain = "userlog"
+
+	// _ocmUserLookupTimeout limits how long converting a notification waits for the invite manager
+	_ocmUserLookupTimeout = 5 * time.Second
+
+	// _hostname matches a domain name or an IPv4 address, with an optional port
+	_hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
 )
 
 // OC10Notification is the oc10 style representation of an event
@@ -59,6 +73,7 @@ type Converter struct {
 	translationPath       string
 	defaultLanguage       string
 	serviceAccountContext context.Context
+	logger                log.Logger
 
 	// cached within one request not to query other service too much
 	spaces    map[string]*storageprovider.StorageSpace
@@ -67,7 +82,7 @@ type Converter struct {
 }
 
 // NewConverter returns a new Converter
-func NewConverter(ctx context.Context, loc string, gatewaySelector pool.Selectable[gateway.GatewayAPIClient], name, translationPath, defaultLanguage string) *Converter {
+func NewConverter(ctx context.Context, loc string, gatewaySelector pool.Selectable[gateway.GatewayAPIClient], name, translationPath, defaultLanguage string, logger log.Logger) *Converter {
 	return &Converter{
 		locale:                loc,
 		gatewaySelector:       gatewaySelector,
@@ -75,6 +90,7 @@ func NewConverter(ctx context.Context, loc string, gatewaySelector pool.Selectab
 		translationPath:       translationPath,
 		defaultLanguage:       defaultLanguage,
 		serviceAccountContext: ctx,
+		logger:                logger,
 		spaces:                make(map[string]*storageprovider.StorageSpace),
 		users:                 make(map[string]*user.User),
 		resources:             make(map[string]*storageprovider.ResourceInfo),
@@ -117,6 +133,16 @@ func (c *Converter) ConvertEvent(eventid string, event any) (OC10Notification, e
 		return c.shareMessage(eventid, ShareExpired, ev.ShareOwner, ev.ItemID, ev.ShareID, ev.ExpiredAt)
 	case events.ShareRemoved:
 		return c.shareMessage(eventid, ShareRemoved, ev.Executant, ev.ItemID, ev.ShareID, ev.Timestamp)
+
+	// ocm share related
+	case events.OCMCoreShareCreated:
+		return c.ocmShareMessage(eventid, ocmShareCreatedTemplates, ev.Executant, ev.GranteeUserID, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMCoreShareUpdated:
+		return c.ocmShareMessage(eventid, ocmShareUpdatedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMCoreShareDelete:
+		return c.ocmShareMessage(eventid, ocmShareRemovedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMContactRemoved:
+		return c.ocmContactRemovedMessage(eventid, ev.Executant.GetIdp(), utils.TSToTime(ev.Timestamp))
 
 	// misc
 	case ocEvents.ResourceMention:
@@ -306,6 +332,144 @@ func (c *Converter) shareMessage(eventid string, nt NotificationTemplate, execut
 		MessageRaw:     msgraw,
 		MessageDetails: generateDetails(usr, nil, info, shareid),
 	}, nil
+}
+
+// ocmShareMessage converts an event about a share received from a federated instance. The
+// resource lives on the remote instance, so we only know its name from the event. The resource
+// details carry no id, clients would turn it into a link to a local resource.
+//
+// If the sharer cannot be resolved we name the provider domain of the sharer instead of the
+// user. The provider comes from the remote instance and clients render messageRich as HTML, so
+// we only use it if it is a plain hostname.
+func (c *Converter) ocmShareMessage(eventid string, nts ocmTemplates, sharer *user.UserId, grantee *user.UserId, shareid string, resourcename string, ts time.Time) (OC10Notification, error) {
+	usr := c.getOCMUser(sharer, grantee)
+	provider := sharer.GetIdp()
+	nt := nts.user
+	switch {
+	case usr != nil:
+	case _hostname.MatchString(provider):
+		nt = nts.provider
+	default:
+		c.logger.Warn().Str("provider", provider).Msg("the provider of the federated sharer is no hostname, not naming it in the notification")
+		nt = nts.unknown
+		provider = ""
+	}
+
+	subj, subjraw, msg, msgraw, err := composeMessage(nt, c.locale, c.defaultLanguage, c.translationPath, map[string]any{
+		"username":     usr.GetDisplayName(),
+		"resourcename": resourcename,
+		"provider":     provider,
+	})
+	if err != nil {
+		return OC10Notification{}, err
+	}
+	// clients only know how to fill in the rich parameters, so we fill in the provider ourselves.
+	// It is a plain hostname, see above, so there is nothing to escape.
+	msgraw = strings.ReplaceAll(msgraw, "{provider}", provider)
+
+	details := generateDetails(usr, nil, nil, &collaboration.ShareId{OpaqueId: shareid})
+	details["resource"] = map[string]string{"name": resourcename}
+
+	return OC10Notification{
+		EventID:        eventid,
+		Service:        c.serviceName,
+		UserName:       usr.GetUsername(),
+		Timestamp:      ts.Format(time.RFC3339Nano),
+		ResourceID:     shareid,
+		ResourceType:   _resourceTypeShare,
+		Subject:        subj,
+		SubjectRaw:     subjraw,
+		Message:        msg,
+		MessageRaw:     msgraw,
+		MessageDetails: details,
+	}, nil
+}
+
+// ocmContactRemovedMessage names only a safe provider authority. The contact
+// has already been removed, so rendering needs no directory or contact lookup.
+func (c *Converter) ocmContactRemovedMessage(eventid, provider string, ts time.Time) (OC10Notification, error) {
+	nt := ContactRemoved
+	host, err := invite.ContactProvider(provider)
+	if err == nil && _hostname.MatchString(host) {
+		nt = ContactRemovedByProvider
+	} else {
+		host = ""
+	}
+
+	subj, subjraw, msg, msgraw, err := composeMessage(nt, c.locale, c.defaultLanguage, c.translationPath, map[string]any{
+		"provider": host,
+	})
+	if err != nil {
+		return OC10Notification{}, err
+	}
+
+	return OC10Notification{
+		EventID:        eventid,
+		Service:        c.serviceName,
+		Timestamp:      ts.Format(time.RFC3339Nano),
+		ResourceType:   _resourceTypeContact,
+		Subject:        subj,
+		SubjectRaw:     subjraw,
+		Message:        msg,
+		MessageRaw:     strings.ReplaceAll(msgraw, "{provider}", host),
+		MessageDetails: make(map[string]any),
+	}, nil
+}
+
+// getOCMUser looks up a federated user the grantee has accepted an invite from. It returns nil
+// if the user cannot be resolved, e.g. because the federated connection was deleted. The
+// federated id is no help then, it is the remote user id plus the issuer of the remote IdP,
+// e.g. "<uuid>@https://cloud.example.org". Failed lookups are cached as well, so we ask only
+// once per sharer.
+func (c *Converter) getOCMUser(sharer *user.UserId, grantee *user.UserId) *user.User {
+	key := ocmuser.FormatOCMUser(sharer)
+	if u, ok := c.users[key]; ok {
+		return u
+	}
+	u := c.lookupOCMUser(sharer, grantee)
+	c.users[key] = u
+	return u
+}
+
+func (c *Converter) lookupOCMUser(sharer *user.UserId, grantee *user.UserId) *user.User {
+	logger := c.logger.With().Str("sharer", ocmuser.FormatOCMUser(sharer)).Str("grantee", grantee.GetOpaqueId()).Logger()
+
+	gwc, err := c.gatewaySelector.Next()
+	if err != nil {
+		logger.Error().Err(err).Msg("cannot get gateway client to look up the federated sharer")
+		return nil
+	}
+
+	// GetAcceptedUser uses the user from the context to find the accepted user. The service
+	// account would never match, so we call it without a token and pass the grantee as a filter.
+	filter, err := utils.MarshalProtoV1ToJSON(grantee)
+	if err != nil {
+		logger.Error().Err(err).Msg("cannot marshal the grantee to look up the federated sharer")
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), _ocmUserLookupTimeout)
+	defer cancel()
+	res, err := gwc.GetAcceptedUser(ctx, &invitepb.GetAcceptedUserRequest{
+		RemoteUserId: sharer,
+		Opaque: &typespb.Opaque{
+			Map: map[string]*typespb.OpaqueEntry{
+				"user-filter": {Decoder: "json", Value: filter},
+			},
+		},
+	})
+	switch {
+	case err != nil:
+		logger.Error().Err(err).Msg("cannot look up the federated sharer")
+		return nil
+	case res.GetStatus().GetCode() == rpc.Code_CODE_NOT_FOUND:
+		// e.g. the federated connection was deleted, nothing to worry about
+		logger.Debug().Msg("federated sharer not found")
+		return nil
+	case res.GetStatus().GetCode() != rpc.Code_CODE_OK:
+		logger.Error().Str("code", res.GetStatus().GetCode().String()).Str("message", res.GetStatus().GetMessage()).Msg("cannot look up the federated sharer")
+		return nil
+	}
+	return res.GetRemoteUser()
 }
 
 func (c *Converter) virusMessage(eventid string, nt NotificationTemplate, executant *user.User, rid *storageprovider.ResourceId, filename string, virus string, ts time.Time) (OC10Notification, error) {

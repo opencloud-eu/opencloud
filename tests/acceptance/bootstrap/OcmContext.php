@@ -23,6 +23,7 @@ use Behat\Behat\Context\Context;
 use Behat\Behat\Hook\Scope\BeforeScenarioScope;
 use GuzzleHttp\Exception\GuzzleException;
 use Psr\Http\Message\ResponseInterface;
+use TestHelpers\HttpRequestHelper;
 use TestHelpers\OcHelper;
 use TestHelpers\OcmHelper;
 use TestHelpers\WebDavHelper;
@@ -178,6 +179,42 @@ class OcmContext implements Context {
 	public function userHasAcceptedTheLastFederationShareInvitation(string $user): void {
 		$response = $this->acceptInvitation($user);
 		$this->featureContext->theHTTPStatusCodeShouldBe(200, '', $response);
+	}
+
+	/**
+	 * Send a direct OCM callback to the inviter without HTTP signature headers.
+	 *
+	 * @param string $user
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 * @throws JsonException
+	 */
+	#[When(':user sends an unsigned acceptance for the last federation share invitation')]
+	public function userSendsUnsignedInvitationAcceptance(string $user): void {
+		$peer = $this->featureContext->getCurrentServer() === 'LOCAL'
+			? $this->featureContext->getRemoteBaseUrlWithoutScheme()
+			: $this->featureContext->getLocalBaseUrlWithoutScheme();
+		$userId = $this->featureContext->getAttributeOfCreatedUser($user, 'id');
+		if (!$userId) {
+			throw new Exception("No ID for recipient '$user'");
+		}
+
+		$response = HttpRequestHelper::post(
+			$this->featureContext->getBaseUrl() . '/ocm/invite-accepted',
+			$this->featureContext->getStepLineRef(),
+			null,
+			null,
+			['Content-Type' => 'application/json'],
+			\json_encode([
+				'token' => $this->getLastFederatedInvitationToken(),
+				'userID' => $userId,
+				'recipientProvider' => $peer,
+				'name' => $this->featureContext->getDisplayNameForUser($user),
+				'email' => $this->featureContext->getEmailAddressForUser($user),
+			], JSON_THROW_ON_ERROR)
+		);
+		$this->featureContext->setResponse($response);
 	}
 
 	/**

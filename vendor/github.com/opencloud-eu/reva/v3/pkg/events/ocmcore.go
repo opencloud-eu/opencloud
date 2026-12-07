@@ -64,3 +64,35 @@ func (OCMCoreShareDelete) Unmarshal(v []byte) (interface{}, error) {
 	err := json.Unmarshal(v, &e)
 	return e, err
 }
+
+// OCMCoreShareUpdated is emitted after a received grant's permissions change.
+type OCMCoreShareUpdated struct {
+	ShareID      string
+	Executant    *user.UserId
+	Sharer       *user.UserId
+	Grantee      *user.UserId
+	ResourceName string
+	Permissions  *provider.ResourcePermissions
+	CTime        *types.Timestamp
+}
+
+// Unmarshal decodes an OCM permission-change event.
+func (OCMCoreShareUpdated) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMCoreShareUpdated{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}
+
+// OCMContactRemoved is emitted for an acknowledged inbound contact removal.
+type OCMContactRemoved struct {
+	Executant *user.UserId
+	Recipient *user.UserId
+	Timestamp *types.Timestamp
+}
+
+// Unmarshal decodes an OCM contact removal event.
+func (OCMContactRemoved) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMContactRemoved{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}

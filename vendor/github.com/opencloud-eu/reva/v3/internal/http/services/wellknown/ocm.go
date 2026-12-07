@@ -38,6 +38,8 @@ type OcmProviderConfig struct {
 	InviteAcceptDialog string `docs:"/open-cloud-mesh/accept-invite;The frontend URL where to land when receiving an invitation" mapstructure:"invite_accept_dialog"`
 	EnableWebapp       bool   `docs:"false;Whether web apps are enabled in OCM shares."                                          mapstructure:"enable_webapp"`
 	EnableDatatx       bool   `docs:"false;Whether data transfers are enabled in OCM shares."                                    mapstructure:"enable_datatx"`
+	SigningKey         string `docs:";Path to the PKCS#8 Ed25519 private key in PEM format whose public key is published for OCM." mapstructure:"signing_key"`
+	HTTPSigMode        string `docs:"permissive;Set the OCM HTTP signature verification policy to permissive or strict." mapstructure:"http_sig_mode"`
 }
 
 type OcmDiscoveryData struct {
@@ -48,6 +50,8 @@ type OcmDiscoveryData struct {
 	ResourceTypes      []resourceTypes `json:"resourceTypes"      xml:"resourceTypes"`
 	Capabilities       []string        `json:"capabilities"       xml:"capabilities"`
 	InviteAcceptDialog string          `json:"inviteAcceptDialog" xml:"inviteAcceptDialog"`
+	JWKSURI            string          `json:"jwksUri,omitempty" xml:"jwksUri,omitempty"`
+	Criteria           []string        `json:"criteria,omitempty" xml:"criteria,omitempty"`
 }
 
 type resourceTypes struct {
@@ -114,20 +118,18 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 	// now prepare the enabled one
 	d.Enabled = true
 	d.Endpoint, _ = url.JoinPath(c.Endpoint, c.OCMPrefix)
-	rtProtos := map[string]string{}
-	// webdav is always enabled
-	rtProtos["webdav"] = filepath.Join(endpointURL.Path, c.WebdavRoot)
+	webdavRoot := filepath.Join(endpointURL.Path, c.WebdavRoot)
+	fileProtocols := map[string]string{"webdav": webdavRoot}
 	if c.EnableWebapp {
-		rtProtos["webapp"] = filepath.Join(endpointURL.Path, c.WebappRoot)
+		fileProtocols["webapp"] = filepath.Join(endpointURL.Path, c.WebappRoot)
 	}
 	if c.EnableDatatx {
-		rtProtos["datatx"] = filepath.Join(endpointURL.Path, c.WebdavRoot)
+		fileProtocols["datatx"] = webdavRoot
 	}
-	d.ResourceTypes = []resourceTypes{{
-		Name:       "file",           // so far we only support `file`
-		ShareTypes: []string{"user"}, // so far we only support `user`
-		Protocols:  rtProtos,         // expose the protocols as per configuration
-	}}
+	d.ResourceTypes = []resourceTypes{
+		{Name: "file", ShareTypes: []string{"user"}, Protocols: fileProtocols},
+		{Name: "folder", ShareTypes: []string{"user"}, Protocols: map[string]string{"webdav": webdavRoot}},
+	}
 	// for now, we hardcoded the capabilities, as this is currently only advisory
 	d.Capabilities = []string{"invites", "webdav-uri", "protocol-object", "invite-wayf"}
 	d.InviteAcceptDialog, _ = url.JoinPath(c.Endpoint, c.InviteAcceptDialog)
@@ -138,16 +140,15 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 // https://cs3org.github.io/OCM-API/docs.html?repo=OCM-API&user=cs3org#/paths/~1ocm-provider/get
 func (h *wkocmHandler) Ocm(w http.ResponseWriter, r *http.Request) {
 	log := appctx.GetLogger(r.Context())
+	data := *h.data
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if r.UserAgent() == "Nextcloud Server Crawler" {
 		// Nextcloud decided to only support OCM 1.0 and 1.1, not any 1.x as per SemVer. See
 		// https://github.com/nextcloud/server/pull/39574#issuecomment-1679191188
-		h.data.APIVersion = "1.1"
-	} else {
-		h.data.APIVersion = OCMAPIVersion
+		data.APIVersion = "1.1"
 	}
-	indented, _ := json.MarshalIndent(h.data, "", "   ")
+	indented, _ := json.MarshalIndent(data, "", "   ")
 	if _, err := w.Write(indented); err != nil {
 		log.Err(err).Msg("Error writing to ResponseWriter")
 	}

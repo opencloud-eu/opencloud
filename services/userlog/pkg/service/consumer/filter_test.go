@@ -8,6 +8,7 @@ import (
 	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
 	settings "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
 	settingsmocks "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0/mocks"
+	"github.com/opencloud-eu/opencloud/services/settings/pkg/store/defaults"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/mock"
@@ -83,6 +84,19 @@ var _ = ginkgo.Describe("NotificationFilter", func() {
 			ulf.valueClient = setupMockValueService(true)
 
 			gomega.Expect(ulf.execute(context.TODO(), events.Event{Event: events.ShareCreated{}}, nil, []string{"foo"})).To(gomega.ConsistOf("foo"))
+		})
+
+		ginkgo.It("uses the share preference for OCM permission changes and the default for contact removal", func() {
+			values := setupMockValueService(false)
+			ulf.valueClient = values
+			ctx := context.TODO()
+			gomega.Expect(ulf.execute(ctx, events.Event{Event: events.OCMCoreShareUpdated{}}, nil, []string{"recipient"})).To(gomega.BeEmpty())
+			gomega.Expect(ulf.execute(ctx, events.Event{Event: events.OCMContactRemoved{}}, nil, []string{"recipient"})).To(gomega.ConsistOf("recipient"))
+			values.AssertNumberOfCalls(ginkgo.GinkgoT(), "GetValueByUniqueIdentifiers", 1)
+			values.AssertCalled(ginkgo.GinkgoT(), "GetValueByUniqueIdentifiers", mock.Anything, &settings.GetValueByUniqueIdentifiersRequest{
+				AccountUuid: "recipient",
+				SettingId:   defaults.SettingUUIDProfileEventShareCreated,
+			})
 		})
 
 		ginkgo.It("handles ShareRemoved events", func() {

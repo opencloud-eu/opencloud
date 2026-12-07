@@ -21,6 +21,12 @@ Feature: ocm well-known URI
           "resourceTypes",
           "capabilities"
         ],
+        "not": {
+          "anyOf": [
+            {"required": ["criteria"]},
+            {"required": ["jwksUri"]}
+          ]
+        },
         "properties": {
           "enabled": {
             "const": true
@@ -36,8 +42,17 @@ Feature: ocm well-known URI
           },
           "resourceTypes": {
             "type": "array",
-            "minItems": 1,
-            "maxItems": 1,
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "allOf": [
+              {
+                "contains": {"properties": {"name": {"const": "file"}}}
+              },
+              {
+                "contains": {"properties": {"name": {"const": "folder"}}}
+              }
+            ],
             "items": {
               "type": "object",
               "required": [
@@ -46,10 +61,7 @@ Feature: ocm well-known URI
                 "protocols"
               ],
               "properties": {
-                "name": {
-                  "const": "file"
-                },
-                "sharesTypes": {
+                "shareTypes": {
                   "type": "array",
                   "minItems": 1,
                   "maxItems": 1,
@@ -96,3 +108,5 @@ Feature: ocm well-known URI
         }
       }
       """
+    When a user requests "/.well-known/jwks.json" with "GET" and no authentication
+    Then the HTTP status code should be "404"

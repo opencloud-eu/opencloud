@@ -83,9 +83,10 @@ func (s *Service) processEvent(event events.Event) {
 	// for each event we need to:
 	// I) find users eligible to receive the event
 	var (
-		users     []string
-		executant *user.UserId
-		err       error
+		users        []string
+		executant    *user.UserId
+		ocmRecipient *user.UserId
+		err          error
 	)
 
 	gwc, err := s.gatewaySelector.Next()
@@ -160,6 +161,21 @@ func (s *Service) processEvent(event events.Event) {
 		users, err = utils.ResolveID(ctx, e.GranteeUserID, e.GranteeGroupID, gwc)
 	case events.ShareExpired:
 		users, err = utils.ResolveID(ctx, e.GranteeUserID, e.GranteeGroupID, gwc)
+
+	// OCM recipients are local users selected by the publisher. A remote
+	// executant's opaque ID cannot identify a local user for self-filtering.
+	case events.OCMCoreShareCreated:
+		ocmRecipient = e.GranteeUserID
+	case events.OCMCoreShareUpdated:
+		ocmRecipient = e.Grantee
+	case events.OCMCoreShareDelete:
+		ocmRecipient = e.Grantee
+	case events.OCMContactRemoved:
+		ocmRecipient = e.Recipient
+	}
+
+	if id := ocmRecipient.GetOpaqueId(); id != "" {
+		users = append(users, id)
 	}
 
 	if err != nil {
@@ -198,7 +214,7 @@ func (s *Service) sendSSE(ctx context.Context, userIDs []string, event events.Ev
 			continue
 		}
 
-		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage).ConvertEvent(event.ID, event.Event)
+		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage, s.log).ConvertEvent(event.ID, event.Event)
 		if err != nil {
 			if utils.IsErrNotFound(err) || utils.IsErrPermissionDenied(err) {
 				// the resource was not found, we assume it is deleted

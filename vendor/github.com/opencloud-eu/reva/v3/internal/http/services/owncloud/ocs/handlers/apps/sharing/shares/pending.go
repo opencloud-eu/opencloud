@@ -30,6 +30,7 @@ import (
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	ocmv1beta1 "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-chi/chi/v5"
 	"github.com/pkg/errors"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -39,6 +40,8 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/conversions"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	ocmshare "github.com/opencloud-eu/reva/v3/pkg/ocm/share"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 const (
@@ -273,6 +276,7 @@ func (h *Handler) updateReceivedFederatedShare(w http.ResponseWriter, r *http.Re
 	}
 	if rejectShare {
 		req.Share.State = ocmv1beta1.ShareState_SHARE_STATE_REJECTED
+		req.Opaque = utils.AppendPlainToOpaque(&typespb.Opaque{}, ocmshare.ExplicitDeclineKey, "true")
 	} else {
 		req.Share.State = ocmv1beta1.ShareState_SHARE_STATE_ACCEPTED
 	}

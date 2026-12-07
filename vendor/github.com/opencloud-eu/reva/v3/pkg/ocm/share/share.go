@@ -62,6 +62,30 @@ type Repository interface {
 	UpdateReceivedShare(ctx context.Context, user *userpb.User, share *ocm.ReceivedShare, fieldMask *field_mask.FieldMask) (*ocm.ReceivedShare, error)
 }
 
+// ExplicitDeclineKey carries recipient intent through the authenticated CS3 update
+// used by the OCS decline action.
+const ExplicitDeclineKey = "ocm-explicit-decline"
+
+// ReceivedVersionedRepository returns the persisted versions of an update to an
+// exact recipient share. A failed or unconfirmed save must return an error.
+type ReceivedVersionedRepository interface {
+	UpdateReceivedShareWithPrevious(context.Context, *userpb.User, *ocm.ReceivedShare, *field_mask.FieldMask) (before, written *ocm.ReceivedShare, err error)
+}
+
+// VersionedRepository supports conditional rollback of an outgoing share update.
+type VersionedRepository interface {
+	UpdateShareWithPrevious(ctx context.Context, user *userpb.User, ref *ocm.ShareReference, fields ...*ocm.UpdateOCMShareRequest_UpdateField) (previous, written *ocm.Share, err error)
+	// RestoreShareIfUnchanged uses an ID reference and restores only the access methods and expiration.
+	RestoreShareIfUnchanged(ctx context.Context, user *userpb.User, ref *ocm.ShareReference, written, previous *ocm.Share) (bool, error)
+}
+
+// ValidatingVersionedRepository validates a candidate against the current
+// share under the same lock used to persist the update.
+type ValidatingVersionedRepository interface {
+	VersionedRepository
+	UpdateShareWithValidation(ctx context.Context, user *userpb.User, ref *ocm.ShareReference, validate func(previous, candidate *ocm.Share) error, fields ...*ocm.UpdateOCMShareRequest_UpdateField) (previous, written *ocm.Share, err error)
+}
+
 // ResourceIDFilter is an abstraction for creating filter by resource id.
 func ResourceIDFilter(id *provider.ResourceId) *ocm.ListOCMSharesRequest_Filter {
 	return &ocm.ListOCMSharesRequest_Filter{
@@ -78,3 +102,32 @@ var ErrShareAlreadyExisting = errtypes.AlreadyExists("share already exists")
 
 // ErrShareNotFound is the error returned where the share does not exist.
 var ErrShareNotFound = errtypes.NotFound("share not found")
+
+// RemoteShare identifies a received share using the provider's identity and ID.
+type RemoteShare struct {
+	SenderDomain string
+	ProviderID   string
+	ResourceType provider.ResourceType
+	ShareType    ocm.ShareType
+}
+
+// ReceivedPermissionUpdate is the acknowledged result of a remote permission update.
+type ReceivedPermissionUpdate struct {
+	Changed bool
+	Share   *ocm.ReceivedShare
+}
+
+// RemotePermissionReceiptRepository provides the stored recipient and snapshot
+// from the same transaction that applied the permissions.
+type RemotePermissionReceiptRepository interface {
+	UpdateReceivedShareByRemoteWithReceipt(context.Context, RemoteShare, func(*ocm.ReceivedShare) ([]*ocm.Protocol, error)) (*ReceivedPermissionUpdate, error)
+}
+
+// RemoteRepository supports operations that select and mutate a received share
+// by its remote identity within one repository transaction.
+type RemoteRepository interface {
+	GetReceivedShareByRemote(context.Context, RemoteShare) (*ocm.ReceivedShare, error)
+	// UpdateReceivedShareByRemote saves the protocols returned by the callback. A nil list or an error leaves the share unchanged.
+	UpdateReceivedShareByRemote(context.Context, RemoteShare, func(*ocm.ReceivedShare) ([]*ocm.Protocol, error)) error
+	DeleteReceivedShareByRemote(context.Context, RemoteShare) (*ocm.ReceivedShare, error)
+}

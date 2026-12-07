@@ -24,19 +24,23 @@ import (
 	"fmt"
 	"time"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	providerpb "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/opencloud-eu/reva/v3/internal/ocmnotify"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
+	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/rs/zerolog"
@@ -49,34 +53,30 @@ func init() {
 	rgrpc.Register("ocmcore", New)
 }
 
-// EventOptions are the configurable options for events
-type EventOptions struct {
-	Endpoint             string `mapstructure:"natsaddress"`
-	Cluster              string `mapstructure:"natsclusterid"`
-	TLSInsecure          bool   `mapstructure:"tlsinsecure"`
-	TLSRootCACertificate string `mapstructure:"tlsrootcacertificate"`
-	EnableTLS            bool   `mapstructure:"enabletls"`
-	AuthUsername         string `mapstructure:"authusername"`
-	AuthPassword         string `mapstructure:"authpassword"`
-}
+// EventOptions are the configurable options for events.
+type EventOptions = ocmnotify.EventOptions
 
 type config struct {
-	Driver  string                            `mapstructure:"driver"`
-	Drivers map[string]map[string]interface{} `mapstructure:"drivers"`
-	Events  EventOptions                      `mapstructure:"events"`
+	Driver     string                            `mapstructure:"driver"`
+	Drivers    map[string]map[string]interface{} `mapstructure:"drivers"`
+	Events     EventOptions                      `mapstructure:"events"`
+	GatewaySVC string                            `mapstructure:"gatewaysvc"`
 }
 
 type service struct {
-	conf        *config
-	repo        share.Repository
-	eventStream events.Stream
-	log         *zerolog.Logger
+	conf            *config
+	repo            share.Repository
+	eventStream     events.Stream
+	attester        *notification.Attester
+	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	log             *zerolog.Logger
 }
 
 func (c *config) ApplyDefaults() {
 	if c.Driver == "" {
 		c.Driver = "json"
 	}
+	c.GatewaySVC = sharedconf.GetGatewaySVC(c.GatewaySVC)
 }
 
 func (s *service) Register(ss *grpc.Server) {
@@ -102,18 +102,25 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 		return nil, err
 	}
 
+	// Legacy deployments can run without an attestation key. Their RPCs reject attestations.
+	attester, _ := notification.NewAttester(sharedconf.GetJWTSecret(""))
 	service := &service{
-		conf: &c,
-		repo: repo,
-		log:  log,
+		attester: attester,
+		conf:     &c,
+		repo:     repo,
+		log:      log,
 	}
 
-	if c.Events.Endpoint != "" {
-		es, err := stream.NatsFromConfig("ocmcore-handler", false, stream.NatsConfig(c.Events))
+	if c.GatewaySVC != "" {
+		selector, err := pool.GatewaySelector(c.GatewaySVC)
 		if err != nil {
 			return nil, err
 		}
-		service.eventStream = es
+		service.gatewaySelector = selector
+	}
+	service.eventStream, err = c.Events.OpenStream("ocmcore-handler")
+	if err != nil {
+		return nil, err
 	}
 
 	return service, nil
@@ -150,8 +157,8 @@ func (s *service) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCM
 				UserId: req.ShareWith,
 			},
 		},
-		ResourceType: req.ResourceType,
-		ShareType:    req.ShareType,
+		ResourceType: req.ResourceType, //nolint:staticcheck // Preserve the resource type for legacy CS3 OCM consumers.
+		ShareType:    req.ShareType,    //nolint:staticcheck // Preserve the share type for legacy CS3 OCM consumers.
 		Owner:        req.Owner,
 		Creator:      req.Sender,
 		Protocols:    req.Protocols,
@@ -199,6 +206,10 @@ func (s *service) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCM
 }
 
 func (s *service) UpdateOCMCoreShare(ctx context.Context, req *ocmcore.UpdateOCMCoreShareRequest) (*ocmcore.UpdateOCMCoreShareResponse, error) {
+	if claims, attested := s.notificationClaims(req.GetOpaque(), notification.PermissionChange); attested {
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: s.updateAttestedShare(ctx, claims)}, nil
+	}
+
 	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
 	if grantee == "" {
 		return nil, errtypes.UserRequired("missing remote user id in a metadata")
@@ -254,18 +265,26 @@ func (s *service) mergeWebDAVPermissions(ctx context.Context, user *userpb.User,
 		}
 	}
 
-	protocols := make([]*ocm.Protocol, 0, len(rs.GetProtocols()))
-	for _, p := range rs.GetProtocols() {
+	return replaceWebDAVPermissions(rs.GetProtocols(), permissions), nil
+}
+
+func replaceWebDAVPermissions(stored []*ocm.Protocol, permissions *ocm.SharePermissions) []*ocm.Protocol {
+	protocols := make([]*ocm.Protocol, 0, len(stored))
+	for _, p := range stored {
 		if p.GetWebdavOptions() != nil && permissions != nil {
 			p = proto.Clone(p).(*ocm.Protocol)
 			p.GetWebdavOptions().Permissions = permissions
 		}
 		protocols = append(protocols, p)
 	}
-	return protocols, nil
+	return protocols
 }
 
 func (s *service) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCMCoreShareRequest) (*ocmcore.DeleteOCMCoreShareResponse, error) {
+	if claims, attested := s.notificationClaims(req.GetOpaque(), notification.Unshare); attested {
+		return &ocmcore.DeleteOCMCoreShareResponse{Status: s.deleteAttestedShare(ctx, claims)}, nil
+	}
+
 	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
 	if grantee == "" {
 		return nil, errtypes.UserRequired("missing remote user id in a metadata")
@@ -301,20 +320,7 @@ func (s *service) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCM
 	if err == nil {
 		res.Status = status.NewOK(ctx)
 
-		if s.eventStream != nil {
-			if err := events.Publish(ctx, s.eventStream, events.OCMCoreShareDelete{
-				ShareID:      share.Id.OpaqueId,
-				Executant:    share.GetCreator(),
-				Sharer:       share.GetOwner(),
-				Grantee:      ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee}),
-				ResourceName: share.Name,
-				CTime:        &typespb.Timestamp{Seconds: uint64(time.Now().Unix())},
-			}); err != nil {
-				s.log.Error().Err(err).
-					Msg("failed to publish the ocmcore share deleted event")
-			}
-		}
-
+		s.publishShareDelete(ctx, share, granteeUser.GetId())
 	} else {
 		var notFound errtypes.NotFound
 		if errors.As(err, &notFound) {

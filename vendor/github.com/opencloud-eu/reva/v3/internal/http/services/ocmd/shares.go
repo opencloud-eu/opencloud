@@ -21,7 +21,7 @@ package ocmd
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"strings"
@@ -36,16 +36,18 @@ import (
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-playground/validator/v10"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/reqres"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 var validate = validator.New()
+var errShareMediaType = errors.New("body request not recognised")
 
 type sharesHandler struct {
 	gatewaySelector            *pool.Selector[gateway.GatewayAPIClient]
 	exposeRecipientDisplayName bool
+	signatures                 *inboundSignatures
 }
 
 func (h *sharesHandler) init(c *config) error {
@@ -58,7 +60,8 @@ func (h *sharesHandler) init(c *config) error {
 	h.gatewaySelector = gatewaySelector
 
 	h.exposeRecipientDisplayName = c.ExposeRecipientDisplayName
-	return nil
+	h.signatures, err = newInboundSignatures(c)
+	return err
 }
 
 type createShareRequest struct {
@@ -79,28 +82,55 @@ type createShareRequest struct {
 // CreateShare sends all the information to the consumer needed to start
 // synchronization between the two services.
 func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
+	r, body, ok := h.signatures.capture(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
-	log := appctx.GetLogger(ctx)
-	req, err := getCreateShareRequest(r)
+	req, err := getCreateShareRequest(r, h.signatures != nil)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		message := "invalid OCM share request"
+		if h.signatures == nil {
+			// Only return parser reasons known to be independent of the submitted values.
+			switch err {
+			case errShareMediaType, io.EOF, io.ErrUnexpectedEOF:
+				message = err.Error()
+			default:
+				if invalid, ok := errors.AsType[validator.ValidationErrors](err); ok {
+					message = invalid.Error()
+				}
+			}
+		}
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, message, nil)
 		return
 	}
 
-	_, meshProvider, err := getIDAndMeshProvider(req.Sender)
-	log.Debug().Msgf("Determined Mesh Provider '%s' from req.Sender '%s'", meshProvider, req.Sender)
+	sender, err := getUserIDFromOCMUser(req.Sender)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, h.signatures.diagnostic(err.Error(), "invalid OCM sender"), nil)
+		return
+	}
+	if h.signatures != nil {
+		sender.Idp, err = senderAuthority(sender.Idp)
+		if err != nil {
+			reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "invalid OCM sender provider", nil)
+			return
+		}
+	}
+	signature, err := h.signatures.inspect(r)
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "invalid HTTP signature", nil)
 		return
 	}
 
 	clientIP, err := utils.GetClientIP(r)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, fmt.Sprintf("error retrieving client IP from request: %s", r.RemoteAddr), err)
+		message := h.signatures.diagnostic("error retrieving client IP from request: "+r.RemoteAddr, "error retrieving client IP from request")
+		reqres.WriteError(w, r, reqres.APIErrorServerError, message, errors.New("invalid client socket address"))
 		return
 	}
 	providerInfo := ocmprovider.ProviderInfo{
-		Domain: meshProvider,
+		Domain: sender.Idp,
 		Services: []*ocmprovider.Service{
 			{
 				Host: clientIP,
@@ -109,24 +139,33 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 	}
 	gatewayClient, err := h.gatewaySelector.Next()
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error getting gateway client", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error getting gateway client", ingressRPCError("GatewaySelector.Next", grpcstatus.Code(err)))
 		return
 	}
 	providerAllowedResp, err := gatewayClient.IsProviderAllowed(ctx, &ocmprovider.IsProviderAllowedRequest{
 		Provider: &providerInfo,
 	})
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc is provider allowed request", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc is provider allowed request", ingressRPCError("IsProviderAllowed", grpcstatus.Code(err)))
 		return
 	}
-	if providerAllowedResp.Status.Code != rpc.Code_CODE_OK {
-		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "provider not authorized", errors.New(providerAllowedResp.Status.Message))
+	if code := providerAllowedResp.GetStatus().GetCode(); code != rpc.Code_CODE_OK {
+		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "provider not authorized", ingressRPCError("IsProviderAllowed", code))
+		return
+	}
+	_, err = h.signatures.verify(ctx, signature, body, sender.Idp, gatewayClient)
+	if errors.Is(err, errSenderDiscovery) {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, errSenderDiscovery.Error(), nil)
+		return
+	}
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "invalid HTTP signature", nil)
 		return
 	}
 
 	shareWith, _, err := getLocalUserID(req.ShareWith)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, h.signatures.diagnostic(err.Error(), "invalid OCM recipient"), nil)
 		return
 	}
 
@@ -134,23 +173,17 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		UserId: &userpb.UserId{OpaqueId: shareWith}, SkipFetchingUserGroups: true,
 	})
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error searching recipient", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error searching recipient", ingressRPCError("GetUser", grpcstatus.Code(err)))
 		return
 	}
-	if userRes.Status.Code != rpc.Code_CODE_OK {
-		reqres.WriteError(w, r, reqres.APIErrorNotFound, "user not found", errors.New(userRes.Status.Message))
+	if code := userRes.GetStatus().GetCode(); code != rpc.Code_CODE_OK {
+		reqres.WriteError(w, r, reqres.APIErrorNotFound, "user not found", ingressRPCError("GetUser", code))
 		return
 	}
 
 	owner, err := getUserIDFromOCMUser(req.Owner)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
-		return
-	}
-
-	sender, err := getUserIDFromOCMUser(req.Sender)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, h.signatures.diagnostic(err.Error(), "invalid OCM owner"), nil)
 		return
 	}
 
@@ -177,13 +210,13 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 
 	createShareResp, err := gatewayClient.CreateOCMCoreShare(ctx, createShareReq)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error creating ocm share", err)
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error creating ocm share", ingressRPCError("CreateOCMCoreShare", grpcstatus.Code(err)))
 		return
 	}
 
-	if createShareResp.Status.Code != rpc.Code_CODE_OK {
+	if code := createShareResp.GetStatus().GetCode(); code != rpc.Code_CODE_OK {
 		// TODO: define errors in the cs3apis
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error creating ocm share", errors.New(createShareResp.Status.Message))
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error creating ocm share", ingressRPCError("CreateOCMCoreShare", code))
 		return
 	}
 
@@ -193,7 +226,10 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		response["recipientDisplayName"] = userRes.User.DisplayName
 	}
 
-	_ = json.NewEncoder(w).Encode(response)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error encoding response", errors.New("EncodeShareResponse failed"))
+		return
+	}
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -240,15 +276,15 @@ func getIDAndMeshProvider(user string) (id, provider string, err error) {
 	return user[:last], user[last+1:], nil
 }
 
-func getCreateShareRequest(r *http.Request) (*createShareRequest, error) {
+func getCreateShareRequest(r *http.Request, complete bool) (*createShareRequest, error) {
 	var req createShareRequest
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err == nil && contentType == "application/json" {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeOCMJSON(r.Body, &req, complete); err != nil {
 			return nil, err
 		}
 	} else {
-		return nil, errors.New("body request not recognised")
+		return nil, errShareMediaType
 	}
 	// validate the request
 	if err := validate.Struct(req); err != nil {

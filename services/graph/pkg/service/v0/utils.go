@@ -639,6 +639,19 @@ func ExtractShareIdFromResourceId(rid *storageprovider.ResourceId) *collaboratio
 	}
 }
 
+// ocmReceivedShareRoot builds the reference that Graph stats for a received grant.
+func ocmReceivedShareRoot(received *ocm.ReceivedShare) *storageprovider.ResourceId {
+	root := "/"
+	if received.GetResourceType() == storageprovider.ResourceType_RESOURCE_TYPE_FILE {
+		root += received.GetName()
+	}
+	return &storageprovider.ResourceId{
+		StorageId: utils.OCMStorageProviderID,
+		SpaceId:   received.GetId().GetOpaqueId(),
+		OpaqueId:  base64.StdEncoding.EncodeToString([]byte(root)),
+	}
+}
+
 func cs3ReceivedOCMSharesToDriveItems(ctx context.Context,
 	logger *log.Logger,
 	gatewayClient gateway.GatewayAPIClient,
@@ -662,22 +675,8 @@ func cs3ReceivedOCMSharesToDriveItems(ctx context.Context,
 		group.Go(func() error {
 			var err error // redeclare
 
-			// for OCM shares the opaqueID is the '/' for shared directories and '/filename' for
-			// file shares
-			resOpaqueID := "/"
-			if receivedShares[0].GetResourceType() == storageprovider.ResourceType_RESOURCE_TYPE_FILE {
-				resOpaqueID += receivedShares[0].GetName()
-			}
-
 			shareStat, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{
-				Ref: &storageprovider.Reference{
-					ResourceId: &storageprovider.ResourceId{
-						// TODO maybe the reference is wrong
-						StorageId: utils.OCMStorageProviderID,
-						SpaceId:   receivedShares[0].GetId().GetOpaqueId(),
-						OpaqueId:  base64.StdEncoding.EncodeToString([]byte(resOpaqueID)),
-					},
-				},
+				Ref: &storageprovider.Reference{ResourceId: ocmReceivedShareRoot(receivedShares[0])},
 			})
 
 			if err := errorcode.FromCS3Status(shareStat.GetStatus(), err); err != nil {

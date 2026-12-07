@@ -27,11 +27,15 @@ import (
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	"github.com/opencloud-eu/reva/v3/internal/ocmnotify"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/client"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/notification"
 	ocmuser "github.com/opencloud-eu/reva/v3/pkg/ocm/user"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
@@ -42,6 +46,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 )
 
 func init() {
@@ -49,13 +54,17 @@ func init() {
 }
 
 type config struct {
-	Driver            string                            `mapstructure:"driver"`
-	Drivers           map[string]map[string]interface{} `mapstructure:"drivers"`
-	TokenExpiration   string                            `mapstructure:"token_expiration"`
-	OCMClientTimeout  int                               `mapstructure:"ocm_timeout"`
-	OCMClientInsecure bool                              `mapstructure:"ocm_insecure"`
-	GatewaySVC        string                            `mapstructure:"gatewaysvc"       validate:"required"`
-	ProviderDomain    string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
+	Driver              string                            `mapstructure:"driver"`
+	Drivers             map[string]map[string]interface{} `mapstructure:"drivers"`
+	TokenExpiration     string                            `mapstructure:"token_expiration"`
+	OCMClientTimeout    int                               `mapstructure:"ocm_timeout"`
+	OCMClientInsecure   bool                              `mapstructure:"ocm_insecure"`
+	HTTPSigPrivatePeers map[string][]string               `mapstructure:"http_sig_private_peers" docs:";Explicit private IP:port addresses allowed for each signed OCM notification peer."`
+	SigningKey          string                            `mapstructure:"signing_key" docs:";Use the same PKCS#8 Ed25519 key as wellknown.ocmprovider.signing_key."`
+	GatewaySVC          string                            `mapstructure:"gatewaysvc"       validate:"required"`
+	ProviderDomain      string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
+
+	Events ocmnotify.EventOptions `mapstructure:"events"`
 
 	tokenExpiration time.Duration
 }
@@ -65,6 +74,9 @@ type service struct {
 	repo            invite.Repository
 	ocmClient       *client.OCMClient
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	contactAttester *notification.ContactAttester
+	contactNotifier *contactNotifier
+	eventStream     events.Stream
 }
 
 func (c *config) ApplyDefaults() {
@@ -102,6 +114,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 	}
 	c.tokenExpiration = p
 
+	var signingKey *httpsig.Key
+	if c.SigningKey != "" {
+		signingKey, err = httpsig.LoadKey(c.SigningKey)
+		if err != nil {
+			return nil, errors.Wrap(err, "load ocminvitemanager.signing_key")
+		}
+	}
+
 	repo, err := getInviteRepository(&c)
 	if err != nil {
 		return nil, err
@@ -112,14 +132,26 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
+	contactNotifier, err := newContactNotifier(&c, signingKey)
+	if err != nil {
+		return nil, err
+	}
+	eventStream, err := c.Events.OpenStream("ocminvitemanager-handler")
+	if err != nil {
+		return nil, err
+	}
+	contactAttester, _ := notification.NewContactAttester(sharedconf.GetJWTSecret(""))
 	service := &service{
 		conf: &c,
 		repo: repo,
-		ocmClient: client.New(&client.Config{
+		ocmClient: client.NewWithSigningKey(&client.Config{
 			Timeout:  time.Duration(c.OCMClientTimeout) * time.Second,
 			Insecure: c.OCMClientInsecure,
-		}),
+		}, signingKey),
 		gatewaySelector: gatewaySelector,
+		contactAttester: contactAttester,
+		contactNotifier: contactNotifier,
+		eventStream:     eventStream,
 	}
 	return service, nil
 }
@@ -129,7 +161,11 @@ func (s *service) Close() error {
 }
 
 func (s *service) UnprotectedEndpoints() []string {
-	return []string{"/cs3.ocm.invite.v1beta1.InviteAPI/AcceptInvite", "/cs3.ocm.invite.v1beta1.InviteAPI/GetAcceptedUser"}
+	return []string{
+		"/cs3.ocm.invite.v1beta1.InviteAPI/AcceptInvite",
+		"/cs3.ocm.invite.v1beta1.InviteAPI/GetAcceptedUser",
+		invitepb.InviteAPI_DeleteAcceptedUser_FullMethodName,
+	}
 }
 
 func (s *service) GenerateInviteToken(ctx context.Context, req *invitepb.GenerateInviteTokenRequest) (*invitepb.GenerateInviteTokenResponse, error) {
@@ -284,11 +320,23 @@ func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRe
 		}, nil
 	}
 
-	remoteUser := req.GetRemoteUser()
-	// we need to use a unique identifier for federated users
+	owner, issued := initiator.GetId(), token.GetUserId()
+	if owner.GetOpaqueId() == "" || owner.GetOpaqueId() != issued.GetOpaqueId() ||
+		(issued.GetIdp() != "" && owner.GetIdp() != issued.GetIdp()) ||
+		(issued.GetTenantId() != "" && owner.GetTenantId() != issued.GetTenantId()) ||
+		(issued.GetType() != 0 && owner.GetType() != issued.GetType()) {
+		return &invitepb.AcceptInviteResponse{
+			Status: status.NewPermissionDenied(ctx, nil, "invite issuer does not match the local user"),
+		}, nil
+	}
+	if req.GetRemoteUser().GetId().GetOpaqueId() == "" {
+		return &invitepb.AcceptInviteResponse{Status: status.NewInvalid(ctx, "missing remote user")}, nil
+	}
+	remoteUser := proto.CloneOf(req.GetRemoteUser())
 	remoteUser.Id = ocmuser.LocalUserFederatedID(remoteUser.Id, "")
+	remoteUser.Id.TenantId = req.GetRemoteUser().GetId().GetTenantId()
 
-	if err := s.repo.AddRemoteUser(ctx, token.GetUserId(), remoteUser); err != nil {
+	if err := s.repo.AddRemoteUser(ctx, owner, remoteUser); err != nil {
 		if !errors.Is(err, invite.ErrUserAlreadyAccepted) {
 			// skip error if user was already accepted
 			return &invitepb.AcceptInviteResponse{
@@ -308,7 +356,7 @@ func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRe
 func (s *service) getUserInfo(ctx context.Context, id *userpb.UserId) (*userpb.User, error) {
 	gw, err := s.gatewaySelector.Next()
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
 	res, err := gw.GetUser(ctx, &userpb.GetUserRequest{
 		UserId: id,
@@ -316,11 +364,11 @@ func (s *service) getUserInfo(ctx context.Context, id *userpb.UserId) (*userpb.U
 	if err != nil {
 		return nil, err
 	}
-	if res.Status.Code != rpcv1beta1.Code_CODE_OK {
-		return nil, errors.New(res.Status.Message)
+	if res.GetStatus() == nil || res.GetStatus().GetCode() != rpcv1beta1.Code_CODE_OK {
+		return nil, errors.New("error resolving local invite issuer")
 	}
 
-	return res.User, nil
+	return res.GetUser(), nil
 }
 
 func isTokenValid(token *invitepb.InviteToken) bool {
@@ -385,8 +433,22 @@ func (s *service) FindAcceptedUsers(ctx context.Context, req *invitepb.FindAccep
 }
 
 func (s *service) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAcceptedUserRequest) (*invitepb.DeleteAcceptedUserResponse, error) {
+	claims, err := s.contactAttester.AuthorizeDelete(ctx, req)
+	if err != nil {
+		return &invitepb.DeleteAcceptedUserResponse{
+			Status: status.NewPermissionDenied(ctx, nil, "invalid contact removal credential"),
+		}, nil
+	}
+	if claims != nil {
+		return &invitepb.DeleteAcceptedUserResponse{Status: s.deleteNotifiedContact(ctx, claims)}, nil
+	}
 	user := ctxpkg.ContextMustGetUser(ctx)
-	if err := s.repo.DeleteRemoteUser(ctx, user.Id, req.RemoteUserId); err != nil {
+	if err := s.deleteLocalContact(ctx, user.Id, req.GetRemoteUserId()); err != nil {
+		if s.contactNotifier != nil {
+			return &invitepb.DeleteAcceptedUserResponse{
+				Status: status.NewStatusFromErrType(ctx, "error deleting remote user", err),
+			}, nil
+		}
 		return &invitepb.DeleteAcceptedUserResponse{
 			Status: status.NewInternal(ctx, "error deleting remote users: "+err.Error()),
 		}, nil

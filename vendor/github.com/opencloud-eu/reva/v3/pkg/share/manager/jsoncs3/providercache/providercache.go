@@ -377,7 +377,7 @@ func (c *Cache) ListSpace(ctx context.Context, storageID, spaceID string) (*Shar
 	}
 
 	shares := &Shares{
-		Shares: maps.Clone(space.Shares),
+		Shares: maps.Clone(space.Shares), //nolint:govet // The inline analyzer cannot handle inferred type parameters here.
 		Etag:   space.Etag,
 	}
 	return shares, nil

@@ -387,6 +387,9 @@ github.com/docker/go-connections/tlsconfig
 # github.com/docker/go-units v0.5.0
 ## explicit
 github.com/docker/go-units
+# github.com/dunglas/httpsfv v1.1.2
+## explicit; go 1.14
+github.com/dunglas/httpsfv
 # github.com/dustin/go-humanize v1.0.1
 ## explicit; go 1.16
 github.com/dustin/go-humanize
@@ -945,9 +948,30 @@ github.com/lestrrat-go/jwx/v3/jwt
 github.com/lestrrat-go/jwx/v3/jwt/internal/errors
 github.com/lestrrat-go/jwx/v3/jwt/internal/types
 github.com/lestrrat-go/jwx/v3/transform
+# github.com/lestrrat-go/jwx/v4 v4.6.0
+## explicit; go 1.26.10
+github.com/lestrrat-go/jwx/v4/cert
+github.com/lestrrat-go/jwx/v4/internal/base64
+github.com/lestrrat-go/jwx/v4/internal/ecutil
+github.com/lestrrat-go/jwx/v4/internal/json
+github.com/lestrrat-go/jwx/v4/internal/keyconv
+github.com/lestrrat-go/jwx/v4/internal/pool
+github.com/lestrrat-go/jwx/v4/internal/tokens
+github.com/lestrrat-go/jwx/v4/jwa
+github.com/lestrrat-go/jwx/v4/jwk
+github.com/lestrrat-go/jwx/v4/jwk/ecdsa
+github.com/lestrrat-go/jwx/v4/jwk/internal/registry
+github.com/lestrrat-go/jwx/v4/jwk/jwkbb
+github.com/lestrrat-go/jwx/v4/jws
+github.com/lestrrat-go/jwx/v4/jws/internal/jwsbb
+github.com/lestrrat-go/jwx/v4/jws/internal/keyalg
+github.com/lestrrat-go/jwx/v4/jws/jwsbb
 # github.com/lestrrat-go/option/v2 v2.0.0
 ## explicit; go 1.23
 github.com/lestrrat-go/option/v2
+# github.com/lestrrat-go/option/v3 v3.0.0-alpha1
+## explicit; go 1.23
+github.com/lestrrat-go/option/v3
 # github.com/libregraph/idm v0.5.0
 ## explicit; go 1.21
 github.com/libregraph/idm
@@ -1352,8 +1376,8 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.0.2-0.20261204154039-80d7b8e06fb8
-## explicit; go 1.26.0
+# github.com/opencloud-eu/reva/v3 v3.0.2-0.20261206122124-05b5d9f16a43
+## explicit; go 1.27.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
 github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/appctx
@@ -1445,6 +1469,7 @@ github.com/opencloud-eu/reva/v3/internal/http/services/reverseproxy
 github.com/opencloud-eu/reva/v3/internal/http/services/sciencemesh
 github.com/opencloud-eu/reva/v3/internal/http/services/sysinfo
 github.com/opencloud-eu/reva/v3/internal/http/services/wellknown
+github.com/opencloud-eu/reva/v3/internal/ocmnotify
 github.com/opencloud-eu/reva/v3/pkg/app
 github.com/opencloud-eu/reva/v3/pkg/app/provider/demo
 github.com/opencloud-eu/reva/v3/pkg/app/provider/loader
@@ -1530,17 +1555,21 @@ github.com/opencloud-eu/reva/v3/pkg/metrics/driver/xcloud
 github.com/opencloud-eu/reva/v3/pkg/metrics/reader
 github.com/opencloud-eu/reva/v3/pkg/mime
 github.com/opencloud-eu/reva/v3/pkg/ocm/client
+github.com/opencloud-eu/reva/v3/pkg/ocm/httpsig
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/json
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/loader
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/memory
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry
+github.com/opencloud-eu/reva/v3/pkg/ocm/notification
+github.com/opencloud-eu/reva/v3/pkg/ocm/notification/peer
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/json
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/loader
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/mentix
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/open
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/registry
+github.com/opencloud-eu/reva/v3/pkg/ocm/providerdomain
 github.com/opencloud-eu/reva/v3/pkg/ocm/share
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/json
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/loader
@@ -1920,7 +1949,7 @@ github.com/segmentio/ksuid
 # github.com/sercand/kuberesolver/v5 v5.1.1
 ## explicit; go 1.18
 github.com/sercand/kuberesolver/v5
-# github.com/sergi/go-diff v1.4.0
+# github.com/sergi/go-diff v1.4.5
 ## explicit; go 1.13
 github.com/sergi/go-diff/diffmatchpatch
 # github.com/sethvargo/go-diceware v0.6.0
@@ -2112,6 +2141,9 @@ github.com/xhit/go-simple-mail/v2
 # github.com/xrash/smetrics v0.0.0-20250705151800-55b8f293f342
 ## explicit; go 1.15
 github.com/xrash/smetrics
+# github.com/yaronf/httpsign v0.6.3
+## explicit; go 1.27.0
+github.com/yaronf/httpsign
 # github.com/yashtewari/glob-intersection v0.2.0
 ## explicit; go 1.17
 github.com/yashtewari/glob-intersection

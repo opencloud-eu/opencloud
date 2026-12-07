@@ -203,6 +203,8 @@ func (s *Server) isMiddlewareEnabled(name string) bool {
 }
 
 func (s *Server) registerServices() error {
+	var receiver interface{ NotificationIngressEnabled() bool }
+	var discovery interface{ AdvertiseNotifications() }
 	for svcName := range s.conf.Services {
 		if s.isServiceEnabled(svcName) {
 			newFunc := global.Services[svcName]
@@ -210,6 +212,13 @@ func (s *Server) registerServices() error {
 			if err != nil {
 				err = errors.Wrapf(err, "http service %s could not be started,", svcName)
 				return err
+			}
+
+			switch svcName {
+			case "ocmd":
+				receiver, _ = svc.(interface{ NotificationIngressEnabled() bool })
+			case "wellknown":
+				discovery, _ = svc.(interface{ AdvertiseNotifications() })
 			}
 
 			// instrument services with opencensus tracing.
@@ -222,6 +231,9 @@ func (s *Server) registerServices() error {
 			message := fmt.Sprintf("http service %s does not exist", svcName)
 			return errors.New(message)
 		}
+	}
+	if receiver != nil && discovery != nil && receiver.NotificationIngressEnabled() {
+		discovery.AdvertiseNotifications()
 	}
 	return nil
 }

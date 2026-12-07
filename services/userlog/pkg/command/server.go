@@ -50,6 +50,12 @@ var _registeredEvents = []events.Unmarshaller{
 	events.ShareRemoved{},
 	events.ShareExpired{},
 
+	// federation related
+	events.OCMCoreShareCreated{},
+	events.OCMCoreShareUpdated{},
+	events.OCMCoreShareDelete{},
+	events.OCMContactRemoved{},
+
 	// misc
 	ocEvents.ResourceMention{},
 }

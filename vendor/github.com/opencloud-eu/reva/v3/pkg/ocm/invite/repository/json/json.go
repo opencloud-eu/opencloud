@@ -21,37 +21,44 @@ package json
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
+	"github.com/gofrs/flock"
+	"github.com/google/renameio/v2"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
 	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry"
+	"github.com/opencloud-eu/reva/v3/pkg/ocm/providerdomain"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
 	"github.com/opencloud-eu/reva/v3/pkg/utils/list"
 	"github.com/pkg/errors"
+	"google.golang.org/protobuf/proto"
 )
 
 type inviteModel struct {
 	File          string
 	Invites       map[string]*invitepb.InviteToken `json:"invites"`
 	AcceptedUsers map[string][]*userpb.User        `json:"accepted_users"`
+	ContactOwners invite.ContactOwners             `json:"contact_owners,omitempty"`
 }
 
 type manager struct {
-	config       *config
-	sync.RWMutex // concurrent access to the file
-	model        *inviteModel
+	file string
 }
+
+var (
+	_ invite.VerifiedContactRepository = (*manager)(nil)
+	_ invite.ExactContactRepository    = (*manager)(nil)
+	_ invite.ContactIdentityRepository = (*manager)(nil)
+)
 
 type config struct {
 	File string `mapstructure:"file"`
@@ -74,40 +81,97 @@ func New(m map[string]interface{}) (invite.Repository, error) {
 		return nil, err
 	}
 
-	// load or create file
-	model, err := loadOrCreate(c.File)
+	if err := os.MkdirAll(filepath.Dir(c.File), 0700); err != nil {
+		return nil, errors.Wrap(err, "error creating the invite storage directory")
+	}
+	file, err := resolveInviteFile(c.File)
 	if err != nil {
-		return nil, errors.Wrap(err, "error loading the file containing the invites")
+		return nil, errors.Wrap(err, "error resolving the invite file")
 	}
-
-	manager := &manager{
-		config: &c,
-		model:  model,
+	mgr := &manager{file: file}
+	unlock, err := mgr.lock(context.Background())
+	if err != nil {
+		return nil, err
 	}
-
-	return manager, nil
+	defer unlock()
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		if err := os.WriteFile(file, []byte("{}"), 0700); err != nil {
+			return nil, errors.Wrap(err, "error creating the invite file")
+		}
+	}
+	if _, err := loadModel(file); err != nil {
+		return nil, errors.Wrap(err, "error loading the invite file")
+	}
+	return mgr, nil
 }
 
-func loadOrCreate(file string) (*inviteModel, error) {
-	_, err := os.Stat(file)
-	if os.IsNotExist(err) {
-		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-			return nil, errors.Wrap(err, "error creating the ocm storage dir: "+filepath.Dir(file))
-		}
-		if err := os.WriteFile(file, []byte("{}"), 0700); err != nil {
-			return nil, errors.Wrap(err, "error creating the invite storage file: "+file)
-		}
-	}
-
-	fd, err := os.OpenFile(file, os.O_CREATE, 0644)
+// Resolve the target before taking the sidecar lock or replacing the JSON file.
+// The last component may be absent, including behind a configured symlink.
+func resolveInviteFile(file string) (string, error) {
+	file, err := filepath.Abs(file)
 	if err != nil {
-		return nil, errors.Wrap(err, "error opening the invite storage file: "+file)
+		return "", err
 	}
-	defer fd.Close()
+	for range 40 {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(file))
+		if err != nil {
+			return "", err
+		}
+		file = filepath.Join(dir, filepath.Base(file))
+		info, err := os.Lstat(file)
+		if os.IsNotExist(err) {
+			return file, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return file, nil
+		}
+		target, err := os.Readlink(file)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		file = target
+	}
+	return "", errors.New("too many symlinks in invite file path")
+}
 
-	data, err := io.ReadAll(fd)
+// The sidecar stays in place while the data file is replaced, so every handle
+// to this repository locks the same path for the entire transaction.
+func (m *manager) lock(ctx context.Context) (func(), error) {
+	sidecar := flock.New(m.file + ".lock")
+	locked, err := sidecar.TryLockContext(ctx, 10*time.Millisecond)
+	if err != nil || !locked {
+		_ = sidecar.Close()
+		if err == nil {
+			err = ctx.Err()
+		}
+		return nil, err
+	}
+	return func() { _ = sidecar.Close() }, nil
+}
+
+func (m *manager) loadLocked(ctx context.Context) (*inviteModel, func(), error) {
+	unlock, err := m.lock(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "error reading the data")
+		return nil, nil, err
+	}
+	model, err := loadModel(m.file)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return model, unlock, nil
+}
+
+func loadModel(file string) (*inviteModel, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, errors.Wrap(err, "error reading the invite file")
 	}
 
 	model := &inviteModel{}
@@ -122,6 +186,10 @@ func loadOrCreate(file string) (*inviteModel, error) {
 		model.AcceptedUsers = make(map[string][]*userpb.User)
 	}
 
+	if model.ContactOwners == nil {
+		model.ContactOwners = make(invite.ContactOwners)
+	}
+
 	model.File = file
 	return model, nil
 }
@@ -132,7 +200,11 @@ func (model *inviteModel) save() error {
 		return errors.Wrap(err, "error encoding invite data to json")
 	}
 
-	if err := os.WriteFile(model.File, data, 0644); err != nil {
+	info, err := os.Stat(model.File)
+	if err != nil {
+		return errors.Wrap(err, "error stating invite data file")
+	}
+	if err := renameio.WriteFile(model.File, data, info.Mode().Perm(), renameio.WithTempDir(filepath.Dir(model.File))); err != nil {
 		return errors.Wrap(err, "error writing invite data to file: "+model.File)
 	}
 
@@ -140,32 +212,35 @@ func (model *inviteModel) save() error {
 }
 
 func (m *manager) AddToken(ctx context.Context, token *invitepb.InviteToken) error {
-	m.Lock()
-	defer m.Unlock()
-
-	m.model.Invites[token.GetToken()] = token
-	if err := m.model.save(); err != nil {
-		return errors.Wrap(err, "json: error saving model")
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer unlock()
+	model.Invites[token.GetToken()] = token
+	return model.save()
 }
 
 func (m *manager) GetToken(ctx context.Context, token string) (*invitepb.InviteToken, error) {
-	m.RLock()
-	defer m.RUnlock()
-
-	if tkn, ok := m.model.Invites[token]; ok {
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if tkn, ok := model.Invites[token]; ok {
 		return tkn, nil
 	}
 	return nil, invite.ErrTokenNotFound
 }
 
 func (m *manager) ListTokens(ctx context.Context, initiator *userpb.UserId) ([]*invitepb.InviteToken, error) {
-	m.RLock()
-	defer m.RUnlock()
-
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	tokens := []*invitepb.InviteToken{}
-	for _, token := range m.model.Invites {
+	for _, token := range model.Invites {
 		if utils.UserEqual(token.UserId, initiator) && !tokenIsExpired(token) {
 			tokens = append(tokens, token)
 		}
@@ -178,33 +253,43 @@ func tokenIsExpired(token *invitepb.InviteToken) bool {
 }
 
 func (m *manager) AddRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUser *userpb.User) error {
-	m.Lock()
-	defer m.Unlock()
-
-	for _, acceptedUser := range m.model.AcceptedUsers[initiator.GetOpaqueId()] {
-		if acceptedUser.Id.GetOpaqueId() == remoteUser.Id.OpaqueId && idpsEqual(acceptedUser.Id.GetIdp(), remoteUser.Id.Idp) {
-			return invite.ErrUserAlreadyAccepted
-		}
+	remote := remoteUser.GetId()
+	if err := invite.ValidateContact(initiator, remote); err != nil {
+		return err
 	}
-
-	m.model.AcceptedUsers[initiator.GetOpaqueId()] = append(m.model.AcceptedUsers[initiator.GetOpaqueId()], remoteUser)
-	if err := m.model.save(); err != nil {
-		return errors.Wrap(err, "json: error saving model")
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer unlock()
+
+	key := initiator.GetOpaqueId()
+	users := model.AcceptedUsers[key]
+	if err := model.ContactOwners.CheckAdmission(initiator, remote, users); err != nil {
+		return err
+	}
+	model.AcceptedUsers[key] = append(users, remoteUser)
+	model.ContactOwners[invite.ContactOwnerKey(key, remote)] = initiator
+	return model.save()
 }
 
 func idpsEqual(idp1, idp2 string) bool {
 	normalizeIDP := func(s string) (string, error) {
+		if host, err := providerdomain.CanonicalOCMHost(s); err == nil {
+			return host, nil
+		}
 		u, err := url.Parse(s)
 		if err != nil {
 			return "", errors.New("could not parse url")
 		}
 
-		if u.Scheme == "" {
-			return strings.ToLower(u.Path), nil // the string is just a hostname
+		if u.Host != "" {
+			return strings.ToLower(u.Host), nil
 		}
-		return strings.ToLower(u.Hostname()), nil
+		if u.Scheme == "" {
+			return strings.ToLower(u.Path), nil
+		}
+		return "", errors.New("could not parse provider authority")
 	}
 
 	domain1, err := normalizeIDP(idp1)
@@ -220,11 +305,16 @@ func idpsEqual(idp1, idp2 string) bool {
 }
 
 func (m *manager) GetRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUserID *userpb.UserId) (*userpb.User, error) {
-	m.RLock()
-	defer m.RUnlock()
-
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	log := appctx.GetLogger(ctx)
-	for _, acceptedUser := range m.model.AcceptedUsers[initiator.GetOpaqueId()] {
+	for _, acceptedUser := range model.AcceptedUsers[initiator.GetOpaqueId()] {
+		if acceptedUser.GetId() == nil {
+			continue
+		}
 		log.Info().Msgf("looking for '%s' at '%s' - considering '%s' at '%s'",
 			remoteUserID.OpaqueId,
 			remoteUserID.Idp,
@@ -239,12 +329,14 @@ func (m *manager) GetRemoteUser(ctx context.Context, initiator *userpb.UserId, r
 }
 
 func (m *manager) FindRemoteUsers(ctx context.Context, initiator *userpb.UserId, query string) ([]*userpb.User, error) {
-	m.RLock()
-	defer m.RUnlock()
-
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	users := []*userpb.User{}
-	for _, acceptedUser := range m.model.AcceptedUsers[initiator.GetOpaqueId()] {
-		if query == "" || userContains(acceptedUser, query) {
+	for _, acceptedUser := range model.AcceptedUsers[initiator.GetOpaqueId()] {
+		if acceptedUser.GetId() != nil && (query == "" || userContains(acceptedUser, query)) {
 			users = append(users, acceptedUser)
 		}
 	}
@@ -257,22 +349,54 @@ func userContains(u *userpb.User, query string) bool {
 		strings.Contains(strings.ToLower(u.Mail), query) || strings.Contains(strings.ToLower(u.Id.OpaqueId), query)
 }
 
-func (m *manager) DeleteRemoteUser(ctx context.Context, initiator *userpb.UserId, remoteUser *userpb.UserId) error {
-	m.Lock()
-	defer m.Unlock()
-
-	acceptedUsers, ok := m.model.AcceptedUsers[initiator.GetOpaqueId()]
-	if !ok {
-		return nil
+func (m *manager) GetContactIdentity(ctx context.Context, local, remote *userpb.UserId) (*userpb.UserId, error) {
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer unlock()
+	return model.ContactOwners.Resolve(local, remote, model.AcceptedUsers[local.GetOpaqueId()])
+}
 
-	for i, user := range acceptedUsers {
-		if (user.Id.GetOpaqueId() == remoteUser.OpaqueId) && (remoteUser.Idp == "" || user.Id.GetIdp() == remoteUser.Idp) {
-			acceptedUsers = list.Remove(acceptedUsers, i)
-			m.model.AcceptedUsers[initiator.GetOpaqueId()] = acceptedUsers
-			_ = m.model.save()
-			return nil
-		}
+func (m *manager) DeleteRemoteUser(ctx context.Context, local, remote *userpb.UserId) error {
+	_, err := m.DeleteRemoteUserWithReceipt(ctx, local, remote)
+	return err
+}
+
+func (m *manager) DeleteRemoteUserWithReceipt(ctx context.Context, local, remote *userpb.UserId) (*invite.RemoteUserRemoval, error) {
+	return m.DeleteVerifiedRemoteUser(ctx, local, remote, invite.ContactRemovalOptions{})
+}
+
+func (m *manager) DeleteVerifiedRemoteUser(ctx context.Context, local, remote *userpb.UserId, options invite.ContactRemovalOptions) (*invite.RemoteUserRemoval, error) {
+	if err := invite.ValidateContact(local, remote); err != nil {
+		return nil, err
 	}
-	return nil
+	model, unlock, err := m.loadLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return model.deleteRemoteUser(local, remote, options)
+}
+
+// deleteRemoteUser operates on the model loaded under the sidecar lock.
+// The caller discards the model when the operation returns.
+func (model *inviteModel) deleteRemoteUser(local, remote *userpb.UserId, options invite.ContactRemovalOptions) (*invite.RemoteUserRemoval, error) {
+	key := local.GetOpaqueId()
+	users := model.AcceptedUsers[key]
+	index, err := model.ContactOwners.SelectRemoval(local, remote, users, options)
+	if err != nil {
+		return nil, err
+	}
+	if index < 0 {
+		return &invite.RemoteUserRemoval{}, nil
+	}
+	stored := users[index].GetId()
+	ownerKey := invite.ContactOwnerKey(key, stored)
+	model.AcceptedUsers[key] = list.Remove(users, index)
+	delete(model.ContactOwners, ownerKey)
+	if err := model.save(); err != nil {
+		return nil, err
+	}
+	return &invite.RemoteUserRemoval{Changed: true, Initiator: proto.CloneOf(local), RemoteUser: stored}, nil
 }
