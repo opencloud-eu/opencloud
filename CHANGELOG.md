@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- [stable-7.2] fix(proxy): refresh user after group synchronization [[#4261](https://github.com/opencloud-eu/opencloud/pull/4261)]
 - [stable-7.2] Backport 3602 [[#3702](https://github.com/opencloud-eu/opencloud/pull/3702)]
 - [stable-7.2] Reindex disabled spaces once they get enabled again [[#3703](https://github.com/opencloud-eu/opencloud/pull/3703)]
 - [stable-7.2] fix(collaboration): use the edit action for Collabora in read/write mode [[#4234](https://github.com/opencloud-eu/opencloud/pull/4234)]
