@@ -27,6 +27,10 @@ var (
 	_registryPasswordEnv = "MICRO_REGISTRY_AUTH_PASSWORD"
 
 	_serviceDelimiter = "@"
+
+	// how often and how fast reconnected checks the bucket before giving up
+	_reconnectProbeAttempts = 5
+	_reconnectProbeBackoff  = 200 * time.Millisecond
 )
 
 func init() {
@@ -146,17 +150,43 @@ func (n *storeregistry) String() string {
 // to do as long as the bucket is still there. If it is gone (a memory bucket on
 // a single server that restarted), a new store creates it again. Its old
 // connection is closed so that it does not stay behind next to the new one.
+// Any other error (JetStream not ready yet, a timeout) is retried a few times
+// and then only logged: the connection and the bucket may well be fine.
 func (n *storeregistry) reconnected(c *nats.Conn) {
-	n.lock.RLock()
-	_, err := n.store.List()
-	n.lock.RUnlock()
-	if err == nil {
-		fmt.Println("reconnected to nats")
-		return
+	var err error
+	for attempt := range _reconnectProbeAttempts {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * _reconnectProbeBackoff)
+		}
+		n.lock.RLock()
+		_, err = n.store.List()
+		n.lock.RUnlock()
+		switch {
+		case err == nil:
+			fmt.Println("reconnected to nats")
+			return
+		case bucketGone(err):
+			n.replaceStore(c)
+			return
+		case !c.IsConnected():
+			// disconnected again, the next reconnect checks again
+			return
+		}
 	}
+	fmt.Printf("reconnected to nats, but cannot check the registry bucket: %v\n", err)
+}
 
+// bucketGone reports whether err means that the registry bucket no longer
+// exists on the server, as opposed to a temporary failure.
+func bucketGone(err error) bool {
+	return errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, nats.ErrBucketNotFound)
+}
+
+// replaceStore creates a new store, which creates the bucket again, and closes
+// the old connection c.
+func (n *storeregistry) replaceStore(c *nats.Conn) {
 	n.retired.Store(c, struct{}{})
-	err = n.Init()
+	err := n.Init()
 	if err != nil {
 		fmt.Println("cannot reconnect to nats")
 		os.Exit(1)
