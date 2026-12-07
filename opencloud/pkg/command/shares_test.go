@@ -31,10 +31,11 @@ var statusOK = &rpc.Status{Code: rpc.Code_CODE_OK}
 
 type fakeStorageProvider struct {
 	provider.UnimplementedProviderAPIServer
-	mu      sync.Mutex
-	grants  map[string][]*provider.Grant
-	listErr bool
-	removed []*provider.Grant
+	mu         sync.Mutex
+	grants     map[string][]*provider.Grant
+	listErr    bool
+	removeCode rpc.Code
+	removed    []*provider.Grant
 }
 
 func (f *fakeStorageProvider) ListGrants(_ context.Context, req *provider.ListGrantsRequest) (*provider.ListGrantsResponse, error) {
@@ -47,6 +48,9 @@ func (f *fakeStorageProvider) ListGrants(_ context.Context, req *provider.ListGr
 func (f *fakeStorageProvider) RemoveGrant(_ context.Context, req *provider.RemoveGrantRequest) (*provider.RemoveGrantResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeCode != rpc.Code_CODE_OK {
+		return &provider.RemoveGrantResponse{Status: &rpc.Status{Code: f.removeCode, Message: "boom"}}, nil
+	}
 	f.removed = append(f.removed, req.GetGrant())
 	return &provider.RemoveGrantResponse{Status: statusOK}, nil
 }
@@ -85,13 +89,16 @@ func shareFor(id string, g *provider.Grant) *collaboration.Share {
 }
 
 type fixture struct {
-	storage       *fakeStorageProvider
-	shares        map[string][]*collaboration.Share
-	shareErr      map[string]bool
-	spaceListErr  bool
-	noProviders   bool
-	mu            sync.Mutex
-	removedShares []string
+	storage         *fakeStorageProvider
+	shares          map[string][]*collaboration.Share
+	shareErr        map[string]bool
+	spaceListErr    bool
+	noProviders     bool
+	unknownUsers    map[string]bool
+	userLookupErr   bool
+	removeShareCode rpc.Code
+	mu              sync.Mutex
+	removedShares   []string
 
 	gatewaySelector  pool.Selectable[gateway.GatewayAPIClient]
 	registrySelector pool.Selectable[storageregistry.RegistryAPIClient]
@@ -101,7 +108,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{
-		storage: &fakeStorageProvider{grants: map[string][]*provider.Grant{
+		storage: &fakeStorageProvider{removeCode: rpc.Code_CODE_OK, grants: map[string][]*provider.Grant{
 			"space": {userGrant("root-user")},
 			"file":  {userGrant("alice"), userGrant("bob")},
 		}},
@@ -109,8 +116,10 @@ func newFixture(t *testing.T) *fixture {
 			"file": {shareFor("s1", userGrant("alice"))},
 			"dir":  {shareFor("s2", groupGrant("devs"))},
 		},
-		shareErr: map[string]bool{},
-		revaOpts: []pool.Option{pool.WithRegistry(nil)},
+		shareErr:        map[string]bool{},
+		unknownUsers:    map[string]bool{},
+		removeShareCode: rpc.Code_CODE_OK,
+		revaOpts:        []pool.Option{pool.WithRegistry(nil)},
 		spaces: []*provider.StorageSpace{{
 			Id:   &provider.StorageSpaceId{OpaqueId: "storage$space"},
 			Name: "test",
@@ -150,7 +159,17 @@ func newFixture(t *testing.T) *fixture {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.removedShares = append(f.removedShares, req.GetRef().GetId().GetOpaqueId())
-			return &collaboration.RemoveShareResponse{Status: statusOK}, nil
+			return &collaboration.RemoveShareResponse{Status: &rpc.Status{Code: f.removeShareCode}}, nil
+		}).Maybe()
+	gw.EXPECT().GetUser(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req *userpb.GetUserRequest, _ ...grpc.CallOption) (*userpb.GetUserResponse, error) {
+			switch {
+			case f.userLookupErr:
+				return &userpb.GetUserResponse{Status: &rpc.Status{Code: rpc.Code_CODE_INTERNAL, Message: "boom"}}, nil
+			case f.unknownUsers[req.GetUserId().GetOpaqueId()]:
+				return &userpb.GetUserResponse{Status: &rpc.Status{Code: rpc.Code_CODE_NOT_FOUND}}, nil
+			}
+			return &userpb.GetUserResponse{Status: statusOK, User: &userpb.User{Id: req.GetUserId()}}, nil
 		}).Maybe()
 
 	reg := cs3mocks.NewStorageRegistryAPIClient(t)
@@ -258,6 +277,45 @@ func TestScanAndCleanOrphansForSpaces(t *testing.T) {
 		require.ElementsMatch(t, []string{"alice", "bob"}, removedUsers(f.storage.removed))
 	})
 
+	t.Run("grants of users the user provider does not know are left alone", func(t *testing.T) {
+		f := newFixture(t)
+		fed := userGrant("federated")
+		fed.Grantee.GetUserId().Type = userpb.UserType_USER_TYPE_PRIMARY
+		f.storage.grants["file"] = append(f.storage.grants["file"], fed)
+		f.unknownUsers["federated"] = true
+		stats := f.scan(false)
+		require.Equal(t, 1, stats.UnknownUsers)
+		require.Equal(t, 1, stats.OrphanDeleted)
+		require.Equal(t, []string{"bob"}, removedUsers(f.storage.removed))
+	})
+
+	t.Run("force keeps the grants of unknown users", func(t *testing.T) {
+		f := newFixture(t)
+		f.shareErr["file"] = true
+		f.unknownUsers["alice"] = true
+		stats := f.scanWith(orphanScanArgs{ResourceID: rid("file"), Force: true})
+		require.Equal(t, 1, stats.UnknownUsers)
+		require.Equal(t, []string{"bob"}, removedUsers(f.storage.removed))
+	})
+
+	t.Run("a failing user lookup leaves the grant alone", func(t *testing.T) {
+		f := newFixture(t)
+		f.userLookupErr = true
+		stats := f.scan(false)
+		require.Equal(t, 1, stats.Unverified)
+		require.Equal(t, 0, stats.OrphanCandidates)
+		require.Empty(t, f.storage.removed)
+	})
+
+	t.Run("a grant the storage refuses to remove counts as error", func(t *testing.T) {
+		f := newFixture(t)
+		f.storage.removeCode = rpc.Code_CODE_PERMISSION_DENIED
+		stats := f.scan(false)
+		require.Equal(t, 1, stats.OrphanCandidates)
+		require.Equal(t, 0, stats.OrphanDeleted)
+		require.Equal(t, 1, stats.OrphanDeleteErrors)
+	})
+
 	t.Run("force without a resource id removes nothing", func(t *testing.T) {
 		f := newFixture(t)
 		f.shareErr["file"] = true
@@ -273,6 +331,22 @@ func TestPostprocessCleanReverseOrphans(t *testing.T) {
 		stats := f.reverse(false)
 		require.Equal(t, 1, stats.Deleted)
 		require.Equal(t, []string{"s2"}, f.removedShares)
+	})
+
+	t.Run("the NOT_FOUND of the missing grant counts as removed", func(t *testing.T) {
+		f := newFixture(t)
+		f.removeShareCode = rpc.Code_CODE_NOT_FOUND
+		stats := f.reverse(false)
+		require.Equal(t, 1, stats.Deleted)
+		require.Equal(t, 0, stats.Errors)
+	})
+
+	t.Run("a share that cannot be removed counts as error", func(t *testing.T) {
+		f := newFixture(t)
+		f.removeShareCode = rpc.Code_CODE_INTERNAL
+		stats := f.reverse(false)
+		require.Equal(t, 0, stats.Deleted)
+		require.Equal(t, 1, stats.Errors)
 	})
 
 	t.Run("a resource id limits the pass to that resource", func(t *testing.T) {

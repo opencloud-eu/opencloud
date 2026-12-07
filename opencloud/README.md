@@ -87,9 +87,10 @@ Notes:
 - `--space-id` limits the scan to one space and takes the full space id, e.g. `d419032c-65b9-4f4e-b1e4-0c69a946181d\$44b5a63b-540c-4002-a674-0e9c833bbe49`; omit it to scan all spaces.
 - `--resource-id` limits the scan to one resource; it can't be combined with `--space-id`.
 - With `--dry-run=false`, shares of deleted resources are removed from the whole share manager first (like `opencloud shares cleanup`), even when the scan is limited with `--space-id` or `--resource-id`.
-- Grants whose resource shares could not be listed are reported as `UNVERIFIED` and left alone. `--force` removes them anyway, and only works together with `--resource-id`: it removes every user and group grant of that resource, since there are no shares to compare them with.
+- Grants whose resource shares could not be listed are reported as `UNVERIFIED` and left alone. `--force` removes them anyway, and only works together with `--resource-id`: it removes every group grant and every grant of a local user of that resource, since there are no shares to compare them with.
 - `--shares-without-grants` also reports shares that have no storage grant for their grantee, and removes them with `--dry-run=false`. It lists the shares of each space once from the jsoncs3 share manager, so it is only available with that driver. Space memberships and expired shares are left alone.
-- Public links are not touched.
+- Grants of users that the user provider does not know are reported as `SKIP(unknown user, e.g. OCM share)` and left alone, also with `--force`. OCM shares add such a grant for their federated grantee, and they have no user share to compare it with. Grants of deleted users are left alone too.
+- Public links and OCM shares are not touched.
 
 ### Revisions CLI
 

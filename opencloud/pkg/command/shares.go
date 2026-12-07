@@ -33,6 +33,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -305,17 +306,15 @@ func cleanOrphanedGrants(cmd *cobra.Command, cfg *config.Config) error {
 	})
 	fmt.Printf("Summary: %d space(s), %d node(s) visited, %d nodes with grants, %d grants total\n", len(spaces), stats.TotalNodes, stats.TotalNodesWithGrants, stats.TotalGrants)
 	if stats.Unverified > 0 {
-		fmt.Printf("Unverified: %d grant(s) skipped because the shares of their resource could not be listed\n", stats.Unverified)
+		fmt.Printf("Unverified: %d grant(s) skipped because the shares of their resource or their grantee could not be looked up\n", stats.Unverified)
+	}
+	if stats.UnknownUsers > 0 {
+		fmt.Printf("Unknown users: %d grant(s) of users that are not local users skipped, e.g. of OCM shares\n", stats.UnknownUsers)
 	}
 	if dryRun {
 		fmt.Println("Dry run mode: no grants were modified")
 	} else {
 		fmt.Printf("Orphans: %d candidate(s), %d removed, %d errors\n", stats.OrphanCandidates, stats.OrphanDeleted, stats.OrphanDeleteErrors)
-		if stats.OrphanDeleted > 0 {
-			if err := cleanupStaleShares(serviceUserCtx, cfg); err != nil {
-				return configlog.ReturnError(err)
-			}
-		}
 	}
 
 	if !sharesWithoutGrants {
@@ -354,6 +353,7 @@ type OrphanStats struct {
 	OrphanDeleted        int
 	OrphanDeleteErrors   int
 	Unverified           int
+	UnknownUsers         int
 }
 
 // ReverseOrphanStats aggregates counters for the reverse orphan scan pass.
@@ -396,6 +396,7 @@ func scanAndCleanOrphansForSpaces(
 	args orphanScanArgs,
 ) OrphanStats {
 	stats := OrphanStats{}
+	localUsers := make(map[string]bool)
 	for idx, space := range args.Spaces {
 		rootResourceID := space.GetRoot()
 		identifier := describeSpace(space)
@@ -471,6 +472,19 @@ func scanAndCleanOrphansForSpaces(
 				}
 				if hasMatchingShareForGrant(shares, g) {
 					continue
+				}
+				if g.GetGrantee().GetType() == provider.GranteeType_GRANTEE_TYPE_USER {
+					local, err := isLocalUser(ctx, args.GatewaySelector, g.GetGrantee().GetUserId(), localUsers)
+					switch {
+					case err != nil:
+						fmt.Printf("    UNVERIFIED: %s (user lookup failed: %v)\n", describeGrant(g), err)
+						stats.Unverified++
+						continue
+					case !local:
+						fmt.Printf("    SKIP(unknown user, e.g. OCM share): %s\n", describeGrant(g))
+						stats.UnknownUsers++
+						continue
+					}
 				}
 				stats.OrphanCandidates++
 				if args.DryRun {
@@ -644,10 +658,39 @@ func removeShare(ctx context.Context, gatewaySelector pool.Selectable[gateway.Ga
 	if err != nil {
 		return err
 	}
-	if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK, rpc.Code_CODE_NOT_FOUND:
+		// the gateway removes the share before its grant and passes on the NOT_FOUND of the missing grant
+		return nil
+	default:
 		return fmt.Errorf("remove share failed: %s", res.GetStatus().GetMessage())
 	}
-	return nil
+}
+
+// isLocalUser tells whether the user provider knows the user. Grants of users it
+// does not know, like the federated grantees of OCM shares, have no user share.
+func isLocalUser(ctx context.Context, gatewaySelector pool.Selectable[gateway.GatewayAPIClient], id *userpb.UserId, cache map[string]bool) (bool, error) {
+	key := id.GetType().String() + ":" + utils.CanonicalUserID(id)
+	if local, ok := cache[key]; ok {
+		return local, nil
+	}
+	client, err := gatewaySelector.Next()
+	if err != nil {
+		return false, err
+	}
+	res, err := client.GetUser(ctx, &userpb.GetUserRequest{UserId: id, SkipFetchingUserGroups: true})
+	if err != nil {
+		return false, err
+	}
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK:
+		cache[key] = true
+	case rpc.Code_CODE_NOT_FOUND:
+		cache[key] = false
+	default:
+		return false, fmt.Errorf("get user failed: %s", res.GetStatus().GetMessage())
+	}
+	return cache[key], nil
 }
 
 // resourceIDEqual compares two provider.ResourceId values by fields.
@@ -782,11 +825,13 @@ func removeGrantForResource(ctx context.Context, registrySelector pool.Selectabl
 		if err != nil {
 			return err
 		}
-		_, err = provClient.RemoveGrant(ctx, &provider.RemoveGrantRequest{Ref: ref, Grant: grant})
+		res, err := provClient.RemoveGrant(ctx, &provider.RemoveGrantRequest{Ref: ref, Grant: grant})
 		if err != nil {
 			return err
 		}
-		// We consider success on first provider answering OK
+		if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+			return fmt.Errorf("remove grant failed: %s: %s", res.GetStatus().GetCode(), res.GetStatus().GetMessage())
+		}
 		return nil
 	}
 	return errors.New("no provider with address")
