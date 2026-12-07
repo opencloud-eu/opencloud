@@ -519,16 +519,58 @@ func (d *driver) GetLock(ctx context.Context, ref *provider.Reference) (*provide
 		return nil, err
 	}
 
-	token, err := client.GetLock(rel)
+	// client.GetLock is no use here: its PROPFIND doesn't ask for
+	// lockdiscovery. We ask for getetag as well because a server without a
+	// lock answers lockdiscovery with a 404 propstat, and gowebdav fails the
+	// stat when the 200 propstat is missing.
+	info, err := client.StatWithProps(rel, []string{"lockdiscovery", "getetag"})
 	if err != nil {
 		return nil, err
 	}
-	// gowebdav formats a missing lockdiscovery property as "<nil>"
-	if token == "" || token == "<nil>" {
-		return nil, errtypes.NotFound("no lock found")
+
+	props, ok := info.Sys().(gowebdav.Props)
+	if !ok {
+		return nil, errtypes.InternalError("could not get webdav props")
 	}
 
-	return &provider.Lock{LockId: token, Type: provider.LockType_LOCK_TYPE_EXCL}, nil
+	lock := parseLockDiscovery(props)
+	if lock == nil {
+		return nil, errtypes.NotFound("no lock found")
+	}
+	return lock, nil
+}
+
+// parseLockDiscovery returns the active lock of a lockdiscovery property, or
+// nil when the resource isn't locked. gowebdav keeps the inner XML of the
+// property as a string, and renders a missing property as "<nil>".
+func parseLockDiscovery(props gowebdav.Props) *provider.Lock {
+	raw := props.GetString(xml.Name{Space: "DAV:", Local: "lockdiscovery"})
+
+	// The tags carry the prefix of the server's response (d:, D:, ...),
+	// which isn't bound in the inner XML, so the struct matches on the local
+	// names only.
+	var activeLock struct {
+		LockScope struct {
+			Exclusive *struct{} `xml:"exclusive"`
+			Shared    *struct{} `xml:"shared"`
+		} `xml:"lockscope"`
+		LockToken struct {
+			Href string `xml:"href"`
+		} `xml:"locktoken"`
+	}
+	if err := xml.Unmarshal([]byte(raw), &activeLock); err != nil {
+		return nil
+	}
+	token := strings.TrimSpace(activeLock.LockToken.Href)
+	if token == "" {
+		return nil
+	}
+
+	lockType := provider.LockType_LOCK_TYPE_EXCL
+	if activeLock.LockScope.Shared != nil && activeLock.LockScope.Exclusive == nil {
+		lockType = provider.LockType_LOCK_TYPE_SHARED
+	}
+	return &provider.Lock{LockId: token, Type: lockType}
 }
 
 func (d *driver) RefreshLock(ctx context.Context, ref *provider.Reference, lock *provider.Lock, existingLockID string) error {
