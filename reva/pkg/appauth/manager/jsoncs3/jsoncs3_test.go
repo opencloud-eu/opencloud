@@ -303,6 +303,21 @@ var _ = Describe("Jsoncs3", func() {
 				md.AssertNumberOfCalls(GinkgoT(), "Download", 2)
 			})
 
+			It("keeps the cached token ID independent of the returned password", func() {
+				dlRes := &metadata.DownloadResponse{Content: content}
+				md.EXPECT().Download(mock.Anything, mock.Anything).Return(dlRes, nil).Times(2)
+				userID := &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}
+
+				pw, err := manager.GetAppPassword(ctx, userID, "password")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(pw.Password).To(Equal("existing-id"))
+				pw.Password = ""
+
+				pw, err = manager.GetAppPassword(ctx, userID, "password")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(pw.Password).To(Equal("existing-id"))
+			})
+
 			It("Removes the cached result when the password is invalidated", func() {
 				dlRes := &metadata.DownloadResponse{Content: content}
 				md.EXPECT().Download(mock.Anything, mock.Anything).Return(dlRes, nil).Times(3)

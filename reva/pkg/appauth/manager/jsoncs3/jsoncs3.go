@@ -46,7 +46,7 @@ type manager struct {
 	store               *metadatacache.Store[string, map[string]*apppb.AppPassword]
 	generator           PasswordGenerator
 	uTimeUpdateInterval time.Duration
-	authCache           *expirable.LRU[string, *apppb.AppPassword]
+	authCache           *expirable.LRU[string, string] // cache key to token ID
 	initialized         bool
 }
 
@@ -144,7 +144,7 @@ func NewWithOptions(mds metadata.Storage, generator PasswordGenerator, uTimeUpda
 		store:               store,
 		generator:           generator,
 		uTimeUpdateInterval: uTimeUpdateInterval,
-		authCache:           expirable.NewLRU[string, *apppb.AppPassword](0, nil, defaultCacheTTL),
+		authCache:           expirable.NewLRU[string, string](0, nil, defaultCacheTTL),
 	}, nil
 }
 
@@ -324,12 +324,12 @@ func (m *manager) GetAppPassword(ctx context.Context, user *userpb.UserId, secre
 	// A cached authentication result avoids recomputing the Argon2id hash, but
 	// the token ID still needs to be validated against synchronized storage.
 	cacheKey := createAuthCacheKey(user.GetOpaqueId(), secret)
-	cached, cacheHit := m.authCache.Get(cacheKey)
+	cachedID, cacheHit := m.authCache.Get(cacheKey)
 
 	err := m.store.Update(ctx, user.GetOpaqueId(), false, func(a map[string]*apppb.AppPassword) (map[string]*apppb.AppPassword, bool, error) {
 		matchedPw = nil
 		if cacheHit {
-			matchedID = cached.Password
+			matchedID = cachedID
 			matchedPw = a[matchedID]
 		} else {
 			for id, pw := range a {
@@ -370,28 +370,26 @@ func (m *manager) GetAppPassword(ctx context.Context, user *userpb.UserId, secre
 		return nil, err
 	}
 
-	// Return a clone with the ID in the password field so the cached entry
-	// is not corrupted.
+	// Return a clone with the ID in the password field without modifying
+	// the stored password hash.
 	result := proto.Clone(matchedPw).(*apppb.AppPassword)
 	result.Password = matchedID
 	if !cacheHit {
-		m.authCache.Add(cacheKey, result)
+		m.authCache.Add(cacheKey, matchedID)
 	}
 
 	return result, nil
 }
 
-// removeFromAuthCache removes the cached entry matching the app password.
-// secretOrIdis actually a password which is coming to the InvalidateAppPassword method
-// and then is propagated here, just keeped the same naming
+// removeFromAuthCache removes the cached entry matching the secret or token ID.
 func (m *manager) removeFromAuthCache(userID, secretOrId string) {
 	key := createAuthCacheKey(userID, secretOrId)
 	if m.authCache.Remove(key) {
 		return
 	}
 	for _, k := range m.authCache.Keys() {
-		v, ok := m.authCache.Peek(k)
-		if ok && v.Password == secretOrId {
+		id, ok := m.authCache.Peek(k)
+		if ok && id == secretOrId {
 			m.authCache.Remove(k)
 		}
 	}
