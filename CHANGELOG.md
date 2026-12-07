@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- [stable-9.1] fix(proxy): refresh user after group synchronization [[#4263](https://github.com/opencloud-eu/opencloud/pull/4263)]
 - [stable-9.1] fix(collaboration): use the edit action for Collabora in read/write mode [[#4233](https://github.com/opencloud-eu/opencloud/pull/4233)]
 - [stable-9.1] fix(graph): hide private user attributes from other users [[#4059](https://github.com/opencloud-eu/opencloud/pull/4059)]
 
