@@ -1,14 +1,10 @@
 # Changelog
 
-## [10.0.0](https://github.com/opencloud-eu/opencloud/releases/tag/v10.0.0) - 2026-12-07
+## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-07
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @JammingBen, @RyoKusnadi, @aduffeck, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @junkerderprovinz, @maki5, @micbar, @michaelstingl, @pbleser-oc, @rhafer, @v-scharf, @zerox80
-
-### 💥 Breaking changes
-
-- feat(webdav)!: drop the built-in audio and GeoGebra extractors [[#4199](https://github.com/opencloud-eu/opencloud/pull/4199)]
+@AlexAndBear, @JammingBen, @RyoKusnadi, @aduffeck, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @harrismalik, @junkerderprovinz, @maki5, @micbar, @michaelstingl, @pbleser-oc, @rhafer, @v-scharf, @zerox80
 
 ### ✨ Features
 
