@@ -1355,7 +1355,7 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.1.0
+# github.com/opencloud-eu/reva/v3 v3.1.0 => github.com/pbleser-oc/reva/v3 v3.0.0-20261208230259-9443466fd148
 ## explicit; go 1.26.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
@@ -1505,6 +1505,7 @@ github.com/opencloud-eu/reva/v3/pkg/group/manager/loader
 github.com/opencloud-eu/reva/v3/pkg/group/manager/null
 github.com/opencloud-eu/reva/v3/pkg/group/manager/registry
 github.com/opencloud-eu/reva/v3/pkg/logger
+github.com/opencloud-eu/reva/v3/pkg/logsafe
 github.com/opencloud-eu/reva/v3/pkg/mentix
 github.com/opencloud-eu/reva/v3/pkg/mentix/accservice
 github.com/opencloud-eu/reva/v3/pkg/mentix/config
@@ -2709,3 +2710,4 @@ stash.kopano.io/kgol/rndm
 # github.com/unrolled/secure => github.com/opencloud-eu/secure v0.0.0-20260312082735-b6f5cb2244e4
 # go-micro.dev/v4 => github.com/butonic/go-micro/v4 v4.11.4-0.20260929213538-cd412c159a26
 # github.com/go-micro/plugins/v4/store/nats-js-kv => github.com/opencloud-eu/go-micro-plugins/v4/store/nats-js-kv v0.0.0-20250512152754-23325793059a
+# github.com/opencloud-eu/reva/v3 => github.com/pbleser-oc/reva/v3 v3.0.0-20261208230259-9443466fd148
