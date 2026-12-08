@@ -1,22 +1,21 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/reva/v3/pkg/bytesize"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
 	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"go.opentelemetry.io/otel/trace"
@@ -24,14 +23,9 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/generators"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/metrics"
+	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/queue"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/scanners"
-)
-
-var (
-	// ErrFatal is returned when a fatal error occurs, and we want to exit.
-	ErrFatal = errors.New("fatal error")
-	// ErrEvent is returned when something went wrong with a specific event.
-	ErrEvent = errors.New("event error")
 )
 
 // Scanner is an abstraction for the actual virus scan
@@ -88,6 +82,15 @@ func NewAntivirus(cfg *config.Config, logger log.Logger, tracerProvider trace.Tr
 		av.maxScanSize = b.Bytes()
 	}
 
+	if cfg.PriorityLargeFileSize != "" {
+		b, err := bytesize.Parse(cfg.PriorityLargeFileSize)
+		if err != nil {
+			return av, err
+		}
+
+		av.largeScanSize = b.Bytes()
+	}
+
 	return av, nil
 }
 
@@ -98,6 +101,7 @@ type Antivirus struct {
 	scanner        Scanner
 	outcome        events.PostprocessingOutcome
 	maxScanSize    uint64
+	largeScanSize  uint64
 	tracerProvider trace.TracerProvider
 
 	client  *http.Client
@@ -105,26 +109,31 @@ type Antivirus struct {
 	stopped *atomic.Bool
 }
 
+const (
+	// consumerGroup is the consumer of the main event queue.
+	consumerGroup = "antivirus-pull"
+	// legacyConsumerGroup is the push consumer of earlier versions, which
+	// can't be turned into a pull consumer.
+	legacyConsumerGroup = "antivirus"
+	// retryDelay is the delay before an event that could not be queued is
+	// retried.
+	retryDelay = time.Second
+	// publishAttempts is how often the outcome of a scan is published before
+	// the scan is given up and repeated later.
+	publishAttempts = 3
+)
+
 // Run runs the service
 func (av Antivirus) Run() error {
-	eventsCfg := av.config.Events
-
-	var rootCAPool *x509.CertPool
-	if av.config.Events.TLSRootCACertificate != "" {
-		rootCrtFile, err := os.Open(eventsCfg.TLSRootCACertificate)
-		if err != nil {
-			return err
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-av.stopCh:
+			cancel()
+		case <-ctx.Done():
 		}
-
-		var certBytes bytes.Buffer
-		if _, err := io.Copy(&certBytes, rootCrtFile); err != nil {
-			return err
-		}
-
-		rootCAPool = x509.NewCertPool()
-		rootCAPool.AppendCertsFromPEM(certBytes.Bytes())
-		av.config.Events.TLSInsecure = false
-	}
+	}()
 
 	connName := generators.GenerateConnectionName(av.config.Service.Name, generators.NTypeBus)
 	natsStream, err := stream.NatsFromConfig(connName, false, stream.NatsConfig(av.config.Events))
@@ -132,69 +141,119 @@ func (av Antivirus) Run() error {
 		return err
 	}
 
-	ch, err := events.Consume(natsStream, "antivirus", events.StartPostprocessingStep{})
+	rawConfig := raw.Config{
+		Endpoint:             av.config.Events.Endpoint,
+		Cluster:              av.config.Events.Cluster,
+		TLSInsecure:          av.config.Events.TLSInsecure,
+		TLSRootCACertificate: av.config.Events.TLSRootCACertificate,
+		EnableTLS:            av.config.Events.EnableTLS,
+		AuthUsername:         av.config.Events.AuthUsername,
+		AuthPassword:         av.config.Events.AuthPassword,
+	}
+	js, err := raw.JetStream(ctx, connName, rawConfig)
+	if err != nil {
+		return err
+	}
+	defer js.Conn().Close()
+	scans, err := queue.New(ctx, js, queue.Options{
+		Prioritize:    av.config.PriorityEnabled,
+		MaxHighScans:  av.config.PriorityMaxOutstandingJobs,
+		LargeScanSize: av.largeScanSize,
+		Replicas:      av.config.QueueReplicas,
+	}, av.log, metrics.New())
 	if err != nil {
 		return err
 	}
 
-	wg := sync.WaitGroup{}
-	for range av.config.Workers {
-		wg.Go(func() {
-
-		EventLoop:
-			for {
-				select {
-				case e, ok := <-ch:
-					if !ok {
-						break EventLoop
-					}
-
-					err := av.processEvent(e, natsStream)
-					if err != nil {
-						switch {
-						case errors.Is(err, ErrFatal):
-							av.log.Fatal().Err(err).Msg("fatal error - exiting")
-						case errors.Is(err, ErrEvent):
-							av.log.Error().Err(err).Msg("continuing")
-						default:
-							av.log.Fatal().Err(err).Msg("unknown error - exiting")
-						}
-					}
-
-					if av.stopped.Load() {
-						break EventLoop
-					}
-				case <-av.stopCh:
-					break EventLoop
-				}
-			}
-		})
+	bus, err := raw.FromConfig(ctx, connName, rawConfig)
+	if err != nil {
+		return err
+	}
+	evs, err := bus.Consume(consumerGroup, events.StartPostprocessingStep{})
+	if err != nil {
+		return err
+	}
+	// The consumer of earlier versions would still receive every scan request:
+	// an instance of an earlier version would scan the files a second time, and
+	// one started again after a downgrade would scan all files since the
+	// upgrade.
+	if err := js.DeleteConsumer(ctx, events.MainQueueName, legacyConsumerGroup); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		av.log.Error().Err(err).Msg("cannot delete the consumer of earlier versions, delete it with 'nats consumer rm main-queue antivirus'")
 	}
 
+	// a single goroutine queues the scan requests, so that a user can't get
+	// more scans into the high-priority lane than allowed
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case e := <-evs:
+				av.enqueue(ctx, scans, e)
+			}
+		}
+	})
+
+	scans.Run(ctx, av.config.Workers, av.config.HighPriorityReservedWorkers, func(ctx context.Context, job queue.Job) error {
+		return av.processJob(ctx, job, natsStream)
+	})
 	wg.Wait()
 
 	return nil
 }
 
+// Close stops the service. Run returns once the started scans are finished.
 func (av Antivirus) Close() {
 	if av.stopped.CompareAndSwap(false, true) {
 		close(av.stopCh)
 	}
 }
 
-func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
-	ctx, span := av.tracerProvider.Tracer("antivirus").Start(e.GetTraceContext(context.Background()), "processEvent")
+// enqueue moves a virus scan request from the main event queue into the scan
+// queue. The event is only acknowledged once the scan is queued, and queuing
+// a redelivered event again has no effect.
+func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, e raw.Event) {
+	ev, ok := e.Event.Event.(events.StartPostprocessingStep)
+	if !ok || ev.StepToStart != events.PPStepAntivirus {
+		if err := e.Ack(); err != nil {
+			av.log.Error().Err(err).Msg("cannot acknowledge event")
+		}
+		return
+	}
+
+	priority, err := scans.Enqueue(ctx, queue.Job{
+		ID:          e.ID,
+		TraceParent: e.TraceParent,
+		InitiatorID: e.InitiatorID,
+		Event:       ev,
+	}, av.scanSize(ev.Filesize))
+	if err != nil {
+		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot queue virus scan, retrying")
+		if err := e.NakWithDelay(retryDelay); err != nil {
+			av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot release event")
+		}
+		return
+	}
+	if err := e.Ack(); err != nil {
+		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot acknowledge queued virus scan")
+	}
+	av.log.Debug().Str("uploadid", ev.UploadID).Str("priority", string(priority)).Msg("Queued virus scan.")
+}
+
+// processJob scans the file of a queued job and publishes the outcome. An error
+// means that the outcome could not be published, and the scan is retried.
+func (av Antivirus) processJob(ctx context.Context, job queue.Job, s events.Publisher) error {
+	e := events.Event{TraceParent: job.TraceParent}
+	ctx = ctxpkg.ContextSetInitiator(e.GetTraceContext(ctx), job.InitiatorID)
+	ctx, span := av.tracerProvider.Tracer("antivirus").Start(ctx, "processEvent")
 	defer span.End()
 	av.log.Info().Str("traceID", span.SpanContext().TraceID().String()).Msg("TraceID")
 
-	ev := e.Event.(events.StartPostprocessingStep)
-	if ev.StepToStart != events.PPStepAntivirus {
-		return nil
-	}
-
+	ev := job.Event
 	if av.config.DebugScanOutcome != "" {
 		av.log.Warn().Str("antivir, clamav", ">>>>>>> ANTIVIRUS_DEBUG_SCAN_OUTCOME IS SET NO ACTUAL VIRUS SCAN IS PERFORMED!").Send()
-		if err := events.Publish(ctx, s, events.PostprocessingStepFinished{
+		return av.publish(ctx, s, events.PostprocessingStepFinished{
 			FinishedStep:  events.PPStepAntivirus,
 			Outcome:       events.PostprocessingOutcome(av.config.DebugScanOutcome),
 			UploadID:      ev.UploadID,
@@ -206,11 +265,7 @@ func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
 				Scandate:    time.Now(),
 				ResourceID:  ev.ResourceID,
 			},
-		}); err != nil {
-			av.log.Fatal().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events - exiting")
-			return fmt.Errorf("%w: cannot publish events", ErrFatal)
-		}
-		return fmt.Errorf("%w: no actual virus scan performed", ErrEvent)
+		})
 	}
 
 	av.log.Debug().Str("uploadid", ev.UploadID).Str("filename", ev.Filename).Msg("Starting virus scan.")
@@ -237,7 +292,7 @@ func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
 	}
 
 	av.log.Info().Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Str("virus", res.Description).Str("outcome", string(outcome)).Str("filename", ev.Filename).Str("user", ev.ExecutingUser.GetId().GetOpaqueId()).Bool("infected", res.Infected).Dur("duration", duration).Msg("File scanned")
-	if err := events.Publish(ctx, s, events.PostprocessingStepFinished{
+	return av.publish(ctx, s, events.PostprocessingStepFinished{
 		FinishedStep:  events.PPStepAntivirus,
 		Outcome:       outcome,
 		UploadID:      ev.UploadID,
@@ -250,11 +305,35 @@ func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
 			ResourceID:  ev.ResourceID,
 			ErrorMsg:    errmsg,
 		},
-	}); err != nil {
-		av.log.Fatal().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events - exiting")
-		return fmt.Errorf("%w: %s", ErrFatal, err)
+	})
+}
+
+// publish publishes the outcome of a scan. It tries a few times, so that a
+// short outage of the event system doesn't make the file scanned again.
+func (av Antivirus) publish(ctx context.Context, s events.Publisher, ev events.PostprocessingStepFinished) error {
+	var err error
+	for attempt := range publishAttempts {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * retryDelay)
+		}
+		if err = events.Publish(ctx, s, ev); err == nil {
+			return nil
+		}
+		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Str("filename", ev.Filename).Int("attempt", attempt+1).Msg("cannot publish events")
 	}
-	return nil
+	return fmt.Errorf("cannot publish events: %w", err)
+}
+
+// scanSize returns how many bytes of a file of the given size the scanner reads.
+func (av Antivirus) scanSize(filesize uint64) uint64 {
+	switch {
+	case av.maxScanSize == 0 || filesize <= av.maxScanSize:
+		return filesize
+	case av.config.MaxScanSizeMode == config.MaxScanSizeModeSkip:
+		return 0
+	default:
+		return av.maxScanSize
+	}
 }
 
 // process the scan
@@ -264,21 +343,18 @@ func (av Antivirus) process(ev events.StartPostprocessingStep) (scanners.Result,
 		return scanners.Result{ScanTime: time.Now()}, nil
 	}
 
-	filesize := ev.Filesize
+	filesize := av.scanSize(ev.Filesize)
 	headers := make(map[string]string)
 	switch {
-	case av.maxScanSize == 0:
-		// there is no size limit
-		break
-	case av.config.MaxScanSizeMode == config.MaxScanSizeModeSkip && filesize > av.maxScanSize:
+	case filesize == 0:
 		// skip the file if it is bigger than the max scan size
-		av.log.Info().Str("uploadid", ev.UploadID).Uint64("filesize", filesize).
+		av.log.Info().Str("uploadid", ev.UploadID).Uint64("filesize", ev.Filesize).
 			Msg("Skipping file to be virus scanned, file size is bigger than max scan size.")
 		return scanners.Result{ScanTime: time.Now()}, nil
-	case av.config.MaxScanSizeMode == config.MaxScanSizeModePartial && filesize > av.maxScanSize:
-		// set the range header to only download the first maxScanSize bytes
-		headers["Range"] = fmt.Sprintf("bytes=0-%d", av.maxScanSize-1)
-		filesize = av.maxScanSize // inform the scanner that we are only scanning part of the file
+	case filesize < ev.Filesize:
+		// set the range header to only download the first maxScanSize bytes,
+		// the scanner is informed that we are only scanning part of the file
+		headers["Range"] = fmt.Sprintf("bytes=0-%d", filesize-1)
 	}
 
 	var err error

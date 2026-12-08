@@ -52,6 +52,57 @@ In such cases, the antivirus max scan size mode can be handy, the following mode
 
 The number of concurrent scans can be increased by setting `ANTIVIRUS_WORKERS`. Be aware that this will also increase memory usage.
 
+### Scan Priority
+
+A user who uploads thousands of files must not hold back a colleague who saves a
+single document. The antivirus service therefore queues the scans in two lanes,
+and its workers take a scan from the low-priority lane only when the
+high-priority lane is empty.
+
+Every user can have `ANTIVIRUS_PRIORITY_MAX_OUTSTANDING_JOBS` scans (10 by
+default) queued or running in the high-priority lane. The further scans of the
+user wait in the low-priority lane, so a bulk upload holds back the scans of the
+other users by at most these few scans. As soon as some of them are finished,
+the next scans of the user use the high-priority lane again, also when older
+scans of the user still wait in the low-priority lane. Keep the value at most
+`ANTIVIRUS_WORKERS`, so that a single bulk upload can't hold back the other
+users for more than one scan per worker.
+
+Scans that read more data than `ANTIVIRUS_PRIORITY_LARGE_FILE_SIZE` (100MB by
+default) always wait in the low-priority lane, also the only file of a user. The
+data a scan reads is limited by `ANTIVIRUS_MAX_SCAN_SIZE`, so with the default
+settings no scan is that large. The setting takes effect when
+`ANTIVIRUS_MAX_SCAN_SIZE` is raised or set to 0, set it to 0 as well to scan
+large files in the high-priority lane.
+
+The scans in the low-priority lane are done in the order of their upload. While
+more files are uploaded than the workers can scan, the low-priority lane waits.
+A running scan is not interrupted.
+
+`ANTIVIRUS_HIGH_PRIORITY_RESERVED_WORKERS` workers (1 by default) never take a
+scan from the low-priority lane, so a high-priority scan doesn't wait for a long
+running bulk scan. They stay idle while only low-priority scans are queued, set
+the value to 0 to use all workers for them. At least one worker always takes
+low-priority scans.
+
+Set `ANTIVIRUS_PRIORITY_ENABLED=false` to scan the files in the order of their
+upload.
+
+The queue is the `antivirus-queue` stream in NATS JetStream, shared by all
+instances of the antivirus service. With several instances, a user can get a few
+more scans into the high-priority lane than configured. Set
+`ANTIVIRUS_QUEUE_REPLICAS` to 3 in a clustered NATS. The metrics
+`opencloud_antivirus_scans_queued_total`, `opencloud_antivirus_scans_waiting`
+and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
+
+Earlier versions read the scan requests with the `antivirus` consumer, the new
+version uses the `antivirus-pull` consumer and deletes the old one when it
+starts. Instances of an earlier version that still run during an upgrade stop
+receiving scan requests then. Scan requests that were waiting for an earlier
+version stay in postprocessing, resume them with
+`opencloud postprocessing resume -s virusscan`. The same applies to the scans
+still waiting in the queue after a downgrade.
+
 ### Infected File Handling
 
 The antivirus service allows three different ways of handling infected files. Those can be set via the `ANTIVIRUS_INFECTED_FILE_HANDLING` environment variable:

@@ -30,6 +30,13 @@ func DefaultConfig() *config.Config {
 		},
 		Workers:              10,
 		InfectedFileHandling: "delete",
+
+		PriorityEnabled:             true,
+		PriorityMaxOutstandingJobs:  10,
+		PriorityLargeFileSize:       "100MB",
+		HighPriorityReservedWorkers: 1,
+		QueueReplicas:               1,
+
 		// defaults from clamav sample conf: MaxScanSize=400M, MaxFileSize=100M, StreamMaxLength=100M
 		// https://github.com/Cisco-Talos/clamav/blob/main/etc/clamd.conf.sample
 		MaxScanSize:     "100MB",
