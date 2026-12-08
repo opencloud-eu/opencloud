@@ -12,6 +12,7 @@
 
 ### 📈 Enhancement
 
+- feat(search): add a taken date to videos [[#4259](https://github.com/opencloud-eu/opencloud/pull/4259)]
 - feat(collaboration): support Collabora remote links [[#4184](https://github.com/opencloud-eu/opencloud/pull/4184)]
 - feat(search): geo predicates in KQL (distance, bbox, polygon) [[#3212](https://github.com/opencloud-eu/opencloud/pull/3212)]
 - feat(search): sort results via sortProperties / order_by [[#3298](https://github.com/opencloud-eu/opencloud/pull/3298)]
