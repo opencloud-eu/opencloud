@@ -13,6 +13,7 @@ import (
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userprovider "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-chi/chi/v5"
@@ -1190,11 +1191,11 @@ var _ = Describe("Graph", func() {
 				})
 
 				DescribeTable("creates an end-to-end encrypted space with the permission for all spaces",
-					func(path string, createDrive func(service.Service, http.ResponseWriter, *http.Request)) {
+					func(path string, createDrive func(service.Service, http.ResponseWriter, *http.Request), jsonBody string) {
 						mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
 						mockSuccessfulCreate()
 
-						r := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(vaultSpaceBody)).WithContext(ctx)
+						r := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(jsonBody)).WithContext(ctx)
 						createDrive(svc, rr, r)
 						Expect(rr.Code).To(Equal(http.StatusCreated))
 
@@ -1205,8 +1206,11 @@ var _ = Describe("Graph", func() {
 							return utils.ReadPlainFromOpaque(req.GetOpaque(), "contentType") == "application/vnd.opencloud.vault"
 						}))
 					},
-					Entry("with v1.0", "/graph/v1.0/drives", service.Service.CreateDrive),
-					Entry("with v1beta1", "/graph/v1beta1/drives", service.Service.CreateDriveV1Beta1),
+					Entry("with v1.0", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody),
+					Entry("with v1beta1", "/graph/v1beta1/drives", service.Service.CreateDriveV1Beta1, vaultSpaceBody),
+					// stored in the one spelling the clients recognise
+					Entry("with the content type in another spelling", "/graph/v1.0/drives", service.Service.CreateDrive,
+						`{"name": "Test Space", "@libre.graph.contentType": "Application/VND.OpenCloud.Vault; v=1"}`),
 				)
 
 				DescribeTable("does not ask for the permission when the space is not end-to-end encrypted",
@@ -1635,11 +1639,11 @@ var _ = Describe("Graph", func() {
 				}, nil).Maybe()
 			}
 
-			// mockStoredSpace makes the storage return the space with the given content type
-			mockStoredSpace := func(contentType string) {
+			// mockStoredSpace makes the storage return the space with the given type and content type
+			mockStoredSpace := func(spaceType, contentType string) {
 				space := &provider.StorageSpace{
 					Id:        &provider.StorageSpaceId{OpaqueId: "spaceid"},
-					SpaceType: "project",
+					SpaceType: spaceType,
 					Root:      &provider.ResourceId{SpaceId: "spaceid", OpaqueId: "spaceid"},
 				}
 				if contentType != "" {
@@ -1664,7 +1668,7 @@ var _ = Describe("Graph", func() {
 			DescribeTable("refuses to turn a space into an end-to-end encrypted space without the permission for all spaces",
 				func(path string, updateDrive func(service.Service, http.ResponseWriter, *http.Request), jsonBody string, res *settingssvc.GetPermissionByIDResponse, err error) {
 					mockVaultPermission(res, err)
-					mockStoredSpace("application/vnd.opencloud.test")
+					mockStoredSpace("project", "application/vnd.opencloud.test")
 
 					updateDrive(svc, rr, newUpdateRequest(path, jsonBody))
 					expectRefused()
@@ -1679,47 +1683,88 @@ var _ = Describe("Graph", func() {
 					`{"@libre.graph.contentType": "application/vnd.opencloud.test", "special": [{"id": "Application/VND.OpenCloud.Vault", "specialFolder": {"name": "contentType"}}]}`, nil, errVaultPermissionNotFound),
 			)
 
-			It("refuses without the permission when the space cannot be looked up", func() {
-				mockVaultPermission(nil, errVaultPermissionNotFound)
-				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&provider.ListStorageSpacesResponse{
-					Status: status.NewNotFound(ctx, "space not found"),
-				}, nil)
+			DescribeTable("refuses when the user cannot see the space",
+				func(res *settingssvc.GetPermissionByIDResponse, err error, lookup *rpc.Status) {
+					mockVaultPermission(res, err)
+					gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&provider.ListStorageSpacesResponse{Status: lookup}, nil)
 
-				svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", vaultSpaceBody))
-				expectRefused()
-			})
+					svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", vaultSpaceBody))
+					expectRefused()
+				},
+				Entry("not found, without the permission", nil, errVaultPermissionNotFound, status.NewNotFound(ctx, "space not found")),
+				Entry("not found, with the permission", vaultPermission(v0.Permission_CONSTRAINT_ALL), nil, status.NewNotFound(ctx, "space not found")),
+				Entry("permission denied, with the permission", vaultPermission(v0.Permission_CONSTRAINT_ALL), nil, status.NewPermissionDenied(ctx, nil, "denied")),
+			)
 
-			It("accepts the content type of a space that is end-to-end encrypted already without the permission", func() {
-				mockVaultPermission(nil, errVaultPermissionNotFound)
-				mockStoredSpace("application/vnd.opencloud.vault")
-				mockSuccessfulUpdate()
+			DescribeTable("fails when the space cannot be looked up",
+				func(res *provider.ListStorageSpacesResponse, err error) {
+					mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
+					gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(res, err)
 
-				// a client that sends back the whole drive to rename it does not change what the space is
-				jsonBody := `{"name": "renamed", "@libre.graph.contentType": "application/vnd.opencloud.vault"}`
-				svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", jsonBody))
-				Expect(rr.Code).To(Equal(http.StatusOK))
-				gatewayClient.AssertCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.MatchedBy(func(req *provider.UpdateStorageSpaceRequest) bool {
-					return req.GetStorageSpace().GetName() == "renamed"
-				}))
-			})
+					svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", vaultSpaceBody))
+					Expect(rr.Code).To(Equal(http.StatusInternalServerError))
+					gatewayClient.AssertNotCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.Anything)
+				},
+				Entry("with an error of the storage", &provider.ListStorageSpacesResponse{Status: status.NewInternal(ctx, "boom")}, nil),
+				Entry("with a transport error", nil, errors.New("connection refused")),
+			)
+
+			DescribeTable("accepts the content type of a space that is end-to-end encrypted already without the permission",
+				func(spaceType string) {
+					mockVaultPermission(nil, errVaultPermissionNotFound)
+					mockStoredSpace(spaceType, "application/vnd.opencloud.vault")
+					mockSuccessfulUpdate()
+
+					// a client that sends back the whole drive to rename it does not change what the space is
+					jsonBody := `{"name": "renamed", "@libre.graph.contentType": "application/vnd.opencloud.vault"}`
+					svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", jsonBody))
+					Expect(rr.Code).To(Equal(http.StatusOK))
+					gatewayClient.AssertCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.MatchedBy(func(req *provider.UpdateStorageSpaceRequest) bool {
+						return req.GetStorageSpace().GetName() == "renamed"
+					}))
+				},
+				Entry("a project space", "project"),
+				// one that got the content type before only project spaces could
+				Entry("a personal space", "personal"),
+			)
 
 			DescribeTable("turns a space into an end-to-end encrypted space with the permission for all spaces",
 				func(path string, updateDrive func(service.Service, http.ResponseWriter, *http.Request), jsonBody string) {
 					mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
+					mockStoredSpace("project", "")
 					mockSuccessfulUpdate()
 
 					updateDrive(svc, rr, newUpdateRequest(path, jsonBody))
 					Expect(rr.Code).To(Equal(http.StatusOK))
 
+					// stored in the one spelling the clients recognise
 					gatewayClient.AssertCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.MatchedBy(func(req *provider.UpdateStorageSpaceRequest) bool {
 						return utils.ReadPlainFromOpaque(req.GetStorageSpace().GetOpaque(), "contentType") == "application/vnd.opencloud.vault"
 					}))
-					// the holder of the permission is not held up by a look at the space
-					gatewayClient.AssertNotCalled(GinkgoT(), "ListStorageSpaces", mock.Anything, mock.Anything)
 				},
 				Entry("with v1.0", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, vaultSpaceBody),
 				Entry("with v1beta1", "/graph/v1beta1/drives/spaceid", service.Service.UpdateDriveV1Beta1, vaultSpaceBody),
 				Entry("with the content type as a special folder", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, vaultSpecialBody),
+				Entry("with the content type in another spelling", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive,
+					`{"@libre.graph.contentType": " Application/VND.OpenCloud.Vault ; v=1"}`),
+			)
+
+			DescribeTable("refuses to turn a space that is not a project space into an end-to-end encrypted space",
+				func(spaceType string, res *settingssvc.GetPermissionByIDResponse, err error) {
+					mockVaultPermission(res, err)
+					mockStoredSpace(spaceType, "")
+
+					svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", vaultSpaceBody))
+					Expect(rr.Code).To(Equal(http.StatusBadRequest))
+
+					var libreError libregraph.OdataError
+					Expect(json.Unmarshal(rr.Body.Bytes(), &libreError)).To(Succeed())
+					Expect(libreError.Error.Code).To(Equal(errorcode.InvalidRequest.String()))
+					Expect(libreError.Error.Message).To(Equal("only project spaces can be end-to-end encrypted"))
+					gatewayClient.AssertNotCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.Anything)
+				},
+				Entry("a personal space, with the permission for all spaces", "personal", vaultPermission(v0.Permission_CONSTRAINT_ALL), nil),
+				Entry("a personal space, without the permission", "personal", nil, errVaultPermissionNotFound),
 			)
 
 			DescribeTable("does not ask for the permission when the update does not make the space end-to-end encrypted",

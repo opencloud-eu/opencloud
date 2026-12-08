@@ -412,18 +412,45 @@ func isVaultContentType(contentType string) bool {
 	return strings.EqualFold(strings.TrimSpace(mediaType), _spaceContentTypeVault)
 }
 
-// isVaultSpace reports whether the space with the given id already is end-to-end encrypted,
-// as far as the user in the context can see it.
-func isVaultSpace(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *storageprovider.ResourceId) bool {
-	space, err := utils.GetSpace(ctx, storagespace.FormatResourceID(id), gatewayClient)
-	return err == nil && isVaultContentType(utils.ReadPlainFromOpaque(space.GetOpaque(), "contentType"))
+// vaultSpaceRefusal is why a space cannot become an end-to-end encrypted space.
+type vaultSpaceRefusal struct {
+	code   errorcode.ErrorCode
+	status int
+	msg    string
 }
 
-// canSetSpaceContentType reports whether the user in the context may set the content type on the space
-// with the given id. Only the content type of end-to-end encrypted spaces is restricted: it takes the
-// permission to create such spaces, unless the space is one already, as that changes nothing.
-func (g Graph) canSetSpaceContentType(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *storageprovider.ResourceId, contentType string) bool {
-	return !isVaultContentType(contentType) || g.canCreateVaultSpace(ctx) || isVaultSpace(ctx, gatewayClient, id)
+var (
+	errVaultSpaceNotAllowed = &vaultSpaceRefusal{errorcode.NotAllowed, http.StatusForbidden, "insufficient permissions to turn the space into an end-to-end encrypted space"}
+	errVaultSpaceNotProject = &vaultSpaceRefusal{errorcode.InvalidRequest, http.StatusBadRequest, "only project spaces can be end-to-end encrypted"}
+	errVaultSpaceLookup     = &vaultSpaceRefusal{errorcode.GeneralException, http.StatusInternalServerError, "could not look up the space"}
+)
+
+// vaultSpaceUpdateRefusal returns why the user in the context may not give the space with the given id the
+// content type of end-to-end encrypted spaces, or nil if they may. A space that is end-to-end encrypted
+// already does not change, so keeping its content type needs no permission. Otherwise only project spaces
+// can become end-to-end encrypted, and that takes the permission to create such spaces.
+func (g Graph) vaultSpaceUpdateRefusal(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *storageprovider.ResourceId) *vaultSpaceRefusal {
+	space, err := utils.GetSpace(ctx, storagespace.FormatResourceID(id), gatewayClient)
+	switch {
+	case err == nil:
+	case utils.IsStatusCodeError(err, cs3rpc.Code_CODE_NOT_FOUND), utils.IsStatusCodeError(err, cs3rpc.Code_CODE_PERMISSION_DENIED):
+		// a space the user cannot see is none they may change
+		return errVaultSpaceNotAllowed
+	default:
+		log := g.logger.SubloggerWithRequestID(ctx)
+		log.Error().Err(err).Msg("could not look up the space to check its content type")
+		return errVaultSpaceLookup
+	}
+	if isVaultContentType(utils.ReadPlainFromOpaque(space.GetOpaque(), "contentType")) {
+		return nil
+	}
+	if space.GetSpaceType() != _spaceTypeProject {
+		return errVaultSpaceNotProject
+	}
+	if g.canCreateVaultSpace(ctx) {
+		return nil
+	}
+	return errVaultSpaceNotAllowed
 }
 
 // canCreateVaultSpace reports whether the user in the context may create an end-to-end encrypted space,
@@ -557,7 +584,12 @@ func (g Graph) createDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 	}
 
 	if drive.LibreGraphContentType != nil {
-		csr.Opaque = utils.AppendPlainToOpaque(csr.Opaque, "contentType", *drive.LibreGraphContentType)
+		contentType := *drive.LibreGraphContentType
+		if isVaultContentType(contentType) {
+			// store the one spelling the clients recognise
+			contentType = _spaceContentTypeVault
+		}
+		csr.Opaque = utils.AppendPlainToOpaque(csr.GetOpaque(), "contentType", contentType)
 	}
 
 	if drive.DriveAlias != nil {
@@ -783,11 +815,14 @@ func (g Graph) updateDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 
 	// check the content type that is sent to the storage, not a field of the request:
 	// the name of a special folder ends up in the same place
-	contentType := utils.ReadPlainFromOpaque(updateSpaceRequest.GetStorageSpace().GetOpaque(), "contentType")
-	if !g.canSetSpaceContentType(r.Context(), gatewayClient, &rid, contentType) {
-		log.Debug().Msg("could not update drive: insufficient permissions to turn the space into an end-to-end encrypted space")
-		errorcode.NotAllowed.Render(w, r, http.StatusForbidden, "insufficient permissions to turn the space into an end-to-end encrypted space")
-		return
+	if isVaultContentType(utils.ReadPlainFromOpaque(updateSpaceRequest.GetStorageSpace().GetOpaque(), "contentType")) {
+		if refusal := g.vaultSpaceUpdateRefusal(r.Context(), gatewayClient, &rid); refusal != nil {
+			log.Debug().Str("reason", refusal.msg).Msg("could not update drive: the space cannot become an end-to-end encrypted space")
+			refusal.code.Render(w, r, refusal.status, refusal.msg)
+			return
+		}
+		// store the one spelling the clients recognise
+		updateSpaceRequest.StorageSpace.Opaque = utils.AppendPlainToOpaque(updateSpaceRequest.GetStorageSpace().GetOpaque(), "contentType", _spaceContentTypeVault)
 	}
 
 	log.Debug().Interface("payload", updateSpaceRequest).Msg("calling update space on backend")

@@ -504,9 +504,20 @@ Existing end-to-end encrypted folders and spaces stay usable for everybody who h
 
 If the roles come from the identity provider (`PROXY_ROLE_ASSIGNMENT_DRIVER=oidc`), grant the permission there, by mapping a claim value to a role that contains it: the proxy replaces a role that was changed in the Web UI on the next request of the user. Add `user.appRoleAssignments` to `FRONTEND_READONLY_USER_ATTRIBUTES` to show the role as read-only in the Web UI.
 
+To find existing end-to-end encrypted spaces, list all project spaces with their members as an admin, with `GET /graph/v1beta1/drives?$filter=driveType eq project&$expand=root($expand=permissions)`. End-to-end encrypted spaces carry the content type `application/vnd.opencloud.vault` in `@libre.graph.contentType`, and `root.permissions` lists the members of each space, users and groups, with their roles.
+
+The server keeps no list of end-to-end encrypted folders, and admins cannot list the folders of spaces they are not a member of, personal spaces included. With the [audit log](../audit/README.md) enabled, its records show who created such a folder:
+
+* `opencloud.folder.create` for a folder created with a name ending in `.vault`, in `target.name` and `target.path`. Copies of folders and uploaded folder trees create their folders this way too.
+* `opencloud.folder.rename` and `opencloud.folder.move` for a folder that got such a name, in `change.after.path`; `target.name` is the name before.
+
+A folder that was restored from the trash bin under a new name, and folders created before the audit log was enabled, are not covered.
+
 What the server enforces:
 
 * The graph service refuses to create a space with the content type `application/vnd.opencloud.vault`, or to set that content type on a space that does not have it yet, if the user does not hold the permission with the constraint `all`.
+* Only project spaces can become end-to-end encrypted. The graph service refuses that content type for any other space, like a personal space, also for admins.
+* The graph service stores that content type in this spelling when it sets it, also when a client sent it in another case or with parameters. Values stored before are kept until the content type is set again.
 * Removing that content type from a space is not restricted, everybody who may manage the space can do it. The content stays encrypted, but the clients no longer treat the space as end-to-end encrypted.
 * An end-to-end encrypted folder is an ordinary folder for the server, so for folders the permission only decides what the clients offer.
 * The permission does not keep users from uploading content they encrypted themselves, with any tool. It is not a replacement for policies on what users may store.
