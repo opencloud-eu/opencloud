@@ -25,6 +25,11 @@ func spaceEvent(req, res interface{}, item *storagespace.ItemSlot) (audit.Event,
 		if ev.Target.ID == "" {
 			ev.Target.ID = r.GetName()
 		}
+		// a space created with a content type, e.g. an end-to-end encrypted one,
+		// is a different kind of space from the start
+		if ct := utils.ReadPlainFromOpaque(r.GetOpaque(), "contentType"); ct != "" {
+			ev.Change = &audit.Change{After: map[string]any{"content_type": ct}}
+		}
 	case *provider.UpdateStorageSpaceResponse:
 		r := req.(*provider.UpdateStorageSpaceRequest)
 		ev.Target = spaceTarget(r.GetStorageSpace().GetRoot())
@@ -34,6 +39,8 @@ func spaceEvent(req, res interface{}, item *storagespace.ItemSlot) (audit.Event,
 		ev.Target.Name = item.Name
 		if utils.ExistsInOpaque(r.GetOpaque(), "restore") {
 			ev.Definition = audit.SpaceEnable
+			// a restore applies the changes it carries as well
+			ev.Change = spaceChange(r.GetStorageSpace())
 			break
 		}
 		// graph sends all changes of a drive PATCH in one request, a quota
@@ -70,12 +77,14 @@ func spaceTarget(rid *provider.ResourceId) audit.Target {
 
 // spaceAttributes are the space attributes graph puts into the opaque of an
 // update, with their keys in the record. image and readme are the IDs of the
-// files.
+// files. content_type tells the clients how to open the space, e.g. as an
+// end-to-end encrypted one.
 var spaceAttributes = []struct{ opaque, key string }{
 	{"description", "description"},
 	{"spaceAlias", "alias"},
 	{"image", "image"},
 	{"readme", "readme"},
+	{"contentType", "content_type"},
 }
 
 // spaceChange lists what a space update changes. An attribute set to an
