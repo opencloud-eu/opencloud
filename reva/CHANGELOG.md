@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-08
+
+### ❤️ Thanks to all contributors! ❤️
+
+@butonic
+
+### 🐛 Bug Fixes
+
+- perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
 ### ❤️ Thanks to all contributors! ❤️
