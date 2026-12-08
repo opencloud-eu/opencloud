@@ -1,12 +1,14 @@
 # Changelog
 
-## [9.3.1](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.1) - 2026-12-08
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov
+@IgorPolyakov, @asaah262
 
+### 📈 Enhancement
 
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
