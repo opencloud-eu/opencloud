@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/proxy/policy"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
+	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
 	"github.com/rs/zerolog"
 )
 
@@ -44,6 +46,22 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 	rp.Rewrite = func(r *httputil.ProxyRequest) {
 		ri := router.ContextRoutingInfo(r.In.Context())
 		ri.Rewrite()(r)
+
+		remoteUserHeader := ri.RemoteUserHeader()
+		if remoteUserHeader != "" {
+			// On opted-in routes this header must come only from the resolved user.
+			// CGI/WSGI backends can map hyphens and underscores to the same variable.
+			name := strings.ReplaceAll(remoteUserHeader, "_", "-")
+			for k := range r.Out.Header {
+				if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), name) {
+					delete(r.Out.Header, k)
+				}
+			}
+			user, _ := revactx.ContextGetUser(r.In.Context())
+			if id := user.GetId().GetOpaqueId(); id != "" {
+				r.Out.Header.Set(remoteUserHeader, id)
+			}
+		}
 	}
 
 	rp.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {

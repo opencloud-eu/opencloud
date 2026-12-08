@@ -29,6 +29,9 @@ func TestPrefixRouteMatcher(t *testing.T) {
 	table := []matchertest{
 		{endpoint: "/foobar", target: "/foobar/baz/some/url", matches: true},
 		{endpoint: "/fobar", target: "/foobar/baz/some/url", matches: false},
+		// Dot segments are not resolved: authentication sees the same path.
+		{endpoint: "/caldav/", target: "/archiver/..%2fcaldav/alice/", matches: false},
+		{endpoint: "/archiver", target: "/archiver/..%2fcaldav/alice/", matches: true},
 	}
 
 	for _, test := range table {
@@ -56,6 +59,7 @@ func TestQueryRouteMatcher(t *testing.T) {
 			matches:  true,
 		},
 		{endpoint: "/fobar", target: "/foobar", matches: false},
+		{endpoint: "/caldav/?parameter=true", target: "/archiver/..%2fcaldav/alice/?parameter=true", matches: false},
 	}
 
 	for _, test := range table {
