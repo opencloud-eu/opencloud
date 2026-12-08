@@ -13,7 +13,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-07 23:15+0000\n"
+"POT-Creation-Date: 2026-12-08 23:17+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Jannick Kuhr, 2026\n"
 "Language-Team: German (https://app.transifex.com/opencloud-eu/teams/204053/de/)\n"
@@ -73,19 +73,19 @@ msgstr "Freigabe abgelaufen"
 
 #: pkg/service/templates.go:55
 msgid "Someone at {provider} shared {resource} with you"
-msgstr ""
+msgstr "Jemand bei {provider} hat {resource} mit Ihnen geteilt."
 
 #: pkg/service/templates.go:61
 msgid "Someone at {provider} unshared {resource} with you"
-msgstr ""
+msgstr "Jemand bei {provider} teilt {resource} nicht mehr mit Ihnen."
 
 #: pkg/service/templates.go:68
 msgid "Someone shared {resource} with you"
-msgstr ""
+msgstr "Jemand hat {resource} mit Ihnen geteilt."
 
 #: pkg/service/templates.go:75
 msgid "Someone unshared {resource} with you"
-msgstr ""
+msgstr "Jemand teilt {resource} nicht mehr mit Ihnen."
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"
