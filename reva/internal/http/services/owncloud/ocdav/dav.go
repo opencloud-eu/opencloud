@@ -294,7 +294,7 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 						http.Redirect(w, r, rUrl, http.StatusTemporaryRedirect)
 						return
 					}
-					log.Debug().Str("token", token).Interface("status", psRes.Status).Msg("resource id not found")
+					log.Debug().Str("share_id", psRes.GetShare().GetId().GetOpaqueId()).Interface("status", psRes.Status).Msg("resource id not found")
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
@@ -382,15 +382,15 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 				}
 				fallthrough
 			case sRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
-				log.Debug().Str("token", token).Interface("status", res.Status).Msg("Resource not found")
+				log.Debug().Interface("status", res.Status).Msg("Resource not found")
 				w.WriteHeader(http.StatusNotFound) // log the difference
 				return
 			case sRes.Status.Code == rpc.Code_CODE_UNAUTHENTICATED:
-				log.Debug().Str("token", token).Interface("status", res.Status).Msg("unauthorized")
+				log.Debug().Interface("status", res.Status).Msg("unauthorized")
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			case sRes.Status.Code != rpc.Code_CODE_OK:
-				log.Error().Str("token", token).Interface("status", res.Status).Msg("grpc stat request failed")
+				log.Error().Interface("status", res.Status).Msg("grpc stat request failed")
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}

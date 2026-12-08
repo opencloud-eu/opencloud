@@ -238,7 +238,6 @@ func (s *service) translatePublicRefToCS3Ref(ctx context.Context, ref *provider.
 	log.Debug().
 		Interface("sourceRef", ref).
 		Interface("cs3Ref", cs3Ref).
-		Str("tkn", token).
 		Str("originalPath", info.Path).
 		Str("relativePath", path).
 		Msg("translatePublicRefToCS3Ref")
