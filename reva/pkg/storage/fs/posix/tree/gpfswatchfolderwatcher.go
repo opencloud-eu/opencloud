@@ -21,7 +21,6 @@ package tree
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,6 +100,6 @@ func (w *GpfsWatchFolderWatcher) Watch(ctx context.Context, topic string) {
 		}()
 	}
 	if err := r.Close(); err != nil {
-		log.Fatal("failed to close reader:", err)
+		w.log.Error().Err(err).Msg("failed to close reader")
 	}
 }

@@ -90,6 +90,10 @@ start:
 	reader := bufio.NewReader(file)
 	ev := &lwe{}
 	for {
+		// while the log keeps growing, the loop doesn't get to the sleeps below, which also end it when ctx is done
+		if ctx.Err() != nil {
+			return
+		}
 		line, err := reader.ReadString('\n')
 		switch err {
 		case nil:

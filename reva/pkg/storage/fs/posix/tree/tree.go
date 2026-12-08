@@ -187,9 +187,14 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	started := false
 	defer func() {
 		if !started {
-			// also stops the watcher, if it was started already
-			t.cancel()
-			_ = revisionsCleanup.Shutdown(context.Background())
+			// also stops the watcher, if it was started already, and waits for it: a watcher that is still starting
+			// could otherwise stop the inotifywait of a new watcher for the same path, see stopStaleInotifywaits
+			if err := t.Shutdown(context.Background()); err != nil {
+				log.Error().Err(err).Msg("could not stop the watcher after a failed setup of the tree")
+			}
+			if err := revisionsCleanup.Shutdown(context.Background()); err != nil {
+				log.Error().Err(err).Msg("could not stop the revision cleanup after a failed setup of the tree")
+			}
 		}
 	}()
 	if err := t.checkStorage(); err != nil {
