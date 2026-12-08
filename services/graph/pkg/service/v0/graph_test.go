@@ -29,6 +29,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/mock"
 	"github.com/tidwall/gjson"
+	merrors "go-micro.dev/v4/errors"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc"
@@ -46,6 +47,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/metrics"
 	service "github.com/opencloud-eu/opencloud/services/graph/pkg/service/v0"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/unifiedrole"
+	settingsdefaults "github.com/opencloud-eu/opencloud/services/settings/pkg/store/defaults"
 )
 
 var _ = Describe("Graph", func() {
@@ -105,6 +107,31 @@ var _ = Describe("Graph", func() {
 		)
 		Expect(err).ToNot(HaveOccurred())
 	})
+
+	// isVaultPermissionRequest matches the request for the permission to create end-to-end encrypted folders and spaces.
+	isVaultPermissionRequest := mock.MatchedBy(func(req *settingssvc.GetPermissionByIDRequest) bool {
+		return req.GetPermissionId() == settingsdefaults.CreateVaultsPermission(0).GetId()
+	})
+	// mockVaultPermission answers the request for the permission to create end-to-end encrypted folders
+	// and spaces with the given response, and grants every other permission for all resources.
+	mockVaultPermission := func(res *settingssvc.GetPermissionByIDResponse, err error) {
+		permissionService.On("GetPermissionByID", mock.Anything, isVaultPermissionRequest).Return(res, err)
+		permissionService.On("GetPermissionByID", mock.Anything, mock.Anything).Return(&settingssvc.GetPermissionByIDResponse{
+			Permission: &v0.Permission{
+				Operation:  v0.Permission_OPERATION_READWRITE,
+				Constraint: v0.Permission_CONSTRAINT_ALL,
+			},
+		}, nil)
+	}
+	vaultPermission := func(c v0.Permission_Constraint) *settingssvc.GetPermissionByIDResponse {
+		return &settingssvc.GetPermissionByIDResponse{
+			Permission: &v0.Permission{
+				Operation:  v0.Permission_OPERATION_WRITE,
+				Constraint: c,
+			},
+		}
+	}
+	errVaultPermissionNotFound := merrors.NotFound("eu.opencloud.api.settings", "permission not found in roles")
 
 	Describe("NewService", func() {
 		It("returns a service", func() {
@@ -1100,6 +1127,103 @@ var _ = Describe("Graph", func() {
 					Expect(libreError.Error.Message).To(Equal("drive already exists"))
 				})
 			})
+			Context("end-to-end encrypted spaces", func() {
+				const vaultSpaceBody = `{"name": "Vault Space", "@libre.graph.contentType": "application/vnd.opencloud.vault"}`
+
+				mockSuccessfulCreate := func() {
+					gatewayClient.On("CreateStorageSpace", mock.Anything, mock.Anything).Return(func(_ context.Context, req *provider.CreateStorageSpaceRequest, _ ...grpc.CallOption) *provider.CreateStorageSpaceResponse {
+						return &provider.CreateStorageSpaceResponse{
+							Status: status.NewOK(ctx),
+							StorageSpace: &provider.StorageSpace{
+								Id:        &provider.StorageSpaceId{OpaqueId: "pro-1$newID"},
+								Name:      req.GetName(),
+								SpaceType: "project",
+								Root:      &provider.ResourceId{StorageId: "pro-1", SpaceId: "newID", OpaqueId: "newID"},
+								Opaque:    req.GetOpaque(),
+							},
+						}
+					}, nil)
+					gatewayClient.On("GetQuota", mock.Anything, mock.Anything).Return(&provider.GetQuotaResponse{
+						Status:     status.NewOK(ctx),
+						TotalBytes: 500,
+					}, nil)
+				}
+
+				DescribeTable("refuses to create an end-to-end encrypted space without the permission for all spaces",
+					func(path string, createDrive func(service.Service, http.ResponseWriter, *http.Request), jsonBody string, res *settingssvc.GetPermissionByIDResponse, err error) {
+						mockVaultPermission(res, err)
+
+						r := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(jsonBody)).WithContext(ctx)
+						createDrive(svc, rr, r)
+						Expect(rr.Code).To(Equal(http.StatusForbidden))
+
+						var libreError libregraph.OdataError
+						Expect(json.Unmarshal(rr.Body.Bytes(), &libreError)).To(Succeed())
+						Expect(libreError.Error.Code).To(Equal(errorcode.NotAllowed.String()))
+						Expect(libreError.Error.Message).To(Equal("insufficient permissions to create an end-to-end encrypted space."))
+						gatewayClient.AssertNotCalled(GinkgoT(), "CreateStorageSpace", mock.Anything, mock.Anything)
+					},
+					Entry("without the permission, with v1.0", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, nil, errVaultPermissionNotFound),
+					Entry("without the permission, with v1beta1", "/graph/v1beta1/drives", service.Service.CreateDriveV1Beta1, vaultSpaceBody, nil, errVaultPermissionNotFound),
+					Entry("with the permission for the own personal space only", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, vaultPermission(v0.Permission_CONSTRAINT_OWN), nil),
+					Entry("with the permission for shared resources only", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, vaultPermission(v0.Permission_CONSTRAINT_SHARED), nil),
+					Entry("with the permission without a constraint", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, vaultPermission(v0.Permission_CONSTRAINT_UNKNOWN), nil),
+					Entry("with an empty answer of the permissions service", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, &settingssvc.GetPermissionByIDResponse{}, nil),
+					Entry("when the permissions service fails", "/graph/v1.0/drives", service.Service.CreateDrive, vaultSpaceBody, nil, errors.New("connection refused")),
+					Entry("without the permission, with the content type in another case", "/graph/v1.0/drives", service.Service.CreateDrive,
+						`{"name": "Vault Space", "@libre.graph.contentType": "Application/VND.OpenCloud.Vault"}`, nil, errVaultPermissionNotFound),
+					Entry("without the permission, with parameters on the content type", "/graph/v1.0/drives", service.Service.CreateDrive,
+						`{"name": "Vault Space", "@libre.graph.contentType": "application/vnd.opencloud.vault; version=1"}`, nil, errVaultPermissionNotFound),
+					Entry("without the permission, with duplicate parameters on the content type", "/graph/v1.0/drives", service.Service.CreateDrive,
+						`{"name": "Vault Space", "@libre.graph.contentType": " application/vnd.opencloud.vault ; a=1; a=2"}`, nil, errVaultPermissionNotFound),
+				)
+
+				It("refuses before it looks up whether the requested drive id belongs to a user", func() {
+					mockVaultPermission(nil, errVaultPermissionNotFound)
+
+					jsonBody := `{"name": "Vault Space", "id": "0b9a7b84-3e71-4a4e-9c34-0e6a4c3f5f21", "@libre.graph.contentType": "application/vnd.opencloud.vault"}`
+					r := httptest.NewRequest(http.MethodPost, "/graph/v1.0/drives", bytes.NewBufferString(jsonBody)).WithContext(ctx)
+					svc.CreateDrive(rr, r)
+					Expect(rr.Code).To(Equal(http.StatusForbidden))
+					identityBackend.AssertNotCalled(GinkgoT(), "GetUser", mock.Anything, mock.Anything, mock.Anything)
+					gatewayClient.AssertNotCalled(GinkgoT(), "CreateStorageSpace", mock.Anything, mock.Anything)
+				})
+
+				DescribeTable("creates an end-to-end encrypted space with the permission for all spaces",
+					func(path string, createDrive func(service.Service, http.ResponseWriter, *http.Request)) {
+						mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
+						mockSuccessfulCreate()
+
+						r := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(vaultSpaceBody)).WithContext(ctx)
+						createDrive(svc, rr, r)
+						Expect(rr.Code).To(Equal(http.StatusCreated))
+
+						var drive libregraph.Drive
+						Expect(json.Unmarshal(rr.Body.Bytes(), &drive)).To(Succeed())
+						Expect(drive.GetLibreGraphContentType()).To(Equal("application/vnd.opencloud.vault"))
+						gatewayClient.AssertCalled(GinkgoT(), "CreateStorageSpace", mock.Anything, mock.MatchedBy(func(req *provider.CreateStorageSpaceRequest) bool {
+							return utils.ReadPlainFromOpaque(req.GetOpaque(), "contentType") == "application/vnd.opencloud.vault"
+						}))
+					},
+					Entry("with v1.0", "/graph/v1.0/drives", service.Service.CreateDrive),
+					Entry("with v1beta1", "/graph/v1beta1/drives", service.Service.CreateDriveV1Beta1),
+				)
+
+				DescribeTable("does not ask for the permission when the space is not end-to-end encrypted",
+					func(jsonBody string) {
+						mockVaultPermission(nil, errVaultPermissionNotFound)
+						mockSuccessfulCreate()
+
+						r := httptest.NewRequest(http.MethodPost, "/graph/v1.0/drives", bytes.NewBufferString(jsonBody)).WithContext(ctx)
+						svc.CreateDrive(rr, r)
+						Expect(rr.Code).To(Equal(http.StatusCreated))
+						permissionService.AssertNotCalled(GinkgoT(), "GetPermissionByID", mock.Anything, isVaultPermissionRequest)
+					},
+					Entry("without a content type", `{"name": "Test Space"}`),
+					Entry("with another content type", `{"name": "Test Space", "@libre.graph.contentType": "application/vnd.opencloud.test"}`),
+					Entry("with a content type that only starts like the vault type", `{"name": "Test Space", "@libre.graph.contentType": "application/vnd.opencloud.vault2"}`),
+				)
+			})
 			It("Incomplete space", func() {
 				gatewayClient.On("CreateStorageSpace", mock.Anything, mock.Anything).Return(&provider.CreateStorageSpaceResponse{
 					Status: status.NewOK(ctx),
@@ -1484,6 +1608,79 @@ var _ = Describe("Graph", func() {
 			Entry("with v1.0", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive),
 			Entry("with v1beta1", "/graph/v1beta1/drives/spaceid", service.Service.UpdateDriveV1Beta1),
 		)
+
+		Context("end-to-end encrypted spaces", func() {
+			const vaultSpaceBody = `{"@libre.graph.contentType": "application/vnd.opencloud.vault"}`
+
+			newUpdateRequest := func(path, jsonBody string) *http.Request {
+				r := httptest.NewRequest(http.MethodPatch, path, bytes.NewBufferString(jsonBody))
+				rctx := chi.NewRouteContext()
+				rctx.URLParams.Add("driveID", "spaceid")
+				return r.WithContext(context.WithValue(revactx.ContextSetUser(ctx, nil), chi.RouteCtxKey, rctx))
+			}
+
+			mockSuccessfulUpdate := func() {
+				gatewayClient.On("UpdateStorageSpace", mock.Anything, mock.Anything).Return(func(_ context.Context, req *provider.UpdateStorageSpaceRequest, _ ...grpc.CallOption) *provider.UpdateStorageSpaceResponse {
+					return &provider.UpdateStorageSpaceResponse{
+						Status:       status.NewOK(ctx),
+						StorageSpace: req.StorageSpace,
+					}
+				}, nil)
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&provider.StatResponse{
+					Status: status.NewNotFound(ctx, "no special files found"),
+				}, nil).Maybe()
+			}
+
+			DescribeTable("refuses to turn a space into an end-to-end encrypted space without the permission for all spaces",
+				func(path string, updateDrive func(service.Service, http.ResponseWriter, *http.Request), res *settingssvc.GetPermissionByIDResponse, err error) {
+					mockVaultPermission(res, err)
+
+					updateDrive(svc, rr, newUpdateRequest(path, vaultSpaceBody))
+					Expect(rr.Code).To(Equal(http.StatusForbidden))
+
+					var libreError libregraph.OdataError
+					Expect(json.Unmarshal(rr.Body.Bytes(), &libreError)).To(Succeed())
+					Expect(libreError.Error.Code).To(Equal(errorcode.NotAllowed.String()))
+					Expect(libreError.Error.Message).To(Equal("insufficient permissions to turn the space into an end-to-end encrypted space"))
+					gatewayClient.AssertNotCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.Anything)
+				},
+				Entry("without the permission, with v1.0", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, nil, errVaultPermissionNotFound),
+				Entry("without the permission, with v1beta1", "/graph/v1beta1/drives/spaceid", service.Service.UpdateDriveV1Beta1, nil, errVaultPermissionNotFound),
+				Entry("with the permission for the own personal space only", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, vaultPermission(v0.Permission_CONSTRAINT_OWN), nil),
+				Entry("with the permission for shared resources only", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, vaultPermission(v0.Permission_CONSTRAINT_SHARED), nil),
+				Entry("with the permission without a constraint", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive, vaultPermission(v0.Permission_CONSTRAINT_UNKNOWN), nil),
+			)
+
+			DescribeTable("turns a space into an end-to-end encrypted space with the permission for all spaces",
+				func(path string, updateDrive func(service.Service, http.ResponseWriter, *http.Request)) {
+					mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
+					mockSuccessfulUpdate()
+
+					updateDrive(svc, rr, newUpdateRequest(path, vaultSpaceBody))
+					Expect(rr.Code).To(Equal(http.StatusOK))
+
+					gatewayClient.AssertCalled(GinkgoT(), "UpdateStorageSpace", mock.Anything, mock.MatchedBy(func(req *provider.UpdateStorageSpaceRequest) bool {
+						return utils.ReadPlainFromOpaque(req.GetStorageSpace().GetOpaque(), "contentType") == "application/vnd.opencloud.vault"
+					}))
+				},
+				Entry("with v1.0", "/graph/v1.0/drives/spaceid", service.Service.UpdateDrive),
+				Entry("with v1beta1", "/graph/v1beta1/drives/spaceid", service.Service.UpdateDriveV1Beta1),
+			)
+
+			DescribeTable("does not ask for the permission when the update does not make the space end-to-end encrypted",
+				func(jsonBody string) {
+					mockVaultPermission(nil, errVaultPermissionNotFound)
+					mockSuccessfulUpdate()
+
+					svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", jsonBody))
+					Expect(rr.Code).To(Equal(http.StatusOK))
+					permissionService.AssertNotCalled(GinkgoT(), "GetPermissionByID", mock.Anything, isVaultPermissionRequest)
+				},
+				Entry("when it only renames the space", `{"name": "renamed"}`),
+				Entry("when it sets another content type", `{"@libre.graph.contentType": "application/vnd.opencloud.test"}`),
+				Entry("when it removes the content type", `{"@libre.graph.contentType": ""}`),
+			)
+		})
 
 		DescribeTable("rejects an invalid name without updating the space",
 			func(name string) {

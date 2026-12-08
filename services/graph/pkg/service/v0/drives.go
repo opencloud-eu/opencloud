@@ -48,6 +48,10 @@ const (
 	_spaceTypeMountpoint = "mountpoint"
 	_spaceStateTrashed   = "trashed"
 
+	// _spaceContentTypeVault marks an end-to-end encrypted space. The clients encrypt its content,
+	// the server stores it like the content of any other space.
+	_spaceContentTypeVault = "application/vnd.opencloud.vault"
+
 	_sortDescending = "desc"
 )
 
@@ -401,6 +405,31 @@ func (g Graph) canCreateSpace(ctx context.Context, ownPersonalHome bool) bool {
 	return true
 }
 
+// isVaultContentType reports whether a space with the given content type is end-to-end encrypted.
+// Media types are case-insensitive and may carry parameters, so every spelling of the vault type counts.
+func isVaultContentType(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), _spaceContentTypeVault)
+}
+
+// canCreateVaultSpace reports whether the user in the context may create an end-to-end encrypted space,
+// or turn an existing space into one. That takes the permission to create vaults with the constraint all,
+// any other constraint does not suffice, not even for the own personal space.
+func (g Graph) canCreateVaultSpace(ctx context.Context) bool {
+	pr, err := g.permissionsService.GetPermissionByID(ctx, &settingssvc.GetPermissionByIDRequest{
+		PermissionId: settingsServiceExt.CreateVaultsPermission(0).GetId(),
+	})
+	if err != nil {
+		// not found only means that none of the roles of the user holds the permission
+		if merrors.FromError(err).GetCode() != http.StatusNotFound {
+			log := g.logger.SubloggerWithRequestID(ctx)
+			log.Error().Err(err).Msg("could not check the permission to create end-to-end encrypted spaces")
+		}
+		return false
+	}
+	return pr.GetPermission().GetConstraint() == v0.Permission_CONSTRAINT_ALL
+}
+
 // CreateDrive creates a space and returns it in the v1.0 format.
 func (g Graph) CreateDrive(w http.ResponseWriter, r *http.Request) {
 	g.createDrive(w, r, APIVersion_1)
@@ -472,6 +501,12 @@ func (g Graph) createDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 	default:
 		log.Debug().Str("type", driveType).Msg("could not create drive: drives of this type cannot be created via this api")
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "drives of this type cannot be created via this api")
+		return
+	}
+
+	if isVaultContentType(drive.GetLibreGraphContentType()) && !g.canCreateVaultSpace(ctx) {
+		log.Debug().Msg("could not create drive: insufficient permissions to create an end-to-end encrypted space")
+		errorcode.NotAllowed.Render(w, r, http.StatusForbidden, "insufficient permissions to create an end-to-end encrypted space.")
 		return
 	}
 
@@ -657,6 +692,11 @@ func (g Graph) updateDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 	}
 
 	if drive.LibreGraphContentType != nil {
+		if isVaultContentType(*drive.LibreGraphContentType) && !g.canCreateVaultSpace(r.Context()) {
+			log.Debug().Msg("could not update drive: insufficient permissions to turn the space into an end-to-end encrypted space")
+			errorcode.NotAllowed.Render(w, r, http.StatusForbidden, "insufficient permissions to turn the space into an end-to-end encrypted space")
+			return
+		}
 		updateSpaceRequest.StorageSpace.Opaque = utils.AppendPlainToOpaque(updateSpaceRequest.StorageSpace.Opaque, "contentType", *drive.LibreGraphContentType)
 	}
 

@@ -245,6 +245,19 @@ Example File:
                 }
             },
             {
+                "id": "50c9120a-1d85-44bc-92bb-e0226c03384a",
+                "name": "Vaults.Create",
+                "displayName": "Create end-to-end encrypted folders and spaces",
+                "description": "This permission allows creating end-to-end encrypted folders in the own personal space (constraint own), or in all spaces and creating end-to-end encrypted spaces (constraint all).",
+                "permissionValue": {
+                    "operation": "OPERATION_WRITE",
+                    "constraint": "CONSTRAINT_ALL"
+                },
+                "resource": {
+                    "type": "TYPE_SYSTEM"
+                }
+            },
+            {
                 "id": "5de9fe0a-4bc5-4a47-b758-28f370caf169",
                 "name": "Drives.DeletePersonal",
                 "displayName": "Delete All Home Spaces",
@@ -475,3 +488,20 @@ Example File:
     }
 ]
 ```
+
+## End-to-End Encryption
+
+The clients encrypt the content of end-to-end encrypted folders and spaces before they upload it, so the server cannot read it, and server-side checks like the antivirus scan cannot inspect it. The `Vaults.Create` permission decides who gets the option to create such folders and spaces:
+
+* With the constraint `own`, a user may create end-to-end encrypted folders in their own personal space.
+* With the constraint `all`, a user may create end-to-end encrypted folders in every space they can create folders in, and create end-to-end encrypted spaces or turn existing spaces into such spaces if they may create or manage these spaces.
+
+By default, only the `admin` and `spaceadmin` roles hold the permission, with the constraint `all`, so the clients do not offer end-to-end encryption to users with the `user` or `user-light` role. To grant the permission to other users, assign them a [custom role](#custom-roles) that contains it. If `SETTINGS_BUNDLES_PATH` points to custom roles, they only hold the permission once it is added to them. Existing end-to-end encrypted folders and spaces stay usable for everybody who has access to them, the permission only controls creating new ones.
+
+If the roles come from the identity provider (`PROXY_ROLE_ASSIGNMENT_DRIVER=oidc`), grant the permission there, by mapping a claim value to a role that contains it: the proxy replaces a role that was changed in the Web UI on the next request of the user. Add `user.appRoleAssignments` to `FRONTEND_READONLY_USER_ATTRIBUTES` to show the role as read-only in the Web UI.
+
+What the server enforces:
+
+* The graph service refuses to create a space with the content type `application/vnd.opencloud.vault`, or to set that content type on an existing space, if the user does not hold the permission with the constraint `all`.
+* An end-to-end encrypted folder is an ordinary folder for the server, so for folders the permission only decides what the clients offer.
+* The permission does not keep users from uploading content they encrypted themselves, with any tool. It is not a replacement for policies on what users may store.
