@@ -16,6 +16,7 @@ function loginReducer(state = {
   password: '',
   code: '',
   mfaRequired: false,
+  mfaTicket: '',
   errors: {}
 }, action) {
   switch (action.type) {
@@ -45,7 +46,10 @@ function loginReducer(state = {
         loading: '',
         // the code is single use, never keep it
         code: '',
-        mfaRequired: !!action.mfaRequired
+        mfaRequired: !!action.mfaRequired,
+        mfaTicket: action.mfaTicket,
+        // the ticket stands in for the password from now on
+        password: action.mfaRequired ? '' : state.password
       });
 
     case RESET_MFA:
@@ -53,6 +57,7 @@ function loginReducer(state = {
         password: '',
         code: '',
         mfaRequired: false,
+        mfaTicket: '',
         errors: {}
       });
 
@@ -61,7 +66,8 @@ function loginReducer(state = {
         username: '',
         password: '',
         code: '',
-        mfaRequired: false
+        mfaRequired: false,
+        mfaTicket: ''
       });
 
     case UPDATE_INPUT:

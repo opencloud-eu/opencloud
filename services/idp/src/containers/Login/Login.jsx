@@ -16,6 +16,7 @@ import TextInput from "../../components/TextInput";
 import {
   updateInput,
   executeLogonIfFormValid,
+  executeSecondFactor,
   advanceLogonFlow,
   resetMFA,
 } from "../../actions/login";
@@ -126,7 +127,9 @@ function Login(props) {
     event.preventDefault();
 
     dispatch(
-      executeLogonIfFormValid(username, password, false, mfaRequired ? code : "")
+      mfaRequired
+        ? executeSecondFactor(username, code)
+        : executeLogonIfFormValid(username, password, false)
     ).then((response) => {
       if (response.success) {
         dispatch(advanceLogonFlow(response.success, history));
