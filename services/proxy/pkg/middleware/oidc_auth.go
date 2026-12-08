@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/pkg/errors"
 	"github.com/vmihailenco/msgpack/v5"
 	"go-micro.dev/v4/store"
@@ -363,7 +364,7 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		logEvent.
 			Err(err).
 			Str("authenticator", "oidc").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Str("user_agent", r.UserAgent()).
 			Str("client.address", ocmiddleware.ClientAddress(r)).
 			Str("network.peer.address", host).
@@ -373,7 +374,7 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 	}
 	m.Logger.Debug().
 		Str("authenticator", "oidc").
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("successfully authenticated request")
 
 	ctx := r.Context()
