@@ -1,10 +1,14 @@
 # Changelog
 
-## [7.2.7](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.7) - 2026-12-07
+## [7.2.7](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.7) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @aduffeck, @micbar, @rhafer
+@AlexAndBear, @aduffeck, @kulmann, @micbar, @rhafer
+
+### 🔒 Security
+
+- [full-ci] [stable-7.2] chore: bump web to v7.1.8 [[#4271](https://github.com/opencloud-eu/opencloud/pull/4271)]
 
 ### 🐛 Bug Fixes
 
