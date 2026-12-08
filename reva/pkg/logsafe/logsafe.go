@@ -21,6 +21,8 @@ const Redacted = "***"
 // tokenPathPrefixes are the paths that are followed by a public link token
 // as their next path segment.
 var tokenPathPrefixes = []string{
+	// the namespace of public links in CS3 paths, e.g. in ocdav
+	"/public/",
 	"/s/",
 	"/dav/public-files/",
 	"/remote.php/dav/public-files/",
@@ -52,7 +54,8 @@ var secretQueryParameters = []string{
 //   - the values of query parameters that hold a secret, such as signatures
 //     and access tokens
 //
-// If s can't be parsed, its query is left out.
+// s must be escaped, as in a URL. If s can't be parsed, its query is left out.
+// For a path that isn't escaped, such as url.URL.Path, use Path.
 func URL(s string) string {
 	u, err := url.Parse(s)
 	if err != nil {
@@ -74,6 +77,17 @@ func URL(s string) string {
 	}
 	u.RawQuery = redactQuery(u.RawQuery)
 	return u.String()
+}
+
+// Path returns p, an unescaped path such as url.URL.Path or a CS3 path, with
+// the secrets it may contain replaced by Redacted:
+//   - the public link token in the path of public link requests, and in CS3
+//     paths in the namespace of public links (/public/<token>/...)
+//   - any path segment that has the form of a JWT
+//
+// Unlike URL, it takes "?" and "#" as part of the path.
+func Path(p string) string {
+	return redactPath(p)
 }
 
 func redactPath(p string) string {

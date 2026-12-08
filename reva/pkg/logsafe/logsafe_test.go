@@ -39,11 +39,35 @@ func TestURL(t *testing.T) {
 		{"whole url", "https://cloud.example.com/s/aBcDeF?signature=s3cr3t#frag", "https://cloud.example.com/s/***?signature=***#frag"},
 		{"unparseable", "/s/aBcDeF/%zz?signature=s3cr3t", "/s/***/%zz"},
 		{"host and port", "cloud.example.com:443", "cloud.example.com:443"},
+		{"cs3 public namespace", "/public/aBcDeF/file.txt?signature=s3cr3t", "/public/***/file.txt?signature=***"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := logsafe.URL(tt.in); got != tt.want {
 				t.Errorf("URL(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"no secrets", "/users/alice/a?b#c.txt", "/users/alice/a?b#c.txt"},
+		{"cs3 public namespace", "/public/aBcDeF/dir/a?b#c%20d.txt", "/public/***/dir/a?b#c%20d.txt"},
+		{"cs3 public namespace root", "/public/aBcDeF", "/public/***"},
+		{"not the public namespace", "/users/alice/public/aBcDeF", "/users/alice/public/aBcDeF"},
+		{"public files", "/dav/public-files/aBcDeF/file.txt", "/dav/public-files/***/file.txt"},
+		{"jwt", "/data/" + jwt, "/data/***"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := logsafe.Path(tt.in); got != tt.want {
+				t.Errorf("Path(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
