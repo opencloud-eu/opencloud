@@ -11,7 +11,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-11-17 23:16+0000\n"
+"POT-Creation-Date: 2026-12-07 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Efstathios Iosifidis <eiosifidis@gmail.com>, 2026\n"
 "Language-Team: Greek (https://app.transifex.com/opencloud-eu/teams/204053/el/)\n"
@@ -25,11 +25,11 @@ msgstr ""
 msgid "Access to Space {space} lost"
 msgstr "Η πρόσβαση στον Χώρο {space} χάθηκε"
 
-#: pkg/service/templates.go:59
+#: pkg/service/templates.go:85
 msgid "Access to {resource} expired"
 msgstr "Η πρόσβαση στο στοιχείο {resource} έληξε"
 
-#: pkg/service/templates.go:64
+#: pkg/service/templates.go:90
 msgid ""
 "Attention! The instance will be shut down and deprovisioned on {date}. "
 "Download all your data before that date as no access past that date is "
@@ -39,7 +39,7 @@ msgstr ""
 "{date}. Κατεβάστε όλα τα δεδομένα σας πριν από αυτή την ημερομηνία, καθώς "
 "μετά δεν θα είναι δυνατή η πρόσβαση."
 
-#: pkg/service/templates.go:63
+#: pkg/service/templates.go:89
 msgid "Instance will be shut down and deprovisioned"
 msgstr "Η παρουσία (instance) θα τερματιστεί και θα αποδεσμευτεί"
 
@@ -55,17 +55,35 @@ msgstr "Εφαρμογή πολιτικών"
 msgid "Removed from Space"
 msgstr "Αφαίρεση από τον Χώρο"
 
-#: pkg/service/templates.go:43
+#: pkg/service/templates.go:43 pkg/service/templates.go:54
+#: pkg/service/templates.go:67
 msgid "Resource shared"
 msgstr "Διαμοιρασμός πόρου"
 
-#: pkg/service/templates.go:48
+#: pkg/service/templates.go:48 pkg/service/templates.go:60
+#: pkg/service/templates.go:74
 msgid "Resource unshared"
 msgstr "Διακοπή διαμοιρασμού πόρου"
 
-#: pkg/service/templates.go:58
+#: pkg/service/templates.go:84
 msgid "Share expired"
 msgstr "Ο διαμοιρασμός έληξε"
+
+#: pkg/service/templates.go:55
+msgid "Someone at {provider} shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:61
+msgid "Someone at {provider} unshared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:68
+msgid "Someone shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:75
+msgid "Someone unshared {resource} with you"
+msgstr ""
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"
@@ -99,7 +117,7 @@ msgid "Virus found in {resource}. Upload not possible. Virus: {virus}"
 msgstr ""
 "Βρέθηκε ιός στο {resource}. Η μεταφόρτωση δεν είναι δυνατή. Ιός: {virus}"
 
-#: pkg/service/templates.go:53
+#: pkg/service/templates.go:79
 msgid "You have been mentioned"
 msgstr "Αναφερθήκατε"
 
@@ -115,7 +133,7 @@ msgstr "Ο/Η {user} διέγραψε τον Χώρο {space}"
 msgid "{user} disabled Space {space}"
 msgstr "Ο/Η {user} απενεργοποίησε τον Χώρο {space}"
 
-#: pkg/service/templates.go:54
+#: pkg/service/templates.go:80
 msgid "{user} mentioned you in {resource}"
 msgstr "Ο/Η {user} σάς ανέφερε στο {resource}"
 
