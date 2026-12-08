@@ -132,7 +132,7 @@ type OIDC struct {
 	AccessTokenVerifyMethod string        `yaml:"access_token_verify_method" env:"PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD" desc:"Sets how OIDC access tokens should be verified. Possible values are 'none' and 'jwt'. When using 'none', no special validation apart from using it for accessing the IDP's userinfo endpoint will be done. When using 'jwt', it tries to parse the access token as a jwt token and verifies the signature using the keys published on the IDP's 'jwks_uri'." introductionVersion:"1.0.0"`
 	SkipUserInfo            bool          `yaml:"skip_user_info" env:"PROXY_OIDC_SKIP_USER_INFO" desc:"Do not look up user claims at the userinfo endpoint and directly read them from the access token. Incompatible with 'PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD=none'." introductionVersion:"1.0.0"`
 	UserinfoCache           *Cache        `yaml:"user_info_cache"`
-	MaxAccessTokenLifetime  time.Duration `yaml:"max_access_token_lifetime" env:"PROXY_OIDC_MAX_ACCESS_TOKEN_LIFETIME" desc:"The longest lifetime of an OIDC access token that a backchannel logout covers when 'PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD' is set to 'jwt'. Backchannel logout markers are kept for this duration plus a small buffer, so it must not be shorter than the access token lifetime configured at the IDP. Tokens with a longer lifetime or without an expiration are accepted, but a warning is logged because they can outlive their marker. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
+	MaxAccessTokenLifetime  time.Duration `yaml:"max_access_token_lifetime" env:"PROXY_OIDC_MAX_ACCESS_TOKEN_LIFETIME" desc:"The longest lifetime of an OIDC access token that a backchannel logout covers when 'PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD' is set to 'jwt'. Backchannel logout markers are kept for this duration plus a small buffer, so it must not be shorter than the access token lifetime configured at the IDP. Tokens with a longer lifetime or without an expiration are accepted, but a warning is logged because they can outlive their marker. See the Environment Variable Types description for more details." introductionVersion:"9.3.0"`
 	JWKS                    JWKS          `yaml:"jwks"`
 	RewriteWellKnown        bool          `yaml:"rewrite_well_known" env:"PROXY_OIDC_REWRITE_WELLKNOWN" desc:"Enables rewriting the /.well-known/openid-configuration to the configured OIDC issuer. Needed by the Desktop Client, Android Client and iOS Client to discover the OIDC provider." introductionVersion:"1.0.0"`
 }
@@ -247,8 +247,8 @@ type ServiceAccount struct {
 
 // Audit configures the audit events of the service.
 type Audit struct {
-	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;PROXY_AUDIT_ENABLED" desc:"Emit audit events for logins and failed logins, public link access and backchannel logouts to the audit stream." introductionVersion:"%%NEXT%%"`
-	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;PROXY_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"%%NEXT%%"`
+	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;PROXY_AUDIT_ENABLED" desc:"Emit audit events for logins and failed logins, public link access and backchannel logouts to the audit stream." introductionVersion:"9.3.0"`
+	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;PROXY_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"9.3.0"`
 }
 
 // Events combines the configuration options for the event bus.

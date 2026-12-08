@@ -490,10 +490,14 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		pkgmiddleware.TraceContext,
 		middleware.AccessLog(logger),
 		middleware.ContextLogger(logger),
+		// Collapse repeated slashes and reject other non-canonical client paths
+		// before any redirect or path-dependent handling.
+		middleware.RejectNonCanonicalPath,
 		middleware.HTTPSRedirect(logger, baseURL), // redirect to https if enabled
 
 		// 2. Rewrite datagateway url tokens to dataprovider endpoint and
-		// rewrite Location headers in TUS responses to signed datagateway urls
+		// rewrite Location headers in TUS responses to signed datagateway urls.
+		// The signed target path is validated there, as it bypasses routing.
 		middleware.NewDataGatewayMiddleware("/data", cfg.TransferSecret, cfg.TransferTimeout).Handler,
 
 		middleware.Security(cspConfig),
