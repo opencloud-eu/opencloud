@@ -2374,6 +2374,71 @@ var _ = Describe("FileConnector", func() {
 			})
 		})
 
+		Describe("SupportsLinkAccess", func() {
+			statFile := func(ctx context.Context, filePath string) {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  filePath,
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					},
+				}, nil)
+			}
+
+			var ctx context.Context
+
+			BeforeEach(func() {
+				ctx = middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{}) // guest path, no CheckPermission
+				cfg.App.Name = "Collabora"
+				cfg.App.Product = "Collabora"
+			})
+
+			It("is set for a presentation", func() {
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeTrue())
+			})
+
+			It("is not set for a text document", func() {
+				statFile(ctx, "/path/to/letter.odt")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+
+			It("is not set for a view that cannot change the document", func() {
+				readOnly := wopiCtx
+				readOnly.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+				ctx = middleware.WopiContextToCtx(ctx, readOnly)
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+
+			It("sends LastModifiedTime in whole seconds, like linkaccess", func() {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  "/path/to/presentation.odp",
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+						Mtime: &typesv1beta1.Timestamp{Seconds: uint64(16273849), Nanos: uint32(500)},
+					},
+				}, nil)
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).LastModifiedTime).To(Equal("1970-07-08T08:30:49.0000000Z"))
+			})
+		})
+
 		Describe("Breadcrumb brand", func() {
 			statFileInSpace := func(ctx context.Context) {
 				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
