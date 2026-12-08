@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 
@@ -19,37 +20,42 @@ import (
 
 var _ = Describe("Authenticating requests", Label("AppAuthAuthenticator"), func() {
 	var authenticator Authenticator
+	var roleAssigner *userRoleMocks.UserRoleAssigner
+	var gatewayUser *userv1beta1.User
+	var gatewayToken string
 	BeforeEach(func() {
 		pool.RemoveSelector("GatewaySelector" + "eu.opencloud.api.gateway")
-		ra := &userRoleMocks.UserRoleAssigner{}
-		ra.On("ApplyUserRole", mock.Anything, mock.Anything, mock.Anything).Return(&userv1beta1.User{}, nil)
+		gatewayUser = &userv1beta1.User{Id: &userv1beta1.UserId{OpaqueId: "user-id"}, Username: "test-user"}
+		gatewayToken = "reva-token"
+		roleAssigner = &userRoleMocks.UserRoleAssigner{}
 		authenticator = AppAuthAuthenticator{
 			Logger: log.NewLogger(),
 			RevaGatewaySelector: pool.GetSelector[gateway.GatewayAPIClient](
 				"GatewaySelector",
 				"eu.opencloud.api.gateway",
 				func(cc grpc.ClientConnInterface) gateway.GatewayAPIClient {
-					return mockGatewayClient{
-						AuthenticateFunc: func(authType, clientID, clientSecret string) (string, rpcv1beta1.Code) {
+					return appAuthGatewayClient{
+						AuthenticateFunc: func(authType, clientID, clientSecret string) (string, *userv1beta1.User, rpcv1beta1.Code) {
 							if authType != "appauth" {
-								return "", rpcv1beta1.Code_CODE_NOT_FOUND
+								return "", nil, rpcv1beta1.Code_CODE_NOT_FOUND
 							}
 
 							if clientID == "test-user" && clientSecret == "AppPassword" {
-								return "reva-token", rpcv1beta1.Code_CODE_OK
+								return gatewayToken, gatewayUser, rpcv1beta1.Code_CODE_OK
 							}
 
-							return "", rpcv1beta1.Code_CODE_NOT_FOUND
+							return "", nil, rpcv1beta1.Code_CODE_NOT_FOUND
 						},
 					}
 				},
 			),
-			UserRoleAssigner: ra,
+			UserRoleAssigner: roleAssigner,
 		}
 	})
 
 	When("the request contains correct data", func() {
 		It("should successfully authenticate", func() {
+			roleAssigner.On("ApplyUserRole", mock.Anything, gatewayUser).Return(gatewayUser, nil).Once()
 			req := httptest.NewRequest(http.MethodGet, "http://example.com/example/path", http.NoBody)
 			req.SetBasicAuth("test-user", "AppPassword")
 
@@ -59,7 +65,7 @@ var _ = Describe("Authenticating requests", Label("AppAuthAuthenticator"), func(
 			Expect(req2).ToNot(BeNil())
 			user, ok := revactx.ContextGetUser(req2.Context())
 			Expect(ok).To(BeTrue())
-			Expect(user).ToNot(BeNil())
+			Expect(user).To(Equal(gatewayUser))
 			token, ok := revactx.ContextGetToken(req2.Context())
 			Expect(ok).To(BeTrue())
 			Expect(token).To(Equal("reva-token"))
@@ -77,4 +83,32 @@ var _ = Describe("Authenticating requests", Label("AppAuthAuthenticator"), func(
 			Expect(req2).To(BeNil())
 		})
 	})
+
+	DescribeTable("rejects incomplete successful gateway replies before role assignment",
+		func(user *userv1beta1.User, token string) {
+			gatewayUser, gatewayToken = user, token
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/example/path", http.NoBody)
+			req.SetBasicAuth("test-user", "AppPassword")
+
+			authenticated, ok := authenticator.Authenticate(req)
+
+			Expect(ok).To(BeFalse())
+			Expect(authenticated).To(BeNil())
+			Expect(roleAssigner.Calls).To(BeEmpty())
+		},
+		Entry("missing user", (*userv1beta1.User)(nil), "reva-token"),
+		Entry("missing user ID", &userv1beta1.User{}, "reva-token"),
+		Entry("empty opaque ID", &userv1beta1.User{Id: &userv1beta1.UserId{}}, "reva-token"),
+		Entry("missing token", &userv1beta1.User{Id: &userv1beta1.UserId{OpaqueId: "user-id"}}, ""),
+	)
 })
+
+type appAuthGatewayClient struct {
+	gateway.GatewayAPIClient
+	AuthenticateFunc func(authType, clientID, clientSecret string) (string, *userv1beta1.User, rpcv1beta1.Code)
+}
+
+func (c appAuthGatewayClient) Authenticate(_ context.Context, in *gateway.AuthenticateRequest, _ ...grpc.CallOption) (*gateway.AuthenticateResponse, error) {
+	token, user, code := c.AuthenticateFunc(in.GetType(), in.GetClientId(), in.GetClientSecret())
+	return &gateway.AuthenticateResponse{Token: token, User: user, Status: &rpcv1beta1.Status{Code: code}}, nil
+}

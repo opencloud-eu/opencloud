@@ -49,6 +49,12 @@ type Authenticator interface {
 	Authenticate(*http.Request) (*http.Request, bool)
 }
 
+// publicShareStatusAuthenticator can supply a response status for a terminal rejection.
+// A zero status lets the authentication middleware try the next authenticator.
+type publicShareStatusAuthenticator interface {
+	authenticateWithStatus(*http.Request) (*http.Request, bool, int)
+}
+
 // Authentication is a higher order authentication middleware.
 func Authentication(auths []Authenticator, opts ...Option) func(next http.Handler) http.Handler {
 	options := newOptions(opts...)
@@ -66,7 +72,19 @@ func Authentication(auths []Authenticator, opts ...Option) func(next http.Handle
 			defer span.End()
 
 			ri := router.ContextRoutingInfo(ctx)
-			if isOIDCTokenAuth(r) || ri.IsRouteUnprotected() || r.Method == "OPTIONS" {
+			passThrough := isOIDCTokenAuth(r) || ri.IsRouteUnprotected() || r.Method == http.MethodOptions
+			public := isPublicPath(r.URL.Path) || isPublicShareArchive(r) || isPublicShareAppOpen(r)
+			if (passThrough || public) && !isCanonicalPath(r.URL.Path) {
+				// the RejectNonCanonicalPath middleware has verified the
+				// escaped path, so escaped separators form the dot segments or
+				// repeated slashes here. A backend that cleans the decoded
+				// path would route the request elsewhere than we decided to
+				// let it through without a user.
+				span.SetAttributes(attribute.Bool("ambiguouspath", true))
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if passThrough {
 				// Either this is a request that does not need any authentication or
 				// the authentication for this request is handled by the IdP.
 				span.SetAttributes(attribute.Bool("routeunprotected", true))
@@ -76,7 +94,21 @@ func Authentication(auths []Authenticator, opts ...Option) func(next http.Handle
 			}
 
 			for _, a := range auths {
-				if req, ok := a.Authenticate(r); ok {
+				var req *http.Request
+				var ok bool
+				if publicShare, supportsStatus := a.(publicShareStatusAuthenticator); supportsStatus {
+					var status int
+					req, ok, status = publicShare.authenticateWithStatus(r)
+					if status != 0 {
+						if err := renderPublicShareFailure(w, r, status); err != nil {
+							options.Logger.Error().Err(err).Msg("could not write public-share authentication response")
+						}
+						return
+					}
+				} else {
+					req, ok = a.Authenticate(r)
+				}
+				if ok {
 					span.End()
 					next.ServeHTTP(w, req)
 					return

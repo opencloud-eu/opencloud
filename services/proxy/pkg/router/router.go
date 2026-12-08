@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"path"
 	"regexp"
 	"strings"
 
@@ -249,10 +248,10 @@ func (rt Router) Route(r *http.Request) (RoutingInfo, bool) {
 	}
 
 	// override default rewrite hook with root. If any
-	if ri := rt.rewriters[pol][config.PrefixRoute][method][0]; ri.endpoint == "/" { // try specific method
-		return ri, true
-	} else if ri := rt.rewriters[pol][config.PrefixRoute][""][0]; ri.endpoint == "/" { // fallback to unspecific method
-		return ri, true
+	for _, m := range []string{method, ""} {
+		if routes := rt.rewriters[pol][config.PrefixRoute][m]; len(routes) > 0 && routes[0].endpoint == "/" {
+			return routes[0], true
+		}
 	}
 
 	rt.logger.
@@ -272,11 +271,10 @@ func (rt Router) regexRouteMatcher(pattern string, target url.URL) bool {
 }
 
 func prefixRouteMatcher(prefix string, target url.URL) bool {
-	cleanTarget := path.Clean(target.Path)
-	if strings.HasSuffix(target.Path, "/") {
-		cleanTarget += "/"
-	}
-	return strings.HasPrefix(cleanTarget, prefix) && prefix != "/"
+	// Match the path as is. Authentication matches it the same way, cleaning
+	// it here would let both disagree about the request, see
+	// RejectNonCanonicalPath for repeated slashes and dot segments.
+	return strings.HasPrefix(target.Path, prefix) && prefix != "/"
 }
 
 func singleJoiningSlash(a, b string) string {
@@ -293,7 +291,7 @@ func singleJoiningSlash(a, b string) string {
 
 func queryRouteMatcher(endpoint string, target url.URL) bool {
 	u, _ := url.Parse(endpoint)
-	if !strings.HasPrefix(path.Clean(target.Path), u.Path) || endpoint == "/" {
+	if !strings.HasPrefix(target.Path, u.Path) || endpoint == "/" {
 		return false
 	}
 	q := u.Query()

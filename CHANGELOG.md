@@ -1,5 +1,23 @@
 # Changelog
 
+## [7.2.7](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.7) - 2026-12-08
+
+### ❤️ Thanks to all contributors! ❤️
+
+@AlexAndBear, @aduffeck, @kulmann, @micbar, @rhafer
+
+### 🔒 Security
+
+- [full-ci] [stable-7.2] chore: bump web to v7.1.8 [[#4271](https://github.com/opencloud-eu/opencloud/pull/4271)]
+
+### 🐛 Bug Fixes
+
+- [stable-7.2] fix(proxy): refresh user after group synchronization [[#4261](https://github.com/opencloud-eu/opencloud/pull/4261)]
+- [stable-7.2] Backport 3602 [[#3702](https://github.com/opencloud-eu/opencloud/pull/3702)]
+- [stable-7.2] Reindex disabled spaces once they get enabled again [[#3703](https://github.com/opencloud-eu/opencloud/pull/3703)]
+- [stable-7.2] fix(collaboration): use the edit action for Collabora in read/write mode [[#4234](https://github.com/opencloud-eu/opencloud/pull/4234)]
+- [stable-7.2] fix(graph): hide private user attributes from other users [[#4060](https://github.com/opencloud-eu/opencloud/pull/4060)]
+
 ## [7.2.6](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.6) - 2026-11-17
 
 ### ❤️ Thanks to all contributors! ❤️

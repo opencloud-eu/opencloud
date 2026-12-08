@@ -44,19 +44,29 @@ func (m AppAuthAuthenticator) Authenticate(r *http.Request) (*http.Request, bool
 	if err != nil {
 		return nil, false
 	}
-	if authenticateResponse.GetStatus().GetCode() != cs3rpc.Code_CODE_OK {
-		m.Logger.Debug().Str("msg", authenticateResponse.GetStatus().GetMessage()).Str("clientid", username).Msg("app auth failed")
+	status := authenticateResponse.GetStatus()
+	if status == nil {
+		m.Logger.Error().Str("clientid", username).Msg("app authentication returned no status")
+		return nil, false
+	}
+	if status.GetCode() != cs3rpc.Code_CODE_OK {
+		m.Logger.Debug().Str("msg", status.GetMessage()).Str("clientid", username).Msg("app auth failed")
 		return nil, false
 	}
 
 	user := authenticateResponse.GetUser()
+	token := authenticateResponse.GetToken()
+	if user.GetId().GetOpaqueId() == "" || token == "" {
+		m.Logger.Error().Str("clientid", username).Msg("app authentication returned no user ID or access token")
+		return nil, false
+	}
 	if user, err = m.UserRoleAssigner.ApplyUserRole(r.Context(), user); err != nil {
 		m.Logger.Error().Err(err).Str("clientid", username).Msg("app auth: failed to load user roles")
 		return nil, false
 	}
 
 	ctx := revactx.ContextSetUser(r.Context(), user)
-	ctx = revactx.ContextSetToken(ctx, authenticateResponse.GetToken())
+	ctx = revactx.ContextSetToken(ctx, token)
 
 	r = r.WithContext(ctx)
 
