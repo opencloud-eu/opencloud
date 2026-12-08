@@ -1,10 +1,14 @@
 # Changelog
 
-## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-12-07
+## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @micbar, @rhafer, @v-scharf
+@AlexAndBear, @kulmann, @micbar, @rhafer, @v-scharf
+
+### 🔒 Security
+
+- [full-ci] [stable-9.1] chore: bump web to v8.2.4 [[#4272](https://github.com/opencloud-eu/opencloud/pull/4272)]
 
 ### 🐛 Bug Fixes
 
