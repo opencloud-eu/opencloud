@@ -1,5 +1,20 @@
 # Changelog
 
+## [4.0.11](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.11) - 2026-12-08
+
+### ❤️ Thanks to all contributors! ❤️
+
+@micbar, @rhafer, @v-scharf
+
+### 🔒 Security
+
+- [stable-4.0] [full-ci] chore: bump web to v4.2.5 [[#4266](https://github.com/opencloud-eu/opencloud/pull/4266)]
+
+### 🐛 Bug Fixes
+
+- [stable-4.0] fix(proxy): refresh user after group synchronization [[#4262](https://github.com/opencloud-eu/opencloud/pull/4262)]
+- [stable-4.0] fix(graph): hide private user attributes from other users [[#4061](https://github.com/opencloud-eu/opencloud/pull/4061)]
+
 ## [4.0.10](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.10) - 2026-11-17
 
 ### ❤️ Thanks to all contributors! ❤️
