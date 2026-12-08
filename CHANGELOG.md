@@ -1,5 +1,21 @@
 # Changelog
 
+## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-12-08
+
+### ❤️ Thanks to all contributors! ❤️
+
+@AlexAndBear, @kulmann, @micbar, @rhafer, @v-scharf
+
+### 🔒 Security
+
+- [full-ci] [stable-9.1] chore: bump web to v8.2.4 [[#4272](https://github.com/opencloud-eu/opencloud/pull/4272)]
+
+### 🐛 Bug Fixes
+
+- [stable-9.1] fix(proxy): refresh user after group synchronization [[#4263](https://github.com/opencloud-eu/opencloud/pull/4263)]
+- [stable-9.1] fix(collaboration): use the edit action for Collabora in read/write mode [[#4233](https://github.com/opencloud-eu/opencloud/pull/4233)]
+- [stable-9.1] fix(graph): hide private user attributes from other users [[#4059](https://github.com/opencloud-eu/opencloud/pull/4059)]
+
 ## [9.1.1](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.1) - 2026-11-17
 
 ### ❤️ Thanks to all contributors! ❤️
