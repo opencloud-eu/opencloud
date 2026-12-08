@@ -1,0 +1,133 @@
+// Copyright 2026 OpenCloud GmbH <mail@opencloud.eu>
+// SPDX-License-Identifier: Apache-2.0
+
+// Package logsafe prepares values taken from requests for log entries,
+// without the secrets they may contain.
+//
+// The token of a public link without a password, the signature of a signed
+// URL or a WOPI access token are all it takes to access a resource, so they
+// must never end up in the logs, just like passwords.
+// See https://github.com/opencloud-eu/opencloud/issues/4277
+package logsafe
+
+import (
+	"net/url"
+	"strings"
+)
+
+// Redacted replaces the secrets in the values returned by this package.
+const Redacted = "***"
+
+// tokenPathPrefixes are the paths that are followed by a public link token
+// as their next path segment.
+var tokenPathPrefixes = []string{
+	"/s/",
+	"/dav/public-files/",
+	"/remote.php/dav/public-files/",
+	"/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/protected/",
+	"/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/unprotected/",
+	"/ocs/v2.php/apps/files_sharing/api/v1/tokeninfo/protected/",
+	"/ocs/v2.php/apps/files_sharing/api/v1/tokeninfo/unprotected/",
+}
+
+// secretQueryParameters are the query parameters that hold a secret, compared
+// case-insensitively:
+//   - signature: the signature of a public link URL
+//   - OC-Signature: the signature of a signed URL
+//   - access_token: the WOPI access token, and the bearer token when it is
+//     sent in the query
+//   - token: the app token of the auth-app service
+var secretQueryParameters = []string{
+	"signature",
+	"OC-Signature",
+	"access_token",
+	"token",
+}
+
+// URL returns s, a path, a request URI or a whole URL, with the secrets it
+// may contain replaced by Redacted:
+//   - the public link token in the path of public link requests
+//   - any path segment that has the form of a JWT, such as the transfer token
+//     of the data gateway
+//   - the values of query parameters that hold a secret, such as signatures
+//     and access tokens
+//
+// If s can't be parsed, its query is left out.
+func URL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		p, _, _ := strings.Cut(s, "?")
+		return redactPath(p)
+	}
+
+	if escaped := u.EscapedPath(); escaped != "" {
+		redacted := redactPath(escaped)
+		if redacted != escaped {
+			unescaped, err := url.PathUnescape(redacted)
+			if err != nil {
+				// can't happen: redacting only replaces whole segments of
+				// an escaped path, but don't take any chances
+				return Redacted
+			}
+			u.Path, u.RawPath = unescaped, redacted
+		}
+	}
+	u.RawQuery = redactQuery(u.RawQuery)
+	return u.String()
+}
+
+func redactPath(p string) string {
+	for _, prefix := range tokenPathPrefixes {
+		rest, ok := strings.CutPrefix(p, prefix)
+		if !ok || rest == "" {
+			continue
+		}
+		_, tail, found := strings.Cut(rest, "/")
+		p = prefix + Redacted
+		if found {
+			p += "/" + tail
+		}
+		break
+	}
+
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		if looksLikeJWT(segment) {
+			segments[i] = Redacted
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// looksLikeJWT tells whether s has the form of a JWT in its compact
+// serialization: three base64url parts separated by dots, the first one being
+// a JSON object, hence starting with "eyJ" ("{\"" encoded).
+func looksLikeJWT(s string) bool {
+	return strings.HasPrefix(s, "eyJ") && strings.Count(s, ".") == 2
+}
+
+func redactQuery(q string) string {
+	if q == "" {
+		return q
+	}
+	params := strings.Split(q, "&")
+	for i, param := range params {
+		key, _, _ := strings.Cut(param, "=")
+		if k, err := url.QueryUnescape(key); err == nil {
+			key = k
+		}
+		if isSecretQueryParameter(key) {
+			params[i] = url.QueryEscape(key) + "=" + Redacted
+		}
+	}
+	return strings.Join(params, "&")
+}
+
+func isSecretQueryParameter(key string) bool {
+	for _, secret := range secretQueryParameters {
+		if strings.EqualFold(key, secret) {
+			return true
+		}
+	}
+	return false
+}
