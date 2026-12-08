@@ -37,7 +37,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			err := configlog.ReturnFatal(parser.ParseConfig(cfg))
+			err := configlog.ReturnError(parser.ParseConfig(cfg))
 			if err != nil {
 				return err
 			}

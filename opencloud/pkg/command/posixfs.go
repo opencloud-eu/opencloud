@@ -83,7 +83,7 @@ the command is aborted with an error before performing any scanning.`,
 			// Parse storage users config
 			ocCfg.StorageUsers.Commons = ocCfg.Commons
 
-			return configlog.ReturnFatal(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
+			return configlog.ReturnError(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := ocCfg.StorageUsers
@@ -362,7 +362,7 @@ The provided arguments determines the scope of the check:
 			// Parse storage users config
 			ocCfg.StorageUsers.Commons = ocCfg.Commons
 
-			return configlog.ReturnFatal(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
+			return configlog.ReturnError(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := ocCfg.StorageUsers

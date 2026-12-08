@@ -80,7 +80,7 @@ func ListUploadSessions(cfg *config.Config) *cobra.Command {
 		Use:   "sessions",
 		Short: "Print a list of upload sessions",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
@@ -370,7 +370,7 @@ func DeleteStaleProcessingNodes(cfg *config.Config) *cobra.Command {
 		Use:   "delete-stale-nodes",
 		Short: "Delete (or revert) all nodes in processing state that are not referenced by any upload session",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, prefix, err := staleNodesStorage(cfg)
