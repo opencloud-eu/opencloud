@@ -50,6 +50,27 @@ func TestURL(t *testing.T) {
 	}
 }
 
+func TestQuery(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"no secrets", "a=1&b=2", "a=1&b=2"},
+		{"signed url", "OC-Signature=s3cr3t&OC-Expires=1200", "OC-Signature=***&OC-Expires=1200"},
+		{"several secrets", "access_token=a&x=1&signature=b", "access_token=***&x=1&signature=***"},
+		{"escaped key", "OC%2DSignature=s3cr3t", "OC-Signature=***"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := logsafe.Query(tt.in); got != tt.want {
+				t.Errorf("Query(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPath(t *testing.T) {
 	tests := []struct {
 		name string

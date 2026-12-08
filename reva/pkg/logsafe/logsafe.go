@@ -90,6 +90,13 @@ func Path(p string) string {
 	return redactPath(p)
 }
 
+// Query returns q, a raw query such as url.URL.RawQuery, with the values of
+// the query parameters that hold a secret, such as signatures and access
+// tokens, replaced by Redacted.
+func Query(q string) string {
+	return redactQuery(q)
+}
+
 func redactPath(p string) string {
 	for _, prefix := range tokenPathPrefixes {
 		rest, ok := strings.CutPrefix(p, prefix)
