@@ -6,6 +6,10 @@
 
 @AlexAndBear, @JammingBen, @RyoKusnadi, @aduffeck, @asaah262, @butonic, @dragonchaser, @dschmidt, @fschade, @harrismalik, @junkerderprovinz, @maki5, @micbar, @michaelstingl, @pbleser-oc, @rhafer, @timseiband, @v-scharf, @zerox80
 
+### 🔒 Security
+
+- chore: bump reva to 3.1.0 [[#4267](https://github.com/opencloud-eu/opencloud/pull/4267)]
+
 ### ✨ Features
 
 - [full-ci] feat(userlog): notify users about received ocm shares [[#4071](https://github.com/opencloud-eu/opencloud/pull/4071)]
