@@ -412,6 +412,20 @@ func isVaultContentType(contentType string) bool {
 	return strings.EqualFold(strings.TrimSpace(mediaType), _spaceContentTypeVault)
 }
 
+// isVaultSpace reports whether the space with the given id already is end-to-end encrypted,
+// as far as the user in the context can see it.
+func isVaultSpace(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *storageprovider.ResourceId) bool {
+	space, err := utils.GetSpace(ctx, storagespace.FormatResourceID(id), gatewayClient)
+	return err == nil && isVaultContentType(utils.ReadPlainFromOpaque(space.GetOpaque(), "contentType"))
+}
+
+// canSetSpaceContentType reports whether the user in the context may set the content type on the space
+// with the given id. Only the content type of end-to-end encrypted spaces is restricted: it takes the
+// permission to create such spaces, unless the space is one already, as that changes nothing.
+func (g Graph) canSetSpaceContentType(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *storageprovider.ResourceId, contentType string) bool {
+	return !isVaultContentType(contentType) || g.canCreateVaultSpace(ctx) || isVaultSpace(ctx, gatewayClient, id)
+}
+
 // canCreateVaultSpace reports whether the user in the context may create an end-to-end encrypted space,
 // or turn an existing space into one. That takes the permission to create vaults with the constraint all,
 // any other constraint does not suffice, not even for the own personal space.
@@ -692,11 +706,6 @@ func (g Graph) updateDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 	}
 
 	if drive.LibreGraphContentType != nil {
-		if isVaultContentType(*drive.LibreGraphContentType) && !g.canCreateVaultSpace(r.Context()) {
-			log.Debug().Msg("could not update drive: insufficient permissions to turn the space into an end-to-end encrypted space")
-			errorcode.NotAllowed.Render(w, r, http.StatusForbidden, "insufficient permissions to turn the space into an end-to-end encrypted space")
-			return
-		}
 		updateSpaceRequest.StorageSpace.Opaque = utils.AppendPlainToOpaque(updateSpaceRequest.StorageSpace.Opaque, "contentType", *drive.LibreGraphContentType)
 	}
 
@@ -770,6 +779,15 @@ func (g Graph) updateDrive(w http.ResponseWriter, r *http.Request, apiVersion AP
 		updateSpaceRequest.StorageSpace.Quota = &storageprovider.Quota{
 			QuotaMaxBytes: uint64(*drive.Quota.Total),
 		}
+	}
+
+	// check the content type that is sent to the storage, not a field of the request:
+	// the name of a special folder ends up in the same place
+	contentType := utils.ReadPlainFromOpaque(updateSpaceRequest.GetStorageSpace().GetOpaque(), "contentType")
+	if !g.canSetSpaceContentType(r.Context(), gatewayClient, &rid, contentType) {
+		log.Debug().Msg("could not update drive: insufficient permissions to turn the space into an end-to-end encrypted space")
+		errorcode.NotAllowed.Render(w, r, http.StatusForbidden, "insufficient permissions to turn the space into an end-to-end encrypted space")
+		return
 	}
 
 	log.Debug().Interface("payload", updateSpaceRequest).Msg("calling update space on backend")

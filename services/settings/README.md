@@ -496,12 +496,17 @@ The clients encrypt the content of end-to-end encrypted folders and spaces befor
 * With the constraint `own`, a user may create end-to-end encrypted folders in their own personal space.
 * With the constraint `all`, a user may create end-to-end encrypted folders in every space they can create folders in, and create end-to-end encrypted spaces or turn existing spaces into such spaces if they may create or manage these spaces.
 
-By default, only the `admin` and `spaceadmin` roles hold the permission, with the constraint `all`, so the clients do not offer end-to-end encryption to users with the `user` or `user-light` role. To grant the permission to other users, assign them a [custom role](#custom-roles) that contains it. If `SETTINGS_BUNDLES_PATH` points to custom roles, they only hold the permission once it is added to them. Existing end-to-end encrypted folders and spaces stay usable for everybody who has access to them, the permission only controls creating new ones.
+By default, only the `admin` and `spaceadmin` roles hold the permission, with the constraint `all`, so OpenCloud Web does not offer end-to-end encryption to users with the `user` or `user-light` role. To grant the permission to other users, assign them a [custom role](#custom-roles) that contains it. OpenCloud Web reads the permissions of a user at login, so a changed role takes effect there with the next login.
+
+If `SETTINGS_BUNDLES_PATH` is set, the roles are only read from that file, and the default roles that an earlier start stored stay as they are. After an upgrade from a version without the permission, no role holds it then, not even `admin` and `spaceadmin`. To change that, add the permission to the roles in that file, and add the `admin` and `spaceadmin` roles with the permission to that file if it does not contain them.
+
+Existing end-to-end encrypted folders and spaces stay usable for everybody who has access to them. The permission controls creating new ones, which includes setting the first password of an end-to-end encrypted folder that has none yet.
 
 If the roles come from the identity provider (`PROXY_ROLE_ASSIGNMENT_DRIVER=oidc`), grant the permission there, by mapping a claim value to a role that contains it: the proxy replaces a role that was changed in the Web UI on the next request of the user. Add `user.appRoleAssignments` to `FRONTEND_READONLY_USER_ATTRIBUTES` to show the role as read-only in the Web UI.
 
 What the server enforces:
 
-* The graph service refuses to create a space with the content type `application/vnd.opencloud.vault`, or to set that content type on an existing space, if the user does not hold the permission with the constraint `all`.
+* The graph service refuses to create a space with the content type `application/vnd.opencloud.vault`, or to set that content type on a space that does not have it yet, if the user does not hold the permission with the constraint `all`.
+* Removing that content type from a space is not restricted, everybody who may manage the space can do it. The content stays encrypted, but the clients no longer treat the space as end-to-end encrypted.
 * An end-to-end encrypted folder is an ordinary folder for the server, so for folders the permission only decides what the clients offer.
 * The permission does not keep users from uploading content they encrypted themselves, with any tool. It is not a replacement for policies on what users may store.
