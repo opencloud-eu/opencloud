@@ -1,10 +1,14 @@
 # Changelog
 
-## [4.0.11](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.11) - 2026-12-07
+## [4.0.11](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.11) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@micbar, @rhafer
+@micbar, @rhafer, @v-scharf
+
+### 🔒 Security
+
+- [stable-4.0] [full-ci] chore: bump web to v4.2.5 [[#4266](https://github.com/opencloud-eu/opencloud/pull/4266)]
 
 ### 🐛 Bug Fixes
 
