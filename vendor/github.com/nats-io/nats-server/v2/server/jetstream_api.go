@@ -262,6 +262,11 @@ const (
 	jsAckPre    = "$JS.ACK."
 	jsAckPreLen = len(jsAckPre)
 
+	// jsReservedPre is the prefix shared by all JetStream subjects, like API
+	// requests and acks. It is never valid as a user provided reply subject.
+	jsReservedPre    = "$JS."
+	jsReservedPreLen = len(jsReservedPre)
+
 	// jsFlowControl is for flow control subjects.
 	jsFlowControlPre = "$JS.FC."
 	// jsFlowControl is for FC responses.
@@ -401,6 +406,15 @@ func generateJSMappingTable(domain string) map[string]string {
 
 // JSMaxDescription is the maximum description length for streams and consumers.
 const JSMaxDescriptionLen = 4 * 1024
+
+const (
+	// S2 framing constants, mirrored from github.com/klauspost/compress/s2 where they are unexported.
+	s2MagicChunk      = "\xff\x06\x00\x00S2sTwO"
+	s2ChunkHeaderSize = 4
+	s2MaxChunkSize    = 1<<24 - 1
+	// jsRestoreFormatDetectLimit bounds bytes buffered while detecting the snapshot format: the S2 stream identifier plus one maximum-sized S2 chunk.
+	jsRestoreFormatDetectLimit = len(s2MagicChunk) + s2ChunkHeaderSize + s2MaxChunkSize
+)
 
 // JSMaxMetadataLen is the maximum length for streams and consumers metadata map.
 // It's calculated by summing length of all keys and values.
@@ -2395,6 +2409,10 @@ func (s *Server) jsConsumerLeaderStepDownRequest(sub *subscription, c *client, _
 
 	js.mu.RLock()
 	isLeader, sa := cc.isLeader(), js.streamAssignment(acc.Name, stream)
+	var ca *consumerAssignment
+	if sa != nil {
+		ca = sa.consumers[consumer]
+	}
 	js.mu.RUnlock()
 
 	if isLeader && sa == nil {
@@ -2411,10 +2429,6 @@ func (s *Server) jsConsumerLeaderStepDownRequest(sub *subscription, c *client, _
 		return
 	}
 
-	var ca *consumerAssignment
-	if sa.consumers != nil {
-		ca = sa.consumers[consumer]
-	}
 	if ca == nil {
 		resp.Error = NewJSConsumerNotFoundError()
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
@@ -2546,6 +2560,12 @@ func (s *Server) jsStreamCancelMoveRequest(_ *subscription, c *client, _ *Accoun
 	osa := js.streamAssignmentOrInflight(acc.Name, name)
 	if osa == nil {
 		resp.Error = NewJSStreamNotFoundError()
+		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+		return
+	}
+	// The config of an unsupported stream may only be partially decoded.
+	if osa.unsupported != nil {
+		resp.Error = NewJSStreamOfflineReasonError(errors.New(osa.unsupported.reason))
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
 		return
 	}
@@ -3224,6 +3244,12 @@ func (s *Server) jsLeaderServerStreamMoveRequest(sub *subscription, c *client, _
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
 		return
 	}
+	// The config of an unsupported stream may only be partially decoded.
+	if osa.unsupported != nil {
+		resp.Error = NewJSStreamOfflineReasonError(errors.New(osa.unsupported.reason))
+		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+		return
+	}
 
 	cfg := *osa.Config.clone()
 	currPeers, currCluster := copyStrings(osa.Group.Peers), osa.Group.Cluster
@@ -3277,7 +3303,8 @@ func (s *Server) jsLeaderServerStreamMoveRequest(sub *subscription, c *client, _
 	// we need to expand into another one below.
 	newCluster := currCluster
 
-	peers, e := cc.selectPeerGroup(cfg.Replicas+1, currCluster, &cfg, currPeers, 1, nil)
+	haCost := cc.streamHACost(accName, &cfg)
+	peers, e := cc.selectPeerGroup(cfg.Replicas+1, currCluster, &cfg, currPeers, 1, nil, haCost, nil)
 	if len(peers) <= cfg.Replicas {
 		// since expanding in the same cluster did not yield a result, try in different cluster
 		peers = nil
@@ -3292,7 +3319,7 @@ func (s *Server) jsLeaderServerStreamMoveRequest(sub *subscription, c *client, _
 		errs := &selectPeerError{}
 		errs.accumulate(e)
 		for cluster := range clusters {
-			newPeers, e := cc.selectPeerGroup(cfg.Replicas, cluster, &cfg, nil, 0, nil)
+			newPeers, e := cc.selectPeerGroup(cfg.Replicas, cluster, &cfg, nil, 0, nil, haCost, nil)
 			if len(newPeers) >= cfg.Replicas {
 				peers = append([]string{}, currPeers...)
 				peers = append(peers, newPeers[:cfg.Replicas]...)
@@ -3376,6 +3403,12 @@ func (s *Server) jsLeaderServerStreamCancelMoveRequest(sub *subscription, c *cli
 	osa := js.streamAssignmentOrInflight(accName, streamName)
 	if osa == nil {
 		resp.Error = NewJSStreamNotFoundError()
+		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
+		return
+	}
+	// The config of an unsupported stream may only be partially decoded.
+	if osa.unsupported != nil {
+		resp.Error = NewJSStreamOfflineReasonError(errors.New(osa.unsupported.reason))
 		s.sendAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp))
 		return
 	}
@@ -4491,10 +4524,12 @@ func (s *Server) processStreamRestore(ci *ClientInfo, acc *Account, cfg *StreamC
 
 		// Determine the snapshot format.
 		var consumed bytes.Buffer
-		tee := io.TeeReader(pr, &consumed)
+		tee := io.TeeReader(io.LimitReader(pr, int64(jsRestoreFormatDetectLimit)), &consumed)
 		sr := s2.NewReader(tee)
 		var preamble [8]byte
-		if _, err = io.ReadFull(sr, preamble[:]); err == nil {
+		if _, err = io.ReadFull(sr, preamble[:]); err != nil && consumed.Len() >= jsRestoreFormatDetectLimit {
+			err = errors.New("snapshot format not detected within size limit")
+		} else if err == nil {
 			replay := io.MultiReader(&consumed, pr)
 			if bytes.Equal(preamble[:], []byte(archive.MagicBytes)) {
 				mset, err = acc.RestoreStreamV2(cfg, replay)
@@ -4574,7 +4609,7 @@ func (s *Server) processStreamRestore(ci *ClientInfo, acc *Account, cfg *StreamC
 		s.sendInternalAccountMsg(acc, reply, nil)
 	}
 
-	sub, err := acc.subscribeInternal(restoreSubj, processChunk)
+	sub, err := acc.subscribeInternal(restoreSubj, jsRequestHandler(processChunk))
 	if err != nil {
 		closeWithError(err)
 		resp.Error = NewJSRestoreSubscribeFailedError(err, restoreSubj)
@@ -4699,7 +4734,11 @@ func (s *Server) processStreamRestore(ci *ClientInfo, acc *Account, cfg *StreamC
 			case <-notActive.C:
 				err := fmt.Errorf("restore for stream '%s > %s' is stalled", acc.Name, streamName)
 				closeWithError(err)
-				doneCh <- err
+				// Wait for the restore to unwind, it may have created the stream already.
+				if !restoreDone {
+					restoreResult = <-restoreCh
+				}
+				finish(replySubj, err, restoreResult.mset)
 				return
 			}
 		}
@@ -4765,7 +4804,8 @@ func (s *Server) jsStreamSnapshotRequest(sub *subscription, c *client, _ *Accoun
 		s.sendAPIErrResponse(ci, acc, subject, reply, smsg, s.jsonResponse(&resp))
 		return
 	}
-	if !IsValidPublishSubject(req.DeliverSubject) {
+	// Never deliver to a reserved destination. This would issue a request on the user's behalf.
+	if !IsValidPublishSubject(req.DeliverSubject) || isReservedDestination(req.DeliverSubject) {
 		resp.Error = NewJSSnapshotDeliverSubjectInvalidError()
 		s.sendAPIErrResponse(ci, acc, subject, reply, smsg, s.jsonResponse(&resp))
 		return
@@ -5672,21 +5712,10 @@ func (s *Server) jsConsumerInfoRequest(sub *subscription, c *client, _ *Account,
 
 			// Check if we should ignore all together.
 			if node == nil {
-				// We have been assigned but have not created a node yet. If we are a member return
-				// our config and defaults for state and no cluster info.
+				// We have been assigned but have not created a node yet.
 				if isMember {
-					// Since we access consumerAssignment, need js lock.
-					js.mu.RLock()
-					resp.ConsumerInfo = &ConsumerInfo{
-						Stream:    ca.Stream,
-						Name:      ca.Name,
-						Created:   ca.Created,
-						Config:    setDynamicConsumerMetadata(ca.Config),
-						TimeStamp: time.Now().UTC(),
-					}
-					b := s.jsonResponse(resp)
-					js.mu.RUnlock()
-					s.sendAPIResponse(ci, acc, subject, reply, string(msg), b)
+					resp.Error = NewJSConsumerNotFoundError()
+					s.sendDelayedAPIErrResponse(ci, acc, subject, reply, string(msg), s.jsonResponse(&resp), nil, errRespDelay)
 				}
 				return
 			}
