@@ -11,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/proxy/policy"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"go-micro.dev/v4/selector"
 )
 
@@ -246,7 +247,7 @@ func (rt Router) Route(r *http.Request) (RoutingInfo, bool) {
 					Str("policy", pol).
 					Str("method", r.Method).
 					Str("prefix", ri.endpoint).
-					Str("path", r.URL.Path).
+					Str("path", logsafe.Path(r.URL.Path)).
 					Str("routeType", string(rtype)).
 					Msg("rewrite hook found")
 
@@ -265,7 +266,7 @@ func (rt Router) Route(r *http.Request) (RoutingInfo, bool) {
 	rt.logger.
 		Warn().
 		Str("policy", pol).
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("no rewrite hook found")
 	return noInfo, false
 }

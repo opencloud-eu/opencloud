@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/riandyrn/otelchi"
 	"go-micro.dev/v4"
 
@@ -111,7 +112,7 @@ func prepareRoutes(r *chi.Mux, options Options) {
 				Str(log.RequestIDString, r.Header.Get("X-Request-ID")).
 				Str("proto", r.Proto).
 				Str("method", r.Method).
-				Str("path", r.URL.Path).
+				Str("path", logsafe.Path(r.URL.Path)).
 				Logger().WithContext(r.Context())
 			h.ServeHTTP(w, r.WithContext(ctx))
 		})

@@ -14,6 +14,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	"github.com/opencloud-eu/reva/v3/pkg/auth"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -111,7 +112,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 			Err(err).
 			Str("authenticator", "public_share").
 			Str("public_share_token", shareToken).
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("could not select next gateway client")
 		return publicShareFailure(AuthenticationErrorResult(err), http.StatusInternalServerError)
 	}
@@ -130,7 +131,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 			Err(err).
 			Str("authenticator", "public_share").
 			Str("public_share_token", shareToken).
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("failed to authenticate request")
 		return publicShareFailure(AuthenticationErrorResult(err), http.StatusInternalServerError)
 	}
@@ -160,7 +161,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 
 	a.Logger.Debug().
 		Str("authenticator", "public_share").
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("successfully authenticated request")
 	return Succeeded(r)
 }
