@@ -1683,6 +1683,25 @@ var _ = Describe("Graph", func() {
 					`{"@libre.graph.contentType": "application/vnd.opencloud.test", "special": [{"id": "Application/VND.OpenCloud.Vault", "specialFolder": {"name": "contentType"}}]}`, nil, errVaultPermissionNotFound),
 			)
 
+			It("looks the space up unrestricted, so admins who are not members of the space can change it", func() {
+				mockVaultPermission(vaultPermission(v0.Permission_CONSTRAINT_ALL), nil)
+				mockStoredSpace("project", "")
+				mockSuccessfulUpdate()
+
+				svc.UpdateDrive(rr, newUpdateRequest("/graph/v1.0/drives/spaceid", vaultSpaceBody))
+				Expect(rr.Code).To(Equal(http.StatusOK))
+
+				// the storage lists spaces of others only for an unrestricted request, and only to users
+				// who may list all spaces, as admins and space admins may
+				gatewayClient.AssertCalled(GinkgoT(), "ListStorageSpaces", mock.Anything, mock.MatchedBy(func(req *provider.ListStorageSpacesRequest) bool {
+					if utils.ReadPlainFromOpaque(req.GetOpaque(), "unrestricted") != "true" || len(req.GetFilters()) != 1 {
+						return false
+					}
+					f := req.GetFilters()[0]
+					return f.GetType() == provider.ListStorageSpacesRequest_Filter_TYPE_ID && strings.HasPrefix(f.GetId().GetOpaqueId(), "spaceid")
+				}))
+			})
+
 			DescribeTable("refuses when the user cannot see the space",
 				func(res *settingssvc.GetPermissionByIDResponse, err error, lookup *rpc.Status) {
 					mockVaultPermission(res, err)
