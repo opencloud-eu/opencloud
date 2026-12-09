@@ -409,7 +409,7 @@ var _ = Describe("Jsoncs3", func() {
 			It("are skipped when looking up an app password", func() {
 				// The same password as the valid one: if an expired app password
 				// was compared first, it would match and the lookup would fail.
-				for i := range 9 {
+				for i := range 50 {
 					passwords[fmt.Sprintf("expired-id-%d", i)] = &apppb.AppPassword{Password: hashFor("valid"), Utime: utils.TSNow(), Expiration: expired()}
 				}
 				stored()
