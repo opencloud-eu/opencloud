@@ -211,13 +211,17 @@ var _ = Describe("Tags", func() {
 			assign(numberedTags("new", 10)...)
 
 			Expect(rr.Code).To(Equal(http.StatusBadRequest))
+			Expect(rr.Body.String()).To(ContainSubstring("at most 100 per resource"))
 			gatewayClient.AssertNotCalled(GinkgoT(), "SetArbitraryMetadata", mock.Anything, mock.Anything)
 			Expect(published).To(BeEmpty())
 		})
 
 		It("accepts tags up to the maximum", func() {
 			stat(strings.Join(numberedTags("old", 95), ","))
-			gatewayClient.On("SetArbitraryMetadata", mock.Anything, mock.Anything).Return(&provider.SetArbitraryMetadataResponse{
+			var stored string
+			gatewayClient.On("SetArbitraryMetadata", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				stored = args.Get(1).(*provider.SetArbitraryMetadataRequest).GetArbitraryMetadata().GetMetadata()["tags"]
+			}).Return(&provider.SetArbitraryMetadataResponse{
 				Status: status.NewOK(ctx),
 			}, nil)
 
@@ -225,6 +229,33 @@ var _ = Describe("Tags", func() {
 
 			Expect(rr.Code).To(Equal(http.StatusOK))
 			gatewayClient.AssertNumberOfCalls(GinkgoT(), "SetArbitraryMetadata", 1)
+			Expect(strings.Split(stored, ",")).To(HaveLen(100))
+			Expect(published).To(HaveLen(1))
+			Expect(published[0].Tags).To(Equal(strings.Join(numberedTags("new", 5), ",")))
+		})
+
+		It("counts duplicates and existing tags only once at the maximum", func() {
+			stat(strings.Join(numberedTags("old", 95), ","))
+			gatewayClient.On("SetArbitraryMetadata", mock.Anything, mock.Anything).Return(&provider.SetArbitraryMetadataResponse{
+				Status: status.NewOK(ctx),
+			}, nil)
+
+			assign(append(numberedTags("new", 5), "new0", " new1", "old3", "old4")...)
+
+			Expect(rr.Code).To(Equal(http.StatusOK))
+			Expect(published).To(HaveLen(1))
+			Expect(published[0].Tags).To(Equal(strings.Join(numberedTags("new", 5), ",")))
+		})
+
+		It("counts every tag of a comma-separated list", func() {
+			stat(strings.Join(numberedTags("old", 99), ","))
+
+			assign("x,y")
+
+			Expect(rr.Code).To(Equal(http.StatusBadRequest))
+			Expect(rr.Body.String()).To(ContainSubstring("at most 100 per resource"))
+			gatewayClient.AssertNotCalled(GinkgoT(), "SetArbitraryMetadata", mock.Anything, mock.Anything)
+			Expect(published).To(BeEmpty())
 		})
 
 		It("only publishes the tags that were actually added", func() {
@@ -238,6 +269,18 @@ var _ = Describe("Tags", func() {
 			Expect(rr.Code).To(Equal(http.StatusOK))
 			Expect(published).To(HaveLen(1))
 			Expect(published[0].Tags).To(Equal("c,d"))
+		})
+		It("counts tags as the storage does, after trimming them", func() {
+			stat("a,b")
+			gatewayClient.On("SetArbitraryMetadata", mock.Anything, mock.Anything).Return(&provider.SetArbitraryMetadataResponse{
+				Status: status.NewOK(ctx),
+			}, nil)
+
+			assign(" a", "c ", "c")
+
+			Expect(rr.Code).To(Equal(http.StatusOK))
+			Expect(published).To(HaveLen(1))
+			Expect(published[0].Tags).To(Equal("c"))
 		})
 	})
 })
