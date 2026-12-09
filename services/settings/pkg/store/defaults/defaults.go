@@ -222,6 +222,7 @@ func generateBundleUserRole() *settingsmsg.Bundle {
 			CreateSharePermission(All),
 			CreateGuestInvitePermission(All),
 			CreateSpacesPermission(Own),
+			CreateVaultsPermission(All),
 			DisableEmailNotificationsPermission(Own),
 			ProfileEmailSendingIntervalPermission(Own),
 			ProfileEventShareCreatedPermission(Own),
@@ -254,6 +255,7 @@ func generateBundleUserLightRole() *settingsmsg.Bundle {
 		},
 		Settings: []*settingsmsg.Setting{
 			AutoAcceptSharesPermission(Own),
+			CreateVaultsPermission(All),
 			DisableEmailNotificationsPermission(Own),
 			ProfileEmailSendingIntervalPermission(Own),
 			LanguageManagementPermission(Own),

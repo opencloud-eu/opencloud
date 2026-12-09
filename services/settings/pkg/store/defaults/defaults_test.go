@@ -23,20 +23,22 @@ func permissionConstraint(role *settingsmsg.Bundle, permissionID string) (settin
 func TestDefaultRolesCreateVaultsPermission(t *testing.T) {
 	roles := make(map[string]*settingsmsg.Bundle)
 	for _, r := range GenerateBundlesDefaultRoles() {
-		roles[r.GetId()] = r
+		if r.GetType() == settingsmsg.Bundle_TYPE_ROLE {
+			roles[r.GetId()] = r
+		}
 	}
 	permissionID := CreateVaultsPermission(All).GetId()
 
-	// the server cannot scan end-to-end encrypted content, so only the admin roles may create vaults by default
-	for _, id := range []string{BundleUUIDRoleAdmin, BundleUUIDRoleSpaceAdmin} {
+	// end-to-end encryption stays available by default, admins take it away with custom roles
+	for _, id := range []string{BundleUUIDRoleAdmin, BundleUUIDRoleSpaceAdmin, BundleUUIDRoleUser, BundleUUIDRoleUserLight} {
 		require.Contains(t, roles, id)
 		constraint, ok := permissionConstraint(roles[id], permissionID)
 		assert.True(t, ok, "the %s role must be allowed to create vaults", roles[id].GetName())
 		assert.Equal(t, All, constraint, "the %s role must be allowed to create vaults in all spaces", roles[id].GetName())
 	}
-	for _, id := range []string{BundleUUIDRoleUser, BundleUUIDRoleUserLight} {
-		require.Contains(t, roles, id)
-		_, ok := permissionConstraint(roles[id], permissionID)
-		assert.False(t, ok, "the %s role must not be allowed to create vaults", roles[id].GetName())
-	}
+	assert.Len(t, roles, 4, "a new default role has to decide about creating vaults")
+
+	// the service account acts for services, which create no vaults
+	_, ok := permissionConstraint(ServiceAccountBundle(), permissionID)
+	assert.False(t, ok, "the service account must not be allowed to create vaults")
 }
