@@ -96,7 +96,8 @@ func Server(cfg *config.Config) *cobra.Command {
 			cfg.GrpcClient, err = grpc.NewClient(
 				append(
 					grpc.GetClientOptions(cfg.GRPCClientTLS),
-					grpc.WithTraceProvider(traceProvider))...)
+					grpc.WithTraceProvider(traceProvider),
+					grpc.WithLogger(logger))...)
 			if err != nil {
 				return err
 			}
@@ -500,7 +501,9 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		// The signed target path is validated there, as it bypasses routing.
 		middleware.NewDataGatewayMiddleware("/data", cfg.TransferSecret, cfg.TransferTimeout).Handler,
 
-		middleware.Security(cspConfig),
+		middleware.Security(cspConfig, middleware.SecurityOptions{
+			ForceStrictTransportSecurity: cfg.HTTP.ForceStrictTransportSecurity,
+		}),
 
 		// 3. Routing & Authentication
 		router.Middleware(serviceSelector, cfg.PolicySelector, cfg.Policies, metrics.RoutingFailed, logger),
