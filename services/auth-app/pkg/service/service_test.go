@@ -217,7 +217,7 @@ func TestHandleCreateImpersonationExistingUser(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, "expiry=72h&userName=alice", adminRoleID))
 
-	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	var token AuthAppToken
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
@@ -286,7 +286,7 @@ func TestHandleCreateLabel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, tt.query, adminRoleID))
 
-			require.Equal(t, http.StatusCreated, rec.Code)
+			require.Equal(t, http.StatusOK, rec.Code)
 			var token AuthAppToken
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 			assert.Equal(t, tt.wantLabel, token.Label)

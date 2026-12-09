@@ -175,7 +175,6 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
 	if _, err := w.Write(b); err != nil {
 		sublog.Error().Err(err).Msg("error writing response")
 	}
