@@ -1,13 +1,14 @@
 # Changelog
 
-## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-08
+## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-09
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@butonic
+@butonic, @pbleser-oc
 
 ### 🐛 Bug Fixes
 
+- fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
 
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
