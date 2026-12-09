@@ -85,7 +85,7 @@ the command is aborted with an error before performing any scanning.`,
 			return configlog.ReturnFatal(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			log, err := logger(cmd, "posixfs", ocCfg)
+			log, err := logger(cmd, "posixfs")
 			if err != nil {
 				return err
 			}
@@ -376,7 +376,7 @@ The provided arguments determines the scope of the check:
 			if len(args) == 0 {
 				args = []string{cfg.Drivers.Posix.Root}
 			}
-			log, err := logger(cmd, "posixfs", ocCfg)
+			log, err := logger(cmd, "posixfs")
 			if err != nil {
 				return err
 			}

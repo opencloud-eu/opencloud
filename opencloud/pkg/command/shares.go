@@ -104,7 +104,7 @@ func cleanup(cmd *cobra.Command, cfg *config.Config) error {
 		return configlog.ReturnError(errors.New("cleanup is only implemented for the jsoncs3 share manager"))
 	}
 
-	l, err := logger(cmd, "migrate", cfg)
+	l, err := logger(cmd, "migrate")
 	if err != nil {
 		return configlog.ReturnError(err)
 	}
@@ -210,7 +210,7 @@ func migrate(cmd *cobra.Command, cfg *config.Config, args []string) error {
 		return configlog.ReturnError(errors.New("migrate is only implemented for the jsoncs3 share manager"))
 	}
 
-	l, err := logger(cmd, "migrate", cfg)
+	l, err := logger(cmd, "migrate")
 	if err != nil {
 		return configlog.ReturnError(err)
 	}

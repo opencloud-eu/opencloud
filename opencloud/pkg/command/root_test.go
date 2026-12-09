@@ -5,25 +5,19 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
-
-	"github.com/opencloud-eu/opencloud/pkg/config"
-	"github.com/opencloud-eu/opencloud/pkg/shared"
 )
 
 func TestLoggerLevel(t *testing.T) {
 	tests := []struct {
-		name       string
-		configured string
-		args       []string
-		want       zerolog.Level
-		wantErr    bool
+		name    string
+		args    []string
+		want    zerolog.Level
+		wantErr bool
 	}{
 		{name: "defaults to info", want: zerolog.InfoLevel},
-		{name: "takes the configured level", configured: "warn", want: zerolog.WarnLevel},
-		{name: "the flag wins over the configured level", configured: "warn", args: []string{"--log-level", "debug"}, want: zerolog.DebugLevel},
+		{name: "takes the flag", args: []string{"--log-level", "debug"}, want: zerolog.DebugLevel},
 		{name: "ignores the case", args: []string{"--log-level", "TRACE"}, want: zerolog.TraceLevel},
 		{name: "rejects an unknown level", args: []string{"--log-level", "verbose"}, wantErr: true},
-		{name: "rejects an unknown configured level", configured: "loud", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -34,9 +28,7 @@ func TestLoggerLevel(t *testing.T) {
 			if err := cmd.ParseFlags(tt.args); err != nil {
 				t.Fatal(err)
 			}
-			cfg := &config.Config{Log: &shared.Log{Level: tt.configured}}
-
-			l, err := logger(cmd, "test", cfg)
+			l, err := logger(cmd, "test")
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected an error, got a logger at level %v", l.GetLevel())
@@ -56,15 +48,18 @@ func TestLoggerLevel(t *testing.T) {
 	}
 }
 
-func TestLoggerWithoutFlag(t *testing.T) {
+func TestLoggerIgnoresTheConfiguredLevel(t *testing.T) {
 	defer zerolog.SetGlobalLevel(zerolog.GlobalLevel())
+	t.Setenv("OC_LOG_LEVEL", "error")
 
-	// a command without the flag falls back to the configured level
-	l, err := logger(&cobra.Command{}, "test", &config.Config{Log: &shared.Log{Level: "error"}})
+	// the commands report what they do at info level, even on a server that logs only errors
+	cmd := &cobra.Command{}
+	addLogLevelFlag(cmd)
+	l, err := logger(cmd, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.GetLevel() != zerolog.ErrorLevel {
-		t.Errorf("logger level = %v, want %v", l.GetLevel(), zerolog.ErrorLevel)
+	if l.GetLevel() != zerolog.InfoLevel {
+		t.Errorf("logger level = %v, want %v", l.GetLevel(), zerolog.InfoLevel)
 	}
 }

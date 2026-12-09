@@ -52,18 +52,17 @@ var logLevels = []string{"panic", "fatal", "error", "warn", "info", "debug", "tr
 
 // addLogLevelFlag adds the --log-level flag to a CLI command that logs through logger.
 func addLogLevelFlag(cmd *cobra.Command) {
-	cmd.Flags().String(logLevelFlagName, "", "The log level: '"+strings.Join(logLevels, "', '")+"'. Defaults to the configured log level (OC_LOG_LEVEL), else 'info'.")
+	cmd.Flags().String(logLevelFlagName, "", "The log level: '"+strings.Join(logLevels, "', '")+"'. Defaults to 'info', whatever the configured log level (OC_LOG_LEVEL) is.")
 }
 
 // logger returns the logger of a CLI command, for the messages of the code it runs, e.g. the
 // storage driver of posixfs scan. Its level comes from the --log-level flag of cmd (see
-// addLogLevelFlag), else from the configured log level, else it is "info". It also sets the
-// global zerolog level to it, which caps the loggers that the code creates on its own.
-func logger(cmd *cobra.Command, name string, cfg *config.Config) (zerolog.Logger, error) {
+// addLogLevelFlag), else it is "info". The configured log level (OC_LOG_LEVEL) is meant for
+// the server and doesn't apply: the commands report what they do at info level, which a
+// server running at "warn" or "error" would hide. It also sets the global zerolog level to
+// it, which caps the loggers that the code creates on its own.
+func logger(cmd *cobra.Command, name string) (zerolog.Logger, error) {
 	level := "info"
-	if cfg.Log != nil && cfg.Log.Level != "" {
-		level = cfg.Log.Level
-	}
 	if f := cmd.Flags().Lookup(logLevelFlagName); f != nil && f.Changed {
 		level = f.Value.String()
 	}
