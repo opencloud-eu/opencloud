@@ -183,6 +183,27 @@ func TestGetAppPasswordDoesNotCompareExpiredAppPasswords(t *testing.T) {
 	}
 }
 
+func TestListAppPasswordsLeavesOutExpiredAppPasswords(t *testing.T) {
+	alice := &userpb.User{Id: &userpb.UserId{OpaqueId: "alice", Idp: "test"}}
+	ctx := ctxpkg.ContextSetUser(context.Background(), alice)
+	nowSec := uint64(time.Now().Unix())
+	expired, expiredPw := appPasswordForTest(t, alice.GetId(), "expired", &typespb.Timestamp{Seconds: nowSec - 3600})
+	valid, validPw := appPasswordForTest(t, alice.GetId(), "valid", &typespb.Timestamp{Seconds: nowSec + 3600})
+
+	// Expired app passwords are removed on load, so add them afterwards: they
+	// expire while the manager is running.
+	mgr := newManagerForTest(t, stateFileForTest(t, map[string]map[string]*apppb.AppPassword{}))
+	mgr.passwords[alice.GetId().String()] = map[string]*apppb.AppPassword{expired: expiredPw, valid: validPw}
+
+	pws, err := mgr.ListAppPasswords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pws) != 1 || pws[0].GetLabel() != "valid" {
+		t.Errorf("expected only the valid app password, got %v", pws)
+	}
+}
+
 func TestGenerateAppPasswordRefusesAnExpirationInThePast(t *testing.T) {
 	alice := &userpb.User{Id: &userpb.UserId{OpaqueId: "alice", Idp: "test"}}
 	ctx := ctxpkg.ContextSetUser(context.Background(), alice)

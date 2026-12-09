@@ -191,8 +191,15 @@ func (mgr *jsonManager) ListAppPasswords(ctx context.Context) ([]*apppb.AppPassw
 	userID := ctxpkg.ContextMustGetUser(ctx).GetId()
 	mgr.RLock()
 	defer mgr.RUnlock()
-	appPasswords := make([]*apppb.AppPassword, 0, len(mgr.passwords[userID.String()]))
-	for _, pw := range mgr.passwords[userID.String()] {
+	passwords := mgr.passwords[userID.String()]
+	appPasswords := make([]*apppb.AppPassword, 0, len(passwords))
+	now := uint64(time.Now().Unix())
+	for _, pw := range passwords {
+		// App passwords that expired since the file was loaded are only
+		// removed the next time the file is written.
+		if isExpired(pw.GetExpiration(), now) {
+			continue
+		}
 		appPasswords = append(appPasswords, pw)
 	}
 	return appPasswords, nil
