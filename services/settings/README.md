@@ -496,7 +496,14 @@ The clients encrypt the content of end-to-end encrypted folders and spaces befor
 * With the constraint `own`, a user may create end-to-end encrypted folders in their own personal space.
 * With the constraint `all`, a user may create end-to-end encrypted folders in every space they can create folders in, and create end-to-end encrypted spaces or turn existing spaces into such spaces if they may create or manage these spaces.
 
-By default, all default roles hold the permission with the constraint `all`: `admin`, `spaceadmin`, `user` and `user-light`. End-to-end encryption is available to all users then, as before the permission existed. To take it away from users, assign them a [custom role](#custom-roles) without the permission, or with the constraint `own` to allow it in their own personal space only. To take it away from all users, provide the roles in `SETTINGS_BUNDLES_PATH`, without the permission. OpenCloud Web reads the permissions of a user at login, so a changed role takes effect there with the next login.
+By default, all default roles hold the permission with the constraint `all`: `admin`, `spaceadmin`, `user` and `user-light`. End-to-end encryption is available to all users then, as before the permission existed. OpenCloud Web reads the permissions of a user at login, so a changed role takes effect there with the next login.
+
+To take end-to-end encryption away from all users except a few, for example because every file has to be scanned:
+
+1. Provide the roles in `SETTINGS_BUNDLES_PATH`, with the permission removed from the `user` and `user-light` roles. A user without the permission cannot create end-to-end encrypted folders or spaces, and cannot set up a folder that has none yet. Existing ones stay usable.
+2. Add a role to that file that is the `user` role plus the permission, for example `user-e2ee`, and assign it to the users who keep end-to-end encryption. A user has exactly one role, so this replaces `user`, it does not add to it.
+
+A custom role cannot take the permission away from a user who keeps the `user` role, because the role that holds the permission wins. The `admin` and `spaceadmin` roles keep the permission; remove it from them in that file as well to take it away there too. Note that OpenCloud Web then offers end-to-end encryption to nobody on such an installation until the roles carry the permission, see below.
 
 If `SETTINGS_BUNDLES_PATH` is set, the roles are only read from that file, and the default roles that an earlier start stored stay as they are. After an upgrade from a version without the permission, no role holds it then, so OpenCloud Web offers end-to-end encryption to nobody, not even to admins. To keep it available, add the permission to the roles in that file, and add the default roles with the permission to that file if it does not contain them.
 
