@@ -6,6 +6,10 @@
 
 @IgorPolyakov, @asaah262, @pbleser-oc
 
+### 🐛 Bug Fixes
+
+- fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
 ### 📈 Enhancement
 
 - fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
