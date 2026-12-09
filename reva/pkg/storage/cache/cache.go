@@ -88,6 +88,7 @@ type ProviderCache interface {
 type FileMetadataCache interface {
 	Cache
 	RemoveMetadata(path string) error
+	Invalidate(path string) error
 }
 
 // GetStatCache will return an existing StatCache for the given store, nodes, database and table
