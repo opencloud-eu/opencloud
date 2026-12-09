@@ -1,6 +1,8 @@
 package tree
 
 import (
+	"context"
+
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 )
 
@@ -10,4 +12,4 @@ var ErrUnsupportedWatcher = errtypes.NotSupported("watching the filesystem is no
 type NoopWatcher struct{}
 
 // Watch does nothing
-func (*NoopWatcher) Watch(_ string) {}
+func (*NoopWatcher) Watch(_ context.Context, _ string) {}

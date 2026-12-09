@@ -183,7 +183,12 @@ func (t *Tree) workScanQueue() {
 	for i := 0; i < t.options.MaxConcurrency; i++ {
 		go func() {
 			for {
-				item := <-t.scanQueue
+				var item scanItem
+				select {
+				case item = <-t.scanQueue:
+				case <-t.ctx.Done():
+					return
+				}
 
 				err := t.assimilate(item)
 				if err != nil {

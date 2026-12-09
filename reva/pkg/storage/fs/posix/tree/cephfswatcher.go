@@ -62,7 +62,8 @@ type cephfsEvent struct {
 	DestPath string `json:"dest_path"`
 }
 
-func (w *CephFSWatcher) Watch(topic string) {
+// Watch consumes the events of topic and scans the changes, until ctx is done.
+func (w *CephFSWatcher) Watch(ctx context.Context, topic string) {
 	w.log.Info().Str("topic", topic).Msg("cephfs watcher watching topic")
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: w.brokers,
@@ -71,8 +72,14 @@ func (w *CephFSWatcher) Watch(topic string) {
 	})
 
 	for {
-		m, err := r.ReadMessage(context.Background())
+		m, err := r.ReadMessage(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				if err := r.Close(); err != nil {
+					w.log.Error().Err(err).Msg("failed to close reader")
+				}
+				return
+			}
 			log.Error().Err(err).Msg("error reading message")
 			continue
 		}

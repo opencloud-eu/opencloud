@@ -6,8 +6,12 @@
 package tree
 
 import (
+	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
 	"github.com/rs/zerolog"
 
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
@@ -141,7 +146,7 @@ var _ = Describe("stale inotifywait processes", func() {
 
 	It("are stopped when a watcher starts, which leaves all other inotifywait processes alone", func() {
 		dir := GinkgoT().TempDir()
-		go newWatcher().Watch(dir)
+		go newWatcher().Watch(GinkgoT().Context(), dir)
 
 		// the inotifywait of the watcher carries the variable, so that it can be cleaned up after a crash
 		var own int
@@ -161,7 +166,7 @@ var _ = Describe("stale inotifywait processes", func() {
 	})
 
 	It("stops the inotifywait of an earlier watcher of the same directory in this process", func() {
-		go newWatcher().Watch(live.dir)
+		go newWatcher().Watch(GinkgoT().Context(), live.dir)
 
 		Eventually(live.done).Should(BeClosed())
 		var own int
@@ -173,4 +178,111 @@ var _ = Describe("stale inotifywait processes", func() {
 		DeferCleanup(func() { _ = syscall.Kill(own, syscall.SIGKILL) })
 		Expect(alive(unmarked.cmd.Process.Pid)()).To(Succeed())
 	})
+
+	It("ends with its context, and so does its inotifywait", func() {
+		dir := GinkgoT().TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			newWatcher().Watch(ctx, dir)
+		}()
+
+		var own int
+		Eventually(func(g Gomega) {
+			pids := watching(dir)
+			g.Expect(pids).To(HaveLen(1))
+			own = pids[0]
+		}).Should(Succeed())
+		Consistently(watchDone).ShouldNot(BeClosed())
+
+		cancel()
+		Eventually(watchDone).Should(BeClosed())
+		Eventually(func() []int { return watching(dir) }).Should(BeEmpty())
+		Expect(alive(own)()).ToNot(Succeed())
+	})
 })
+
+var _ = Describe("NewWatcher", func() {
+	It("fails if inotifywait is not installed", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		log := zerolog.Nop()
+		_, err := NewWatcher(&Tree{}, &options.Options{}, &log)
+		Expect(err).To(MatchError(ContainSubstring("inotify-tools")))
+	})
+})
+
+var _ = Describe("InotifyWatcher.Watch", func() {
+	BeforeEach(func() {
+		if _, err := exec.LookPath("inotifywait"); err != nil {
+			Skip("inotifywait is not installed")
+		}
+	})
+
+	It("logs why inotifywait ended", func() {
+		var out bytes.Buffer
+		log := zerolog.New(&out)
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+
+		// inotifywait can't watch a directory that doesn't exist, and ends at once
+		iw.Watch(GinkgoT().Context(), filepath.Join(GinkgoT().TempDir(), "missing"))
+
+		Expect(out.String()).To(ContainSubstring("inotifywait ended, the watcher stops"))
+		Expect(out.String()).To(ContainSubstring("No such file or directory"))
+	})
+
+	It("logs no error if its context is done before it starts", func() {
+		var out bytes.Buffer
+		log := zerolog.New(&out).Level(zerolog.ErrorLevel)
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		iw.Watch(ctx, GinkgoT().TempDir())
+
+		Expect(out.String()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("stderrTail", func() {
+	It("keeps the last lines, also an incomplete one", func() {
+		var s stderrTail
+		for i := range 10 {
+			_, _ = fmt.Fprintf(&s, "line %d\n", i)
+		}
+		_, _ = s.Write([]byte("partial"))
+		Expect(s.String()).To(Equal("line 5\nline 6\nline 7\nline 8\nline 9\npartial"))
+	})
+
+	It("joins lines written in pieces", func() {
+		var s stderrTail
+		_, _ = s.Write([]byte("Failed to watch /x; upper "))
+		_, _ = s.Write([]byte("limit on inotify watches reached!\n\n"))
+		Expect(s.String()).To(Equal("Failed to watch /x; upper limit on inotify watches reached!"))
+	})
+})
+
+var _ = DescribeTable("parseInotifywaitLine",
+	func(line, filename string, events []inotifywaitgo.EVENT, isDir bool) {
+		f, e, d, err := parseInotifywaitLine(line)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(f).To(Equal(filename))
+		Expect(e).To(Equal(events))
+		Expect(d).To(Equal(isDir))
+	},
+	// lines as inotifywait -c writes them, it quotes fields with a comma
+	Entry("a file", "/root/dir/,MOVED_TO,file.txt", "/root/dir/file.txt", []inotifywaitgo.EVENT{inotifywaitgo.MOVED_TO}, false),
+	Entry("several events", `/root/dir/,"CLOSE_WRITE,CLOSE",file.txt`, "/root/dir/file.txt", []inotifywaitgo.EVENT{inotifywaitgo.CLOSE_WRITE, inotifywaitgo.CLOSE}, false),
+	Entry("a directory", `/root/,"CREATE,ISDIR",new dir`, "/root/new dir", []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, true),
+	Entry("a name with a comma", `/root/,CREATE,"a,b.txt"`, "/root/a,b.txt", []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, false),
+)
+
+var _ = DescribeTable("parseInotifywaitLine fails",
+	func(line string) {
+		_, _, _, err := parseInotifywaitLine(line)
+		Expect(err).To(HaveOccurred())
+	},
+	Entry("too few fields", "/root/,CREATE"),
+	Entry("an unknown event", "/root/,BOGUS,file"),
+)

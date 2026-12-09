@@ -29,7 +29,6 @@ type natsEvent struct {
 
 // NatsWatcher consumes filesystem-style events from NATS JetStream.
 type NatsWatcher struct {
-	ctx       context.Context
 	tree      Scannable
 	log       *zerolog.Logger
 	watchRoot string
@@ -41,9 +40,8 @@ type Scannable interface {
 }
 
 // NewNatsWatcher creates a new NATS watcher.
-func New(ctx context.Context, tree Scannable, cfg options.NatsWatcherConfig, watchRoot string, log *zerolog.Logger) (*NatsWatcher, error) {
+func New(tree Scannable, cfg options.NatsWatcherConfig, watchRoot string, log *zerolog.Logger) (*NatsWatcher, error) {
 	return &NatsWatcher{
-		ctx:       ctx,
 		tree:      tree,
 		log:       log,
 		watchRoot: watchRoot,
@@ -51,38 +49,60 @@ func New(ctx context.Context, tree Scannable, cfg options.NatsWatcherConfig, wat
 	}, nil
 }
 
-// Watch starts consuming events from a NATS JetStream subject
-func (w *NatsWatcher) Watch(path string) {
+// Watch consumes events from a NATS JetStream subject until ctx is done.
+func (w *NatsWatcher) Watch(ctx context.Context, path string) {
 	w.log.Info().Str("stream", w.config.Stream).Msg("starting NATS watcher with auto-reconnect")
 
 	for {
 		select {
-		case <-w.ctx.Done():
+		case <-ctx.Done():
 			w.log.Debug().Msg("context cancelled, stopping NATS watcher")
 			return
 		default:
 		}
 
 		// Try to connect with exponential backoff
-		nc, js, err := w.connectWithBackoff()
+		nc, js, err := w.connectWithBackoff(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				w.log.Debug().Msg("context cancelled, stopping NATS watcher")
+				return
+			}
 			w.log.Error().Err(err).Msg("failed to establish NATS connection after retries")
-			time.Sleep(5 * time.Second)
+			if !sleep(ctx, 5*time.Second) {
+				return
+			}
 			continue
 		}
 
-		if err := w.consume(js); err != nil {
-			w.log.Error().Err(err).Msg("NATS consumer exited with error, reconnecting")
-		}
-
+		err = w.consume(ctx, js)
 		_ = nc.Drain()
 		nc.Close()
-		time.Sleep(2 * time.Second)
+		if ctx.Err() != nil {
+			w.log.Debug().Msg("context cancelled, stopping NATS watcher")
+			return
+		}
+		w.log.Error().Err(err).Msg("NATS consumer exited with error, reconnecting")
+		if !sleep(ctx, 2*time.Second) {
+			return
+		}
+	}
+}
+
+// sleep waits for d, and returns false if ctx is done before.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
 // connectWithBackoff repeatedly attempts to connect to NATS JetStream with exponential backoff.
-func (w *NatsWatcher) connectWithBackoff() (*nats.Conn, jetstream.JetStream, error) {
+func (w *NatsWatcher) connectWithBackoff(ctx context.Context) (*nats.Conn, jetstream.JetStream, error) {
 	var nc *nats.Conn
 	var js jetstream.JetStream
 
@@ -93,8 +113,8 @@ func (w *NatsWatcher) connectWithBackoff() (*nats.Conn, jetstream.JetStream, err
 
 	connect := func() error {
 		select {
-		case <-w.ctx.Done():
-			return backoff.Permanent(w.ctx.Err())
+		case <-ctx.Done():
+			return backoff.Permanent(ctx.Err())
 		default:
 		}
 
@@ -116,20 +136,20 @@ func (w *NatsWatcher) connectWithBackoff() (*nats.Conn, jetstream.JetStream, err
 		return nil
 	}
 
-	if err := backoff.Retry(connect, backoff.WithContext(b, w.ctx)); err != nil {
+	if err := backoff.Retry(connect, backoff.WithContext(b, ctx)); err != nil {
 		return nil, nil, err
 	}
 	return nc, js, nil
 }
 
 // consume subscribes to JetStream and handles messages.
-func (w *NatsWatcher) consume(js jetstream.JetStream) error {
-	stream, err := js.Stream(w.ctx, w.config.Stream)
+func (w *NatsWatcher) consume(ctx context.Context, js jetstream.JetStream) error {
+	stream, err := js.Stream(ctx, w.config.Stream)
 	if err != nil {
 		return fmt.Errorf("failed to get stream: %w", err)
 	}
 
-	consumer, err := stream.CreateOrUpdateConsumer(w.ctx, jetstream.ConsumerConfig{
+	consumer, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
 		Durable:       w.config.Durable,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		MaxAckPending: w.config.MaxAckPending,
@@ -162,8 +182,8 @@ func (w *NatsWatcher) consume(js jetstream.JetStream) error {
 		return fmt.Errorf("consumer error: %w", err)
 	}
 
-	<-w.ctx.Done()
-	return w.ctx.Err()
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 // connect establishes a single NATS connection with optional TLS and auth.

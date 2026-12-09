@@ -156,6 +156,11 @@ type Tree interface {
 	DownloadRevision(ctx context.Context, n *Node, revisionKey string, rp *provider.ResourcePermissions, openReaderFunc func(md *provider.ResourceInfo) bool) (*provider.ResourceInfo, io.ReadCloser, error)
 
 	Propagate(ctx context.Context, node *Node, sizeDiff int64) (err error)
+
+	// Shutdown stops the background work of the tree, e.g. a watcher of changes on disk, so that it starts no new
+	// work, waiting at most until ctx is done. Work that is already running may still finish afterwards.
+	// Decomposedfs.Shutdown calls it.
+	Shutdown(ctx context.Context) error
 }
 
 // ValidateRevisionKey makes sure that revisionKey denotes a revision of n.

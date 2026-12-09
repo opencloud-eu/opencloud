@@ -20,6 +20,7 @@ package tree
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -55,12 +56,24 @@ func NewGpfsFileAuditLoggingWatcher(tree *Tree, auditLogFile string, log *zerolo
 	return w, nil
 }
 
-func (w *GpfsFileAuditLoggingWatcher) Watch(path string) {
+// Watch follows the audit log at path and scans the changes it logs, until ctx is done.
+func (w *GpfsFileAuditLoggingWatcher) Watch(ctx context.Context, path string) {
+	// sleep waits for d, and returns false if ctx is done before
+	sleep := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
+	}
 start:
 	file, err := os.Open(path)
 	if err != nil {
 		// try again later
-		time.Sleep(5 * time.Second)
+		if !sleep(5 * time.Second) {
+			return
+		}
 		goto start
 	}
 	defer file.Close()
@@ -68,13 +81,19 @@ start:
 	// Seek to the end of the file
 	_, err = file.Seek(0, io.SeekEnd)
 	if err != nil {
-		time.Sleep(5 * time.Second)
+		if !sleep(5 * time.Second) {
+			return
+		}
 		goto start
 	}
 
 	reader := bufio.NewReader(file)
 	ev := &lwe{}
 	for {
+		// while the log keeps growing, the loop doesn't get to the sleeps below, which also end it when ctx is done
+		if ctx.Err() != nil {
+			return
+		}
 		line, err := reader.ReadString('\n')
 		switch err {
 		case nil:
@@ -108,9 +127,13 @@ start:
 			}()
 
 		case io.EOF:
-			time.Sleep(1 * time.Second)
+			if !sleep(1 * time.Second) {
+				return
+			}
 		default:
-			time.Sleep(5 * time.Second)
+			if !sleep(5 * time.Second) {
+				return
+			}
 			goto start
 		}
 	}
