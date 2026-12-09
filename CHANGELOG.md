@@ -4,10 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @asaah262, @pbleser-oc
+@IgorPolyakov, @asaah262, @pbleser-oc, @thelastbackspace
 
 ### 🐛 Bug Fixes
 
+- fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
 
 ### 📈 Enhancement
