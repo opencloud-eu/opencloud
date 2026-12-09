@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -60,12 +61,13 @@ func ValidateRedirectURI(registry *clients.Registry, logger log.Logger) func(htt
 					redirectURIs = append(redirectURIs, claims.RedirectURI)
 				}
 			}
+			redirectURIs = unique(redirectURIs)
 			if len(redirectURIs) == 0 {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			clientIDs := clientIDs(r)
+			clientIDs := unique(clientIDs(r))
 			if len(clientIDs) == 0 {
 				// no client can have registered this URI
 				clientIDs = []string{""}
@@ -88,6 +90,13 @@ func ValidateRedirectURI(registry *clients.Registry, logger log.Logger) func(htt
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// unique returns the distinct values: each client ID is checked with each
+// redirect_uri, so repeated values would multiply the lookups.
+func unique(values []string) []string {
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 // formValues returns the values of every parameter whose name matches name in

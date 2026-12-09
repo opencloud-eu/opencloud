@@ -47,9 +47,11 @@ func newTestRegistry(t *testing.T) *clients.Registry {
 	return registry
 }
 
-func unsignedRequestObject(t *testing.T, claims jwt.MapClaims) string {
+// requestObject returns a request object with the claims. The middleware
+// doesn't verify its signature, so any key will do.
+func requestObject(t *testing.T, claims jwt.MapClaims) string {
 	t.Helper()
-	token, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-key"))
 	gomega.NewWithT(t).Expect(err).ToNot(gomega.HaveOccurred())
 	return token
 }
@@ -114,7 +116,7 @@ func TestValidateRedirectURI(t *testing.T) {
 		{
 			name: "registered redirect_uri in a request object",
 			request: func(t *testing.T) *http.Request {
-				ro := unsignedRequestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://cloud.example.com/oidc-callback.html"})
+				ro := requestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://cloud.example.com/oidc-callback.html"})
 				return httptest.NewRequest(http.MethodGet, query("client_id", "web", "request", ro), nil)
 			},
 			wantPassed: true,
@@ -165,6 +167,24 @@ func TestValidateRedirectURI(t *testing.T) {
 			},
 		},
 		{
+			name: "repeated values of a registered client",
+			request: func(*testing.T) *http.Request {
+				return httptest.NewRequest(http.MethodGet, query(
+					"client_id", "desktop", "Client_ID", "desktop", "CLIENT_ID", "desktop",
+					"redirect_uri", "http://127.0.0.1:43215/", "redirect_uri", "http://127.0.0.1:43215/",
+					"Redirect_URI", "http://127.0.0.1:43216/"), nil)
+			},
+			wantPassed: true,
+		},
+		{
+			name: "form body that can't be parsed",
+			request: func(*testing.T) *http.Request {
+				r := httptest.NewRequest(http.MethodPost, authorize, strings.NewReader("client_id=web&redirect_uri=%zz"))
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				return r
+			},
+		},
+		{
 			name: "redirect_uri in a form body",
 			request: func(*testing.T) *http.Request {
 				form := url.Values{"client_id": {"web"}, "redirect_uri": {"https://evil.example.org/"}}
@@ -176,7 +196,7 @@ func TestValidateRedirectURI(t *testing.T) {
 		{
 			name: "redirect_uri in a request object",
 			request: func(t *testing.T) *http.Request {
-				ro := unsignedRequestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://evil.example.org/"})
+				ro := requestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://evil.example.org/"})
 				return httptest.NewRequest(http.MethodGet, query("client_id", "web",
 					"redirect_uri", "https://cloud.example.com/oidc-callback.html", "request", ro), nil)
 			},
@@ -202,7 +222,7 @@ func TestValidateRedirectURI(t *testing.T) {
 		{
 			name: "request object in another case",
 			request: func(t *testing.T) *http.Request {
-				ro := unsignedRequestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://evil.example.org/"})
+				ro := requestObject(t, jwt.MapClaims{"client_id": "web", "redirect_uri": "https://evil.example.org/"})
 				return httptest.NewRequest(http.MethodGet, query("client_id", "web",
 					"redirect_uri", "https://cloud.example.com/oidc-callback.html", "REQUEST", ro), nil)
 			},
