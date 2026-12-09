@@ -28,6 +28,8 @@ type Config struct {
 	BundlesPath string                `yaml:"bundles_path" env:"SETTINGS_BUNDLES_PATH" desc:"The path to a JSON file with a list of bundles. If not defined, the default bundles will be loaded." introductionVersion:"1.0.0"`
 	Bundles     []*settingsmsg.Bundle `yaml:"-"`
 
+	E2EEForUsers bool `yaml:"e2ee_for_users" env:"SETTINGS_E2EE_FOR_USERS" desc:"Allow users with the default roles 'user' and 'user-light' to create end-to-end encrypted folders and spaces. If set to false, only the roles 'admin' and 'spaceadmin' may, and the additional default role 'user-e2ee' (User (E2EE)) allows it for single users. Has no effect when the bundles come from SETTINGS_BUNDLES_PATH. See the documentation for more details." introductionVersion:"%%NEXT%%"`
+
 	AdminUserID string `yaml:"admin_user_id" env:"OC_ADMIN_USER_ID;SETTINGS_ADMIN_USER_ID" desc:"ID of the user that should receive admin privileges. Consider that the UUID can be encoded in some LDAP deployment configurations like in .ldif files. These need to be decoded beforehand." introductionVersion:"1.0.0"`
 
 	TokenManager *TokenManager `yaml:"token_manager"`

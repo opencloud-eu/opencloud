@@ -14,6 +14,9 @@ const (
 	BundleUUIDRoleUser = "d7beeea8-8ff4-406b-8fb6-ab2dd81e6b11"
 	// BundleUUIDRoleUserLight represents the user light role.
 	BundleUUIDRoleUserLight = "38071a68-456a-4553-846a-fa67bf5596cc"
+	// BundleUUIDRoleUserE2EE represents the user role that may create end-to-end encrypted folders and spaces,
+	// for installations where the user role may not.
+	BundleUUIDRoleUserE2EE = "d05d8dd2-1ae8-4dc4-aabe-9e7653b1fc67"
 	// BundleUUIDRoleGuest represents the guest role.
 	BundleUUIDRoleGuest = "38071a68-456a-4553-846a-fa67bf5596cc"
 	// BundleUUIDProfile represents the user profile.
@@ -51,15 +54,36 @@ const (
 	SettingUUIDProfileEventResourceMention = "08aaa973-a622-449d-97dc-3857160d1e97"
 )
 
-// GenerateBundlesDefaultRoles bootstraps the default roles.
-func GenerateBundlesDefaultRoles() []*settingsmsg.Bundle {
-	return []*settingsmsg.Bundle{
+// GenerateBundlesDefaultRoles bootstraps the default roles. Without e2eeForUsers, the user and user light
+// roles may not create end-to-end encrypted folders and spaces, and the additional role user-e2ee, the user
+// role with that permission, lets admins allow it for single users.
+func GenerateBundlesDefaultRoles(e2eeForUsers bool) []*settingsmsg.Bundle {
+	user := generateBundleUserRole()
+	userLight := generateBundleUserLightRole()
+	bundles := []*settingsmsg.Bundle{
 		generateBundleAdminRole(),
-		generateBundleUserRole(),
-		generateBundleUserLightRole(),
+		user,
+		userLight,
 		generateBundleProfileRequest(),
 		generateBundleSpaceAdminRole(),
 	}
+	if !e2eeForUsers {
+		removePermission(user, CreateVaultsPermission(All).GetId())
+		removePermission(userLight, CreateVaultsPermission(All).GetId())
+		bundles = append(bundles, generateBundleUserE2EERole())
+	}
+	return bundles
+}
+
+// removePermission removes the permission with the given id from the role.
+func removePermission(role *settingsmsg.Bundle, permissionID string) {
+	settings := make([]*settingsmsg.Setting, 0, len(role.GetSettings()))
+	for _, s := range role.GetSettings() {
+		if s.GetId() != permissionID {
+			settings = append(settings, s)
+		}
+	}
+	role.Settings = settings
 }
 
 // GenerateDefaultProfileBundle return the default profile bundle.
@@ -241,6 +265,16 @@ func generateBundleUserRole() *settingsmsg.Bundle {
 			WriteFavoritesPermission(Own),
 		},
 	}
+}
+
+// generateBundleUserE2EERole returns the user role with the permission to create end-to-end encrypted
+// folders and spaces, for installations where the user role does not hold it.
+func generateBundleUserE2EERole() *settingsmsg.Bundle {
+	role := generateBundleUserRole()
+	role.Id = BundleUUIDRoleUserE2EE
+	role.Name = "user-e2ee"
+	role.DisplayName = "User (E2EE)"
+	return role
 }
 
 func generateBundleUserLightRole() *settingsmsg.Bundle {
