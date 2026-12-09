@@ -17,6 +17,7 @@ import (
 	ldapBackendSupport "github.com/libregraph/lico/bootstrap/backends/ldap"
 	libreGraphBackendSupport "github.com/libregraph/lico/bootstrap/backends/libregraph"
 	licoconfig "github.com/libregraph/lico/config"
+	"github.com/libregraph/lico/identity/clients"
 	"github.com/libregraph/lico/server"
 	"github.com/opencloud-eu/opencloud/pkg/ldap"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -128,6 +129,7 @@ func NewService(opts ...Option) Service {
 	managers := bs.Managers()
 	routes := []server.WithRoutes{managers.Must("identity").(server.WithRoutes)}
 	handlers := managers.Must("handler").(http.Handler)
+	registry := managers.Must("clients").(*clients.Registry)
 
 	svc := IDP{
 		logger: options.Logger,
@@ -136,7 +138,7 @@ func NewService(opts ...Option) Service {
 		tp:     options.TraceProvider,
 	}
 
-	svc.initMux(ctx, routes, handlers, options)
+	svc.initMux(ctx, routes, handlers, registry, options)
 
 	return svc
 }
@@ -263,7 +265,7 @@ type IDP struct {
 }
 
 // initMux initializes the internal idp gorilla mux and mounts it in to an OpenCloud chi-router
-func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, options Options) {
+func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, registry *clients.Registry, options Options) {
 	gm := mux.NewRouter()
 	for _, route := range r {
 		route.AddRoutes(ctx, gm)
@@ -297,7 +299,11 @@ func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handl
 	idp.mux.Get("/signin/v1/identifier/", idp.Index())
 	idp.mux.Get("/signin/v1/identifier/index.html", idp.Index())
 
-	idp.mux.Mount("/", gm)
+	// everything else is handled by the OpenID Connect provider
+	idp.mux.Group(func(r chi.Router) {
+		r.Use(middleware.ValidateRedirectURI(registry, options.Logger))
+		r.Mount("/", gm)
+	})
 
 	_ = chi.Walk(idp.mux, func(method string, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		options.Logger.Debug().Str("method", method).Str("route", route).Int("middlewares", len(middlewares)).Msg("serving endpoint")
