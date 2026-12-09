@@ -105,7 +105,7 @@ class AuthAppContext implements Context {
 			$this->featureContext->getPasswordForUser($user),
 			["expiry" => $expiration]
 		);
-		$this->featureContext->theHTTPStatusCodeShouldBe(200, "", $response);
+		$this->featureContext->theHTTPStatusCodeShouldBe(201, "", $response);
 	}
 
 	/**
@@ -147,9 +147,9 @@ class AuthAppContext implements Context {
 			],
 		);
 		$this->featureContext->theHTTPStatusCodeShouldBe(
-			200,
+			201,
 			"Failed creating auth-app token\n"
-			. "HTTP status code 200 is not the expected value " . $response->getStatusCode(),
+			. "HTTP status code 201 is not the expected value " . $response->getStatusCode(),
 			$response
 		);
 	}
