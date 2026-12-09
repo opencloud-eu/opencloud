@@ -15,8 +15,9 @@ var (
 
 // Token provides a middleware to check access secured by a static token.
 func Token(token string) func(http.Handler) http.Handler {
-	h := sha256.New()
-	requiredTokenHash := h.Sum(([]byte("Bearer " + token)))
+	// Compare hashes of the same length, so that the comparison takes the
+	// same time whatever the length of the token sent.
+	requiredTokenHash := sha256.Sum256([]byte("Bearer " + token))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if token == "" {
@@ -31,10 +32,8 @@ func Token(token string) func(http.Handler) http.Handler {
 				return
 			}
 
-			h = sha256.New()
-			providedTokenHash := h.Sum([]byte(header))
-
-			if subtle.ConstantTimeCompare(requiredTokenHash, providedTokenHash) == 0 {
+			providedTokenHash := sha256.Sum256([]byte(header))
+			if subtle.ConstantTimeCompare(requiredTokenHash[:], providedTokenHash[:]) == 0 {
 				errorcode.InvalidAuthenticationToken.Render(w, r, http.StatusUnauthorized, ErrInvalidToken)
 				return
 			}

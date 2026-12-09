@@ -106,6 +106,7 @@ const (
 	KeyEnableInsertRemoteImage = "EnableInsertRemoteImage"
 	KeyEnableInsertRemoteFile  = "EnableInsertRemoteFile"
 	KeyEnableRemoteLinkPicker  = "EnableRemoteLinkPicker"
+	KeySupportsLinkAccess      = "SupportsLinkAccess"
 	KeyDisableInsertLocalImage = "DisableInsertLocalImage"
 	KeyHidePrintOption         = "HidePrintOption"
 	KeyHideSaveOption          = "HideSaveOption"

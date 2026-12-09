@@ -15,10 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
+	"github.com/opencloud-eu/opencloud/pkg/metrics/batchjob"
+	"github.com/opencloud-eu/opencloud/pkg/metrics/remotewrite"
 	opencloudstorage "github.com/opencloud-eu/opencloud/pkg/storage"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
@@ -127,6 +130,29 @@ Ctrl-C stops the cleanup like --timeout. A second ctrl-c ends the command right 
 e.g. when it waits for a lock: that can leave the content of a deleted revision on the
 storage, unused, so use it only when the first one doesn't help.
 
+The command can report its runs to the monitoring, e.g. of a cron job: the server exports
+the metrics of the revisions it deletes, but the command ends when it is done and can't be
+scraped. --remote-write-url writes them to a Prometheus remote write receiver (e.g.
+Prometheus started with --web.enable-remote-write-receiver, Mimir or Grafana Cloud) every
+15 seconds and at the end of the run: the counters of the server,
+reva_revision_cleanup_revisions_deleted_total, reva_revision_cleanup_bytes_deleted_total and
+reva_revision_cleanup_purge_failures_total, with the job label of --metrics-job, so that a
+dashboard can add up what the server and the command deleted, and gauges about the run:
+reva_revision_cleanup_last_run_timestamp_seconds,
+reva_revision_cleanup_last_success_timestamp_seconds (a run stopped by --timeout counts as a
+success), reva_revision_cleanup_last_run_duration_seconds and
+reva_revision_cleanup_last_run_outcome, and what the run counted:
+reva_revision_cleanup_last_run_revisions_deleted, reva_revision_cleanup_last_run_bytes_deleted
+and reva_revision_cleanup_last_run_purge_failures. Written only once, the gauges need a query
+with a range, e.g. 'last_over_time(reva_revision_cleanup_last_success_timestamp_seconds[3d])',
+and add up exactly with 'sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d])',
+unlike increase() of the counters, which extrapolates. --metrics-file writes the counters and
+the gauges about the run to a file at the end of the run, for the textfile collector of the
+node exporter; the counters in it add up over the runs. A failed write is only a warning.
+A dry run writes no metrics. The settings can also be given with the
+STORAGE_USERS_REVISIONS_CLEANUP_METRICS_* environment variables, the password and the token
+of the remote write receiver only there or in a file.
+
 Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was interrupted
 (ctrl-c, SIGTERM), 2 if --timeout stopped the cleanup before all files were cleaned up
 (and nothing failed).`,
@@ -167,6 +193,16 @@ Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was inter
 	flags.StringVar(&f.queueFull, "queue-full", string(revisioncleanup.QueueFullBlock), "'block' (wait for room) or 'drop' (skip) files when the queue is full")
 	flags.DurationVar(&f.queueFullTimeout, "queue-full-timeout", 0, "with --queue-full block, skip a file after waiting this long for room, e.g. 10s; 0 waits as long as it takes")
 	flags.BoolVar(&f.allowLocalCache, "allow-local-cache", false, "run even though the file metadata cache is kept in the memory of each process, so that the server doesn't learn about the deleted revisions")
+	m := &f.metrics
+	flags.StringVar(&m.RemoteWriteURL, "remote-write-url", "", "write the metrics of the run to this Prometheus remote write receiver, e.g. http://prometheus:9090/api/v1/write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_URL")
+	flags.StringVar(&m.RemoteWriteUsername, "remote-write-username", "", "the username for basic auth with the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_USERNAME")
+	flags.StringVar(&m.RemoteWritePasswordFile, "remote-write-password-file", "", "a file with the password for basic auth with the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD_FILE")
+	flags.StringVar(&m.RemoteWriteBearerTokenFile, "remote-write-bearer-token-file", "", "a file with a bearer token for the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN_FILE")
+	flags.StringVar(&m.RemoteWriteCAFile, "remote-write-ca-file", "", "a file with the certificates of the authorities to trust for the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_CA_FILE")
+	flags.BoolVar(&m.RemoteWriteInsecure, "remote-write-insecure", false, "don't verify the certificate of the remote write receiver, only for tests, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_INSECURE")
+	flags.StringVar(&m.Job, "metrics-job", "", "the job label of the metrics written with remote write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_JOB")
+	flags.StringVar(&m.Instance, "metrics-instance", "", "the instance label of the metrics written with remote write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_INSTANCE, or else the host name")
+	flags.StringVar(&m.File, "metrics-file", "", "write the metrics of the run to this file at its end, for the textfile collector of the node exporter, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_FILE")
 	return cmd, f
 }
 
@@ -188,6 +224,8 @@ type revisionsCleanupFlags struct {
 	queueFullTimeout time.Duration
 	// run even with a file metadata cache local to each process, see checkFileMetadataCache
 	allowLocalCache bool
+	// the settings of the metrics given as flags, see metricsFlags
+	metrics config.RevisionsCleanupMetrics
 }
 
 // revisionsCleanupOptions are the settings of a run of the revisions cleanup command
@@ -196,6 +234,8 @@ type revisionsCleanupOptions struct {
 	timeout time.Duration
 	verbose bool
 	json    bool
+	// where to write the metrics of the run, see revisionsCleanupMetrics
+	metrics config.RevisionsCleanupMetrics
 }
 
 // options builds the options of a run from the flags, with the configured strategy and async
@@ -278,7 +318,41 @@ func (f *revisionsCleanupFlags) options(cfg *config.Config, changed func(name st
 	if o.timeout < 0 {
 		return o, fmt.Errorf("invalid timeout %s", o.timeout)
 	}
+
+	o.metrics = cfg.RevisionsCleanup.Metrics
+	for _, flag := range f.metricsFlags(&o.metrics) {
+		if changed(flag.name) {
+			*flag.setting = flag.value
+		}
+	}
+	if changed("remote-write-insecure") {
+		o.metrics.RemoteWriteInsecure = f.metrics.RemoteWriteInsecure
+	}
 	return o, nil
+}
+
+// metricsFlag is a string flag of the metrics, with the setting it replaces when given.
+type metricsFlag struct {
+	name    string
+	setting *string
+	value   string
+}
+
+// metricsFlags returns the string flags of the metrics with the settings they replace in m.
+// A file given as a flag also replaces the value configured instead of a file.
+func (f *revisionsCleanupFlags) metricsFlags(m *config.RevisionsCleanupMetrics) []metricsFlag {
+	return []metricsFlag{
+		{"remote-write-url", &m.RemoteWriteURL, f.metrics.RemoteWriteURL},
+		{"remote-write-username", &m.RemoteWriteUsername, f.metrics.RemoteWriteUsername},
+		{"remote-write-password-file", &m.RemoteWritePasswordFile, f.metrics.RemoteWritePasswordFile},
+		{"remote-write-password-file", &m.RemoteWritePassword, ""},
+		{"remote-write-bearer-token-file", &m.RemoteWriteBearerTokenFile, f.metrics.RemoteWriteBearerTokenFile},
+		{"remote-write-bearer-token-file", &m.RemoteWriteBearerToken, ""},
+		{"remote-write-ca-file", &m.RemoteWriteCAFile, f.metrics.RemoteWriteCAFile},
+		{"metrics-job", &m.Job, f.metrics.Job},
+		{"metrics-instance", &m.Instance, f.metrics.Instance},
+		{"metrics-file", &m.File, f.metrics.File},
+	}
 }
 
 // checkStrategies checks the strategies of a run before the storage is opened: each of them,
@@ -371,12 +445,109 @@ func runRevisionsCleanup(cmd *cobra.Command, cfg *config.Config, f *revisionsCle
 	if !o.request.DryRun {
 		warnAboutStorageOwner(cfg, &logger)
 	}
-	onDemand, err := revisionsCleanupDriver(ctx, cfg, o.request.DryRun, &logger)
+	run, err := revisionsCleanupMetrics(ctx, o.metrics, o.request.DryRun)
 	if err != nil {
 		return 0, err
 	}
+	code, err := func() (int, error) {
+		onDemand, err := revisionsCleanupDriver(ctx, cfg, o.request.DryRun, &logger)
+		if err != nil {
+			return 0, err
+		}
+		return cleanupRevisions(ctx, onDemand, o, cmd.OutOrStdout())
+	}()
+	if err := run.Finish(revisionsCleanupOutcome(code, err)); err != nil {
+		logger.Warn().Err(err).Msg("could not write the metrics of the run")
+	}
+	return code, err
+}
 
-	return cleanupRevisions(ctx, onDemand, o, cmd.OutOrStdout())
+// revisionsCleanupMetricsPrefix is the prefix of the names of the metrics of the revision
+// cleanup in reva, which the gauges about a run of the command share.
+const revisionsCleanupMetricsPrefix = "reva_revision_cleanup"
+
+// revisionsCleanupMetrics starts reporting a run of the command as configured in m: with
+// remote write and to a file, both optional. The run writes the counters of the server, which
+// the cleanup increments in this process too, and its own gauges. A dry run deletes nothing
+// and writes no metrics, nor does a run without anything to write to.
+func revisionsCleanupMetrics(ctx context.Context, m config.RevisionsCleanupMetrics, dryRun bool) (*batchjob.Run, error) {
+	if dryRun {
+		if m.RemoteWriteURL != "" || m.File != "" {
+			zerolog.Ctx(ctx).Warn().Msg("a dry run writes no metrics")
+		}
+		return batchjob.Start(ctx, batchjob.Options{})
+	}
+	var client *remotewrite.Client
+	if m.RemoteWriteURL != "" {
+		password, err := secret(m.RemoteWritePassword, m.RemoteWritePasswordFile, "STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD")
+		if err != nil {
+			return nil, err
+		}
+		token, err := secret(m.RemoteWriteBearerToken, m.RemoteWriteBearerTokenFile, "STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN")
+		if err != nil {
+			return nil, err
+		}
+		instance := m.Instance
+		if instance == "" {
+			instance, err = os.Hostname()
+			if err != nil {
+				return nil, fmt.Errorf("could not determine the host name for the instance label of the metrics, set it with --metrics-instance: %w", err)
+			}
+		}
+		if m.Job == "" {
+			return nil, errors.New("the job label of the metrics is empty, set it with --metrics-job")
+		}
+		client, err = remotewrite.NewClient(remotewrite.Options{
+			URL:                m.RemoteWriteURL,
+			Labels:             map[string]string{"job": m.Job, "instance": instance},
+			Username:           m.RemoteWriteUsername,
+			Password:           password,
+			BearerToken:        token,
+			CAFile:             m.RemoteWriteCAFile,
+			InsecureSkipVerify: m.RemoteWriteInsecure,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return batchjob.Start(ctx, batchjob.Options{
+		Prefix: revisionsCleanupMetricsPrefix,
+		Collectors: []prometheus.Collector{
+			revisioncleanup.RevisionsDeleted,
+			revisioncleanup.BytesDeleted,
+			revisioncleanup.PurgeFailures,
+		},
+		RemoteWrite: client,
+		File:        m.File,
+	})
+}
+
+// secret returns a secret given as a value or in a file, without a newline at the end of the
+// file. setting is the name of the setting of the value, for the error if both are given.
+func secret(value, file, setting string) (string, error) {
+	switch {
+	case file == "":
+		return value, nil
+	case value != "":
+		return "", fmt.Errorf("both %s and %s_FILE (or its flag) are set, set only one", setting, setting)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("could not read the secret of %s_FILE: %w", setting, err)
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+}
+
+// revisionsCleanupOutcome returns the outcome of a run for the metrics, by the exit code and
+// the error of the command.
+func revisionsCleanupOutcome(code int, err error) batchjob.Outcome {
+	switch {
+	case err != nil, code == exitFailed:
+		return batchjob.Failed
+	case code == exitStopped:
+		return batchjob.Stopped
+	}
+	return batchjob.Done
 }
 
 // cleanupRevisions runs the cleanup with the given options, prints its results to w and

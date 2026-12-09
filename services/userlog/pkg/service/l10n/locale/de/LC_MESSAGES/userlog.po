@@ -13,7 +13,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-11-17 23:16+0000\n"
+"POT-Creation-Date: 2026-12-08 23:17+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Jannick Kuhr, 2026\n"
 "Language-Team: German (https://app.transifex.com/opencloud-eu/teams/204053/de/)\n"
@@ -27,11 +27,11 @@ msgstr ""
 msgid "Access to Space {space} lost"
 msgstr "Zugriff auf Space {space} verloren"
 
-#: pkg/service/templates.go:59
+#: pkg/service/templates.go:85
 msgid "Access to {resource} expired"
 msgstr "Zugriff auf {resource} abgelaufen"
 
-#: pkg/service/templates.go:64
+#: pkg/service/templates.go:90
 msgid ""
 "Attention! The instance will be shut down and deprovisioned on {date}. "
 "Download all your data before that date as no access past that date is "
@@ -41,7 +41,7 @@ msgstr ""
 "genommen werden. Laden Sie Ihre Daten vor diesem Tag herunter, da Sie danach"
 " nicht mehr darauf zugreifen können."
 
-#: pkg/service/templates.go:63
+#: pkg/service/templates.go:89
 msgid "Instance will be shut down and deprovisioned"
 msgstr "Instanz wird heruntergefahren und außer Betrieb genommen werden."
 
@@ -57,17 +57,35 @@ msgstr "Verstoß gegen Richtlinien"
 msgid "Removed from Space"
 msgstr "Aus Space entfernt"
 
-#: pkg/service/templates.go:43
+#: pkg/service/templates.go:43 pkg/service/templates.go:54
+#: pkg/service/templates.go:67
 msgid "Resource shared"
 msgstr "Neue Freigabe"
 
-#: pkg/service/templates.go:48
+#: pkg/service/templates.go:48 pkg/service/templates.go:60
+#: pkg/service/templates.go:74
 msgid "Resource unshared"
 msgstr "Freigabe entfernt"
 
-#: pkg/service/templates.go:58
+#: pkg/service/templates.go:84
 msgid "Share expired"
 msgstr "Freigabe abgelaufen"
+
+#: pkg/service/templates.go:55
+msgid "Someone at {provider} shared {resource} with you"
+msgstr "Jemand bei {provider} hat {resource} mit Ihnen geteilt."
+
+#: pkg/service/templates.go:61
+msgid "Someone at {provider} unshared {resource} with you"
+msgstr "Jemand bei {provider} teilt {resource} nicht mehr mit Ihnen."
+
+#: pkg/service/templates.go:68
+msgid "Someone shared {resource} with you"
+msgstr "Jemand hat {resource} mit Ihnen geteilt."
+
+#: pkg/service/templates.go:75
+msgid "Someone unshared {resource} with you"
+msgstr "Jemand teilt {resource} nicht mehr mit Ihnen."
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"
@@ -101,7 +119,7 @@ msgstr ""
 "In {resource} wurde potenziell schädlicher Code gefunden. Das Hochladen wurde abgebrochen.\n"
 "Grund: {virus}"
 
-#: pkg/service/templates.go:53
+#: pkg/service/templates.go:79
 msgid "You have been mentioned"
 msgstr "Sie wurden erwähnt"
 
@@ -117,7 +135,7 @@ msgstr "{user} hat Space {space} gelöscht"
 msgid "{user} disabled Space {space}"
 msgstr "{user} hat Space {space} deaktiviert"
 
-#: pkg/service/templates.go:54
+#: pkg/service/templates.go:80
 msgid "{user} mentioned you in {resource}"
 msgstr "{user} hat Sie in der Datei {resource} erwähnt"
 
