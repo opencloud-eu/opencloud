@@ -170,9 +170,10 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 		m.Logger.Error().Err(err).Msg("could not retrieve signing key")
 		return err
 	}
-	if len(signingKey[0].Value) == 0 {
-		m.Logger.Error().Err(err).Msg("signing key empty")
-		return err
+	// Some stores, e.g. the noop store, return no records and no error for a missing key.
+	if len(signingKey) == 0 || len(signingKey[0].Value) == 0 {
+		m.Logger.Error().Str("userid", c.GetId().GetOpaqueId()).Msg("no signing key for the user")
+		return errors.New("no signing key for the user")
 	}
 	u := m.buildUrlToSign(req)
 	computedSignature := m.createSignature(u, signingKey[0].Value)
@@ -190,7 +191,9 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 		return nil
 	}
 
-	return fmt.Errorf("signature mismatch: expected %s != actual %s", computedSignature, signatureInURL)
+	// Leave both signatures out of the error: it gets logged, and the expected
+	// one would be a valid signature for the URL.
+	return errors.New("signature mismatch")
 }
 
 func (m SignedURLAuthenticator) buildUrlToSign(req *http.Request) string {
