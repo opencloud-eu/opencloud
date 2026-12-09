@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -128,11 +129,41 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 	}
 
 	allTags := tags.New(currentTags)
-	if added, err := allTags.AddValidated(tags.MaxLengthValidator(g.config.Validation.MaxTagLength), assignment.Tags...); err != nil {
+	existing := len(allTags.AsSlice())
+	// AddValidated passes the requested tags to the validator after splitting
+	// and trimming them as the storage does: remember the distinct new ones,
+	// for the check below and for the event.
+	var newTags []string
+	validateLength := tags.MaxLengthValidator(g.config.Validation.MaxTagLength)
+	added, err := allTags.AddValidated(func(ts []string) error {
+		if err := validateLength(ts); err != nil {
+			return err
+		}
+		seen := make(map[string]bool, existing+len(ts))
+		for _, tag := range allTags.AsSlice() {
+			seen[tag] = true
+		}
+		for _, tag := range ts {
+			if !seen[tag] {
+				seen[tag] = true
+				newTags = append(newTags, tag)
+			}
+		}
+		return nil
+	}, assignment.Tags...)
+	if err != nil {
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, err.Error())
 		return
-	} else if !added {
+	}
+	// tags.Add stops at the maximum number of tags without telling, and only
+	// reports whether at least one tag was added: reject the whole request
+	// unless all the new tags fit.
+	if !added {
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "no new tags in createtagsrequest or maximum reached")
+		return
+	}
+	if len(allTags.AsSlice()) != existing+len(newTags) {
+		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, fmt.Sprintf("too many tags: at most %d per resource", len(allTags.AsSlice())))
 		return
 	}
 
@@ -156,7 +187,7 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 
 	if g.eventsPublisher != nil {
 		ev := events.TagsAdded{
-			Tags: strings.Join(assignment.Tags, ","),
+			Tags: strings.Join(newTags, ","),
 			Ref: &provider.Reference{
 				ResourceId: &rid,
 				Path:       ".",
