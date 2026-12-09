@@ -234,6 +234,8 @@ default:
         - OcConfigContext:
         - PublicWebDavContext:
         - SharingNgContext:
+        - SpacesTUSContext:
+        - TUSContext:
 
     apiDownloads:
       paths:
