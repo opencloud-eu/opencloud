@@ -1,10 +1,10 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-08
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-09
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @asaah262
+@IgorPolyakov, @asaah262, @pbleser-oc
 
 ### 📈 Enhancement
 
