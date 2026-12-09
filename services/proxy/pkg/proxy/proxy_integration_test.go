@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -230,7 +231,7 @@ func testConfig(policy []config.Policy) *config.Config {
 	}
 }
 
-func TestProxyLeavesXSSProtectionToTheSecurityMiddleware(t *testing.T) {
+func TestProxyLeavesSecurityHeadersToTheSecurityMiddleware(t *testing.T) {
 	conf := []config.Policy{withPolicy("opencloud", withRoutes{{
 		Type:     config.PrefixRoute,
 		Endpoint: "/idp",
@@ -239,9 +240,16 @@ func TestProxyLeavesXSSProtectionToTheSecurityMiddleware(t *testing.T) {
 	sel := selector.NewSelector(selector.Registry(registry.GetRegistry()))
 	rt := router.Middleware(sel, nil, conf, func(_ *http.Request) {}, log.NewLogger())
 	rp := newTestProxy(testConfig(conf), func(_ *http.Request) *http.Response {
-		// the built-in IDP sets its own value
+		// the built-in IDP sets the first four itself, with values of its own;
+		// the others complete the list of headers the Security middleware sets
 		header := make(http.Header)
 		header.Set("X-XSS-Protection", "1; mode=block")
+		header.Set("X-Frame-Options", "DENY")
+		header.Set("Referrer-Policy", "origin")
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("X-Permitted-Cross-Domain-Policies", "all")
+		header.Set("X-Robots-Tag", "all")
+		header.Set("Content-Security-Policy", "frame-ancestors 'none'")
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Body:       io.NopCloser(bytes.NewBufferString(`OK`)),
@@ -253,9 +261,49 @@ func TestProxyLeavesXSSProtectionToTheSecurityMiddleware(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "https://example.com/idp/page", nil))
+	res := rr.Result()
 
 	// Values, not Get: a second value from the backend must not be added
-	if got := rr.Result().Header.Values("X-XSS-Protection"); len(got) != 1 || got[0] != "0" {
-		t.Errorf("X-XSS-Protection should be exactly [0], got %v", got)
+	for name, want := range map[string]string{
+		"X-XSS-Protection":                  "0",
+		"X-Frame-Options":                   "SAMEORIGIN",
+		"Referrer-Policy":                   "strict-origin-when-cross-origin",
+		"X-Content-Type-Options":            "nosniff",
+		"X-Permitted-Cross-Domain-Policies": "none",
+		"X-Robots-Tag":                      "none",
+	} {
+		if got := res.Header.Values(name); len(got) != 1 || got[0] != want {
+			t.Errorf("%s should be exactly [%s], got %v", name, want, got)
+		}
+	}
+	// a browser enforces both policies, so the backend's is kept
+	if got := res.Header.Values("Content-Security-Policy"); len(got) != 2 {
+		t.Errorf("expected the CSP of the proxy and of the backend, got %v", got)
+	}
+}
+
+func TestSecurityHeadersAreTheOnesOfTheSecurityMiddleware(t *testing.T) {
+	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
+	handler := middleware.Security(cspConfig, middleware.SecurityOptions{})(
+		http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
+
+	// plain HTTP, so without Strict-Transport-Security
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://example.com/", nil))
+
+	var set []string
+	for name := range rr.Result().Header {
+		if name != "Content-Security-Policy" {
+			set = append(set, name)
+		}
+	}
+	var listed []string
+	for _, name := range securityHeaders {
+		listed = append(listed, http.CanonicalHeaderKey(name))
+	}
+	slices.Sort(set)
+	slices.Sort(listed)
+	if !slices.Equal(set, listed) {
+		t.Errorf("securityHeaders should list the headers the Security middleware sets, %v, but lists %v", set, listed)
 	}
 }
