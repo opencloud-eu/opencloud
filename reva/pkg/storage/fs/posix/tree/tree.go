@@ -87,8 +87,10 @@ type Blobstore interface {
 	Delete(node *node.Node) error
 }
 
+// Watcher picks up changes on disk and scans them through the tree.
 type Watcher interface {
-	Watch(path string)
+	// Watch watches path until ctx is done, and returns then.
+	Watch(ctx context.Context, path string)
 }
 
 type IDResolver interface {
@@ -128,6 +130,12 @@ type Tree struct {
 
 	es  events.Stream
 	log *zerolog.Logger
+
+	// ctx ends the watcher and the assimilation workers, see Shutdown
+	ctx    context.Context
+	cancel context.CancelFunc
+	// watcherDone is closed when the watcher has returned, nil without a watcher
+	watcherDone chan struct{}
 }
 
 // PermissionCheckFunc defined a function used to check resource permissions
@@ -136,6 +144,7 @@ type PermissionCheckFunc func(rp *provider.ResourcePermissions) bool
 // New returns a new instance of Tree
 func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *trashbin.Trashbin, permissions permissions.Permissions, o *options.Options, es events.Stream, cache *idcache.IDCache, log *zerolog.Logger) (*Tree, error) {
 	scanQueue := make(chan scanItem)
+	ctx, cancel := context.WithCancel(context.Background())
 
 	t := &Tree{
 		lookup:     lu.(*lookup.Lookup),
@@ -149,12 +158,17 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 		propagator:  propagator.New(lu, &o.Options, log),
 		scanQueue:   scanQueue,
 		scanDebouncer: NewScanDebouncer(o.ScanDebounceDelay, func(item scanItem) {
-			scanQueue <- item
+			select {
+			case scanQueue <- item:
+			case <-ctx.Done():
+			}
 		}),
 		assimilationFailures: assimilation.NewFailures(),
 		es:                   es,
 		log:                  log,
 		Ignorer:              ignore.NewIgnorer(o, log),
+		ctx:                  ctx,
+		cancel:               cancel,
 	}
 	t.idResolver = t.lookup
 	t.assimilateFunc = t.assimilate
@@ -173,7 +187,14 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	started := false
 	defer func() {
 		if !started {
-			_ = revisionsCleanup.Shutdown(context.Background())
+			// also stops the watcher, if it was started already, and waits for it: a watcher that is still starting
+			// could otherwise stop the inotifywait of a new watcher for the same path, see stopStaleInotifywaits
+			if err := t.Shutdown(context.Background()); err != nil {
+				log.Error().Err(err).Msg("could not stop the watcher after a failed setup of the tree")
+			}
+			if err := revisionsCleanup.Shutdown(context.Background()); err != nil {
+				log.Error().Err(err).Msg("could not stop the revision cleanup after a failed setup of the tree")
+			}
 		}
 	}()
 	if err := t.checkStorage(); err != nil {
@@ -204,7 +225,7 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 				return nil, err
 			}
 		case "natswatcher":
-			t.watcher, err = natswatcher.New(context.TODO(), t, o.NatsWatcher, o.WatchRoot, log)
+			t.watcher, err = natswatcher.New(t, o.NatsWatcher, o.WatchRoot, log)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +240,11 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 		if o.ScanDebounceDelay == 0 {
 			log.Warn().Msg("'scan_debounce_delay' is set to 0. This is not recommended for production setups.")
 		}
-		go t.watcher.Watch(watchPath)
+		t.watcherDone = make(chan struct{})
+		go func() {
+			defer close(t.watcherDone)
+			t.watcher.Watch(t.ctx, watchPath)
+		}()
 		go t.workScanQueue()
 	}
 	if o.ScanFS {
@@ -795,6 +820,25 @@ func (t *Tree) Delete(ctx context.Context, n *node.Node) error {
 func (t *Tree) Propagate(ctx context.Context, n *node.Node, sizeDiff int64) (err error) {
 	// We do not propagate size diffs here but rely on the assimilation to take care of the tree sizes instead
 	return t.propagator.Propagate(ctx, n, sizeDiff)
+}
+
+// Shutdown stops the watcher and the assimilation workers, and waits for the watcher to return, at most until ctx is
+// done. Changes on disk are no longer picked up afterwards. See https://github.com/opencloud-eu/reva/issues/1109
+//
+// It does not wait for work that is already running: the handling of events the watcher has passed on, assimilations
+// in progress, and what they start in the background, e.g. the id cache warmup of a moved directory or the copy of a
+// revision. That work may still finish after Shutdown has returned, or it is cut off when the process exits.
+func (t *Tree) Shutdown(ctx context.Context) error {
+	t.cancel()
+	if t.watcherDone == nil {
+		return nil
+	}
+	select {
+	case <-t.watcherDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // WriteBlob writes a blob to the blobstore

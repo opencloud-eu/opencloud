@@ -215,8 +215,13 @@ func New(o *options.Options, stream events.Stream, cache, historyCache *idcache.
 
 	dfs, err := decomposedfs.New(&o.Options, aspects, log)
 	if err != nil {
-		// the tree already started the revision cleanup, stop its workers again
-		_ = tp.RevisionsCleanup().Shutdown(context.Background())
+		// the tree already started the revision cleanup and the watcher, stop them again
+		if err := tp.Shutdown(context.Background()); err != nil {
+			log.Error().Err(err).Msg("could not stop the tree after a failed setup")
+		}
+		if err := tp.RevisionsCleanup().Shutdown(context.Background()); err != nil {
+			log.Error().Err(err).Msg("could not stop the revision cleanup after a failed setup")
+		}
 		return nil, err
 	}
 
