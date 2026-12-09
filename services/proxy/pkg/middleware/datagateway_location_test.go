@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,7 +18,7 @@ import (
 // provider. The rewritten Location must point to the host the client used, not
 // to the host of the data provider that the middleware routed the request to.
 func TestDataGatewayTusLocationUsesTheHostOfTheClient(t *testing.T) {
-	const secret = "transfer-secret"
+	secret := rand.Text()
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, &transferClaims{
 		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 		Target:           "http://storage-users:9158/data/spaces/new-upload",
