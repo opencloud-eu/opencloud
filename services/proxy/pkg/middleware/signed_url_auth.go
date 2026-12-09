@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/hmac"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
@@ -178,7 +179,9 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 	u := m.buildUrlToSign(req)
 	computedSignature := m.createSignature(u, signingKey[0].Value)
 	signatureInURL := req.URL.Query().Get(_paramOCSignature)
-	if computedSignature == signatureInURL {
+	// hmac.Equal takes the same time wherever the signatures differ, so the
+	// response time doesn't tell how much of a guessed signature was right.
+	if hmac.Equal([]byte(computedSignature), []byte(signatureInURL)) {
 		return nil
 	}
 
@@ -186,8 +189,8 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 	// Some reverse proxies might replace $ with %24 in the URL leading to a mismatch in the signature
 	u = strings.Replace(u, "$", "%24", 1)
 	computedSignature = m.createSignature(u, signingKey[0].Value)
-	signatureInURL = req.URL.Query().Get(_paramOCSignature)
-	if computedSignature == signatureInURL {
+	// in constant time as well, see above
+	if hmac.Equal([]byte(computedSignature), []byte(signatureInURL)) {
 		return nil
 	}
 
@@ -329,12 +332,14 @@ func (m SignedURLAuthenticator) authenticateLegacy(r *http.Request) Authenticati
 	r = r.WithContext(ctx)
 
 	if err := m.validate(r); err != nil {
+		// Without the query: it holds the signature of the URL, which can still be
+		// valid, e.g. when only the method doesn't match. Logging it would let
+		// whoever reads the logs use the URL until it expires.
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
 			Str("path", r.URL.Path).
-			Str("url", r.URL.String()).
-			Msg("Could not get user by claim")
+			Msg("Could not validate the signed URL")
 		return FailedWithErr(err)
 	}
 

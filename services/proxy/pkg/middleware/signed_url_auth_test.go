@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -13,8 +15,10 @@ import (
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	backendmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend/mocks"
+	userrolesmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles/mocks"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/signedurl"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"go-micro.dev/v4/store"
@@ -396,6 +400,69 @@ func TestSignedURLAuth_validateWithoutSigningKey(t *testing.T) {
 			var err error
 			assert.NotPanics(t, func() { err = pua.validate(r) })
 			assert.EqualError(t, err, "no signing key for the user")
+		})
+	}
+}
+
+func TestSignedURLAuth_authenticateLegacyLogsNoSignature(t *testing.T) {
+	const path = "/remote.php/dav/files/alice/report.pdf"
+	signingKey := []byte("the-signing-key")
+	user := &userpb.User{Id: &userpb.UserId{OpaqueId: "useri"}, Username: "alice"}
+
+	// signedURL returns a URL for alice, signed with key.
+	signedURL := func(pua SignedURLAuthenticator, key []byte) string {
+		q := url.Values{}
+		q.Set(_paramOCCredential, "alice")
+		q.Set(_paramOCDate, "2019-05-14T11:01:58.135Z")
+		q.Set(_paramOCExpires, "1200")
+		q.Set(_paramOCVerb, "GET")
+		r := httptest.NewRequest(http.MethodGet, "http://cloud.example.net"+path+"?"+q.Encode(), nil)
+		q.Set(_paramOCSignature, pua.createSignature(pua.buildUrlToSign(r), key))
+		return "http://cloud.example.net" + path + "?" + q.Encode()
+	}
+
+	tests := []struct {
+		name    string
+		method  string
+		signKey []byte
+	}{
+		{"wrong signature", http.MethodGet, []byte("another-key")},
+		{"valid signature, other method", http.MethodHead, signingKey},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := store.NewMemoryStore()
+			if err := s.Write(&store.Record{Key: "useri", Value: signingKey}); err != nil {
+				t.Fatal(err)
+			}
+			userProvider := backendmocks.NewUserBackend(t)
+			userProvider.EXPECT().GetUserByClaims(mock.Anything, "username", "alice").Return(user, "", nil)
+			roleAssigner := userrolesmocks.NewUserRoleAssigner(t)
+			roleAssigner.EXPECT().ApplyUserRole(mock.Anything, user).Return(user, nil)
+
+			var logs bytes.Buffer
+			pua := SignedURLAuthenticator{
+				Logger:             log.Logger{Logger: zerolog.New(&logs)},
+				PreSignedURLConfig: config.PreSignedURL{AllowedHTTPMethods: []string{"GET", "HEAD"}, Enabled: true},
+				UserProvider:       userProvider,
+				UserRoleAssigner:   roleAssigner,
+				Store:              s,
+				Now: func() time.Time {
+					now, _ := time.Parse(time.RFC3339, "2019-05-14T11:02:00.000Z")
+					return now
+				},
+			}
+
+			r := httptest.NewRequest(tt.method, signedURL(pua, tt.signKey), nil)
+			result := pua.authenticateLegacy(r)
+
+			assert.NotEqual(t, AuthenticationSucceeded, result.State)
+			assert.Contains(t, logs.String(), path)
+			assert.NotContains(t, logs.String(), r.URL.Query().Get(_paramOCSignature), "the signature of the URL")
+			// the signature that would have been valid for this URL
+			valid, _ := url.Parse(signedURL(pua, signingKey))
+			assert.NotContains(t, logs.String(), valid.Query().Get(_paramOCSignature), "the valid signature")
 		})
 	}
 }
