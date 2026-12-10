@@ -1,10 +1,14 @@
 # Changelog
 
-## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-10
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-10
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@NickWalters, @butonic, @pbleser-oc, @v-scharf
+@NickWalters, @asaah262, @butonic, @pbleser-oc, @v-scharf
+
+### 📈 Enhancement
+
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ### ✅ Tests
 
