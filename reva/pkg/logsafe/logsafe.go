@@ -65,13 +65,19 @@ func URL(s string) string {
 
 	if escaped := u.EscapedPath(); escaped != "" {
 		redacted := redactPath(escaped)
-		if redacted != escaped {
-			unescaped, err := url.PathUnescape(redacted)
-			if err != nil {
-				// can't happen: redacting only replaces whole segments of
-				// an escaped path, but don't take any chances
-				return Redacted
-			}
+		unescaped, err := url.PathUnescape(redacted)
+		if err != nil {
+			// can't happen: redacting only replaces whole segments of
+			// an escaped path, but don't take any chances
+			return Redacted
+		}
+		switch decoded := redactPath(u.Path); {
+		case decoded != unescaped:
+			// The escaping hides a secret from the escaped path, e.g. in
+			// /%73/<token>, which is /s/<token>: take the unescaped path,
+			// even if that loses the original escaping.
+			u.Path, u.RawPath = decoded, escapePath(decoded)
+		case redacted != escaped:
 			u.Path, u.RawPath = unescaped, redacted
 		}
 	}
@@ -95,6 +101,18 @@ func Path(p string) string {
 // tokens, replaced by Redacted.
 func Query(q string) string {
 	return redactQuery(q)
+}
+
+// escapePath escapes the segments of p, an unescaped path, except for
+// Redacted, which url.URL would escape otherwise.
+func escapePath(p string) string {
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		if segment != Redacted {
+			segments[i] = url.PathEscape(segment)
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 func redactPath(p string) string {

@@ -4,12 +4,15 @@
 package logsafe_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 )
 
-const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3MDAwMDAwMDB9.c2lnbmF0dXJl"
+// jwt has the form of a JWT, for the tests only: its payload is {"exp":1700000000}
+// and its signature is the word "signature", so it is no credential.
+const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3MDAwMDAwMDB9.c2lnbmF0dXJl" // nosemgrep
 
 func TestURL(t *testing.T) {
 	tests := []struct {
@@ -29,6 +32,9 @@ func TestURL(t *testing.T) {
 		{"protected token info", "/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/protected/aBcDeF?format=json", "/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/protected/***?format=json"},
 		{"transfer token", "/data/" + jwt, "/data/***"},
 		{"jwt in the middle", "/foo/" + jwt + "/bar", "/foo/***/bar"},
+		{"escaped public link prefix", "/%73/aBcDeF/file.txt", "/s/***/file.txt"},
+		{"escaped separator after the public link prefix", "/dav/public-files%2FaBcDeF/file.txt", "/dav/public-files/***/file.txt"},
+		{"escaped jwt", "/data/" + strings.Replace(jwt, ".", "%2E", 1), "/data/***"},
 		{"escaped path is kept", "/dav/public-files/aBcDeF/a%20b%2Fc.txt", "/dav/public-files/***/a%20b%2Fc.txt"},
 		{"public link signature", "/dav/public-files/aBcDeF/file.txt?signature=s3cr3t&expiration=2026-12-08T00%3A00%3A00Z", "/dav/public-files/***/file.txt?signature=***&expiration=2026-12-08T00%3A00%3A00Z"},
 		{"signed url", "/remote.php/dav/spaces/abc/file.txt?OC-Credential=alice&OC-Date=2026-12-08T00%3A00%3A00Z&OC-Expires=1200&OC-Verb=GET&OC-Algo=PBKDF2%2F10000-SHA512&OC-Signature=s3cr3t", "/remote.php/dav/spaces/abc/file.txt?OC-Credential=alice&OC-Date=2026-12-08T00%3A00%3A00Z&OC-Expires=1200&OC-Verb=GET&OC-Algo=PBKDF2%2F10000-SHA512&OC-Signature=***"},
@@ -61,6 +67,8 @@ func TestQuery(t *testing.T) {
 		{"signed url", "OC-Signature=s3cr3t&OC-Expires=1200", "OC-Signature=***&OC-Expires=1200"},
 		{"several secrets", "access_token=a&x=1&signature=b", "access_token=***&x=1&signature=***"},
 		{"escaped key", "OC%2DSignature=s3cr3t", "OC-Signature=***"},
+		{"repeated secret", "token=a&x=1&token=b", "token=***&x=1&token=***"},
+		{"other parameters are kept as they are", "a=%2F&token=s3cr3t&b&c=", "a=%2F&token=***&b&c="},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
