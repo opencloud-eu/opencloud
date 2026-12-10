@@ -5,8 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,6 +20,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
 )
 
 var _ = Describe("Restoring revisions", func() {
@@ -93,6 +96,17 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(fi.Mode() & (os.ModePerm | os.ModeSetgid)).To(Equal(0640 | os.ModeSetgid))
 		})
 
+		It("restores a file whose name is as long as the file system allows", func() {
+			n := createFile(strings.Repeat("x", 250), []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+
+			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, time.Now())).To(Succeed())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
+			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
 		It("leaves the target untouched when copying the revision fails", func() {
 			n := createFile("file.txt", []byte("current content"))
 			// a revision that cannot be read: its path is a directory, so reading it fails
@@ -106,6 +120,31 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(id)).To(Equal(n.ID))
 			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
+		It("switches to the group of the space, also outside of a request scoped to it", func() {
+			// like the rollback of an upload, which runs without the middleware's hooks
+			genv, err := helpers.NewTestEnv(map[string]any{"watch_fs": false, "use_space_groups": true})
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(genv.Cleanup)
+			um := &recordingMapper{}
+			genv.Tree.SetUserMapperForTest(um)
+
+			n, err := genv.CreateTestFile("file.txt", "blobid-file.txt", genv.SpaceRootRes.OpaqueId, genv.SpaceRootRes.SpaceId, 11)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(n.InternalPath(), []byte("old content"), 0600)).To(Succeed())
+			_, err = genv.Tree.CreateRevision(genv.Ctx, n, "2020-01-01T00:00:00Z")
+			Expect(err).ToNot(HaveOccurred())
+			rev := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+"2020-01-01T00:00:00Z", genv.Lookup)
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+
+			Expect(genv.Tree.RestoreRevision(genv.Ctx, rev, n, time.Now())).To(Succeed())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
+			root, err := os.Stat(genv.Lookup.InternalPath(n.SpaceID, n.SpaceID))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(um.gids).To(Equal([]int{int(root.Sys().(*syscall.Stat_t).Gid)}))
+			Expect(um.unscoped).To(Equal(1))
 		})
 
 		It("never lets a concurrent reader see a partially restored file", func() {
@@ -163,3 +202,15 @@ var _ = Describe("Restoring revisions", func() {
 		})
 	})
 })
+
+// recordingMapper records the groups the tree switches to, and how often it switches back.
+type recordingMapper struct {
+	usermapper.NullMapper
+	gids     []int
+	unscoped int
+}
+
+func (m *recordingMapper) ScopeUserByIds(uid, gid int) (func() error, error) {
+	m.gids = append(m.gids, gid)
+	return func() error { m.unscoped++; return nil }, nil
+}

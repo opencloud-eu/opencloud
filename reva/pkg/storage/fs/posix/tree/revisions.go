@@ -252,11 +252,22 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	// uploads. Readers then see either the old or the restored content, never a mix, and a failed
 	// copy leaves the target untouched. The restored file is a new inode: hard links to the target
 	// keep the replaced content.
+	//
+	// The restored file is created with the group of the space, as uploads create theirs: a
+	// restore by a user runs with it already, but the rollback of an upload doesn't, and the
+	// chown below can only keep the target's group where the service may set it.
+	_, unscope, err := tp.ScopeToSpace(ctx, targetNode.GetSpaceID())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unscope() }()
 	tmpDir := filepath.Join(tp.lookup.InternalSpaceRoot(targetNode.GetSpaceID()), blobstore.TMPDir)
 	if err := os.MkdirAll(tmpDir, 0700); err != nil {
 		return err
 	}
-	wf, err := os.CreateTemp(tmpDir, filepath.Base(target)+".restore-*")
+	// named after the node id, not the file name: a name close to the limit of the file system
+	// would get too long with a suffix
+	wf, err := os.CreateTemp(tmpDir, ".restore-"+targetNode.GetID()+"-*")
 	if err != nil {
 		return err
 	}
@@ -354,6 +365,8 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 			prefixes.MTimeAttr: []byte(mtime.UTC().Format(time.RFC3339Nano)),
 		})
 	if err != nil {
+		// the cache may still have the blob metadata of the replaced content
+		_ = tp.lookup.MetadataBackend().InvalidateCache(ctx, targetNode)
 		return errtypes.InternalError("failed to set mtime attribute on node: " + err.Error())
 	}
 
