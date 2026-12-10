@@ -30,7 +30,7 @@ To understand which tests exist, you can have a look at the [Makefile](https://g
 
 The tests run by OpenCloud's instance of [Woodpecker CI/CD](https://woodpecker-ci.org/) are defined in the [.woodpecker](https://github.com/opencloud-eu/reva/tree/main/.woodpecker) folder.
 
-NB: The [tests/oc-integration-tests/ci](https://github.com/opencloud-eu/reva/tree/main/tests/oc-integration-tests/ci) and [tests/oc-integration-tests/local](https://github.com/opencloud-eu/reva/tree/main/tests/oc-integration-tests/local) folders contain the configuration fixtures that are used to start up the Reva instance to test (on CI/CD or on your local system, respectively), for both these acceptance tests ("ownCloud legacy integration tests") and the Litmus tests.
+NB: The [tests/oc-integration-tests/ci](https://github.com/opencloud-eu/reva/tree/main/tests/oc-integration-tests/ci) and [tests/oc-integration-tests/local](https://github.com/opencloud-eu/reva/tree/main/tests/oc-integration-tests/local) folders contain the configuration fixtures that are used to start up the Reva instance to test (on CI/CD or on your local system, respectively), for the acceptance tests ("ownCloud legacy integration tests").
 
 ### Unit tests
 
@@ -62,36 +62,6 @@ make test-integration
 You can get more verbose output with `ginkgo -v -r tests/integration/`.
 
 NB: This will work better on Linux than on MacOS because of issues with static linking (`library not found for -lcrt0.o`).
-
-### Litmus tests (WebDAV)
-
-[Litmus](http://www.webdav.org/neon/litmus/) is a webdav test suite. The litmus tests for Reva's WebDAV interface are run using the [ownCloud's litmus Docker image](https://github.com/owncloud-docker/litmus). The '-old' and '-new' refer to which `LITMUS_URL` environment variable is passed to that Docker image, in other words, which path on the Reva server the litmus tests are run against.
-
-1. start the needed services
-
-   ```
-   mkdir -p /var/tmp/reva/einstein
-   cd tests/oc-integration-tests/local
-   ../../../cmd/revad/revad -c frontend.toml &
-   ../../../cmd/revad/revad -c gateway.toml &
-   ../../../cmd/revad/revad -c storage-home.toml &
-   ../../../cmd/revad/revad -c storage-users.toml &
-   ../../../cmd/revad/revad -c users.toml
-   ```
-
-2. run litmus tests:
-
-   ```
-   docker run --rm --network=host\
-       -e LITMUS_URL=http://localhost:20080/remote.php/webdav \
-       -e LITMUS_USERNAME=einstein \
-       -e LITMUS_PASSWORD=relativity \
-       owncloud/litmus:latest
-   ```
-
-   - add `TESTS` env. variable to test only a subset of tests e.g `-e TESTS="basic http copymove props"`
-   - change `LITMUS_URL` for other tests e.g. `-e LITMUS_URL=http://localhost:20080/remote.php/dav/files/einstein` or to a public-share link
-   - if on MacOS you see `FAIL (connection refused by '127.0.0.1' port 20080: Connection refused)`, it may be necessary to replace 'localhost' with your host IP address (e.g. `ipconfig getifaddr en0` or `sudo ifconfig | grep 192`)
 
 ### Acceptance tests (ownCloud legacy)
 
