@@ -169,6 +169,9 @@ func openExtensionsGroup() queryGroup {
 			{id: 16, query: `extensions.com.example.project.done:true`, want: []string{"a.txt", "f.txt"}},
 			// a string that reads like a date stays a string
 			{id: 17, query: `extensions.com.example.project.due:2026*`, want: []string{"f.txt"}},
+			// a date and time with : means that instant, on the dates of the property
+			{id: 46, query: `extensions.com.example.project.due:"2026-10-01T00:00:00Z"`, want: []string{"a.txt"}},
+			{id: 47, query: `extensions.com.example.project.due:"2026-10-01T00:00:01Z"`},
 			// combined with the rest of the language
 			{id: 18, query: `extensions.com.example.project.priority>5 AND extensions.com.example.project.status:draft`, want: []string{"b.txt"}},
 			{id: 19, query: `extensions.com.example.project.priority:3 AND extensions.com.example.project.status:reviewed`, want: []string{"a.txt"}},
