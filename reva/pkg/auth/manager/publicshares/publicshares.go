@@ -34,9 +34,11 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/reva/v3/pkg/store"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
+	microstore "go-micro.dev/v4/store"
 )
 
 func init() {
@@ -44,11 +46,28 @@ func init() {
 }
 
 type manager struct {
-	c *config
+	c   *config
+	bfp *BruteForceProtection
 }
 
 type config struct {
 	GatewayAddr string `mapstructure:"gateway_addr"`
+
+	// at most BruteForceMaxAttempts wrong passwords are allowed for a share
+	// within BruteForceTimeGap; 0 disables the brute force protection
+	BruteForceTimeGap     time.Duration `mapstructure:"brute_force_time_gap"`
+	BruteForceMaxAttempts int           `mapstructure:"brute_force_max_attempts"`
+
+	// the store for the failed attempts
+	StoreType                 string   `mapstructure:"store_type"`
+	StoreNodes                []string `mapstructure:"store_nodes"`
+	StoreDatabase             string   `mapstructure:"store_database"`
+	StoreTable                string   `mapstructure:"store_table"`
+	StoreUsername             string   `mapstructure:"store_username"`
+	StorePassword             string   `mapstructure:"store_password"`
+	StoreEnableTLS            bool     `mapstructure:"store_enable_tls"`
+	StoreTLSInsecure          bool     `mapstructure:"store_tls_insecure"`
+	StoreTLSRootCACertificate string   `mapstructure:"store_tls_root_ca_certificate"`
 }
 
 func parseConfig(m map[string]interface{}) (*config, error) {
@@ -67,6 +86,22 @@ func New(m map[string]any, _ *zerolog.Logger) (auth.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	var failedAttempts microstore.Store
+	if mgr.c.BruteForceTimeGap > 0 && mgr.c.BruteForceMaxAttempts > 0 {
+		failedAttempts = store.Create(
+			store.Store(mgr.c.StoreType),
+			microstore.Nodes(mgr.c.StoreNodes...),
+			microstore.Database(mgr.c.StoreDatabase),
+			microstore.Table(mgr.c.StoreTable),
+			store.TTL(mgr.c.BruteForceTimeGap),
+			store.Authentication(mgr.c.StoreUsername, mgr.c.StorePassword),
+			store.TLSEnabled(mgr.c.StoreEnableTLS),
+			store.TLSInsecure(mgr.c.StoreTLSInsecure),
+			store.TLSRootCA(mgr.c.StoreTLSRootCACertificate),
+		)
+	}
+	mgr.bfp = NewBruteForceProtection(failedAttempts, mgr.c.BruteForceTimeGap, mgr.c.BruteForceMaxAttempts)
 	return mgr, nil
 }
 
@@ -80,11 +115,6 @@ func (m *manager) Configure(ml map[string]interface{}) error {
 }
 
 func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user.User, map[string]*authpb.Scope, error) {
-	gwConn, err := pool.GetGatewayServiceClient(m.c.GatewayAddr)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	var auth *link.PublicShareAuthentication
 	if strings.HasPrefix(secret, "password|") {
 		secret = strings.TrimPrefix(secret, "password|")
@@ -112,6 +142,28 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 		}
 	}
 
+	// only a password can be guessed: its check has to be reserved, so that
+	// passwords that arrive at the same time can't exceed the limit.
+	//
+	// Whether the share has a password at all is only known after it was
+	// looked up. So a request with a password needs the store also for a
+	// share without one, and is rejected when the store can't be read.
+	// Requests without a password look the share up first: a share without a
+	// password never needs the store for them.
+	hasPassword := auth.GetPassword() != ""
+	if hasPassword {
+		done, err := m.bfp.Reserve(ctx, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer done()
+	}
+
+	gwConn, err := pool.GetGatewayServiceClient(m.c.GatewayAddr)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	publicShareResponse, err := gwConn.GetPublicShareByToken(ctx, &link.GetPublicShareByTokenRequest{
 		Token:          token,
 		Authentication: auth,
@@ -123,9 +175,28 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 	case publicShareResponse.Status.Code == rpcv1beta1.Code_CODE_NOT_FOUND:
 		return nil, nil, errtypes.NotFound(publicShareResponse.Status.Message)
 	case publicShareResponse.Status.Code == rpcv1beta1.Code_CODE_PERMISSION_DENIED:
+		// only a wrong password is a guess: a request without a password asks
+		// whether one is needed, and a signature can't be guessed
+		switch {
+		case !hasPassword:
+			// the share has a password: it may be blocked
+			if !m.bfp.Verify(ctx, token) {
+				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
+			}
+		case !CheckSkipAttempt(ctx, token):
+			if allowed, _ := m.bfp.AddAttemptAndCheckAllow(ctx, token); !allowed {
+				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
+			}
+		}
 		return nil, nil, errtypes.InvalidCredentials(publicShareResponse.Status.Message)
 	case publicShareResponse.Status.Code != rpcv1beta1.Code_CODE_OK:
 		return nil, nil, errtypes.InternalError(publicShareResponse.Status.Message)
+	}
+
+	// a blocked share is blocked for everyone, also for a valid signature.
+	// With a password, Reserve has checked that already.
+	if !hasPassword && publicShareResponse.GetShare().GetPasswordProtected() && !m.bfp.Verify(ctx, token) {
+		return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 	}
 
 	var owner *user.User

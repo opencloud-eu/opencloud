@@ -157,6 +157,8 @@ func translateProviderAuthenticateResult(ctx context.Context, authType string, r
 		fallthrough
 	case res.Status.Code == rpc.Code_CODE_NOT_FOUND:
 		fallthrough
+	case res.Status.Code == rpc.Code_CODE_RESOURCE_EXHAUSTED:
+		fallthrough
 	case res.Status.Code == rpc.Code_CODE_UNAVAILABLE:
 		// normal failures, no need to log
 		return &gateway.AuthenticateResponse{

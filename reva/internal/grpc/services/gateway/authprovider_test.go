@@ -65,6 +65,17 @@ var _ = Describe("translateProviderAuthenticateResult", func() {
 		Expect(resp.Status).To(Equal(res.Status))
 	})
 
+	It("passes CODE_RESOURCE_EXHAUSTED through unchanged", func() {
+		res := &authpb.AuthenticateResponse{
+			Status: &rpc.Status{Code: rpc.Code_CODE_RESOURCE_EXHAUSTED, Message: "too many failed attempts"},
+		}
+
+		resp, done := translateProviderAuthenticateResult(ctx, "publicshares", res, nil)
+
+		Expect(done).To(BeTrue())
+		Expect(resp.Status).To(Equal(res.Status))
+	})
+
 	It("maps unexpected application statuses to CODE_INTERNAL", func() {
 		res := &authpb.AuthenticateResponse{
 			Status: &rpc.Status{Code: rpc.Code_CODE_INVALID_ARGUMENT, Message: "nope"},
