@@ -380,17 +380,17 @@ func Test_compile(t *testing.T) {
 			args: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
-						Key: "mtime",
-						// "=" is not supported by bleve, ignore
+						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "="},
 						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
-						Key: "mtime",
-						// ":" is not supported by bleve, ignore
+						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ":"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
@@ -425,6 +425,16 @@ func Test_compile(t *testing.T) {
 				},
 			},
 			want: query.NewConjunctionQuery([]query.Query{
+				func() query.Query {
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), &[]bool{true}[0], &[]bool{true}[0])
+					q.FieldVal = "Mtime"
+					return q
+				}(),
+				func() query.Query {
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T00:00:00+02:00"), timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), &[]bool{true}[0], &[]bool{true}[0])
+					q.FieldVal = "Mtime"
+					return q
+				}(),
 				func() query.Query {
 					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), time.Time{}, &[]bool{false}[0], nil)
 					q.FieldVal = "Mtime"
