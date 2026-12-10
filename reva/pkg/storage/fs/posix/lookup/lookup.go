@@ -258,7 +258,36 @@ func (lu *Lookup) NodeFromID(ctx context.Context, id *provider.ResourceId) (n *n
 		// The Resource references the root of a space
 		return lu.NodeFromSpaceID(ctx, id.SpaceId)
 	}
+	n, err = node.ReadNode(ctx, lu, id.SpaceId, id.OpaqueId, "", lu.listDisabledSpaces, nil, false)
+	if err != nil || !n.Exists || n.InternalPath() != "" {
+		return n, err
+	}
+
+	// The metadata cache still knows the node, but a failed id cache write
+	// lost its path. Find it again below the parent, like ListFolder does.
+	if !lu.restorePath(ctx, n) {
+		return nil, errtypes.NotFound(id.OpaqueId)
+	}
 	return node.ReadNode(ctx, lu, id.SpaceId, id.OpaqueId, "", lu.listDisabledSpaces, nil, false)
+}
+
+// restorePath caches the path of n again if the parent directory has an
+// entry with the name and id of n.
+func (lu *Lookup) restorePath(ctx context.Context, n *node.Node) bool {
+	parent, err := lu.NodeFromID(ctx, &provider.ResourceId{SpaceId: n.SpaceID, OpaqueId: n.ParentID})
+	if err != nil || !parent.Exists || parent.InternalPath() == "" {
+		return false
+	}
+	path := filepath.Join(parent.InternalPath(), n.Name)
+	_, id, _, _, err := lu.metadataBackend.IdentifyPath(ctx, path)
+	if err != nil || id != n.ID {
+		return false
+	}
+	if err := lu.CacheID(ctx, n.SpaceID, n.ID, path); err != nil {
+		appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", path).Msg("could not cache id")
+		return false
+	}
+	return true
 }
 
 // Pathify segments the beginning of a string into depth segments of width length
