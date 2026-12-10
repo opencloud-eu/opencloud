@@ -30,7 +30,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/cmd/revad/internal/config"
 	"github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace"
 	"github.com/opencloud-eu/reva/v3/cmd/revad/runtime"
-	"github.com/opencloud-eu/reva/v3/pkg/sysinfo"
 
 	"github.com/google/uuid"
 )
@@ -50,12 +49,6 @@ var (
 
 func main() {
 	flag.Parse()
-
-	// initialize the global system information
-	if err := sysinfo.InitSystemInfo(&sysinfo.RevaVersion{Version: version, BuildDate: buildDate, GitCommit: gitCommit, GoVersion: goVersion}); err != nil {
-		fmt.Fprintf(os.Stderr, "error initializing system info: %s\n", err.Error())
-		// This is not really a fatal error, so don't panic
-	}
 
 	handleVersionFlag()
 	handleSignalFlag()
