@@ -161,7 +161,7 @@ Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was inter
   opencloud storage-users revisions cleanup --space <space id> --path /Documents --strategy 10
   opencloud storage-users revisions cleanup --all --timeout 1h --shuffle`,
 		PreRunE: func(_ *cobra.Command, _ []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			code, err := runRevisionsCleanup(cmd, cfg, f)

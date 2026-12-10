@@ -34,7 +34,7 @@ func BlobstoreCheck(cfg *config.Config) *cobra.Command {
 		Use:   "check",
 		Short: "check blobstore connectivity via an upload/download/delete round-trip",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bs, err := initBlobstore(cfg)
@@ -65,7 +65,7 @@ func BlobstoreGet(cfg *config.Config) *cobra.Command {
 		Use:   "get",
 		Short: "get a blob from the blobstore by ID",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bs, err := initBlobstore(cfg)

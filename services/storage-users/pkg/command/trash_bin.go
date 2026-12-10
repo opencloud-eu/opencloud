@@ -58,7 +58,7 @@ func PurgeExpiredResources(cfg *config.Config) *cobra.Command {
 		Use:   "purge-expired",
 		Short: "Purge expired trash-bin items",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stream, err := event.NewStream(cfg)
@@ -90,7 +90,7 @@ func listTrashBinItems(cfg *config.Config) *cobra.Command {
 		// TODO: n might need to equal 2 not sure.
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			verbose, _ := cmd.Flags().GetBool("verbose")
@@ -148,7 +148,7 @@ func restoreAllTrashBinItems(cfg *config.Config) *cobra.Command {
 		// TODO: not sure this could also be 2
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			verbose, _ := cmd.Flags().GetBool("verbose")
@@ -257,7 +257,7 @@ func restoreTrashBinItem(cfg *config.Config) *cobra.Command {
 		Short: "Restore a trash-bin item by ID.",
 		Args:  cobra.ExactArgs(2),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			verbose, _ := cmd.Flags().GetBool("verbose")
