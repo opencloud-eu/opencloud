@@ -239,6 +239,9 @@ func (tp *Tree) DownloadRevision(ctx context.Context, n *node.Node, revisionKey 
 	return ri, reader, nil
 }
 
+// posixACLAccessAttr is the xattr that holds the POSIX ACL of a file
+const posixACLAccessAttr = "system.posix_acl_access"
+
 func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadata.MetadataNode, mtime time.Time) error {
 	source := srcNode.InternalPath()
 	target := targetNode.InternalPath()
@@ -322,7 +325,9 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 			return err
 		}
 		if err := xattr.Set(tempName, name, value); err != nil {
-			if strings.HasPrefix(name, prefixes.OcPrefix) {
+			// Without its ACL, the group bits of the mode would apply to the owning group,
+			// and could grant more than the ACL did: rather leave the target as it is.
+			if strings.HasPrefix(name, prefixes.OcPrefix) || name == posixACLAccessAttr {
 				return err
 			}
 			// e.g. security.* or trusted.* can need privileges we don't have
