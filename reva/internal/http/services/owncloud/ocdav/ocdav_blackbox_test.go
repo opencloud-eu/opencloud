@@ -1553,6 +1553,32 @@ var _ = Describe("ocdav", func() {
 				Entry("PROPFIND with wrong credentials from an XHR client", "PROPFIND", cs3rpc.Code_CODE_PERMISSION_DENIED, true, ocdav.XMLHttpRequest, "", "", ocdav.ErrInvalidCredentials),
 				Entry("GET with an invalid signature", "GET", cs3rpc.Code_CODE_PERMISSION_DENIED, false, "", "?signature=invalid&expiration=2000-01-01T00:00:00Z", "", ocdav.ErrMissingBasicAuth),
 			)
+
+			DescribeTable("answers 429 without a challenge while the link is blocked after too many failed attempts",
+				func(method string, setBasicAuth bool) {
+					client.On("Authenticate", mock.Anything, mock.MatchedBy(func(req *cs3gateway.AuthenticateRequest) bool {
+						return req.Type == "publicshares" && req.ClientId == "protectedtoken"
+					})).Return(&cs3gateway.AuthenticateResponse{
+						Status: &cs3rpc.Status{Code: cs3rpc.Code_CODE_RESOURCE_EXHAUSTED},
+					}, nil)
+
+					rr := httptest.NewRecorder()
+					req, err := http.NewRequest(method, basePath+"/protectedtoken/", strings.NewReader(""))
+					Expect(err).ToNot(HaveOccurred())
+					req = req.WithContext(context.Background())
+					req.Host = "cloud.example.com"
+					if setBasicAuth {
+						req.SetBasicAuth("public", "any")
+					}
+
+					handler.Handler().ServeHTTP(rr, req)
+					Expect(rr).To(HaveHTTPStatus(http.StatusTooManyRequests))
+					Expect(rr.Header().Get(ocdav.WwwAuthenticate)).To(BeEmpty())
+				},
+				Entry("PROPFIND with a password", "PROPFIND", true),
+				Entry("PROPFIND without credentials", "PROPFIND", false),
+				Entry("GET with a password", "GET", true),
+			)
 		})
 	})
 
