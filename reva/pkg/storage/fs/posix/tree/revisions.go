@@ -239,8 +239,28 @@ func (tp *Tree) DownloadRevision(ctx context.Context, n *node.Node, revisionKey 
 	return ri, reader, nil
 }
 
-// posixACLAccessAttr is the xattr that holds the POSIX ACL of a file
-const posixACLAccessAttr = "system.posix_acl_access"
+const (
+	// posixACLAccessAttr is the xattr that holds the POSIX ACL of a file, as set by setfacl
+	posixACLAccessAttr = "system.posix_acl_access"
+	// nfs4ACLAttr is the xattr in which the Linux NFS client shows the NFSv4 ACL of a file on an
+	// NFSv4 mount (the acl attribute of NFSv4.0), as read and set by nfs4_getfacl and
+	// nfs4_setfacl. It is only listed when the server supports ACLs.
+	nfs4ACLAttr = "system.nfs4_acl"
+	// nfs4DACLAttr is the xattr in which the Linux NFS client shows the discretionary ACL of a
+	// file, the dacl attribute of NFSv4.1: the same access rules as in nfs4ACLAttr, plus the
+	// flags of automatic inheritance. It is only listed when the server supports that attribute.
+	nfs4DACLAttr = "system.nfs4_dacl"
+)
+
+// isACLAttr tells whether the xattr holds the ACL of a file, i.e. who may access it. The SACL of
+// NFSv4.1 (system.nfs4_sacl) only controls auditing, so it isn't one of them.
+func isACLAttr(name string) bool {
+	switch name {
+	case posixACLAccessAttr, nfs4ACLAttr, nfs4DACLAttr:
+		return true
+	}
+	return false
+}
 
 func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadata.MetadataNode, mtime time.Time) error {
 	source := srcNode.InternalPath()
@@ -319,7 +339,7 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 
 	// Copy all xattrs of the target to the temp file before the rename replaces it: the node
 	// metadata lives in xattrs on the file itself, and other tools sharing the file keep theirs
-	// there too (e.g. Samba's user.DOSATTRIB, ACLs in system.posix_acl_access). Set after the
+	// there too (e.g. Samba's user.DOSATTRIB, ACLs in system.posix_acl_access or system.nfs4_acl). Set after the
 	// chmod, an ACL updates the group bits of the mode the same way it did on the target.
 	names, err := xattr.List(target)
 	if err != nil {
@@ -327,20 +347,28 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	}
 	for _, name := range names {
 		value, err := xattr.Get(target, name)
-		if err != nil {
+		if metadata.IsAttrUnset(err) {
+			// removed since the list was read, e.g. by a concurrent setfacl -b: nothing to keep
+			continue
+		}
+		if err == nil {
+			err = xattr.Set(tempName, name, value)
+		}
+		if err == nil {
+			continue
+		}
+		if strings.HasPrefix(name, prefixes.OcPrefix) {
 			return err
 		}
-		if err := xattr.Set(tempName, name, value); err != nil {
-			// Without its ACL, the group bits of the mode would apply to the owning group,
-			// and could grant more than the ACL did: rather leave the target as it is. Only
-			// POSIX ACLs are kept that strictly, NFSv4 ACLs (system.nfs4_acl) only log a
-			// warning like the other xattrs.
-			if strings.HasPrefix(name, prefixes.OcPrefix) || name == posixACLAccessAttr {
-				return err
-			}
-			// e.g. security.* or trusted.* can need privileges we don't have
-			tp.log.Warn().Err(err).Str("target", target).Str("xattr", name).Msg("could not keep an xattr of the restored file")
+		// Without its ACL, the restored file would have the mode of the target, and on NFS the
+		// ACL it inherited from the tmp dir, which can grant more than the ACL of the target did
+		// (for a POSIX ACL, the group bits of the mode hold its mask): rather leave the target
+		// as it is. The in-place restore this replaces always kept the ACL.
+		if isACLAttr(name) {
+			return errors.Wrapf(err, "could not keep the ACL %s of %s, the restore was aborted so that it doesn't change who may access the file", name, target)
 		}
+		// e.g. security.*, trusted.* or system.nfs4_sacl can need privileges we don't have
+		tp.log.Warn().Err(err).Str("target", target).Str("xattr", name).Msg("could not keep an xattr of the restored file")
 	}
 
 	revisionAttrs, err := tp.lookup.MetadataBackend().All(ctx, srcNode)
