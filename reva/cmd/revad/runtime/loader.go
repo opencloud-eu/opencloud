@@ -33,7 +33,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/registry/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/group/manager/loader"
-	_ "github.com/opencloud-eu/reva/v3/pkg/metrics/driver/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/loader"
