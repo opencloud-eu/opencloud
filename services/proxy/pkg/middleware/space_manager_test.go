@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -116,19 +117,25 @@ func smHandler(t *testing.T, cfg config.ClaimSpaceManagement) (http.Handler, *at
 
 func TestSpaceManagerSkipsReconciliation(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		cfg    config.ClaimSpaceManagement
-		userID string
-		claims map[string]any
+		name      string
+		cfg       config.ClaimSpaceManagement
+		userID    string
+		claims    map[string]any
+		basicAuth bool
 	}{
 		{name: "disabled", cfg: config.ClaimSpaceManagement{}, userID: smUserID, claims: smClaims("spaces:a:manager")},
 		{name: "no user", cfg: smConfig, claims: smClaims("spaces:a:manager")},
 		{name: "no OIDC claims", cfg: smConfig, userID: smUserID},
+		{name: "basic auth", cfg: smConfig, userID: smUserID, claims: map[string]any{oidc.PreferredUsername: "einstein"}, basicAuth: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			smGateway(t)
 			h, calls := smHandler(t, tt.cfg)
-			h.ServeHTTP(httptest.NewRecorder(), smRequest(tt.userID, tt.claims))
+			req := smRequest(tt.userID, tt.claims)
+			if tt.basicAuth {
+				req = req.WithContext(context.WithValue(req.Context(), basicAuthKey{}, true))
+			}
+			h.ServeHTTP(httptest.NewRecorder(), req)
 			assert.EqualValues(t, 1, calls.Load())
 		})
 	}
@@ -214,7 +221,7 @@ func TestSpaceManagerReconciles(t *testing.T) {
 			claims: smClaims("something:else", "spaces:a"),
 		},
 		{
-			name: "basic auth claims without the space claim remove the user",
+			name: "a missing claim removes the user",
 			spaces: []*provider.StorageSpace{
 				smSpace("a", map[string]*provider.ResourcePermissions{smUserID: smPerms(conversions.RoleSpaceViewer)}),
 				smSpace("b", map[string]*provider.ResourcePermissions{}),

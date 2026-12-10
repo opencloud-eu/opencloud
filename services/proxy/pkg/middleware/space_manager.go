@@ -76,7 +76,7 @@ type claimSpaceManager struct {
 func (csm *claimSpaceManager) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer csm.next.ServeHTTP(w, req)
 
-	if !csm.enabled {
+	if !csm.enabled || authenticatedByBasicAuth(req.Context()) {
 		return
 	}
 
