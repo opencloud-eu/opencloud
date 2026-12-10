@@ -85,6 +85,7 @@ var _ = Describe("FileSession", func() {
 				Id: &userpb.UserId{
 					Idp:      "idp.example.com",
 					OpaqueId: "user-42",
+					TenantId: "tenant-1",
 					Type:     userpb.UserType_USER_TYPE_PRIMARY,
 				},
 				Username:    "alice",
@@ -94,7 +95,25 @@ var _ = Describe("FileSession", func() {
 			got := sess.Executant()
 			Expect(got.Idp).To(Equal("idp.example.com"))
 			Expect(got.OpaqueId).To(Equal("user-42"))
+			Expect(got.TenantId).To(Equal("tenant-1"))
 			Expect(got.Type).To(Equal(userpb.UserType_USER_TYPE_PRIMARY))
+		})
+
+		It("keeps the tenant in ExecutantUser and in the session's context", func() {
+			sess.SetExecutant(&userpb.User{
+				Id: &userpb.UserId{
+					Idp:      "idp.example.com",
+					OpaqueId: "user-42",
+					TenantId: "tenant-1",
+					Type:     userpb.UserType_USER_TYPE_PRIMARY,
+				},
+				Username: "alice",
+			})
+
+			Expect(sess.ExecutantUser().GetId().GetTenantId()).To(Equal("tenant-1"))
+			u, ok := ctxpkg.ContextGetUser(sess.Context(ctx))
+			Expect(ok).To(BeTrue())
+			Expect(u.GetId().GetTenantId()).To(Equal("tenant-1"))
 		})
 	})
 
