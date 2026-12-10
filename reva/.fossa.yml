@@ -14,9 +14,3 @@ analyze:
     path: cmd/revad
     options:
       strategy: gomodules
-  - name: github.com/cs3org/reva/tools/check-license
-    type: go
-    target: github.com/cs3org/reva/tools/check-license
-    path: tools/check-license
-    options:
-      strategy: gomodules

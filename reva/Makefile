@@ -49,7 +49,7 @@ off:
 
 .PHONY: imports
 imports: off
-	go tool goimports -w tools pkg internal cmd
+	go tool goimports -w pkg internal cmd
 
 .PHONY: build
 build: build-revad test-go-version
@@ -120,20 +120,11 @@ test-go-version:
 build-ci: off
 	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
 
-.PHONY: gen-doc
-gen-doc:
-	go run tools/generate-documentation/main.go
-
 .PHONY: clean
 clean: toolchain-clean
-	rm -rf dist
 
 .PHONY: all
-all: build test lint gen-doc
-
-# create local build versions
-dist: gen-doc
-	go run tools/create-artifacts/main.go -version ${VERSION} -commit ${GIT_COMMIT} -goversion ${GO_VERSION}
+all: build test lint
 
 .PHONY: mockery
 mockery:
