@@ -46,8 +46,8 @@ func init() {
 
 type config struct {
 	Prefix              string                            `mapstructure:"prefix" docs:"data;The prefix to be used for this HTTP service"`
-	Driver              string                            `mapstructure:"driver" docs:"localhome;The storage driver to be used."`
-	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/localhome/localhome.go;The configuration for the storage driver"`
+	Driver              string                            `mapstructure:"driver" docs:";The storage driver to be used."`
+	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/posix/options/options.go;The configuration for the storage driver"`
 	DataTXs             map[string]map[string]interface{} `mapstructure:"data_txs" docs:"url:pkg/rhttp/datatx/manager/simple/simple.go;The configuration for the data tx protocols"`
 	NatsAddress         string                            `mapstructure:"nats_address"`
 	NatsClusterID       string                            `mapstructure:"nats_clusterID"`
@@ -66,9 +66,6 @@ type config struct {
 func (c *config) init() {
 	if c.Prefix == "" {
 		c.Prefix = "data"
-	}
-	if c.Driver == "" {
-		c.Driver = "localhome"
 	}
 }
 

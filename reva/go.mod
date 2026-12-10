@@ -43,7 +43,6 @@ require (
 	github.com/iancoleman/strcase v0.3.0
 	github.com/jellydator/ttlcache/v2 v2.11.1
 	github.com/juliangruber/go-intersect v1.1.0
-	github.com/mattn/go-sqlite3 v1.14.49
 	github.com/mileusna/useragent v1.3.5
 	github.com/minio/minio-go/v7 v7.2.1
 	github.com/nats-io/nats-server/v2 v2.14.4
@@ -212,10 +211,6 @@ replace github.com/studio-b12/gowebdav => github.com/kobergj/gowebdav v0.0.0-202
 
 // TODO we could bump go-micro.dev/v4 to v6 and drop this fork as our v4 changes got merged upstream
 replace go-micro.dev/v4 => github.com/butonic/go-micro/v4 v4.11.4-0.20260929213538-cd412c159a26
-
-// exclude the v2 line of go-sqlite3 which was released accidentally and prevents pulling in newer versions of go-sqlite3
-// see https://github.com/mattn/go-sqlite3/issues/965 for more details
-exclude github.com/mattn/go-sqlite3 v2.0.3+incompatible
 
 tool (
 	github.com/vektra/mockery/v2
