@@ -321,6 +321,18 @@ _ocdav: api compatibility, return correct status code_
 - [apiSearch1/search.feature:477](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiSearch1/search.feature#L477)
 - [apiSearch1/search.feature:478](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiSearch1/search.feature#L478)
 
+#### [Audit log: a denied upload into a viewer share is not recorded (a denied delete is)](https://github.com/opencloud-eu/opencloud/issues/4294)
+
+- [apiAudit/fileUpload.feature:58](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileUpload.feature#L58)
+- [apiAudit/fileUpload.feature:59](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileUpload.feature#L59)
+- [apiAudit/fileUpload.feature:62](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileUpload.feature#L62)
+- [apiAudit/fileUpload.feature:102](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileUpload.feature#L102)
+- [apiAudit/fileUpload.feature:138](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileUpload.feature#L138)
+
+#### [Audit log: a denied delete through a public link is not recorded (a denied delete by a user is)](https://github.com/opencloud-eu/opencloud/issues/4295)
+
+- [apiAudit/fileDelete.feature:150](https://github.com/opencloud-eu/opencloud/blob/main/tests/acceptance/features/apiAudit/fileDelete.feature#L150)
+
 ### Won't fix
 
 Not everything needs to be implemented for opencloud.
