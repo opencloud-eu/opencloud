@@ -31,6 +31,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	rstatus "github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -76,11 +77,11 @@ func (s *svc) handlePathMove(w http.ResponseWriter, r *http.Request, ns string) 
 
 	dstPath = path.Join(ns, dstPath)
 
-	sublog := appctx.GetLogger(ctx).With().Str("src", srcPath).Str("dst", dstPath).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("src", logsafe.Path(srcPath)).Str("dst", logsafe.Path(dstPath)).Logger()
 
 	srcSpace, status, err := spacelookup.LookUpStorageSpaceForPath(ctx, s.gatewaySelector, srcPath)
 	if err != nil {
-		sublog.Error().Err(err).Str("path", srcPath).Msg("failed to look up source storage space")
+		sublog.Error().Err(err).Str("path", logsafe.Path(srcPath)).Msg("failed to look up source storage space")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -90,7 +91,7 @@ func (s *svc) handlePathMove(w http.ResponseWriter, r *http.Request, ns string) 
 	}
 	dstSpace, status, err := spacelookup.LookUpStorageSpaceForPath(ctx, s.gatewaySelector, dstPath)
 	if err != nil {
-		sublog.Error().Err(err).Str("path", dstPath).Msg("failed to look up destination storage space")
+		sublog.Error().Err(err).Str("path", logsafe.Path(dstPath)).Msg("failed to look up destination storage space")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

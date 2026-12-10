@@ -255,7 +255,7 @@ func (h *Handler) listPublicShares(r *http.Request, filters []*link.ListPublicSh
 		for _, share := range res.GetShare() {
 			info, status, err := h.getResourceInfoByID(ctx, client, share.ResourceId)
 			if err != nil || status.Code != rpc.Code_CODE_OK {
-				log.Debug().Interface("share", share).Interface("status", status).Err(err).Msg("could not stat share, skipping")
+				log.Debug().Str("share_id", share.GetId().GetOpaqueId()).Interface("status", status).Err(err).Msg("could not stat share, skipping")
 				continue
 			}
 
@@ -266,7 +266,7 @@ func (h *Handler) listPublicShares(r *http.Request, filters []*link.ListPublicSh
 			h.addFileInfo(ctx, sData, info)
 			h.mapUserIds(ctx, client, sData)
 
-			log.Debug().Interface("share", share).Interface("info", info).Interface("shareData", share).Msg("mapped")
+			log.Debug().Str("share_id", share.GetId().GetOpaqueId()).Interface("info", info).Msg("mapped")
 
 			ocsDataPayload = append(ocsDataPayload, sData)
 

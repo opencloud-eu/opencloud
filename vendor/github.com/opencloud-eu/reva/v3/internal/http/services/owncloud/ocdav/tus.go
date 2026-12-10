@@ -36,6 +36,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
@@ -63,7 +64,7 @@ func (s *svc) handlePathTusPost(w http.ResponseWriter, r *http.Request, ns strin
 		Path: path.Join(ns, r.URL.Path, meta["filename"]),
 	}
 
-	sublog := appctx.GetLogger(ctx).With().Str("path", r.URL.Path).Str("filename", meta["filename"]).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("path", logsafe.Path(path.Join(ns, r.URL.Path))).Str("filename", meta["filename"]).Logger()
 
 	s.handleTusPost(ctx, w, r, meta, ref, sublog)
 }
