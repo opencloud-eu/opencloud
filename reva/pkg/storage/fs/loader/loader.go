@@ -25,7 +25,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/local"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/localhome"
-	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/owncloudsql"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix"
 	// Add your own here
 )
