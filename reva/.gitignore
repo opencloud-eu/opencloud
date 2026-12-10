@@ -20,7 +20,6 @@
 # Ignore builds
 cmd/revad/revad
 cmd/revad/revad.pid
-cmd/reva/reva
 tools/release/release
 
 # Ignore pid files

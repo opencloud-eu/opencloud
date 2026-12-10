@@ -8,12 +8,6 @@ cli:
   project: cs3org/reva
 analyze:
   modules:
-  - name: github.com/cs3org/reva/cmd/reva
-    type: go
-    target: github.com/cs3org/reva/cmd/reva
-    path: cmd/reva
-    options:
-      strategy: gomodules
   - name: github.com/cs3org/reva/cmd/revad
     type: go
     target: github.com/cs3org/reva/cmd/revad

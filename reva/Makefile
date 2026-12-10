@@ -52,10 +52,10 @@ imports: off
 	go tool goimports -w tools pkg internal cmd
 
 .PHONY: build
-build: build-revad build-reva test-go-version
+build: build-revad test-go-version
 
 .PHONY: build-debug
-build-debug: build-revad-debug build-reva-debug test-go-version
+build-debug: build-revad-debug test-go-version
 
 .PHONY: tidy
 tidy:
@@ -69,22 +69,10 @@ build-revad: imports
 build-revad-debug: imports
 	go build -gcflags="all=-N -l" -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
 
-.PHONY: build-reva
-build-reva: imports
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
-
-.PHONY: build-reva-debug
-build-reva-debug: imports
-	go build -gcflags="all=-N -l" -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
-
 # to be run in Docker build
 .PHONY: build-revad-docker
 build-revad-docker: off
 	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
-
-.PHONY: build-reva-docker
-build-reva-docker: off
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
 
 .PHONY: test
 test: off
@@ -131,7 +119,6 @@ test-go-version:
 .PHONY: build-ci
 build-ci: off
 	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
 
 .PHONY: gen-doc
 gen-doc:
