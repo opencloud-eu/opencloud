@@ -19,6 +19,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	microstore "go-micro.dev/v4/store"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
@@ -36,6 +37,7 @@ func TestPublicshares(t *testing.T) {
 
 const (
 	password    = "s3cr3t"
+	signature   = "validsignature"
 	maxAttempts = 3
 )
 
@@ -74,6 +76,33 @@ func newManager(addr string, timeGap time.Duration, attempts int) auth.Manager {
 	return m
 }
 
+// countingStore is a working store that counts its reads, and that fails
+// every call once it is broken.
+type countingStore struct {
+	microstore.Store
+	reads  atomic.Int32
+	broken atomic.Bool
+	// readOnly makes only the writes fail
+	readOnly atomic.Bool
+}
+
+var errBroken = fmt.Errorf("store unavailable")
+
+func (s *countingStore) Read(key string, opts ...microstore.ReadOption) ([]*microstore.Record, error) {
+	s.reads.Add(1)
+	if s.broken.Load() {
+		return nil, errBroken
+	}
+	return s.Store.Read(key, opts...)
+}
+
+func (s *countingStore) Write(r *microstore.Record, opts ...microstore.WriteOption) error {
+	if s.broken.Load() || s.readOnly.Load() {
+		return errBroken
+	}
+	return s.Store.Write(r, opts...)
+}
+
 // asIncoming turns the metadata a client would send into the metadata a server receives.
 func asIncoming(ctx context.Context) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx)
@@ -93,6 +122,16 @@ var _ = Describe("Authenticate", func() {
 			return req.GetToken() == token && req.GetAuthentication().GetPassword() == password
 		})
 	}
+	hasSignature := func(token string) any {
+		return mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
+			return req.GetToken() == token && req.GetAuthentication().GetSignature().GetSignature() == signature
+		})
+	}
+	anyPassword := func(token string) any {
+		return mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
+			return req.GetToken() == token && req.GetAuthentication().GetPassword() != ""
+		})
+	}
 	hasToken := func(token string) any {
 		return mock.MatchedBy(func(req *link.GetPublicShareByTokenRequest) bool {
 			return req.GetToken() == token
@@ -102,22 +141,34 @@ var _ = Describe("Authenticate", func() {
 		return &link.GetPublicShareByTokenResponse{
 			Status: &rpc.Status{Code: rpc.Code_CODE_OK},
 			Share: &link.PublicShare{
-				Id:          &link.PublicShareId{OpaqueId: "share-" + token},
-				Token:       token,
-				Owner:       &userpb.UserId{OpaqueId: "space", Type: userpb.UserType_USER_TYPE_SPACE_OWNER},
-				ResourceId:  &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "file"},
-				Permissions: &link.PublicSharePermissions{Permissions: &provider.ResourcePermissions{InitiateFileDownload: true}},
+				Id:                &link.PublicShareId{OpaqueId: "share-" + token},
+				Token:             token,
+				Owner:             &userpb.UserId{OpaqueId: "space", Type: userpb.UserType_USER_TYPE_SPACE_OWNER},
+				ResourceId:        &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "file"},
+				Permissions:       &link.PublicSharePermissions{Permissions: &provider.ResourcePermissions{InitiateFileDownload: true}},
+				PasswordProtected: true,
 			},
 		}
+	}
+	// the answer for a share without a password
+	open := func(token string) *link.GetPublicShareByTokenResponse {
+		res := granted(token)
+		res.Share.PasswordProtected = false
+		return res
 	}
 	denied := &link.GetPublicShareByTokenResponse{
 		Status: &rpc.Status{Code: rpc.Code_CODE_PERMISSION_DENIED, Message: "wrong password"},
 	}
 
-	// a share that is protected with `password`
+	// a share that is protected with `password`; `signature` is a valid signature for it
 	protectShare := func(token string) {
 		gw.On("GetPublicShareByToken", mock.Anything, hasPassword(token)).Return(granted(token), nil)
+		gw.On("GetPublicShareByToken", mock.Anything, hasSignature(token)).Return(granted(token), nil)
 		gw.On("GetPublicShareByToken", mock.Anything, hasToken(token)).Return(denied, nil)
+	}
+	// a share without a password: whatever the request sends, nothing is checked
+	openShare := func(token string) {
+		gw.On("GetPublicShareByToken", mock.Anything, hasToken(token)).Return(open(token), nil)
 	}
 
 	// a share that is protected with `password`, and whose password checks
@@ -201,17 +252,128 @@ var _ = Describe("Authenticate", func() {
 		expectTooManyRequests(ctx, token, "password|wrong")
 	})
 
-	It("blocks a blocked share for everyone, also with the right password, and doesn't look it up", func() {
+	It("blocks a blocked share for everyone, also with the right password or a valid signature", func() {
 		expectSuccess(ctx, token, "password|"+password)
+		expectSuccess(ctx, token, "signature|"+signature+"|2030-01-01T00:00:00Z")
+		for i := 0; i <= maxAttempts; i++ {
+			_, _, _ = m.Authenticate(ctx, token, "password|wrong")
+		}
+
+		expectTooManyRequests(ctx, token, "password|"+password)
+		expectTooManyRequests(ctx, token, "password|")
+		expectTooManyRequests(ctx, token, "signature|invalid|2030-01-01T00:00:00Z")
+		expectTooManyRequests(ctx, token, "signature|"+signature+"|2030-01-01T00:00:00Z")
+	})
+
+	It("does not look a blocked share up for a request with a password", func() {
 		for i := 0; i <= maxAttempts; i++ {
 			_, _, _ = m.Authenticate(ctx, token, "password|wrong")
 		}
 		lookups := len(gw.Calls)
 
 		expectTooManyRequests(ctx, token, "password|"+password)
-		expectTooManyRequests(ctx, token, "password|")
-		expectTooManyRequests(ctx, token, "signature|sig|2030-01-01T00:00:00Z")
+		expectTooManyRequests(ctx, token, "password|wrong")
 		Expect(gw.Calls).To(HaveLen(lookups))
+	})
+
+	It("makes a blocked share accessible without a password once its password was removed", func() {
+		// for the auth manager, a password that was removed looks like this:
+		// the wrong passwords were denied, and now the share is returned
+		// without any check
+		changed := unique("sharetoken")
+		gw.On("GetPublicShareByToken", mock.Anything, anyPassword(changed)).Return(denied, nil)
+		openShare(changed)
+		for i := 0; i <= maxAttempts; i++ {
+			_, _, _ = m.Authenticate(ctx, changed, "password|wrong")
+		}
+		expectTooManyRequests(ctx, changed, "password|wrong")
+
+		expectSuccess(ctx, changed, "password|")
+		expectSuccess(ctx, changed, "signature||")
+	})
+
+	Describe("with a store that can be watched", func() {
+		var (
+			attempts *countingStore
+			free     string
+		)
+
+		BeforeEach(func() {
+			addr := unique("publicshares-test-gateway")
+			gw = mockGateway(addr)
+			attempts = &countingStore{Store: microstore.NewMemoryStore()}
+			m = publicshares.NewWithStore(addr, attempts, time.Hour, maxAttempts)
+			protectShare(token)
+			free = unique("sharetoken")
+			openShare(free)
+		})
+
+		DescribeTable("does not use the store for a share without a password",
+			func(secret string) {
+				expectSuccess(ctx, free, secret)
+				Expect(attempts.reads.Load()).To(BeZero())
+			},
+			Entry("no password", "password|"),
+			Entry("an empty signature", "signature||"),
+			Entry("no credentials at all", ""),
+		)
+
+		DescribeTable("keeps a share without a password accessible when the store fails",
+			func(secret string) {
+				attempts.broken.Store(true)
+				expectSuccess(ctx, free, secret)
+			},
+			Entry("no password", "password|"),
+			Entry("an empty signature", "signature||"),
+			Entry("no credentials at all", ""),
+		)
+
+		// a known limit: whether a share has a password is only known after
+		// the lookup, and the check of a password has to be reserved before it
+		It("uses the store when a password is sent, also for a share without a password", func() {
+			expectSuccess(ctx, free, "password|unneeded")
+			Expect(attempts.reads.Load()).To(BeEquivalentTo(1))
+
+			attempts.broken.Store(true)
+			expectTooManyRequests(ctx, free, "password|unneeded")
+		})
+
+		It("does not use the store for a share that doesn't exist, without a password", func() {
+			missing := unique("missing")
+			gw.On("GetPublicShareByToken", mock.Anything, hasToken(missing)).Return(&link.GetPublicShareByTokenResponse{
+				Status: &rpc.Status{Code: rpc.Code_CODE_NOT_FOUND, Message: "not found"},
+			}, nil)
+
+			_, _, err := m.Authenticate(ctx, missing, "password|")
+			Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
+			Expect(attempts.reads.Load()).To(BeZero())
+		})
+
+		It("keeps the limit when the wrong passwords can't be stored", func() {
+			attempts.readOnly.Store(true)
+
+			// a wrong password that can't be counted in the store is answered like a blocked share
+			for i := 0; i <= maxAttempts; i++ {
+				expectTooManyRequests(ctx, token, "password|wrong")
+			}
+			lookups := len(gw.Calls)
+
+			expectTooManyRequests(ctx, token, "password|"+password)
+			Expect(gw.Calls).To(HaveLen(lookups), "the right password is not checked anymore")
+			expectTooManyRequests(ctx, token, "password|")
+		})
+
+		DescribeTable("blocks a share with a password when the store fails",
+			func(secret string) {
+				attempts.broken.Store(true)
+				expectTooManyRequests(ctx, token, secret)
+			},
+			Entry("the right password", "password|"+password),
+			Entry("a wrong password", "password|wrong"),
+			Entry("no password", "password|"),
+			Entry("a valid signature", "signature|"+signature+"|2030-01-01T00:00:00Z"),
+			Entry("an invalid signature", "signature|invalid|2030-01-01T00:00:00Z"),
+		)
 	})
 
 	It("keeps other shares accessible", func() {

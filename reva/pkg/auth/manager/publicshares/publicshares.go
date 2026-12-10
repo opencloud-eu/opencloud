@@ -143,15 +143,20 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 	}
 
 	// only a password can be guessed: its check has to be reserved, so that
-	// passwords that arrive at the same time can't exceed the limit
-	if auth.GetPassword() != "" {
+	// passwords that arrive at the same time can't exceed the limit.
+	//
+	// Whether the share has a password at all is only known after it was
+	// looked up. So a request with a password needs the store also for a
+	// share without one, and is rejected when the store can't be read.
+	// Requests without a password look the share up first: a share without a
+	// password never needs the store for them.
+	hasPassword := auth.GetPassword() != ""
+	if hasPassword {
 		done, err := m.bfp.Reserve(ctx, token)
 		if err != nil {
 			return nil, nil, err
 		}
 		defer done()
-	} else if !m.bfp.Verify(ctx, token) {
-		return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 	}
 
 	gwConn, err := pool.GetGatewayServiceClient(m.c.GatewayAddr)
@@ -172,7 +177,13 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 	case publicShareResponse.Status.Code == rpcv1beta1.Code_CODE_PERMISSION_DENIED:
 		// only a wrong password is a guess: a request without a password asks
 		// whether one is needed, and a signature can't be guessed
-		if auth.GetPassword() != "" && !CheckSkipAttempt(ctx, token) {
+		switch {
+		case !hasPassword:
+			// the share has a password: it may be blocked
+			if !m.bfp.Verify(ctx, token) {
+				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
+			}
+		case !CheckSkipAttempt(ctx, token):
 			if allowed, _ := m.bfp.AddAttemptAndCheckAllow(ctx, token); !allowed {
 				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 			}
@@ -180,6 +191,12 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 		return nil, nil, errtypes.InvalidCredentials(publicShareResponse.Status.Message)
 	case publicShareResponse.Status.Code != rpcv1beta1.Code_CODE_OK:
 		return nil, nil, errtypes.InternalError(publicShareResponse.Status.Message)
+	}
+
+	// a blocked share is blocked for everyone, also for a valid signature.
+	// With a password, Reserve has checked that already.
+	if !hasPassword && publicShareResponse.GetShare().GetPasswordProtected() && !m.bfp.Verify(ctx, token) {
+		return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 	}
 
 	var owner *user.User
