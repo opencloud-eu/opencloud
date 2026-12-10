@@ -6,6 +6,13 @@
 
 @IgorPolyakov, @RyoKusnadi, @asaah262, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
+### 🐛 Bug Fixes
+
+- fix(proxy): mask secrets in the config dump and require the debug token [[#4274](https://github.com/opencloud-eu/opencloud/pull/4274)]
+- fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
+- fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
+- fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
 ### 📈 Enhancement
 
 - feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
@@ -15,12 +22,6 @@
 ### ✅ Tests
 
 - test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
-
-### 🐛 Bug Fixes
-
-- fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
-- fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
-- fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
 
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
