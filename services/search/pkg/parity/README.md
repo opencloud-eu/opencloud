@@ -474,6 +474,44 @@ Fixtures:
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
 
+### openextensions
+
+Fixtures:
+
+- `a.txt`, ID = 1$1!a.txt, Tags = old
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| OPENEXTENSIONS-01 | `extensions.com.example.project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | `extensions.com.example.project.status:REVIEWED` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-03 | `extensions.com.example.project.status=Reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | `extensions.com.example.project.status:rev*` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | `extensions.com.example.project.Status:other` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-06 | `extensions.com.example.project.Status:reviewed` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-07 | `extensions.com.Example.project.status:draft` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-08 | `EXTENSIONS.com.example.project.status:draft` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-09 | `extensions.org.other-app.x2.status:reviewed` | d.txt | d.txt | d.txt | ✅ |
+| OPENEXTENSIONS-10 | `extensions.com.example.project.priority>5` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-11 | `extensions.com.example.project.priority<=3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-12 | `extensions.com.example.project.due>2026-12-31` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-13 | `extensions.com.example.project.due<2026-12-31` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-14 | `extensions.com.example.project.priority:3` | a.txt, f.txt | a.txt, f.txt | a.txt, f.txt | ✅ |
+| OPENEXTENSIONS-15 | `extensions.com.example.project.status:3` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-16 | `extensions.com.example.project.done:true` | a.txt, f.txt | a.txt, f.txt | a.txt, f.txt | ✅ |
+| OPENEXTENSIONS-17 | `extensions.com.example.project.due:2026*` | f.txt | f.txt | f.txt | ✅ |
+| OPENEXTENSIONS-18 | `extensions.com.example.project.p...ple.project.status:draft` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-19 | `extensions.com.example.project.p....project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-20 | `extensions.com.example.project.p...ple.project.status:draft` | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | ✅ |
+| OPENEXTENSIONS-21 | `NOT extensions.com.example.project.status:draft` | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt | ✅ |
+| OPENEXTENSIONS-22 | `name:a.txt AND extensions.com.example.project.priority<5` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-23 | `extensions.com.example.project.unknown:reviewed` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-24 | `extensions.status:reviewed` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-25 | `extensions:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-26 | `extensions:bauantrag` | g.txt | g.txt | g.txt | ✅ |
+| OPENEXTENSIONS-27 | `extensions:"Bauantrag Müller"` | g.txt | g.txt | g.txt | ✅ |
+| OPENEXTENSIONS-28 | `extensions:3` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-29 | `extensions:draft` | no match | no match | no match | ✅ |
+
 ### photo
 
 Fixtures:
@@ -841,6 +879,39 @@ Fixtures:
 | BATCH-04 | moves a resource the same way a move does, then `path:"./parent/child.pdf"` | no match | no match | no match | ✅ |
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*added*"` | added.pdf | added.pdf | added.pdf | ✅ |
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*other*"` | no match | no match | no match | ✅ |
+
+### openextensions
+
+Fixtures:
+
+- `a.txt`, ID = 1$1!a.txt, Tags = old
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `tag:old` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `name:a.txt` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions.com.example.project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions.com.example.project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `tag:new` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions.com.example.project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions.com.example.project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-06 | a move keeps the extensions, then `extensions.com.example.project.priority>2` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-06 | a move keeps the extensions, then `extensions:akte` | b.txt | b.txt | b.txt | ✅ |
 
 ## Response
 

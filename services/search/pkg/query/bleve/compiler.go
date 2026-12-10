@@ -13,6 +13,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	searchQuery "github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // The following quoted string enumerates the characters which may be escaped: "+-=&|><!(){}[]^\"~*?:\\/ "
@@ -99,6 +100,15 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 	for i := offset; i < len(nodes); i++ {
 		switch n := nodes[i].(type) {
 		case *ast.StringNode:
+			if q := extensionTextQuery(n); q != nil {
+				if prev == nil {
+					prev = q
+				} else {
+					next = q
+				}
+				break
+			}
+
 			// a field that is not text takes values of its own type only
 			if q := typedFieldQuery(n); q != nil {
 				if prev == nil {
@@ -165,6 +175,19 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				InclusiveEnd:   nil,
 				FieldVal:       n.Key,
 			}
+			if search.IsExtensionKey(n.Key) {
+				stem, ok := search.ExtensionProperty(n.Key)
+				if !ok {
+					q := bleveQuery.NewMatchNoneQuery()
+					if prev == nil {
+						prev = q
+					} else {
+						next = q
+					}
+					break
+				}
+				q.FieldVal = search.ExtensionDateField(stem)
+			}
 
 			if n.Operator == nil {
 				continue
@@ -194,7 +217,9 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 			}
 		case *ast.NumberNode:
 			var q bleveQuery.Query
-			if field := n.Key; searchQuery.FieldIsNumeric(field) {
+			if stem, ok := search.ExtensionProperty(n.Key); ok {
+				q = numberRange(search.ExtensionNumberField(stem), n.Operator, n.Value)
+			} else if field := n.Key; searchQuery.FieldIsNumeric(field) {
 				q = numberRange(field, n.Operator, n.Value)
 			} else {
 				// same answer as the OpenSearch backend: a range on a non-numeric key
@@ -211,8 +236,14 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				next = q
 			}
 		case *ast.BooleanNode:
-			q := bleveQuery.NewBoolFieldQuery(n.Value)
-			q.SetField(n.Key)
+			var q bleveQuery.Query
+			if search.IsExtensionKey(n.Key) {
+				q = extensionBoolQuery(n)
+			} else {
+				bq := bleveQuery.NewBoolFieldQuery(n.Value)
+				bq.SetField(n.Key)
+				q = bq
+			}
 			if prev == nil {
 				prev = q
 			} else {
@@ -432,4 +463,57 @@ func numberRange(field string, operator *ast.OperatorNode, value float64) bleveQ
 	q.SetField(field)
 
 	return q
+}
+
+// extensionTextQuery answers a text restriction on an extension property, nil
+// for every other key. The index does not know which type a property has, so
+// the value is looked up as text and, when it reads as a number, as a number
+// too: priority:3 finds the number 3 and the string "3".
+func extensionTextQuery(n *ast.StringNode) bleveQuery.Query {
+	if !search.IsExtensionKey(n.Key) {
+		return nil
+	}
+	stem, ok := search.ExtensionProperty(n.Key)
+	if !ok {
+		return bleveQuery.NewMatchNoneQuery()
+	}
+
+	value := strings.ToLower(n.Value)
+	var text bleveQuery.FieldableQuery = bleveQuery.NewTermQuery(value)
+	if strings.ContainsAny(value, "*?") {
+		text = bleveQuery.NewWildcardQuery(value)
+	}
+	text.SetField(search.ExtensionLowercaseField(stem))
+
+	v, isNumber := searchQuery.ParseNumber(n.Value)
+	if !isNumber {
+		return text
+	}
+	inclusive := true
+	number := bleveQuery.NewNumericRangeInclusiveQuery(&v, &v, &inclusive, &inclusive)
+	number.SetField(search.ExtensionNumberField(stem))
+
+	// a boolean query and no disjunction: walk rebinds the operands of a bare
+	// disjunction to honor the precedence of AND
+	bq := bleve.NewBooleanQuery()
+	bq.AddShould(text, number)
+	bq.SetMinShould(1)
+	return bq
+}
+
+// extensionBoolQuery matches the boolean and the string that spells it
+func extensionBoolQuery(n *ast.BooleanNode) bleveQuery.Query {
+	stem, ok := search.ExtensionProperty(n.Key)
+	if !ok {
+		return bleveQuery.NewMatchNoneQuery()
+	}
+	flag := bleveQuery.NewBoolFieldQuery(n.Value)
+	flag.SetField(search.ExtensionBoolField(stem))
+	text := bleveQuery.NewTermQuery(strconv.FormatBool(n.Value))
+	text.SetField(search.ExtensionLowercaseField(stem))
+
+	bq := bleve.NewBooleanQuery()
+	bq.AddShould(flag, text)
+	bq.SetMinShould(1)
+	return bq
 }

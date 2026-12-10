@@ -221,13 +221,16 @@ func (b *Backend) Update(_ context.Context, id string, u search.MetadataUpdate) 
 	}
 	r.Tags = u.Tags
 	r.Favorites = u.Favorites
+	if u.Extensions != nil {
+		r.SetExtensions(*u.Extensions)
+	}
 
-	doc, err := prepareDocument(*r)
+	doc, err := newDocument(b.index.Mapping(), id, *r)
 	if err != nil {
 		return err
 	}
 	batch := b.index.NewBatch()
-	err = batch.Index(id, doc)
+	err = batch.IndexAdvanced(doc)
 	if err != nil {
 		return err
 	}

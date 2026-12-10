@@ -257,7 +257,37 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		}
 	}
 
-	body, err := json.Marshal(map[string]any{"doc": partial})
+	update := map[string]any{"doc": partial}
+	if u.Extensions != nil {
+		// a merged document would keep the field of the type a property had
+		// before, the script replaces the extensions as a whole
+		r.SetExtensions(*u.Extensions)
+		withValues, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
+		if err != nil {
+			return fmt.Errorf("failed to prepare the update: %w", err)
+		}
+		for _, field := range []string{search.ExtensionValuesField, search.ExtensionValuesField + mapping.LowercaseSuffix, search.ExtensionValuesField + mapping.WordsSuffix} {
+			partial[field] = withValues[field]
+		}
+		update = map[string]any{"script": osu.BodyParamScript{
+			Source: `
+				ctx._source.putAll(params.doc);
+				if (params.extensions.isEmpty()) {
+					ctx._source.remove(params.field);
+				} else {
+					ctx._source[params.field] = params.extensions;
+				}
+			`,
+			Lang: "painless",
+			Params: map[string]any{
+				"doc":        partial,
+				"field":      search.ExtensionsField,
+				"extensions": search.ExtensionIndexFields(r.Extensions),
+			},
+		}}
+	}
+
+	body, err := json.Marshal(update)
 	if err != nil {
 		return fmt.Errorf("failed to marshal the update: %w", err)
 	}

@@ -93,6 +93,8 @@ type Engine interface {
 type MetadataUpdate struct {
 	Tags      []string
 	Favorites []string
+	// Extensions replaces the extension properties, nil keeps them as they are
+	Extensions *map[string]Extension
 }
 
 type BatchOperator interface {
@@ -155,7 +157,8 @@ var resourceFieldOverrides = sync.OnceValue(func() map[string]mapping.FieldOpts 
 		"Hidden":              {Internal: true},
 		"Tags":                {NoWordBreaker: &True, IncludeInAll: &False},
 		"Favorites":           {NoWordBreaker: &True, IncludeInAll: &False, CaseInsensitive: &False, Internal: true}, // opaque user ids
-		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False},                                       // opaque pairing uuid
+		ExtensionValuesField:  {IncludeInAll: &False, Internal: true},
+		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False}, // opaque pairing uuid
 		"location":            {Type: mapping.TypeGeopoint},
 	}
 })

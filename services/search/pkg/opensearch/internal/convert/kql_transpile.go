@@ -12,6 +12,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/opensearch/internal/osu"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 func TranspileKQLToOpenSearch(nodes []ast.Node) (osu.Builder, error) {
@@ -106,8 +107,15 @@ func (t kqlOpensearchTranspiler) getOperatorValueAt(nodes []ast.Node, i int) str
 func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 	switch node := node.(type) {
 	case *ast.BooleanNode:
+		if search.IsExtensionKey(node.Key) {
+			return extensionBoolQuery(node), nil
+		}
 		return osu.NewTermQuery[bool](node.Key).Value(node.Value), nil
 	case *ast.StringNode:
+		if search.IsExtensionKey(node.Key) {
+			return extensionTextQuery(node), nil
+		}
+
 		// hidden takes bool words only; anything else matches nothing
 		if node.Key == "Hidden" {
 			b, err := strconv.ParseBool(node.Value)
@@ -192,6 +200,15 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 
 		return nil, fmt.Errorf("unsupported string node value: %s", value)
 	case *ast.DateTimeNode:
+		if search.IsExtensionKey(node.Key) {
+			stem, ok := search.ExtensionProperty(node.Key)
+			if !ok {
+				return osu.NewMatchNoneQuery(), nil
+			}
+			typed := *node
+			typed.Key = search.ExtensionDateField(stem)
+			return dateTimeNodeQuery(&typed)
+		}
 		return dateTimeNodeQuery(node)
 	case *ast.NumberNode:
 		return numberNodeQuery(node)
@@ -259,11 +276,14 @@ func numberNodeQuery(node *ast.NumberNode) (osu.Builder, error) {
 		return nil, fmt.Errorf("number node without operator: %w", ErrUnsupportedNodeType)
 	}
 
-	if !query.FieldIsNumeric(node.Key) {
+	field := node.Key
+	if stem, ok := search.ExtensionProperty(node.Key); ok {
+		field = search.ExtensionNumberField(stem)
+	} else if !query.FieldIsNumeric(node.Key) {
 		return osu.NewMatchNoneQuery(), nil
 	}
 
-	query := osu.NewRangeQuery[float64](node.Key)
+	query := osu.NewRangeQuery[float64](field)
 
 	switch node.Operator.Value {
 	case ">":
@@ -277,4 +297,45 @@ func numberNodeQuery(node *ast.NumberNode) (osu.Builder, error) {
 	}
 
 	return nil, fmt.Errorf("unsupported operator %s for number node: %w", node.Operator.Value, ErrUnsupportedNodeType)
+}
+
+// extensionTextQuery answers a text restriction on an extension property. The
+// index does not know which type a property has, so the value is looked up as
+// text and, when it reads as a number, as a number too: priority:3 finds the
+// number 3 and the string "3".
+func extensionTextQuery(node *ast.StringNode) osu.Builder {
+	stem, ok := search.ExtensionProperty(node.Key)
+	if !ok {
+		return osu.NewMatchNoneQuery()
+	}
+
+	field, value := search.ExtensionLowercaseField(stem), strings.ToLower(node.Value)
+	var text osu.Builder = osu.NewTermQuery[string](field).Value(value)
+	if strings.ContainsAny(value, "*?") {
+		// a backslash escapes the next character in a wildcard pattern, the
+		// value means a plain one
+		text = osu.NewWildcardQuery(field).Value(strings.ReplaceAll(value, `\`, `\\`))
+	}
+
+	v, isNumber := query.ParseNumber(node.Value)
+	if !isNumber {
+		return text
+	}
+	return osu.NewBoolQuery().
+		Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
+		Should(text, osu.NewTermQuery[float64](search.ExtensionNumberField(stem)).Value(v))
+}
+
+// extensionBoolQuery matches the boolean and the string that spells it
+func extensionBoolQuery(node *ast.BooleanNode) osu.Builder {
+	stem, ok := search.ExtensionProperty(node.Key)
+	if !ok {
+		return osu.NewMatchNoneQuery()
+	}
+	return osu.NewBoolQuery().
+		Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
+		Should(
+			osu.NewTermQuery[bool](search.ExtensionBoolField(stem)).Value(node.Value),
+			osu.NewTermQuery[string](search.ExtensionLowercaseField(stem)).Value(strconv.FormatBool(node.Value)),
+		)
 }

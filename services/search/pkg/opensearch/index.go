@@ -108,10 +108,32 @@ func buildResourceMapping() ([]byte, error) {
 			},
 		},
 		"mappings": map[string]any{
-			"properties": props,
+			"dynamic_templates": extensionTemplates(),
+			"properties":        props,
 		},
 	}
 	return json.Marshal(index)
+}
+
+// extensionTemplates type the fields of the extension properties. They are no
+// part of the code mapping, OpenSearch adds a field the first time a document
+// carries it, and without a template it would guess the type from that first
+// value. The suffix of the field names the type, see search.ExtensionIndexFields.
+func extensionTemplates() []map[string]any {
+	template := func(name, suffix string, m map[string]any) map[string]any {
+		return map[string]any{name: map[string]any{
+			"path_match": search.ExtensionsField + ".*" + suffix,
+			"mapping":    m,
+		}}
+	}
+	return []map[string]any{
+		// search-only, like the lowercase sibling of every keyword
+		template("extension_string_lowercase", search.ExtensionLowercaseField(""), map[string]any{"type": "keyword", "doc_values": false}),
+		template("extension_string", search.ExtensionStringField(""), map[string]any{"type": "keyword"}),
+		template("extension_number", search.ExtensionNumberField(""), map[string]any{"type": "double"}),
+		template("extension_date", search.ExtensionDateField(""), map[string]any{"type": "date"}),
+		template("extension_bool", search.ExtensionBoolField(""), map[string]any{"type": "boolean"}),
+	}
 }
 
 // Apply ensures the index exists and matches the code schema: created if
@@ -198,12 +220,25 @@ func (r *osReconciler) Classify() (searchmapping.Classification, error) {
 		reasons = append(reasons, fmt.Sprintf("settings.analysis changed: index %s, code %s", rawOrUnset(rv), rawOrUnset(lv)))
 	}
 
+	// the fields below the extensions object come from the documents and are
+	// no part of the code mapping, the templates type them
+	stored := propertiesMap(r.remote.Get("mappings.properties").Raw)
+	delete(stored, search.ExtensionsField)
+
 	classification := searchmapping.Classify(
-		propertiesMap(r.remote.Get("mappings.properties").Raw),
+		stored,
 		propertiesMap(r.local.Get("mappings.properties").Raw),
 		nil,
 	)
 	classification.AddBreaking(reasons...)
+
+	// an index from before the templates takes them like a new field
+	lt := r.local.Get("mappings.dynamic_templates").Raw
+	rt := r.remote.Get("mappings.dynamic_templates").Raw
+	if classification.Verdict != searchmapping.VerdictBreaking && !jsonEqual(lt, rt) {
+		classification.Verdict = searchmapping.VerdictAdditive
+		classification.NewFields = append(classification.NewFields, search.ExtensionsField+".*")
+	}
 	return classification, nil
 }
 

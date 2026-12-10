@@ -1,5 +1,48 @@
 {
   "mappings": {
+    "dynamic_templates": [
+      {
+        "extension_string_lowercase": {
+          "mapping": {
+            "doc_values": false,
+            "type": "keyword"
+          },
+          "path_match": "Extensions.*_s_lowercase"
+        }
+      },
+      {
+        "extension_string": {
+          "mapping": {
+            "type": "keyword"
+          },
+          "path_match": "Extensions.*_s"
+        }
+      },
+      {
+        "extension_number": {
+          "mapping": {
+            "type": "double"
+          },
+          "path_match": "Extensions.*_n"
+        }
+      },
+      {
+        "extension_date": {
+          "mapping": {
+            "type": "date"
+          },
+          "path_match": "Extensions.*_d"
+        }
+      },
+      {
+        "extension_bool": {
+          "mapping": {
+            "type": "boolean"
+          },
+          "path_match": "Extensions.*_b"
+        }
+      }
+    ],
     "properties": {
       "Content": {
         "analyzer": "words",
@@ -8,6 +51,17 @@
       },
       "Deleted": {
         "type": "boolean"
+      },
+      "ExtensionValues": {
+        "type": "keyword"
+      },
+      "ExtensionValues_lowercase": {
+        "doc_values": false,
+        "type": "keyword"
+      },
+      "ExtensionValues_words": {
+        "analyzer": "words",
+        "type": "text"
       },
       "ExtractionFailure": {
         "properties": {

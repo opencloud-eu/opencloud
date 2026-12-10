@@ -38,6 +38,8 @@ var aliases = map[string]string{
 	"tag":      "Tags",
 	"favorite": "Favorites",
 	"driveid":  "RootID",
+	// a search over the values of all extension properties
+	"extensions": ExtensionValuesField,
 }
 
 // fieldIndex maps a lowercased KQL key to its canonical field name ("" is the
@@ -55,6 +57,12 @@ var fieldIndex = sync.OnceValue(func() map[string]string {
 func ResolveField(name string) string {
 	if v, ok := fieldIndex()[strings.ToLower(name)]; ok {
 		return v
+	}
+	// the prefix is ours and matches in any case, the extension name and the
+	// property behind it have no canonical form and stay as written
+	const prefix = "extensions."
+	if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+		return ExtensionsField + "." + name[len(prefix):]
 	}
 	return name
 }

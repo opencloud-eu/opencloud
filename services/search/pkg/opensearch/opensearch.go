@@ -35,6 +35,14 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	if err != nil {
 		return search.Resource{}, fmt.Errorf("failed to convert hit source: %w", err)
 	}
+	// the extension fields are no part of the resource mapping
+	extensions, err := conversions.To[struct {
+		Extensions map[string]any `json:"Extensions"`
+	}](resp.Hits.Hits[0].Source)
+	if err != nil {
+		return search.Resource{}, fmt.Errorf("failed to convert the extensions of the hit source: %w", err)
+	}
+	resource.Extensions = search.ExtensionValuesOf(extensions.Extensions)
 
 	return resource, nil
 }
