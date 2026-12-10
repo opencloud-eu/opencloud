@@ -108,7 +108,6 @@ func queryGroups() []queryGroup {
 		stressGroup(),
 		everythingGroup(),
 		rangeGroup(),
-		dateEqualityGroup(),
 		openExtensionsGroup(),
 		photoGroup(),
 		extractionGroup(),

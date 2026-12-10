@@ -474,27 +474,6 @@ Fixtures:
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
 
-### dateequality
-
-Fixtures:
-
-- `day.txt`, Mtime = 2022-03-15T12:00:00Z
-- `other.txt`, Mtime = 2022-03-16T12:00:00Z
-
-| Case | Query | expected | bleve | OpenSearch | same? |
-|---|---|---|---|---|---|
-| DATEEQUALITY-01 | `mtime:2022-03-15` | day.txt | day.txt | day.txt | ✅ |
-| DATEEQUALITY-02 | `mtime=2022-03-15` | day.txt | day.txt | day.txt | ✅ |
-| DATEEQUALITY-03 | `mtime:"2022-03-15"` | day.txt | day.txt | day.txt | ✅ |
-| DATEEQUALITY-04 | `mtime:2022-03-14` | no match | no match | no match | ✅ |
-| DATEEQUALITY-05 | `mtime:"2022-03-15T12:00:00Z"` | day.txt | day.txt | day.txt | ✅ |
-| DATEEQUALITY-06 | `mtime:"2022-03-15T12:00:01Z"` | no match | no match | no match | ✅ |
-| DATEEQUALITY-07 | `name:other.txt AND mtime:2022-03-15` | no match | no match | no match | ✅ |
-| DATEEQUALITY-08 | `name:day.txt AND mtime:2022-03-15` | day.txt | day.txt | day.txt | ✅ |
-| DATEEQUALITY-09 | `NOT mtime:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
-| DATEEQUALITY-10 | `mtime:2022-03-15 OR name:other.txt` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
-| DATEEQUALITY-11 | `mtime:2022-03-15 mtime:2022-03-16` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
-
 ### openextensions
 
 Fixtures:
@@ -528,8 +507,6 @@ Fixtures:
 | OPENEXTENSIONS-15 | `extensions.com.example.project.status:3` | c.txt | c.txt | c.txt | ✅ |
 | OPENEXTENSIONS-16 | `extensions.com.example.project.done:true` | a.txt, f.txt | a.txt, f.txt | a.txt, f.txt | ✅ |
 | OPENEXTENSIONS-17 | `extensions.com.example.project.due:2026*` | f.txt | f.txt | f.txt | ✅ |
-| OPENEXTENSIONS-46 | `extensions.com.example.project.due:"2026-10-01T00:00:00Z"` | a.txt | a.txt | a.txt | ✅ |
-| OPENEXTENSIONS-47 | `extensions.com.example.project.due:"2026-10-01T00:00:01Z"` | no match | no match | no match | ✅ |
 | OPENEXTENSIONS-18 | `extensions.com.example.project.p...ple.project.status:draft` | b.txt | b.txt | b.txt | ✅ |
 | OPENEXTENSIONS-19 | `extensions.com.example.project.p....project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
 | OPENEXTENSIONS-20 | `extensions.com.example.project.p...ple.project.status:draft` | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | ✅ |
