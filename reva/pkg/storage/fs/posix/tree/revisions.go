@@ -242,6 +242,18 @@ func (tp *Tree) DownloadRevision(ctx context.Context, n *node.Node, revisionKey 
 func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadata.MetadataNode, mtime time.Time) error {
 	source := srcNode.InternalPath()
 	target := targetNode.InternalPath()
+
+	// Run with the group of the space from here on: the restored file is created with it, as
+	// uploads create theirs. A restore by a user runs with it already, but the rollback of an
+	// upload doesn't, and the chown below can only keep the target's group where the service may
+	// set it. The revision is read in the scope as well, so that every file access of the restore
+	// runs with the same group.
+	_, unscope, err := tp.ScopeToSpace(ctx, targetNode.GetSpaceID())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unscope() }()
+
 	rf, err := os.Open(source)
 	if err != nil {
 		return err
@@ -252,15 +264,6 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	// uploads. Readers then see either the old or the restored content, never a mix, and a failed
 	// copy leaves the target untouched. The restored file is a new inode: hard links to the target
 	// keep the replaced content.
-	//
-	// The restored file is created with the group of the space, as uploads create theirs: a
-	// restore by a user runs with it already, but the rollback of an upload doesn't, and the
-	// chown below can only keep the target's group where the service may set it.
-	_, unscope, err := tp.ScopeToSpace(ctx, targetNode.GetSpaceID())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = unscope() }()
 	tmpDir := filepath.Join(tp.lookup.InternalSpaceRoot(targetNode.GetSpaceID()), blobstore.TMPDir)
 	if err := os.MkdirAll(tmpDir, 0700); err != nil {
 		return err
