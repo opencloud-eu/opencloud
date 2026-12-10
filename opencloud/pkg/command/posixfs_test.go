@@ -17,10 +17,17 @@ import (
 
 func newStorage(t *testing.T, root string) string {
 	t.Helper()
-	for _, dir := range []string{"indexes", "users/space1/docs"} {
+	for _, dir := range []string{"indexes/by-type", "indexes/by-user-id", "users/space1/docs"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
 	}
 	return root
+}
+
+// setSpaceRoot gives dir the attributes of a space root
+func setSpaceRoot(t *testing.T, dir, spaceID string) {
+	t.Helper()
+	require.NoError(t, xattr.Set(dir, prefixes.SpaceIDAttr, []byte(spaceID)))
+	require.NoError(t, xattr.Set(dir, prefixes.IDAttr, []byte(spaceID)))
 }
 
 func TestCheckStorageRoot(t *testing.T) {
@@ -46,8 +53,11 @@ func TestCheckStorageRoot(t *testing.T) {
 		{"configured root through a symlink", link, []string{filepath.Join(configured, "users/space1")}, "not under the configured posixfs root"},
 		{"path through a symlink", configured, []string{filepath.Join(link, "users/space1")}, "not under the configured posixfs root"},
 		{"relative path", configured, []string{"users/space1"}, "not an absolute path"},
+		// a user directory named indexes does not make a storage
+		{"path below a directory named indexes", configured, []string{filepath.Join(configured, "users/space1/docs")}, ""},
 		{"configured root that doesn't exist", filepath.Join(configured, "missing"), []string{configured}, "not accessible"},
 	}
+	require.NoError(t, os.MkdirAll(filepath.Join(configured, "users/space1/indexes"), 0o700))
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkStorageRoot(tc.configured, tc.paths)
@@ -59,6 +69,11 @@ func TestCheckStorageRoot(t *testing.T) {
 			require.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+
+	t.Run("relative configured root", func(t *testing.T) {
+		t.Chdir(filepath.Dir(configured))
+		require.NoError(t, checkStorageRoot(filepath.Base(configured), []string{filepath.Join(configured, "users/space1")}))
+	})
 }
 
 func newOptions(t *testing.T, root string) *options.Options {
@@ -76,26 +91,40 @@ func TestProcessPosixFsResourcesFindsSpaces(t *testing.T) {
 		"project/Team Space/456-spaceid", // {{.SpaceType}}/{{.SpaceName}}/{{.Id.OpaqueId}}-{{.SpaceId}}
 	}
 	// users/space1/indexes is a user directory without a node ID, not a nested storage
-	for _, dir := range append([]string{"indexes", "users/space1/docs", "users/space1/indexes", "project/Team Space/plain"}, spaces...) {
+	for _, dir := range append([]string{"indexes/by-type", "indexes/by-user-id", "users/space1/docs", "users/space1/indexes", "project/Team Space/plain"}, spaces...) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
 	}
 	for _, s := range spaces {
-		require.NoError(t, xattr.Set(filepath.Join(root, s), prefixes.SpaceIDAttr, []byte(s)))
+		setSpaceRoot(t, filepath.Join(root, s), s)
 	}
 	// a space ID below a space root belongs to that space and is not a space of its own
-	require.NoError(t, xattr.Set(filepath.Join(root, "users/space1/docs"), prefixes.SpaceIDAttr, []byte("space1")))
+	setSpaceRoot(t, filepath.Join(root, "users/space1/docs"), "space1")
 	// the internal directories of the storage and a storage nested in it are not searched
 	for _, dir := range []string{"indexes/by-type/x", "uploads/x", "changes/x", "backup/indexes", "backup/users/x"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
-		require.NoError(t, xattr.Set(filepath.Join(root, dir), prefixes.SpaceIDAttr, []byte(dir)))
+		setSpaceRoot(t, filepath.Join(root, dir), dir)
 	}
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "backup/indexes")))
-	require.NoError(t, os.Mkdir(filepath.Join(root, "backup/indexes"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "backup/indexes/by-type"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "backup/indexes/by-user-id"), 0o700))
+	// a project space named indexes is a space, not a nested storage
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "project/indexes/789-spaceid"), 0o700))
+	setSpaceRoot(t, filepath.Join(root, "project/indexes/789-spaceid"), "789-spaceid")
+	// a directory copied out of a space keeps the space ID, but it is not a space root
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "restore/docs"), 0o700))
+	require.NoError(t, xattr.Set(filepath.Join(root, "restore/docs"), prefixes.SpaceIDAttr, []byte("space1")))
+	// the scan follows a symlinked layout directory outside the storage
+	outside := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, "carol-321"), 0o700))
+	setSpaceRoot(t, filepath.Join(outside, "carol-321"), "carol-321")
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "external")))
+	// a symlink back into the storage would list a space twice
+	require.NoError(t, os.Symlink(filepath.Join(root, "users"), filepath.Join(root, "users-alias")))
 	// purge tombstones keep their space ID and metadata directory, but are
 	// skipped, both below the default template base and in a custom layout
 	for _, dir := range []string{"users/.oc-purge-space2-uuid", "personal/.oc-purge-carol-456-uuid"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, dir, ".oc-nodes"), 0o700))
-		require.NoError(t, xattr.Set(filepath.Join(root, dir), prefixes.SpaceIDAttr, []byte(dir)))
+		setSpaceRoot(t, filepath.Join(root, dir), dir)
 	}
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "personal/.oc-purge-dave-uuid/.oc-nodes"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "personal/file"), nil, 0o600))
@@ -115,7 +144,7 @@ func TestProcessPosixFsResourcesFindsSpaces(t *testing.T) {
 		require.Len(t, errs, 1)
 		require.Contains(t, errs[0].Error(), filepath.Join(r, "personal/bob-789"))
 		want := []string{}
-		for _, s := range []string{"personal/alice-123", "project/Team Space/456-spaceid", "users/space1"} {
+		for _, s := range []string{"external/carol-321", "personal/alice-123", "project/Team Space/456-spaceid", "project/indexes/789-spaceid", "users/space1"} {
 			want = append(want, filepath.Join(r, s))
 		}
 		require.Equal(t, want, found)
@@ -133,11 +162,11 @@ func TestProcessPosixFsResourcesSkipsDuplicateSpaceIDs(t *testing.T) {
 	for dir, id := range spaces {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
 		if id != "" {
-			require.NoError(t, xattr.Set(filepath.Join(root, dir), prefixes.SpaceIDAttr, []byte(id)))
+			setSpaceRoot(t, filepath.Join(root, dir), id)
 		}
 	}
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "project/.snapshot/daily/bob"), 0o700))
-	require.NoError(t, xattr.Set(filepath.Join(root, "project/.snapshot/daily/bob"), prefixes.SpaceIDAttr, []byte("bob")))
+	setSpaceRoot(t, filepath.Join(root, "project/.snapshot/daily/bob"), "bob")
 
 	for _, keepGoing := range []bool{true, false} {
 		found := []string{}
