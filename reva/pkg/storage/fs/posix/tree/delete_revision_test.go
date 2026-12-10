@@ -83,10 +83,14 @@ var _ = Describe("DeleteRevision (posix layout)", func() {
 
 	allowDeletePermissions := func() {
 		non_watching_env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Unset()
-		non_watching_env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+		call := non_watching_env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
 			Stat:               true,
 			RestoreFileVersion: true,
 		}, nil)
+		// non_watching_env is shared by the whole suite: the mock answers with the first
+		// expectation that matches, so one left behind decides the permissions of the specs
+		// that run after this one
+		DeferCleanup(call.Unset)
 	}
 
 	It("deletes a specific revision without touching the node", func() {
