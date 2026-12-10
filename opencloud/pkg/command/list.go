@@ -2,7 +2,6 @@ package command
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"net/rpc"
 
@@ -29,13 +28,13 @@ func ListCommand(cfg *config.Config) *cobra.Command {
 
 			client, err := rpc.DialHTTP("tcp", net.JoinHostPort(host, port))
 			if err != nil {
-				log.Fatalf("Failed to connect to the runtime. Has the runtime been started and did you configure the right runtime address (\"%s\")", cfg.Runtime.Host+":"+cfg.Runtime.Port)
+				return fmt.Errorf("failed to connect to the runtime. Has the runtime been started and did you configure the right runtime address (%q)", cfg.Runtime.Host+":"+cfg.Runtime.Port)
 			}
 
 			var arg1 string
 
 			if err := client.Call("Service.List", struct{}{}, &arg1); err != nil {
-				log.Fatal(err)
+				return err
 			}
 
 			fmt.Println(arg1)

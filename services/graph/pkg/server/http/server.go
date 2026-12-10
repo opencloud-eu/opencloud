@@ -93,11 +93,14 @@ func Server(identityBackend identity.Backend, eduBackend identity.EducationBacke
 		return http.Service{}, err
 	}
 	if options.Config.HTTP.APIToken == "" {
-		middlewares = append(middlewares,
-			graphMiddleware.Auth(
-				account.Logger(options.Logger),
-				account.JWTSecret(options.Config.TokenManager.JWTSecret),
-			))
+		auth, err := graphMiddleware.Auth(
+			account.Logger(options.Logger),
+			account.JWTSecret(options.Config.TokenManager.JWTSecret),
+		)
+		if err != nil {
+			return http.Service{}, err
+		}
+		middlewares = append(middlewares, auth)
 		roleService = settingssvc.NewRoleService("eu.opencloud.api.settings", grpcClient)
 		valueService = settingssvc.NewValueService("eu.opencloud.api.settings", grpcClient)
 		gatewaySelector, err = pool.GatewaySelector(

@@ -64,7 +64,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				}
 
 				if err := os.MkdirAll(path.Join(defaults.BaseDataPath(), "idm"), 0700); err != nil {
-					logger.Fatal().Err(err).Msgf("Could not create data directory for idm")
+					return fmt.Errorf("could not create data directory for idm: %w", err)
 				}
 
 				if _, err := os.Stat(servercfg.BoltDBFile); errors.Is(err, os.ErrNotExist) {

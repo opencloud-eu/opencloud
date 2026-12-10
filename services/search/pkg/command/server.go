@@ -102,8 +102,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			// initialize gateway selector
 			selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
 			if err != nil {
-				logger.Fatal().Err(err).Msg("could not get reva gateway selector")
-				return err
+				return fmt.Errorf("could not get reva gateway selector: %w", err)
 			}
 
 			// initialize search content extractor

@@ -37,12 +37,14 @@ func TestDataGatewayDownloadsGetTheProxyAuditHeader(t *testing.T) {
 	// a registry of its own: registry.GetRegistry would also set the global reva
 	// registry for all other tests of this package
 	sel := selector.NewSelector(selector.Registry(memory.NewRegistry()))
+	routing, err := router.Middleware(sel, cfg.PolicySelector, cfg.Policies, func(*http.Request) {}, log.NopLogger())
+	require.NoError(t, err)
 
 	var got *http.Request
 	chain := alice.New(
 		ocmiddleware.ClientIP(trusted, cfg.ClientIP.Header),
 		NewDataGatewayMiddleware("/data", secret, time.Minute).Handler,
-		router.Middleware(sel, cfg.PolicySelector, cfg.Policies, func(*http.Request) {}, log.NopLogger()),
+		routing,
 		// the real authenticators are not needed: the route must be unprotected,
 		// otherwise this one would answer 401 and the test fails
 		Authentication([]Authenticator{fakeAuthenticator{method: AuthMethodOIDC, result: Failed()}}),

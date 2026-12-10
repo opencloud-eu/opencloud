@@ -115,7 +115,9 @@ func TestDeleteStaleNodesHonoursMetadataPrefix(t *testing.T) {
 	cfg := &config.Config{Driver: "decomposed", Drivers: config.Drivers{Decomposed: config.DecomposedDriver{Root: root, MetadataPrefix: "user.foreign."}}}
 	cmd := DeleteStaleProcessingNodes(cfg)
 	require.NoError(t, cmd.RunE(cmd, nil))
-	require.Equal(t, 1, deleteStaleNode(root, nodePath+".mpk", true, false, nil))
+	n, err := deleteStaleNode(root, nodePath+".mpk", true, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
 }
 
 func TestStaleNodesStorage(t *testing.T) {

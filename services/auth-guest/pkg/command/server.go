@@ -183,7 +183,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			}
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			grResults := gr.Run(ctx)

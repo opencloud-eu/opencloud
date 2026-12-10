@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 
 	gmmetadata "go-micro.dev/v4/metadata"
@@ -28,7 +29,7 @@ func authOptions(opts ...account.Option) account.Options {
 
 // Auth provides a middleware to authenticate requests using the x-access-token header value
 // and write it to the context. If there is no x-access-token the middleware prevents access and renders a json document.
-func Auth(opts ...account.Option) func(http.Handler) http.Handler {
+func Auth(opts ...account.Option) (func(http.Handler) http.Handler, error) {
 	// Note: This largely duplicates what pkg/middleware/account.go already does (apart from a slightly different error
 	// handling). Ideally we should merge both middlewares.
 	opt := authOptions(opts...)
@@ -37,7 +38,7 @@ func Auth(opts ...account.Option) func(http.Handler) http.Handler {
 		"expires": int64(24 * 60 * 60),
 	})
 	if err != nil {
-		opt.Logger.Fatal().Err(err).Msgf("Could not initialize token-manager")
+		return nil, fmt.Errorf("could not initialize token-manager: %w", err)
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,5 +92,5 @@ func Auth(opts ...account.Option) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
-	}
+	}, nil
 }

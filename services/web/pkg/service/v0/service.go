@@ -78,21 +78,23 @@ func NewService(opts ...Option) (Service, error) {
 		return svc, err
 	}
 
+	accountUUID, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return svc, err
+	}
+
 	m.Route(options.Config.HTTP.Root, func(r chi.Router) {
 		r.Get("/config.json", svc.Config)
 		r.Route("/branding/logo", func(r chi.Router) {
-			r.Use(middleware.ExtractAccountUUID(
-				account.Logger(options.Logger),
-				account.JWTSecret(options.Config.TokenManager.JWTSecret),
-			))
+			r.Use(accountUUID)
 			r.Post("/", themeService.LogoUpload)
 			r.Delete("/", themeService.LogoReset)
 		})
 		r.Route("/announcement", func(r chi.Router) {
-			r.Use(middleware.ExtractAccountUUID(
-				account.Logger(options.Logger),
-				account.JWTSecret(options.Config.TokenManager.JWTSecret),
-			))
+			r.Use(accountUUID)
 			r.Get("/", announcementService.Get)
 			r.Put("/", announcementService.Set)
 		})

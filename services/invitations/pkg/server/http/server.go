@@ -59,10 +59,14 @@ func Server(opts ...Option) (ohttp.Service, error) {
 		options.Name,
 		version.String,
 	))
-	mux.Use(middleware.ExtractAccountUUID(
+	accountUUID, err := middleware.ExtractAccountUUID(
 		account.Logger(options.Logger),
 		account.JWTSecret(options.Config.TokenManager.JWTSecret),
-	))
+	)
+	if err != nil {
+		return ohttp.Service{}, err
+	}
+	mux.Use(accountUUID)
 
 	// this logs http request related data
 	mux.Use(middleware.Logger(
@@ -75,7 +79,7 @@ func Server(opts ...Option) (ohttp.Service, error) {
 
 	err = micro.RegisterHandler(svc.Server(), mux)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("failed to register the handler")
+		return ohttp.Service{}, fmt.Errorf("failed to register the handler: %w", err)
 	}
 
 	svc.Init()

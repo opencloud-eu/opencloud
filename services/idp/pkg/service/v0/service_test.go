@@ -49,7 +49,7 @@ func TestInitMuxValidatesRedirectURI(t *testing.T) {
 		assets: http.Dir(assetDir),
 		tp:     noop.NewTracerProvider(),
 	}
-	idp.initMux(context.Background(), nil, provider, registry, Options{Logger: log.NopLogger()})
+	g.Expect(idp.initMux(context.Background(), nil, provider, registry, Options{Logger: log.NopLogger()})).To(gomega.Succeed())
 
 	tests := []struct {
 		name           string

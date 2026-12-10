@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -20,7 +21,7 @@ func RegisterService(ctx context.Context, logger log.Logger, service *mRegistry.
 
 	rOpts := []mRegistry.RegisterOption{mRegistry.RegisterTTL(GetRegisterTTL())}
 	if err := registry.Register(service, rOpts...); err != nil {
-		logger.Fatal().Err(err).Msgf("Registration error for external service %v", service.Name)
+		return fmt.Errorf("registration error for external service %v: %w", service.Name, err)
 	}
 
 	t := time.NewTicker(GetRegisterInterval())

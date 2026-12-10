@@ -76,7 +76,7 @@ func BenchmarkClientCommand(cfg *config.Config) *cobra.Command {
 						data, err = os.ReadFile(filePath)
 					}
 					if err != nil {
-						log.Fatal(errors.New("could not read data from file '" + filePath + "': " + err.Error()))
+						return fmt.Errorf("could not read data from file '%s': %w", filePath, err)
 					}
 
 					// clean byte array similar to curl's --data parameter
@@ -114,7 +114,7 @@ func BenchmarkClientCommand(cfg *config.Config) *cobra.Command {
 						data, err = os.ReadFile(filePath)
 					}
 					if err != nil {
-						log.Fatal(errors.New("could not read data from file '" + filePath + "': " + err.Error()))
+						return fmt.Errorf("could not read data from file '%s': %w", filePath, err)
 					}
 					opt.data = data
 				} else {
@@ -128,7 +128,7 @@ func BenchmarkClientCommand(cfg *config.Config) *cobra.Command {
 			}
 
 			if opt.url == "" {
-				log.Fatal(errors.New("no URL specified"))
+				return errors.New("no URL specified")
 			}
 
 			headersSlice, err := cmd.Flags().GetStringSlice("header")
@@ -138,7 +138,7 @@ func BenchmarkClientCommand(cfg *config.Config) *cobra.Command {
 			for _, h := range headersSlice {
 				parts := strings.SplitN(h, ":", 2)
 				if len(parts) != 2 {
-					log.Fatal(errors.New("invalid header '" + h + "'"))
+					return fmt.Errorf("invalid header '%s'", h)
 				}
 				opt.headers[parts[0]] = strings.TrimSpace(parts[1])
 			}
@@ -160,7 +160,7 @@ func BenchmarkClientCommand(cfg *config.Config) *cobra.Command {
 					case "d":
 						unit = time.Hour * 24
 					default:
-						log.Fatal(errors.New("unsupported rate unit. Use s, m, h or d"))
+						return errors.New("unsupported rate unit. Use s, m, h or d")
 					}
 				}
 				opt.rateDelay = unit / time.Duration(num)
@@ -369,7 +369,7 @@ func BenchmarkSyscallsCommand(cfg *config.Config) *cobra.Command {
 			if path == "" {
 				f, err := os.CreateTemp("", "opencloud-bench-temp-")
 				if err != nil {
-					log.Fatal(err)
+					return err
 				}
 				path = f.Name()
 				f.Close()

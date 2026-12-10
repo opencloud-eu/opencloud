@@ -83,7 +83,7 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			httpSvc := registry.BuildHTTPService(cfg.HTTP.Namespace+"."+cfg.Service.Name, cfg.HTTP.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, httpSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the http service")
+				return fmt.Errorf("failed to register the http service: %w", err)
 			}
 
 			grResults := gr.Run(ctx)
