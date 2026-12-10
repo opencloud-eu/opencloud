@@ -30,7 +30,6 @@ import (
 	"github.com/go-micro/plugins/v4/store/redis"
 	redisopts "github.com/go-redis/redis/v8"
 	"github.com/nats-io/nats.go"
-	"github.com/opencloud-eu/reva/v3/pkg/store/etcd"
 	"github.com/opencloud-eu/reva/v3/pkg/store/memory"
 	"go-micro.dev/v4/logger"
 	microstore "go-micro.dev/v4/store"
@@ -43,8 +42,6 @@ const (
 	TypeMemory = "memory"
 	// TypeNoop represents noop stores
 	TypeNoop = "noop"
-	// TypeEtcd represents etcd stores
-	TypeEtcd = "etcd"
 	// TypeRedis represents redis stores
 	TypeRedis = "redis"
 	// TypeRedisSentinel represents redis-sentinel stores
@@ -76,8 +73,6 @@ func Create(opts ...microstore.Option) microstore.Store {
 	switch storeType {
 	case TypeNoop:
 		return microstore.NewNoopStore(opts...)
-	case TypeEtcd:
-		return etcd.NewStore(opts...)
 	case TypeRedis:
 		// FIXME redis plugin does not support redis cluster or ring -> needs upstream patch or our implementation
 		return redis.NewStore(opts...)
