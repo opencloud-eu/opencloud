@@ -21,6 +21,7 @@ package options
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,9 +34,9 @@ import (
 )
 
 // ErrDeprecatedSpacePathTemplate is returned by ValidateSpacePathTemplates for
-// a template that starts with an action. Every directory in the storage root
-// is then a space root, e.g. a lost+found or a .snapshot directory. This
-// becomes an error with the next major release.
+// a template that starts with an action. The template then matches every
+// directory in the storage root, e.g. a lost+found or a .snapshot directory.
+// This becomes an error with the next major release.
 var ErrDeprecatedSpacePathTemplate = errors.New("space path templates that start with an action are deprecated, start them with a fixed directory")
 
 type Options struct {
@@ -107,6 +108,23 @@ func New(m map[string]interface{}) (*Options, error) {
 	return o, nil
 }
 
+// the personal space path template is always rendered with the space type personal
+var spaceTypeAction = regexp.MustCompile(`\{\{-?\s*\.SpaceType\s*-?\}\}`)
+
+// SpacePathGlobs returns the personal and general space path templates as
+// path segments of filepath.Match patterns, nil for an empty template. A
+// segment with an action becomes *, except {{.SpaceType}} in the personal
+// space path template.
+func (o *Options) SpacePathGlobs() (personal, general []string) {
+	glob := func(tpl string) []string {
+		if tpl == "" {
+			return nil
+		}
+		return strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/")
+	}
+	return glob(spaceTypeAction.ReplaceAllString(o.PersonalSpacePathTemplate, "personal")), glob(o.GeneralSpacePathTemplate)
+}
+
 // ValidateSpacePathTemplates checks that the space path templates start with
 // a fixed directory that is not used by the storage itself. It returns an
 // error that wraps ErrDeprecatedSpacePathTemplate if a template starts with an
@@ -117,12 +135,15 @@ func (o *Options) ValidateSpacePathTemplates() error {
 		reserved[strings.Split(filepath.ToSlash(rel), "/")[0]] = true
 	}
 	var deprecated error
-	for _, tpl := range []string{o.PersonalSpacePathTemplate, o.GeneralSpacePathTemplate} {
-		if tpl == "" {
+	personal, general := o.SpacePathGlobs()
+	for _, t := range []struct {
+		tpl      string
+		segments []string
+	}{{o.PersonalSpacePathTemplate, personal}, {o.GeneralSpacePathTemplate, general}} {
+		if t.segments == nil {
 			continue
 		}
-		// Glob turns a segment with an action into *, and escapes a literal *
-		first := strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/")[0]
+		tpl, first := t.tpl, t.segments[0]
 		switch {
 		case first == "*":
 			deprecated = fmt.Errorf("%w: %q", ErrDeprecatedSpacePathTemplate, tpl)

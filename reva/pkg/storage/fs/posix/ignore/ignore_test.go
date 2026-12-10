@@ -207,9 +207,10 @@ var _ = Describe("Ignore", func() {
 				Expect(deprecated.IsSpaceRoot(path)).To(Equal(spaceRoot))
 			},
 			Entry("storage root", "/storage", true, false),
-			Entry("directory in the root", "/storage/project", false, true),
-			Entry("other directory in the root", "/storage/.snapshot", false, true),
-			Entry("directory below a directory in the root", "/storage/project/id1", false, false),
+			Entry("space type directory", "/storage/project", true, false),
+			Entry("project space root", "/storage/project/id1", false, true),
+			Entry("space content", "/storage/project/id1/a", false, false),
+			Entry("other directory in the root", "/storage/.snapshot", true, false),
 			Entry("fixed directory of the other template", "/storage/users", true, false),
 			Entry("personal space root", "/storage/users/alice", false, true),
 			Entry("indexes", filepath.Join("/storage", lookup.IndexesDir), false, false),
@@ -217,9 +218,51 @@ var _ = Describe("Ignore", func() {
 			Entry("uploads", "/storage/uploads", false, false),
 		)
 
-		It("ignores a directory in the root renamed for purging", func() {
-			Expect(deprecated.IsPurging("/storage/" + lookup.PurgeDirPrefix + "id1-x/a")).To(BeTrue())
-			Expect(deprecated.IsPurging("/storage/project/" + lookup.PurgeDirPrefix + "id1-x")).To(BeFalse())
+		It("ignores the internal directories of a space", func() {
+			Expect(deprecated.IsIgnored("/storage/project/id1/" + lookup.TrashDir + "/a")).To(BeTrue())
+			Expect(deprecated.IsIgnored("/storage/project/id1/" + lookup.MetadataDir)).To(BeTrue())
+			Expect(deprecated.IsIgnored("/storage/project/id1/a.txt")).To(BeFalse())
+		})
+
+		It("ignores a space root renamed for purging", func() {
+			Expect(deprecated.IsPurging("/storage/project/" + lookup.PurgeDirPrefix + "id1-x/a")).To(BeTrue())
+			Expect(deprecated.IsPurging("/storage/" + lookup.PurgeDirPrefix + "id1-x")).To(BeFalse())
+		})
+	})
+
+	// the templates from opencloud-eu/opencloud#3434
+	Describe("with deprecated templates that start with the space type", func() {
+		var deprecated = ignore.NewIgnorer(&options.Options{
+			Options: decomposedoptions.Options{
+				Root:                      "/storage",
+				PersonalSpacePathTemplate: "{{.SpaceType}}/{{.User.Username}}-{{.Id.OpaqueId}}",
+				GeneralSpacePathTemplate:  "{{.SpaceType}}/{{.SpaceName}}/{{.Id.OpaqueId}}-{{.SpaceId}}",
+				UploadDirectory:           "/storage/uploads",
+			},
+		}, &logger)
+
+		DescribeTable("IsRootPath and IsSpaceRoot",
+			func(path string, rootPath, spaceRoot bool) {
+				Expect(deprecated.IsRootPath(path)).To(Equal(rootPath))
+				Expect(deprecated.IsSpaceRoot(path)).To(Equal(spaceRoot))
+			},
+			Entry("storage root", "/storage", true, false),
+			Entry("personal directory", "/storage/personal", true, false),
+			Entry("personal space root", "/storage/personal/alice-u1", false, true),
+			Entry("space type directory", "/storage/project", true, false),
+			Entry("space name directory", "/storage/project/Team", true, false),
+			Entry("space name directory with a dash", "/storage/project/Team-A", true, false),
+			Entry("project space root", "/storage/project/Team/o1-id1", false, true),
+			Entry("project space content", "/storage/project/Team/o1-id1/a", false, false),
+			Entry("personal space content", "/storage/personal/alice-u1/docs", false, false),
+		)
+
+		It("ignores the internal directories of the spaces", func() {
+			Expect(deprecated.IsIgnored("/storage/project/Team/o1-id1/" + lookup.TrashDir + "/a")).To(BeTrue())
+			Expect(deprecated.IsIgnored("/storage/project/Team/o1-id1/" + lookup.MetadataDir)).To(BeTrue())
+			Expect(deprecated.IsIgnored("/storage/personal/alice-u1/" + lookup.TrashDir)).To(BeTrue())
+			Expect(deprecated.IsIgnored("/storage/project/Team/o1-id1/a.txt")).To(BeFalse())
+			Expect(deprecated.IsIgnored("/storage/personal/alice-u1/a.txt")).To(BeFalse())
 		})
 	})
 })

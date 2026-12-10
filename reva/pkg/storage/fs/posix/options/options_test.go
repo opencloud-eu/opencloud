@@ -7,6 +7,32 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
 )
 
+func TestValidatePersonalSpacePathTemplate(t *testing.T) {
+	for _, tc := range []struct {
+		personal   string
+		deprecated bool
+	}{
+		{personal: "users/{{.User.Id.OpaqueId}}"},
+		// the space type of a personal space is always personal
+		{personal: "{{.SpaceType}}/{{.User.Username}}"},
+		{personal: "{{ .SpaceType }}/{{.User.Username}}"},
+		{personal: "{{.User.Username}}", deprecated: true},
+	} {
+		o, err := options.New(map[string]any{
+			"root":                       "/storage",
+			"personalspacepath_template": tc.personal,
+			"generalspacepath_template":  "projects/{{.SpaceId}}",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = o.ValidateSpacePathTemplates()
+		if deprecated := errors.Is(err, options.ErrDeprecatedSpacePathTemplate); deprecated != tc.deprecated || (err != nil && !deprecated) {
+			t.Errorf("%q: got %v, deprecated %v", tc.personal, err, tc.deprecated)
+		}
+	}
+}
+
 func TestValidateSpacePathTemplates(t *testing.T) {
 	for _, tc := range []struct {
 		general    string

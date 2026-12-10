@@ -147,7 +147,7 @@ func New(o *options.Options, stream events.Stream, cache, historyCache *idcache.
 	log = &posixLog
 	switch err := o.ValidateSpacePathTemplates(); {
 	case errors.Is(err, options.ErrDeprecatedSpacePathTemplate):
-		log.Warn().Err(err).Msg("DEPRECATED: every directory in the storage root is treated as a space root, this stops working with the next major release")
+		log.Warn().Err(err).Msg("DEPRECATED: the space path templates match every directory in the storage root, this stops working with the next major release")
 	case err != nil:
 		return nil, err
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/lookup"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/rs/zerolog"
 )
 
@@ -53,17 +52,11 @@ func NewIgnorer(options *options.Options, log *zerolog.Logger) *Ignorer {
 	default:
 		i.prefix = i.root + string(filepath.Separator)
 	}
-	for _, tpl := range []string{options.PersonalSpacePathTemplate, options.GeneralSpacePathTemplate} {
-		if tpl == "" {
-			continue
+	personal, general := options.SpacePathGlobs()
+	for _, segments := range [][]string{personal, general} {
+		if segments != nil {
+			i.templates = append(i.templates, segments)
 		}
-		segments := strings.Split(strings.TrimPrefix(templates.Glob(tpl), "/"), "/")
-		if segments[0] == "*" {
-			// deprecated, see options.ErrDeprecatedSpacePathTemplate: like
-			// before, every directory in the storage root is a space root
-			segments = []string{"*"}
-		}
-		i.templates = append(i.templates, segments)
 	}
 	return i
 }
