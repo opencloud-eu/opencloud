@@ -207,6 +207,14 @@ func (e TooEarly) Error() string { return "error: too early: " + string(e) }
 // IsTooEarly implements the IsTooEarly interface.
 func (e TooEarly) IsTooEarly() {}
 
+// TooManyRequests is the error to use when a client sent too many requests in a given time.
+type TooManyRequests string
+
+func (e TooManyRequests) Error() string { return "error: too many requests: " + string(e) }
+
+// IsTooManyRequests implements the IsTooManyRequests interface.
+func (e TooManyRequests) IsTooManyRequests() {}
+
 // Unavailable is the error to use when a backend service (e.g. LDAP, database) is
 // temporarily unreachable. Callers should treat this as a transient failure and retry.
 type Unavailable string
@@ -321,6 +329,13 @@ type IsTooEarly interface {
 	error
 }
 
+// IsTooManyRequests is the interface to implement
+// to specify that a client sent too many requests in a given time.
+type IsTooManyRequests interface {
+	IsTooManyRequests()
+	error
+}
+
 // IsUnavailable is the interface to implement to specify that a backend service is
 // temporarily unavailable and the caller should retry.
 type IsUnavailable interface {
@@ -412,6 +427,8 @@ func NewErrtypeFromHTTPStatusCode(code int, message string) error {
 		return PartialContent(message)
 	case http.StatusTooEarly:
 		return TooEarly(message)
+	case http.StatusTooManyRequests:
+		return TooManyRequests(message)
 	case http.StatusServiceUnavailable:
 		return Unavailable(message)
 	case StatusChecksumMismatch:
@@ -450,6 +467,8 @@ func NewHTTPStatusCodeFromErrtype(err error) int {
 		return http.StatusPartialContent
 	case TooEarly:
 		return http.StatusTooEarly
+	case TooManyRequests:
+		return http.StatusTooManyRequests
 	case Unavailable:
 		return http.StatusServiceUnavailable
 	case ResourceProcessing:

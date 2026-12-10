@@ -21,17 +21,22 @@
 package tree
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/csv"
 	"fmt"
-	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
 	"github.com/rs/zerolog"
-	slogzerolog "github.com/samber/slog-zerolog/v2"
 
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/watcher"
@@ -43,7 +48,11 @@ type InotifyWatcher struct {
 	log     *zerolog.Logger
 }
 
+// NewWatcher returns an inotify watcher for tree. It fails if inotifywait (part of inotify-tools) is not installed.
 func NewWatcher(tree *Tree, o *options.Options, log *zerolog.Logger) (*InotifyWatcher, error) {
+	if _, err := exec.LookPath(inotifywaitBinary); err != nil {
+		return nil, fmt.Errorf("the inotify watcher needs %s, which is part of inotify-tools: %w", inotifywaitBinary, err)
+	}
 	return &InotifyWatcher{
 		tree:    tree,
 		options: o,
@@ -51,90 +60,172 @@ func NewWatcher(tree *Tree, o *options.Options, log *zerolog.Logger) (*InotifyWa
 	}, nil
 }
 
-func (iw *InotifyWatcher) Watch(path string) {
+// Watch watches path recursively with inotifywait and scans every change, until ctx is done. Then it ends inotifywait
+// and returns.
+func (iw *InotifyWatcher) Watch(ctx context.Context, path string) {
 	if iw.options.InotifyStatsFrequency > 0 {
 		go func() {
+			ticker := time.NewTicker(iw.options.InotifyStatsFrequency)
+			defer ticker.Stop()
 			for {
 				iw.printStats()
-				time.Sleep(iw.options.InotifyStatsFrequency)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
 			}
 		}()
 	}
 
-	// create a slog logger to be passed to the settings of inotifywatcher to log into
-	logger := slog.New(slogzerolog.Option{Level: slog.LevelDebug, Logger: iw.log}.NewZerologHandler())
-
-	events := make(chan inotifywaitgo.FileEvent)
-	errors := make(chan error)
-
-	if err := markInotifywaits(); err != nil {
-		iw.log.Warn().Err(err).Msg("could not mark the inotifywait processes of this watcher, they can't be cleaned up after a crash")
-	}
 	iw.stopStaleInotifywaits(path)
-	go inotifywaitgo.WatchPath(&inotifywaitgo.Settings{
-		Dir:        path,
-		FileEvents: events,
-		ErrorChan:  errors,
-		// not KillOthers, which ends every inotifywait of the user, see stopStaleInotifywaits
-		KillOthers: false,
-		Options: &inotifywaitgo.Options{
-			Recursive: true,
-			Events: []inotifywaitgo.EVENT{
-				inotifywaitgo.CREATE,
-				inotifywaitgo.MOVED_TO,
-				inotifywaitgo.MOVED_FROM,
-				inotifywaitgo.CLOSE_WRITE,
-				inotifywaitgo.DELETE,
-			},
-			Monitor: true,
-		},
-		Verbose: false,
-		Log:     logger,
-	})
 
-	for {
-		select {
-		case event := <-events:
-			if iw.tree.Ignorer.IsIgnored(event.Filename) {
-				continue
-			}
-			for _, e := range event.Events {
-				go func() {
-					var err error
-					switch e {
-					case inotifywaitgo.DELETE:
-						err = iw.tree.Scan(event.Filename, watcher.ActionDelete, event.IsDir)
-					case inotifywaitgo.MOVED_FROM:
-						err = iw.tree.Scan(event.Filename, watcher.ActionMoveFrom, event.IsDir)
-					case inotifywaitgo.MOVED_TO:
-						err = iw.tree.Scan(event.Filename, watcher.ActionMove, event.IsDir)
-					case inotifywaitgo.CREATE:
-						err = iw.tree.Scan(event.Filename, watcher.ActionCreate, event.IsDir)
-					case inotifywaitgo.CLOSE_WRITE:
-						err = iw.tree.Scan(event.Filename, watcher.ActionUpdate, event.IsDir)
-					case inotifywaitgo.CLOSE:
-						// ignore, already handled by CLOSE_WRITE
-					default:
-						iw.log.Warn().Interface("event", event).Msg("unhandled event")
-						return
-					}
-					if err != nil {
-						iw.log.Error().Err(err).Str("path", event.Filename).Msg("error scanning file")
-					}
-				}()
-			}
+	cmd, err := inotifywaitCommand(ctx, path)
+	if err != nil {
+		iw.log.Error().Err(err).Str("path", path).Msg("could not build the inotifywait command")
+		return
+	}
+	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached
+	stderr := &stderrTail{}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		// Start fails with the error of ctx if ctx is done already, e.g. on a shutdown right after the start
+		if ctx.Err() == nil {
+			iw.log.Error().Err(err).Str("path", path).Msg("could not start inotifywait")
+		}
+		return
+	}
 
-		case err := <-errors:
-			switch err.Error() {
-			case inotifywaitgo.NOT_INSTALLED:
-				panic("Error: inotifywait is not installed")
-			case inotifywaitgo.INVALID_EVENT:
-				// ignore
-			default:
-				fmt.Printf("Error: %s\n", err)
-			}
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		filename, events, isDir, err := parseInotifywaitLine(scanner.Text())
+		if err != nil {
+			iw.log.Error().Err(err).Str("line", scanner.Text()).Msg("could not parse the output of inotifywait")
+			continue
+		}
+		if iw.tree.Ignorer.IsIgnored(filename) {
+			continue
+		}
+		for _, e := range events {
+			go iw.handleEvent(filename, e, isDir)
 		}
 	}
+	if err := scanner.Err(); err != nil && ctx.Err() == nil {
+		iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
+	}
+
+	err = cmd.Wait()
+	if ctx.Err() == nil {
+		// nothing picks up changes on disk anymore
+		iw.log.Error().Err(err).Str("path", path).Str("stderr", stderr.String()).Msg("inotifywait ended, the watcher stops")
+	}
+}
+
+// stderrTailLines is the number of lines stderrTail keeps.
+const stderrTailLines = 5
+
+// stderrTail keeps the last lines written to it, see stderrTailLines.
+type stderrTail struct {
+	mu      sync.Mutex
+	lines   []string
+	partial []byte
+}
+
+// Write adds the complete lines of p, and keeps the rest until it is completed by the next Write.
+func (s *stderrTail) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.partial = append(s.partial, p...)
+	for {
+		i := bytes.IndexByte(s.partial, '\n')
+		if i < 0 {
+			break
+		}
+		s.add(string(s.partial[:i]))
+		s.partial = s.partial[i+1:]
+	}
+	// don't let a line without an end grow without bounds
+	if len(s.partial) > 4096 {
+		s.add(string(s.partial))
+		s.partial = nil
+	}
+	return len(p), nil
+}
+
+func (s *stderrTail) add(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	s.lines = append(s.lines, line)
+	if len(s.lines) > stderrTailLines {
+		s.lines = slices.Clone(s.lines[len(s.lines)-stderrTailLines:])
+	}
+}
+
+// String returns the kept lines, and an incomplete last line, separated by newlines.
+func (s *stderrTail) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines := slices.Clone(s.lines)
+	if rest := strings.TrimSpace(string(s.partial)); rest != "" {
+		lines = append(lines, rest)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// handleEvent scans filename for event e.
+func (iw *InotifyWatcher) handleEvent(filename string, e inotifywaitgo.EVENT, isDir bool) {
+	var err error
+	switch e {
+	case inotifywaitgo.DELETE:
+		err = iw.tree.Scan(filename, watcher.ActionDelete, isDir)
+	case inotifywaitgo.MOVED_FROM:
+		err = iw.tree.Scan(filename, watcher.ActionMoveFrom, isDir)
+	case inotifywaitgo.MOVED_TO:
+		err = iw.tree.Scan(filename, watcher.ActionMove, isDir)
+	case inotifywaitgo.CREATE:
+		err = iw.tree.Scan(filename, watcher.ActionCreate, isDir)
+	case inotifywaitgo.CLOSE_WRITE:
+		err = iw.tree.Scan(filename, watcher.ActionUpdate, isDir)
+	case inotifywaitgo.CLOSE:
+		// ignore, already handled by CLOSE_WRITE
+	default:
+		iw.log.Warn().Str("path", filename).Int("event", int(e)).Msg("unhandled event")
+		return
+	}
+	if err != nil {
+		iw.log.Error().Err(err).Str("path", filename).Msg("error scanning file")
+	}
+}
+
+// parseInotifywaitLine parses a line of the CSV output of inotifywait -c, "<watched dir>,<events>,<file>", the way
+// inotifywaitgo.WatchPath does.
+func parseInotifywaitLine(line string) (filename string, events []inotifywaitgo.EVENT, isDir bool, err error) {
+	parts, err := csv.NewReader(strings.NewReader(line)).Read()
+	if err != nil {
+		return "", nil, false, err
+	}
+	if len(parts) < 3 {
+		return "", nil, false, fmt.Errorf("expected 3 fields, got %d", len(parts))
+	}
+	for _, s := range strings.Split(parts[1], ",") {
+		if s == inotifywaitgo.FlagIsdir {
+			isDir = true
+			continue
+		}
+		e, ok := inotifywaitgo.EVENT_MAP_REVERSE[strings.ToLower(s)]
+		if !ok {
+			return "", nil, false, fmt.Errorf("unknown event %q", s)
+		}
+		events = append(events, inotifywaitgo.EVENT(e))
+	}
+	return parts[0] + parts[2], events, isDir, nil
 }
 
 // InotifyUsage holds the number of inotify watches and instances.
