@@ -53,6 +53,8 @@ Within one instance, the limit is exact, also for wrong passwords that are sent 
 
 To enforce the limit for requests that arrive at the same time, an instance only checks a few passwords of the same link in parallel: one more than the number of failed attempts that are left, i.e. 6 with the default limit and no failed attempts. Further requests with a password for that link wait until one of the checks has finished.
 
+The log entries of the protection, i.e. the warning when a link gets blocked and the errors of the store, never contain the token of the link. They name the link with `share_key`, the SHA-256 hash of its token, which is also the key under which its failed attempts are stored: `printf '%s' '<token>' | sha256sum` gives the `share_key` of a link. The `nats-js-kv` store encodes its keys with base32, together with the name of the table, so in the bucket the entry is not listed under the plain `share_key`.
+
 ## Scalability
 
 The storage-publiclink service can be scaled horizontally.
