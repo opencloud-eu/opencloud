@@ -32,10 +32,8 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/storage"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/nextcloud"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/registry"
 	jwt "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/opencloud-eu/reva/v3/tests/helpers"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -64,10 +62,6 @@ func createFS(provider string, revads map[string]*Revad) (storage.FS, error) {
 		conf["permissionssvc"] = revads["permissions"].GrpcAddress
 		conf["filemetadatacache"] = map[string]string{"cache_store": "noop"}
 		f = decomposed.New
-	case "nextcloud":
-		conf["endpoint"] = "http://localhost:8080/apps/sciencemesh/"
-		conf["mock_http"] = true
-		f = nextcloud.New
 	}
 	return f(conf, nil, nil)
 }
@@ -185,8 +179,6 @@ var _ = Describe("storage providers", func() {
 			switch provider {
 			case "decomposed":
 				Expect(len(listRes.Infos)).To(Equal(1)) // subdir
-			case "nextcloud":
-				Expect(len(listRes.Infos)).To(Equal(1)) // subdir
 			default:
 				Fail("unknown provider")
 			}
@@ -290,12 +282,8 @@ var _ = Describe("storage providers", func() {
 			res, err := providerClient.GetPath(ctx, &storagep.GetPathRequest{ResourceId: statRes.Info.Id})
 			Expect(err).ToNot(HaveOccurred())
 
-			// TODO: FIXME both cases should work for all providers
-
 			Expect(res.Status.Code).To(Equal(rpcv1beta1.Code_CODE_OK))
-			if provider != "nextcloud" {
-				Expect(res.Path).To(Equal(subdirPath))
-			}
+			Expect(res.Path).To(Equal(subdirPath))
 		})
 	}
 
@@ -369,12 +357,7 @@ var _ = Describe("storage providers", func() {
 	assertUploads := func(provider string) {
 		It("returns upload URLs for simple and tus", func() {
 			fileRef := ref(provider, filePath)
-			// a fixed mtime, so the nextcloud mock's exact-body matching can match the
-			// TouchFile the coordinator makes
-			res, err := providerClient.InitiateFileUpload(ctx, &storagep.InitiateFileUploadRequest{
-				Ref:    fileRef,
-				Opaque: utils.AppendPlainToOpaque(nil, "X-OC-Mtime", "1234567890"),
-			})
+			res, err := providerClient.InitiateFileUpload(ctx, &storagep.InitiateFileUploadRequest{Ref: fileRef})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(res.Status.Code).To(Equal(rpcv1beta1.Code_CODE_OK))
 			Expect(len(res.Protocols)).To(Equal(2))
@@ -726,10 +709,6 @@ var _ = Describe("storage providers", func() {
 					content2 := []byte("22")
 
 					vRef := ref(provider, versionedFilePath)
-					if provider == "nextcloud" {
-						vRef.ResourceId = &storagep.ResourceId{StorageId: user.Id.OpaqueId}
-					}
-
 					_, err = fs.CreateStorageSpace(ctx, &storagep.CreateStorageSpaceRequest{
 						Owner: user,
 						Type:  "personal",
@@ -746,13 +725,6 @@ var _ = Describe("storage providers", func() {
 		})
 
 	}
-
-	suite("nextcloud", []RevadConfig{
-		{
-			Name:   "storage",
-			Config: "storageprovider-nextcloud.toml",
-		},
-	})
 
 	suite("decomposed", []RevadConfig{
 		{

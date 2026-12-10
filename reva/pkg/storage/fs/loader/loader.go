@@ -29,7 +29,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/eoshome"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/local"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/localhome"
-	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/nextcloud"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/owncloudsql"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix"
 	// Add your own here
