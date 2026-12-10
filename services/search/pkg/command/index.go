@@ -27,7 +27,7 @@ func Index(cfg *config.Config) *cobra.Command {
 		Short:   "index the files for one one more users",
 		Aliases: []string{"i"},
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			allSpacesFlag, _ := cmd.Flags().GetBool("all-spaces")

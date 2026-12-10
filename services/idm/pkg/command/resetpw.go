@@ -27,7 +27,7 @@ func ResetPassword(cfg *config.Config) *cobra.Command {
 		Use:   "resetpassword",
 		Short: "Reset user password",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
