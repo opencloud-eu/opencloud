@@ -31,7 +31,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/auditctx"
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/auth"
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/log"
-	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/metadata"
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/recovery"
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/token"
 	"github.com/opencloud-eu/reva/v3/internal/grpc/interceptors/useragent"
@@ -47,10 +46,6 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 )
-
-// AutoPropPrefix is the prefix of the gRPC metadata keys that every reva gRPC
-// server passes on with the calls it makes while it handles a request.
-const AutoPropPrefix = "autoprop-"
 
 // UnaryInterceptors is a map of registered unary grpc interceptors.
 var UnaryInterceptors = map[string]NewUnaryInterceptor{}
@@ -343,7 +338,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 		log.NewUnary(),
 		recovery.NewUnary(),
 		authUnary,
-		metadata.NewUnary(AutoPropPrefix),
 	}
 
 	for _, t := range unaryTriples {
@@ -387,7 +381,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 		log.NewStream(),
 		recovery.NewStream(),
 		authStream,
-		metadata.NewStream(AutoPropPrefix),
 	}
 
 	for _, t := range streamTriples {
