@@ -4,14 +4,12 @@ on:
     types: [opened, labeled, unlabeled, synchronize]
 jobs:
   label:
-    # Only run if PR is not from a fork
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       issues: write
       pull-requests: write
     steps:
-      - uses: mheap/github-action-required-labels@v5
+      - uses: mheap/github-action-required-labels@23e10fde7e062233401931a0eece796cd9bf3177 # v5.6.0
         with:
           mode: minimum
           count: 1
@@ -27,4 +25,6 @@ jobs:
             Type:Dependencies
             Type:DevOps
             dependencies
-          add_comment: true
+          # Pull requests from forks get a read-only token, which can read the
+          # labels but not comment.
+          add_comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}

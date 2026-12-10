@@ -219,7 +219,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 	}
 
 	if options.PermissionService == nil {
-		grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithTraceProvider(options.TraceProvider), grpc.WithLogger(options.Logger))...)
+		grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithKeepaliveParams(options.Config.GRPCClientOptions), grpc.WithTraceProvider(options.TraceProvider), grpc.WithLogger(options.Logger))...)
 		if err != nil {
 			return svc, err
 		}

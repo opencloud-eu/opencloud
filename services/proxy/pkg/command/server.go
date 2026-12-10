@@ -96,6 +96,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			cfg.GrpcClient, err = grpc.NewClient(
 				append(
 					grpc.GetClientOptions(cfg.GRPCClientTLS),
+					grpc.WithKeepaliveParams(cfg.GRPCClientOptions),
 					grpc.WithTraceProvider(traceProvider),
 					grpc.WithLogger(logger))...)
 			if err != nil {

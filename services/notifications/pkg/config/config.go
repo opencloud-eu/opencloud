@@ -19,9 +19,10 @@ type Config struct {
 
 	WebUIURL string `yaml:"opencloud_url" env:"OC_URL;NOTIFICATIONS_WEB_UI_URL" desc:"The public facing URL of the OpenCloud Web UI, used e.g. when sending notification eMails" introductionVersion:"1.0.0"`
 
-	Notifications  Notifications        `yaml:"notifications"`
-	GRPCClientTLS  shared.GRPCClientTLS `yaml:"grpc_client_tls"`
-	ServiceAccount ServiceAccount       `yaml:"service_account"`
+	Notifications     Notifications            `yaml:"notifications"`
+	GRPCClientTLS     shared.GRPCClientTLS     `yaml:"grpc_client_tls"`
+	GRPCClientOptions shared.GRPCClientOptions `yaml:"grpc_client_options"`
+	ServiceAccount    ServiceAccount           `yaml:"service_account"`
 
 	Context context.Context `yaml:"-"`
 
