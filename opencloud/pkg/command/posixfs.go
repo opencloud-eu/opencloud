@@ -489,8 +489,16 @@ func checkStorageRoot(configured string, paths []string) error {
 // isSpaceRoot reports whether the given path is a space root, which is
 // identified by the presence of the space ID attribute.
 func isSpaceRoot(path string) bool {
+	return spaceIDOf(path) != ""
+}
+
+// spaceIDOf returns the space ID attribute of the given path, or "" if it has none
+func spaceIDOf(path string) string {
 	spaceID, err := xattr.Get(path, prefixes.SpaceIDAttr)
-	return err == nil && len(spaceID) > 0
+	if err != nil {
+		return ""
+	}
+	return string(spaceID)
 }
 
 // iterates over a list of paths and processes them all, using the appropriate function
@@ -537,6 +545,10 @@ func processPosixFsResources(paths []string,
 			// instead of assuming the default users/ and projects/ directories.
 			// The trailing separator makes WalkDir follow a symlinked root.
 			walkRoot := path + string(filepath.Separator)
+			// a copy of a space, e.g. in a backup directory, has the same
+			// space ID, so collect the spaces first and skip duplicates
+			spaceIDs := []string{}
+			spacesByID := map[string][]string{}
 			err := filepath.WalkDir(walkRoot, func(p string, d os.DirEntry, err error) error {
 				if err != nil {
 					logFailure("error reading '%s': %v", p, err)
@@ -552,13 +564,11 @@ func processPosixFsResources(paths []string,
 				if p != walkRoot && (isStorageInternal(ignorer, p) || isPurgeTombstone(ignorer, p)) {
 					return filepath.SkipDir
 				}
-				if isSpaceRoot(p) {
-					if err := spaceRoot(p); err != nil {
-						errors = append(errors, err)
-						if !keepGoing {
-							return err
-						}
+				if id := spaceIDOf(p); id != "" {
+					if spacesByID[id] == nil {
+						spaceIDs = append(spaceIDs, id)
 					}
+					spacesByID[id] = append(spacesByID[id], p)
 					return filepath.SkipDir
 				}
 				// a space can contain a directory named indexes, so look for
@@ -581,6 +591,24 @@ func processPosixFsResources(paths []string,
 			})
 			if err != nil {
 				return errors
+			}
+			for _, id := range spaceIDs {
+				roots := spacesByID[id]
+				if len(roots) > 1 {
+					err := fmt.Errorf("the space ID '%s' is on more than one directory, skipping all of them: '%s'", id, strings.Join(roots, "', '"))
+					logFailure(err.Error())
+					errors = append(errors, err)
+					if !keepGoing {
+						return errors
+					}
+					continue
+				}
+				if err := spaceRoot(roots[0]); err != nil {
+					errors = append(errors, err)
+					if !keepGoing {
+						return errors
+					}
+				}
 			}
 		case isSpaceRoot(path):
 			if err := spaceRoot(path); err != nil {
