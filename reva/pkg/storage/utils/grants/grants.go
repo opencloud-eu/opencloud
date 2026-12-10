@@ -137,8 +137,3 @@ func GetGranteeType(aclType string) provider.GranteeType {
 func PermissionsEqual(p1, p2 *provider.ResourcePermissions) bool {
 	return p1 != nil && p2 != nil && proto.Equal(p1, p2)
 }
-
-// GranteeEqual returns true if the grantee are equal
-func GranteeEqual(g1, g2 *provider.Grantee) bool {
-	return g1 != nil && g2 != nil && proto.Equal(g1, g2)
-}

@@ -113,9 +113,6 @@ type TimeManager interface {
 	// SetTMTime sets the tmtime of the node
 	SetTMTime(ctx context.Context, n *Node, tmtime *time.Time) error
 
-	// CTime returns the ctime of the node
-	CTime(ctx context.Context, n *Node) (time.Time, error)
-
 	// DTime returns the deletion time of the node
 	DTime(ctx context.Context, n *Node) (time.Time, error)
 	// SetDTime sets the deletion time of the node
@@ -1211,16 +1208,6 @@ func (n *Node) GetBlobSize(ctx context.Context) (treesize uint64, err error) {
 		return 0, err
 	}
 	return uint64(s), nil
-}
-
-// SetChecksum writes the checksum with the given checksum type to the extended attributes
-func (n *Node) SetChecksum(ctx context.Context, csType string, h hash.Hash) (err error) {
-	return n.SetXattr(ctx, prefixes.ChecksumPrefix+csType, h.Sum(nil))
-}
-
-// UnsetTempEtag removes the temporary etag attribute
-func (n *Node) UnsetTempEtag(ctx context.Context) (err error) {
-	return n.RemoveXattr(ctx, prefixes.TmpEtagAttr)
 }
 
 func isGrantExpired(g *provider.Grant) bool {
