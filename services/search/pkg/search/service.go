@@ -788,8 +788,9 @@ func (s *Service) UpdateMetadata(ref *provider.Reference) {
 	}
 
 	err = s.engine.Update(ctx, storagespace.FormatResourceID(stat.GetInfo().GetId()), MetadataUpdate{
-		Tags:      doc.Tags,
-		Favorites: doc.Favorites,
+		Tags:       doc.Tags,
+		Favorites:  doc.Favorites,
+		Extensions: &doc.Extensions,
 	})
 	switch {
 	case errors.Is(err, ErrResourceNotFound):

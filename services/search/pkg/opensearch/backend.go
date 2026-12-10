@@ -141,13 +141,19 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	// cross-space merge: score, ties by id
 	sortClause := make([]map[string]any, 0, len(sir.OrderBy)+2)
 	for _, sp := range sir.OrderBy {
-		field, ok := search.SortIndexField(sp.GetName())
-		if !ok {
-			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
-		}
 		order := "asc"
 		if sp.GetIsDescending() {
 			order = "desc"
+		}
+		if fields, ok := search.ExtensionSortFields(sp.GetName()); ok {
+			for _, f := range fields {
+				sortClause = append(sortClause, map[string]any{f.Field: map[string]any{"order": order, "missing": "_last", "unmapped_type": f.UnmappedType}})
+			}
+			continue
+		}
+		field, ok := search.SortIndexField(sp.GetName())
+		if !ok {
+			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
 		}
 		sortClause = append(sortClause, map[string]any{field: map[string]any{"order": order, "missing": "_last"}})
 	}
@@ -282,7 +288,7 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 			Params: map[string]any{
 				"doc":        partial,
 				"field":      search.ExtensionsField,
-				"extensions": search.ExtensionIndexFields(r.Extensions),
+				"extensions": extensionParams(r.Extensions),
 			},
 		}}
 	}
@@ -469,4 +475,13 @@ func (b *Backend) PurgeSpace(rootID string) error {
 
 func (b *Backend) NewBatch(size int) (search.BatchOperator, error) {
 	return NewBatch(b.client, b.index, size)
+}
+
+// extensionParams is the extensions object for a script, empty and not nil
+// without properties
+func extensionParams(properties map[string]search.Extension) map[string]any {
+	if extensions := search.ExtensionDocument(properties); extensions != nil {
+		return extensions
+	}
+	return map[string]any{}
 }

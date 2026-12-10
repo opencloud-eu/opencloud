@@ -33,6 +33,7 @@ func (b Basic) Extract(_ context.Context, ri *storageProvider.ResourceInfo) (Doc
 		if t, ok := m["tags"]; ok {
 			doc.Tags = tags.New(t).AsSlice()
 		}
+		doc.SetExtensions(extensionsOf(m))
 	}
 
 	if m := ri.Opaque.GetMap(); m != nil && m["favorites"] != nil {

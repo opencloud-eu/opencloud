@@ -2,6 +2,16 @@
   "mappings": {
     "dynamic_templates": [
       {
+        "extension_stored": {
+          "mapping": {
+            "doc_values": false,
+            "index": false,
+            "type": "keyword"
+          },
+          "path_match": "Extensions.stored_json"
+        }
+      },
+      {
         "extension_string_lowercase": {
           "mapping": {
             "doc_values": false,
@@ -40,6 +50,14 @@
             "type": "boolean"
           },
           "path_match": "Extensions.*_b"
+        }
+      },
+      {
+        "extension_geo": {
+          "mapping": {
+            "type": "geo_point"
+          },
+          "path_match": "Extensions.*_g"
         }
       }
     ],

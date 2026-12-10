@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
+	"github.com/tidwall/gjson"
 
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 
@@ -35,14 +36,7 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	if err != nil {
 		return search.Resource{}, fmt.Errorf("failed to convert hit source: %w", err)
 	}
-	// the extension fields are no part of the resource mapping
-	extensions, err := conversions.To[struct {
-		Extensions map[string]any `json:"Extensions"`
-	}](resp.Hits.Hits[0].Source)
-	if err != nil {
-		return search.Resource{}, fmt.Errorf("failed to convert the extensions of the hit source: %w", err)
-	}
-	resource.Extensions = search.ExtensionValuesOf(extensions.Extensions)
+	resource.Extensions = search.ExtensionsFromStored(storedExtensions(resp.Hits.Hits[0].Source))
 
 	return resource, nil
 }
@@ -88,4 +82,10 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 	}
 
 	return nil
+}
+
+// storedExtensions picks the stored extension values out of a document source,
+// they are no part of the resource mapping
+func storedExtensions(source []byte) string {
+	return gjson.GetBytes(source, search.ExtensionStoredField()).String()
 }

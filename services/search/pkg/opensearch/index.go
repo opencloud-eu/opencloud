@@ -127,12 +127,18 @@ func extensionTemplates() []map[string]any {
 		}}
 	}
 	return []map[string]any{
+		// kept to answer what a property is, never searched
+		{"extension_stored": map[string]any{
+			"path_match": search.ExtensionStoredField(),
+			"mapping":    map[string]any{"type": "keyword", "index": false, "doc_values": false},
+		}},
 		// search-only, like the lowercase sibling of every keyword
 		template("extension_string_lowercase", search.ExtensionLowercaseField(""), map[string]any{"type": "keyword", "doc_values": false}),
 		template("extension_string", search.ExtensionStringField(""), map[string]any{"type": "keyword"}),
 		template("extension_number", search.ExtensionNumberField(""), map[string]any{"type": "double"}),
 		template("extension_date", search.ExtensionDateField(""), map[string]any{"type": "date"}),
 		template("extension_bool", search.ExtensionBoolField(""), map[string]any{"type": "boolean"}),
+		template("extension_geo", search.ExtensionGeoField(""), map[string]any{"type": "geo_point"}),
 	}
 }
 

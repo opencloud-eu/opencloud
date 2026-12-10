@@ -224,16 +224,24 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 		if err != nil {
 			return nil, err
 		}
-		return osu.NewGeoDistanceQuery(field).
+		q := osu.NewGeoDistanceQuery(field).
 			Distance(strconv.FormatFloat(node.Radius, 'f', -1, 64)+"m").
-			Point(node.Lat, node.Lon), nil
+			Point(node.Lat, node.Lon)
+		if search.IsExtensionKey(node.Key) {
+			q.IgnoreUnmapped()
+		}
+		return q, nil
 	case *ast.GeoBoundingBoxNode:
 		field, err := query.GeopointField(node.Key)
 		if err != nil {
 			return nil, err
 		}
-		return osu.NewGeoBoundingBoxQuery(field).
-			Box(node.MinLat, node.MinLon, node.MaxLat, node.MaxLon), nil
+		q := osu.NewGeoBoundingBoxQuery(field).
+			Box(node.MinLat, node.MinLon, node.MaxLat, node.MaxLon)
+		if search.IsExtensionKey(node.Key) {
+			q.IgnoreUnmapped()
+		}
+		return q, nil
 	case *ast.GeoPolygonNode:
 		field, err := query.GeopointField(node.Key)
 		if err != nil {
@@ -242,6 +250,9 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 		q := osu.NewGeoPolygonQuery(field)
 		for _, p := range node.Points {
 			q.Point(p.Lat, p.Lon)
+		}
+		if search.IsExtensionKey(node.Key) {
+			q.IgnoreUnmapped()
 		}
 		return q, nil
 	}

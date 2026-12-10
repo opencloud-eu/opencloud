@@ -13,6 +13,7 @@ import (
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
+	"github.com/tidwall/gjson"
 )
 
 func OpenSearchHitToMatch(hit opensearchgoAPI.SearchHit) (*searchMessage.Match, error) {
@@ -76,6 +77,7 @@ func OpenSearchHitToMatch(hit opensearchgoAPI.SearchHit) (*searchMessage.Match, 
 			Video:       mapping.ToProto[searchMessage.Video](resource.Video),
 			MotionPhoto: mapping.ToProto[searchMessage.MotionPhoto](resource.MotionPhoto),
 			LivePhoto:   mapping.ToProto[searchMessage.LivePhoto](resource.LivePhoto),
+			Extensions:  search.StoredExtensions(gjson.GetBytes(hit.Source, search.ExtensionStoredField()).String()),
 		},
 	}
 

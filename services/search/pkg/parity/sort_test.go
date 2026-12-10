@@ -103,7 +103,41 @@ func sortGroups() []sortGroup {
 					reads: "an unknown field is not sortable", wantBadRequest: true},
 			},
 		},
+		{
+			name: "openextensions",
+			fixtures: []search.Resource{
+				prioritized("three.txt", plain(float64(3))),
+				prioritized("ten.txt", plain(float64(10))),
+				prioritized("list.txt", plain([]float64{1, 20})),
+				prioritized("date.txt", plain(day(2026, time.January, 1))),
+				prioritized("later.txt", plain(day(2027, time.January, 1))),
+				prioritized("Alt.txt", plain("Alt")),
+				prioritized("hoch.txt", plain("hoch")),
+				prioritized("flag.txt", plain(true)),
+				fixtureDoc("none.txt"),
+			},
+			cases: []sortCase{
+				{id: 12, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("extensions.com.example.project.priority")},
+					reads: "an extension property: numbers, dates, strings, booleans, a file without it last; a list by its smallest value",
+					want:  []string{"list.txt", "three.txt", "ten.txt", "date.txt", "later.txt", "Alt.txt", "hoch.txt", "flag.txt", "none.txt"}},
+				{id: 13, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{desc("extensions.com.example.project.priority")},
+					reads: "descending: the types keep their order, the values turn around, a list by its largest value",
+					want:  []string{"list.txt", "ten.txt", "three.txt", "later.txt", "date.txt", "hoch.txt", "Alt.txt", "flag.txt", "none.txt"}},
+				{id: 14, query: `extensions.com.example.project.priority>2`, orderBy: []*searchService.SortProperty{desc("extensions.com.example.project.priority")},
+					reads: "with a range on the property only its numbers are left to sort",
+					want:  []string{"list.txt", "ten.txt", "three.txt"}},
+				{id: 15, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("extensions.com.example.project.unknown"), asc("name")},
+					reads: "a property no file has sorts nothing, the next field decides",
+					want:  []string{"Alt.txt", "date.txt", "flag.txt", "hoch.txt", "later.txt", "list.txt", "none.txt", "ten.txt", "three.txt"}},
+				{id: 16, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("extensions.priority")},
+					reads: "a name that is no extension property is not sortable", wantBadRequest: true},
+			},
+		},
 	}
+}
+
+func prioritized(name string, priority search.Extension) search.Resource {
+	return fixtureDoc(name, withExtensions(map[string]search.Extension{"com.example.project.priority": priority}))
 }
 
 var _ = Describe("Sorting", func() {

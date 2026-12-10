@@ -9,6 +9,7 @@ import (
 
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 )
 
 // Sorting support for search results (graph sortProperties / proto order_by).
@@ -43,8 +44,38 @@ var entityJSONAliases = map[string]string{
 
 // IsSortableField reports whether results can be sorted by the field.
 func IsSortableField(name string) bool {
+	if _, ok := ExtensionSortFields(name); ok {
+		return true
+	}
 	_, ok := SortIndexField(name)
 	return ok
+}
+
+// ExtensionSortField is one of the typed fields an extension property is
+// sorted by. UnmappedType is what OpenSearch takes the field for while no
+// document has brought it into the index.
+type ExtensionSortField struct {
+	Field        string
+	UnmappedType string
+}
+
+// ExtensionSortFields answers the fields to sort by for an extension property,
+// ok is false for any other name. The index does not know which type a
+// property has, and it may differ from resource to resource: the types follow
+// each other in a fixed order, numbers, dates, strings, booleans. A resource
+// without the property comes last. A list sorts by its smallest value, by its
+// largest when descending.
+func ExtensionSortFields(name string) ([]ExtensionSortField, bool) {
+	stem, ok := ExtensionProperty(ResolveField(name))
+	if !ok {
+		return nil, false
+	}
+	return []ExtensionSortField{
+		{ExtensionNumberField(stem), "double"},
+		{ExtensionDateField(stem), "date"},
+		{ExtensionStringField(stem), "keyword"},
+		{ExtensionBoolField(stem), "boolean"},
+	}, true
 }
 
 // SortIndexField translates a graph sortProperties name into the index field
@@ -71,8 +102,8 @@ func SortIndexField(name string) (string, bool) {
 // it, regardless of direction.
 func CompareMatches(a, b *searchmsg.Match, orderBy []*searchsvc.SortProperty) int {
 	for _, sp := range orderBy {
-		ka := matchSortKey(a, sp.GetName())
-		kb := matchSortKey(b, sp.GetName())
+		ka := matchSortKey(a, sp.GetName(), sp.GetIsDescending())
+		kb := matchSortKey(b, sp.GetName(), sp.GetIsDescending())
 		if !ka.present && !kb.present {
 			continue
 		}
@@ -81,6 +112,13 @@ func CompareMatches(a, b *searchmsg.Match, orderBy []*searchsvc.SortProperty) in
 		}
 		if !kb.present {
 			return -1
+		}
+		// the types of an extension property keep their order in both directions
+		if ka.rank != kb.rank {
+			if ka.rank < kb.rank {
+				return -1
+			}
+			return 1
 		}
 		c := 0
 		switch {
@@ -208,14 +246,19 @@ type sortKey struct {
 	isString bool
 	str      string
 	num      float64
+	// rank orders the types an extension property can have, 0 for every other field
+	rank int
 }
 
 // matchSortKey extracts the sort key for the graph field name from a match by
 // walking the entity proto along the field's JSON names.
-func matchSortKey(m *searchmsg.Match, name string) sortKey {
+func matchSortKey(m *searchmsg.Match, name string, descending bool) sortKey {
 	entity := m.GetEntity()
 	if entity == nil {
 		return sortKey{}
+	}
+	if stem, ok := ExtensionProperty(ResolveField(name)); ok {
+		return extensionSortKey(entity.GetExtensions()[strings.TrimPrefix(stem, ExtensionsField+".")], descending)
 	}
 	msg := entity.ProtoReflect()
 	segments := entityPath(name)
@@ -265,4 +308,68 @@ func matchSortKey(m *searchmsg.Match, name string) sortKey {
 		return sortKey{}
 	}
 	return sortKey{}
+}
+
+// extensionSortKey is the sort key of an extension property on a match, read
+// from its stored value. It ranks the types the way ExtensionSortFields orders
+// them and takes the smallest value of a list, the largest when descending.
+func extensionSortKey(stored string, descending bool) sortKey {
+	e, ok := content.ExtensionOf(stored)
+	if !ok {
+		return sortKey{}
+	}
+	number := func(v float64) sortKey { return sortKey{present: true, rank: 1, num: v} }
+	date := func(v time.Time) sortKey {
+		return sortKey{present: true, rank: 2, num: float64(v.Unix()) + float64(v.Nanosecond())/1e9}
+	}
+	text := func(v string) sortKey { return sortKey{present: true, rank: 3, isString: true, str: v} }
+	boolean := func(v bool) sortKey {
+		if v {
+			return sortKey{present: true, rank: 4, num: 1}
+		}
+		return sortKey{present: true, rank: 4}
+	}
+
+	switch v := e.Value.(type) {
+	case float64:
+		return number(v)
+	case time.Time:
+		return date(v)
+	case string:
+		return text(v)
+	case bool:
+		return boolean(v)
+	case []float64:
+		return edge(v, descending, number)
+	case []time.Time:
+		return edge(v, descending, date)
+	case []string:
+		return edge(v, descending, text)
+	case []bool:
+		return edge(v, descending, boolean)
+	}
+	return sortKey{}
+}
+
+// edge is the smallest key of a list, the largest when descending
+func edge[T any](items []T, descending bool, key func(T) sortKey) sortKey {
+	var out sortKey
+	for _, item := range items {
+		k := key(item)
+		c := 0
+		switch {
+		case !out.present:
+			c = -1
+		case k.isString:
+			c = strings.Compare(k.str, out.str)
+		case k.num < out.num:
+			c = -1
+		case k.num > out.num:
+			c = 1
+		}
+		if !out.present || (descending && c > 0) || (!descending && c < 0) {
+			out = k
+		}
+	}
+	return out
 }

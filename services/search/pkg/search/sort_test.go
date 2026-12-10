@@ -99,6 +99,44 @@ var _ = Describe("CompareMatches", func() {
 		Expect(search.CompareMatches(older, newer, asc("lastModifiedDateTime"))).To(Equal(-1))
 	})
 
+	It("orders an extension property by type first, then by value", func() {
+		const field = "extensions.com.example.project.priority"
+		with := func(stored string) *searchmsg.Match {
+			return match(func(e *searchmsg.Entity) {
+				e.Extensions = map[string]string{"com.example.project.priority": stored}
+			})
+		}
+		three, ten := with("n:3"), with("n:10")
+		date := with("d:2026-01-01T00:00:00Z")
+		alt, hoch := with("s:Alt"), with("s:hoch")
+		flag := with("b:true")
+		list := with("N:[1,20]")
+		missing := match(func(e *searchmsg.Entity) {})
+
+		// by value within a type, the direction turns it around
+		Expect(search.CompareMatches(three, ten, asc(field))).To(Equal(-1))
+		Expect(search.CompareMatches(three, ten, desc(field))).To(Equal(1))
+		Expect(search.CompareMatches(alt, hoch, asc(field))).To(Equal(-1))
+		Expect(search.CompareMatches(alt, hoch, desc(field))).To(Equal(1))
+
+		// numbers, dates, strings, booleans, nothing: in both directions
+		for _, order := range [][]*searchsvc.SortProperty{asc(field), desc(field)} {
+			Expect(search.CompareMatches(ten, date, order)).To(Equal(-1))
+			Expect(search.CompareMatches(date, hoch, order)).To(Equal(-1))
+			Expect(search.CompareMatches(hoch, flag, order)).To(Equal(-1))
+			Expect(search.CompareMatches(flag, missing, order)).To(Equal(-1))
+			Expect(search.CompareMatches(missing, three, order)).To(Equal(1))
+		}
+
+		// a list counts with its smallest value, with its largest when descending
+		Expect(search.CompareMatches(list, three, asc(field))).To(Equal(-1))
+		Expect(search.CompareMatches(list, ten, desc(field))).To(Equal(-1))
+
+		// the prefix matches in any case, the names behind it do not
+		Expect(search.CompareMatches(three, ten, asc("Extensions.com.example.project.priority"))).To(Equal(-1))
+		Expect(search.CompareMatches(three, ten, asc("extensions.com.example.project.Priority"))).To(Equal(0))
+	})
+
 	It("sorts matches missing the field after those that have it, in both directions", func() {
 		has := match(func(e *searchmsg.Entity) {
 			e.Photo = &searchmsg.Photo{TakenDateTime: &timestamppb.Timestamp{Seconds: 100}}

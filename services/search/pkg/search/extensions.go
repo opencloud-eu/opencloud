@@ -1,11 +1,14 @@
 package search
 
 import (
+	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
+	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 )
 
@@ -24,7 +27,84 @@ const (
 	extensionNumber = "_n"
 	extensionDate   = "_d"
 	extensionBool   = "_b"
+	extensionGeo    = "_g"
+
+	// extensionStored names the field that keeps the properties the way the
+	// storage holds them. It is not searched: the typed fields answer a query,
+	// this one what a property is.
+	extensionStored = "stored_json"
 )
+
+// ExtensionStoredField is the index field that keeps the stored values.
+func ExtensionStoredField() string { return ExtensionsField + "." + extensionStored }
+
+// ExtensionsStored renders the properties for that field: a JSON object from
+// "<extensionName>.<property>" to the stored value, empty without properties.
+func ExtensionsStored(properties map[string]Extension) string {
+	stored := make(map[string]string, len(properties))
+	for key, property := range properties {
+		if extensionKey.MatchString(key) && property.Stored != "" {
+			stored[key] = property.Stored
+		}
+	}
+	if len(stored) == 0 {
+		return ""
+	}
+	out, err := json.Marshal(stored)
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// ExtensionsFromStored reads the properties back from that field.
+func ExtensionsFromStored(field any) map[string]Extension {
+	raw, ok := field.(string)
+	if !ok || raw == "" {
+		return nil
+	}
+	var stored map[string]string
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return nil
+	}
+	out := make(map[string]Extension, len(stored))
+	for key, value := range stored {
+		if e, ok := content.ExtensionOf(value); ok && extensionKey.MatchString(key) {
+			out[key] = e
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// StoredExtensions is what a search hit carries: "<extensionName>.<property>"
+// to the stored value.
+func StoredExtensions(field any) map[string]string {
+	properties := ExtensionsFromStored(field)
+	if len(properties) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(properties))
+	for key, property := range properties {
+		out[key] = property.Stored
+	}
+	return out
+}
+
+// ExtensionDocument is the extensions object of an index document: the typed
+// fields and the stored values, nil without properties.
+func ExtensionDocument(properties map[string]Extension) map[string]any {
+	fields := ExtensionIndexFields(properties)
+	if stored := ExtensionsStored(properties); stored != "" {
+		fields[extensionStored] = stored
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return fields
+}
 
 // extensionKey is "<extensionName>.<property>": at least two name segments, the
 // last segment is the property and takes no hyphen.
@@ -50,6 +130,7 @@ func ExtensionStringField(stem string) string { return stem + extensionString }
 func ExtensionNumberField(stem string) string { return stem + extensionNumber }
 func ExtensionDateField(stem string) string   { return stem + extensionDate }
 func ExtensionBoolField(stem string) string   { return stem + extensionBool }
+func ExtensionGeoField(stem string) string    { return stem + extensionGeo }
 
 // ExtensionLowercaseField is the lowercased sibling of the string field, values
 // match without regard to case like every other keyword.
@@ -57,17 +138,17 @@ func ExtensionLowercaseField(stem string) string {
 	return stem + extensionString + mapping.LowercaseSuffix
 }
 
-// ExtensionIndexFields turns extension values ("<extensionName>.<property>" to
-// a string, float64, bool or time.Time) into their typed index fields, named
-// relative to ExtensionsField. A value of another type or under a name that is
-// no extension key is left out.
-func ExtensionIndexFields(values map[string]any) map[string]any {
-	out := make(map[string]any, len(values))
-	for key, value := range values {
+// ExtensionIndexFields turns the extension properties into their typed index
+// fields, named relative to ExtensionsField. A value of another type than
+// string, float64, bool or time.Time, or under a name that is no extension key,
+// is left out.
+func ExtensionIndexFields(properties map[string]Extension) map[string]any {
+	out := make(map[string]any, len(properties))
+	for key, property := range properties {
 		if !extensionKey.MatchString(key) {
 			continue
 		}
-		switch v := value.(type) {
+		switch v := property.Value.(type) {
 		case string:
 			out[key+extensionString] = v
 			out[key+extensionString+mapping.LowercaseSuffix] = strings.ToLower(v)
@@ -77,75 +158,93 @@ func ExtensionIndexFields(values map[string]any) map[string]any {
 			out[key+extensionBool] = v
 		case time.Time:
 			out[key+extensionDate] = v.UTC()
+		case content.GeoPoint:
+			out[key+extensionGeo] = v
+		// a list is the same field with several values, an empty one has no field
+		case []string:
+			if len(v) == 0 {
+				continue
+			}
+			lower := make([]string, len(v))
+			for i := range v {
+				lower[i] = strings.ToLower(v[i])
+			}
+			out[key+extensionString] = v
+			out[key+extensionString+mapping.LowercaseSuffix] = lower
+		case []float64:
+			if len(v) > 0 {
+				out[key+extensionNumber] = v
+			}
+		case []bool:
+			if len(v) > 0 {
+				out[key+extensionBool] = v
+			}
+		case []time.Time:
+			if len(v) == 0 {
+				continue
+			}
+			utc := make([]time.Time, len(v))
+			for i := range v {
+				utc[i] = v[i].UTC()
+			}
+			out[key+extensionDate] = utc
 		}
 	}
 	return out
 }
 
-// ExtensionValuesOf reads extension values back from typed index fields named
-// relative to ExtensionsField, the inverse of ExtensionIndexFields. A date
-// comes back from both engines as an RFC 3339 string.
-func ExtensionValuesOf(fields map[string]any) map[string]any {
-	out := map[string]any{}
-	for name, value := range fields {
-		switch {
-		case strings.HasSuffix(name, extensionString):
-			if v, ok := value.(string); ok {
-				out[strings.TrimSuffix(name, extensionString)] = v
-			}
-		case strings.HasSuffix(name, extensionNumber):
-			if v, ok := value.(float64); ok {
-				out[strings.TrimSuffix(name, extensionNumber)] = v
-			}
-		case strings.HasSuffix(name, extensionBool):
-			if v, ok := value.(bool); ok {
-				out[strings.TrimSuffix(name, extensionBool)] = v
-			}
-		case strings.HasSuffix(name, extensionDate):
-			switch v := value.(type) {
-			case time.Time:
-				out[strings.TrimSuffix(name, extensionDate)] = v.UTC()
-			case string:
-				if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-					out[strings.TrimSuffix(name, extensionDate)] = t.UTC()
-				}
-			}
+// Extension is one open extension property, see content.Extension.
+type Extension = content.Extension
+
+// extensionFieldType answers the mapping type of a typed extension field by
+// its suffix, empty for any other field.
+func extensionFieldType(field string) string {
+	rest, ok := strings.CutPrefix(field, ExtensionsField+".")
+	if !ok {
+		return ""
+	}
+	for suffix, fieldType := range map[string]string{
+		extensionString: mapping.TypeKeyword,
+		extensionNumber: mapping.TypeNumeric,
+		extensionDate:   mapping.TypeDatetime,
+		extensionBool:   mapping.TypeBool,
+		extensionGeo:    mapping.TypeGeopoint,
+	} {
+		if stem, typed := strings.CutSuffix(rest, suffix); typed && extensionKey.MatchString(stem) {
+			return fieldType
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return ""
 }
 
-// Extension is one open extension property the way the storage holds it.
-type Extension struct {
-	// Value is a string, float64, bool or time.Time
-	Value any
-	// Searchable puts a string value among the ExtensionValues, where a search
-	// that names no property finds it. Other types take no part in it.
-	Searchable bool
-}
+// ResolveExtensionAggregations points every aggregation on an extension
+// property to the typed field its kind runs on, sub-aggregations included: a
+// metric and numeric ranges to the numbers, date ranges to the dates, terms to
+// the strings. The index does not know which type a property has, the
+// aggregation says which one it means. Any other aggregation stays as it is.
+func ResolveExtensionAggregations(opts []*searchsvc.AggregationOption) {
+	for _, opt := range opts {
+		ResolveExtensionAggregations(opt.GetSubAggregations())
 
-// SetExtensions writes the extension properties to the resource: every one as
-// a typed field, the searchable strings among the values as well. The index
-// does not keep which property is searchable, so the values are never derived
-// again from a resource that was read back from it.
-func (r *Resource) SetExtensions(properties map[string]Extension) {
-	r.Extensions = nil
-	r.ExtensionValues = nil
-	for key, property := range properties {
-		if !extensionKey.MatchString(key) {
+		stem, ok := ExtensionProperty(ResolveField(opt.GetField()))
+		if !ok {
 			continue
 		}
-		if r.Extensions == nil {
-			r.Extensions = map[string]any{}
-		}
-		r.Extensions[key] = property.Value
-		if v, ok := property.Value.(string); ok && property.Searchable {
-			r.ExtensionValues = append(r.ExtensionValues, v)
+		switch aggregation.KindOf(opt) {
+		case aggregation.KindMetric:
+			opt.Field = ExtensionNumberField(stem)
+		case aggregation.KindRange:
+			ranges, err := aggregation.ParseRanges(opt.GetField(), opt.GetBucketDefinition().GetRanges())
+			switch {
+			case err != nil:
+				// the validation names the range that is wrong
+			case len(ranges.Dates) > 0:
+				opt.Field = ExtensionDateField(stem)
+			default:
+				opt.Field = ExtensionNumberField(stem)
+			}
+		case aggregation.KindTerms:
+			opt.Field = ExtensionStringField(stem)
 		}
 	}
-	slices.Sort(r.ExtensionValues)
-	r.ExtensionValues = slices.Compact(r.ExtensionValues)
 }

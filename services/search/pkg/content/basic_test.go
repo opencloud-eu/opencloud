@@ -45,6 +45,42 @@ var _ = Describe("Basic", func() {
 			Expect(doc.MimeType).To(Equal(ri.MimeType))
 		})
 
+		It("reads the open extension properties with their types", func() {
+			ri := &storageProvider.ResourceInfo{
+				ArbitraryMetadata: &storageProvider.ArbitraryMetadata{
+					Metadata: map[string]string{
+						"http://opencloud.eu/ns/extensions/com.example.project/status":   "s:reviewed",
+						"http://opencloud.eu/ns/extensions/com.example.project/subject":  "s+:Akte",
+						"http://opencloud.eu/ns/extensions/com.example.project/priority": "n:3",
+						"http://opencloud.eu/ns/extensions/com.example.project/done":     "b:true",
+						"http://opencloud.eu/ns/extensions/com.example.project/due":      "d:2026-10-01T00:00:00Z",
+						"http://opencloud.eu/ns/extensions/com.example.project/labels":   `S+:["urgent","customer"]`,
+						"http://opencloud.eu/ns/extensions/com.example.project/sizes":    `N:[1,2.5]`,
+						// without a type, of an unknown type, in another namespace
+						"http://opencloud.eu/ns/extensions/com.example.project/legacy": "reviewed",
+						"http://opencloud.eu/ns/extensions/com.example.project/future": "x:1",
+						"http://example.org/ns/other":                                  "s:reviewed",
+						"tags":                                                         "a,b",
+					},
+				},
+			}
+
+			doc, err := basic.Extract(ctx, ri)
+
+			Expect(err).To(BeNil())
+			Expect(doc.Extensions).To(Equal(map[string]content.Extension{
+				"com.example.project.status":   {Value: "reviewed", Stored: "s:reviewed"},
+				"com.example.project.subject":  {Value: "Akte", Searchable: true, Stored: "s+:Akte"},
+				"com.example.project.priority": {Value: float64(3), Stored: "n:3"},
+				"com.example.project.done":     {Value: true, Stored: "b:true"},
+				"com.example.project.due":      {Value: time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC), Stored: "d:2026-10-01T00:00:00Z"},
+				"com.example.project.labels":   {Value: []string{"urgent", "customer"}, Searchable: true, Stored: `S+:["urgent","customer"]`},
+				"com.example.project.sizes":    {Value: []float64{1, 2.5}, Stored: `N:[1,2.5]`},
+			}))
+			Expect(doc.ExtensionValues).To(Equal([]string{"Akte", "customer", "urgent"}))
+			Expect(doc.Tags).To(Equal([]string{"a", "b"}))
+		})
+
 		It("adds tags", func() {
 			for _, data := range []struct {
 				tags   string

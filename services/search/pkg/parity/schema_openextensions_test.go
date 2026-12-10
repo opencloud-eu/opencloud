@@ -19,6 +19,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/internal/opensearchtest"
 	bleveEngine "github.com/opencloud-eu/opencloud/services/search/pkg/bleve"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
 	searchmapping "github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/opensearch"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -41,6 +42,10 @@ var _ = Describe("Open extensions on an existing index", func() {
 		project + "due":      plain(day(2026, time.October, 1)),
 		project + "done":     plain(true),
 		project + "note":     plain("2026-10-01T00:00:00Z"),
+		project + "site":     plain(content.GeoPoint{Lat: 52.5, Lon: 13.4}),
+		project + "labels":   plain([]string{"a", "b"}),
+		project + "sizes":    plain([]float64{1, 2.5}),
+		project + "dates":    plain([]time.Time{day(2026, time.January, 1), day(2028, time.January, 1)}),
 	}))
 	old := fixtureDoc("old.txt")
 
@@ -94,6 +99,7 @@ var _ = Describe("Open extensions on an existing index", func() {
 		got, err := backend.Get(context.Background(), doc.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Extensions).To(Equal(doc.Extensions))
+		expectHitCarriesStored(backend, doc)
 	})
 
 	It("OpenSearch takes them and reconciles again unchanged", func() {
@@ -130,7 +136,7 @@ var _ = Describe("Open extensions on an existing index", func() {
 
 		backend, err := opensearch.NewBackend(ctx, base, tc.Client(), log.NopLogger())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(mappings().Get("dynamic_templates").Array()).To(HaveLen(5))
+		Expect(mappings().Get("dynamic_templates").Array()).To(HaveLen(7))
 		Expect(mappings().Get("properties." + search.ExtensionValuesField + ".type").String()).To(Equal("keyword"))
 		fieldsInCode := countMappers(mappings().Get("properties"))
 
@@ -147,10 +153,11 @@ var _ = Describe("Open extensions on an existing index", func() {
 		Expect(property("priority_n")).To(Equal("double"))
 		Expect(property("due_d")).To(Equal("date"))
 		Expect(property("done_b")).To(Equal("boolean"))
+		Expect(property("site_g")).To(Equal("geo_point"))
 		// the string that reads like a date is a keyword, the template wins over date detection
 		Expect(property("note_s")).To(Equal("keyword"))
 		fieldsWithExtensions := countMappers(mappings().Get("properties"))
-		AddReportEntry("OpenSearch mappers", fmt.Sprintf("old index %d, code mapping %d, with 5 properties of one extension %d",
+		AddReportEntry("OpenSearch mappers", fmt.Sprintf("old index %d, code mapping %d, with 9 properties of one extension %d",
 			fieldsBefore, fieldsInCode, fieldsWithExtensions))
 
 		Expect(asks(backend, `extensions.com.example.project.priority>2`)).To(ConsistOf("a.txt"))
@@ -166,6 +173,7 @@ var _ = Describe("Open extensions on an existing index", func() {
 		got, err := again.Get(ctx, doc.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Extensions).To(Equal(doc.Extensions))
+		expectHitCarriesStored(again, doc)
 	})
 
 	It("OpenSearch refuses the whole document once the field limit of the index is reached", func() {
@@ -181,10 +189,11 @@ var _ = Describe("Open extensions on an existing index", func() {
 		backend, err := opensearch.NewBackend(ctx, base, tc.Client(), log.NopLogger())
 		Expect(err).NotTo(HaveOccurred())
 
-		// room for the extensions object, the three name segments and two properties
+		// room for the extensions object, the three name segments, the stored
+		// values and two properties
 		_, err = tc.Client().Indices.Settings.Put(ctx, opensearchgoAPI.SettingsPutReq{
 			Indices: []string{index},
-			Body:    strings.NewReader(`{"index": {"mapping": {"total_fields": {"limit": 110}}}}`),
+			Body:    strings.NewReader(`{"index": {"mapping": {"total_fields": {"limit": 111}}}}`),
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -205,6 +214,21 @@ var _ = Describe("Open extensions on an existing index", func() {
 		Expect(asks(backend, `name:fits.txt`)).To(ConsistOf("fits.txt"))
 	})
 })
+
+// expectHitCarriesStored holds a search hit to carrying the properties the way
+// the storage holds them
+func expectHitCarriesStored(e search.Engine, doc search.Resource) {
+	GinkgoHelper()
+	resp, err := run(e, `name:"`+doc.Name+`"`, nil, 0)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(resp.Matches).To(HaveLen(1))
+
+	want := map[string]string{}
+	for key, property := range doc.Extensions {
+		want[key] = property.Stored
+	}
+	Expect(resp.Matches[0].GetEntity().GetExtensions()).To(Equal(want))
+}
 
 // countMappers counts what OpenSearch counts against the field limit of an
 // index: every field and every object on the way to it.
