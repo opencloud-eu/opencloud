@@ -25,7 +25,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/appregistry"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/authprovider"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/authregistry"
-	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/datatx"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/gateway"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/groupprovider"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmcore"
