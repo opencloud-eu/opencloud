@@ -270,8 +270,8 @@ type GuestLinkAuth struct {
 
 // ClaimSpaceManagement holds the configuration for claim managed spaces
 type ClaimSpaceManagement struct {
-	Enabled bool     `yaml:"enabled" env:"OC_CLAIM_MANAGED_SPACES_ENABLED" desc:"Enables space management through OIDC claims." introductionVersion:"%%NEXT%%"`
-	Claim   string   `yaml:"claim" env:"PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME" desc:"The name of the claim used for space management." introductionVersion:"%%NEXT%%"`
-	Regexp  string   `yaml:"regexp" env:"PROXY_CLAIM_MANAGED_SPACES_REGEXP" desc:"The regular expression that extracts spaceid and role from a claim." introductionVersion:"%%NEXT%%"`
-	Mapping []string `yaml:"mapping" env:"PROXY_CLAIM_MANAGED_SPACES_MAPPING" desc:"(Optional) Mapping of oidc roles to OpenCloud space roles. Example: 'oidcroleA:viewer,oidcroleB:manager'" introductionVersion:"%%NEXT%%"`
+	Enabled bool     `yaml:"enabled" env:"OC_CLAIM_MANAGED_SPACES_ENABLED" desc:"Enables the management of project space memberships through an OIDC claim. When enabled, the claim is the only source of user memberships in project spaces: memberships that the claim doesn't name are removed, including manually added ones and the manager membership of the user who created a space. Group memberships aren't changed. The frontend service reads this setting too. See the documentation of the proxy service for details." introductionVersion:"%%NEXT%%"`
+	Claim   string   `yaml:"claim" env:"PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME" desc:"The name of the OIDC claim that holds the space assignments. Its value must be an array of strings or a single string. If the claim is missing, the user is removed from all project spaces." introductionVersion:"%%NEXT%%"`
+	Regexp  string   `yaml:"regexp" env:"PROXY_CLAIM_MANAGED_SPACES_REGEXP" desc:"A regular expression with exactly two capture groups that extracts the space ID and the role from each value of the claim. Values that don't match are ignored." introductionVersion:"%%NEXT%%"`
+	Mapping []string `yaml:"mapping" env:"PROXY_CLAIM_MANAGED_SPACES_MAPPING" desc:"Mapping of the role names in the claim to OpenCloud space roles, as a comma-separated list of 'claimrole:role' entries, for example 'read:spaceviewer,admin:manager'. If set, values with a role that isn't in the mapping are ignored. If not set, the claim must contain OpenCloud role names." introductionVersion:"%%NEXT%%"`
 }

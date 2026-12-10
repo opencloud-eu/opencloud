@@ -293,6 +293,54 @@ The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The
   claim_value: opencloudcloudGuest
 ```
 
+## Claim Managed Spaces
+
+The proxy can manage the members of project spaces through an OpenID Connect claim, for example when the identity provider already knows which users belong to which space.
+
+To enable it, set `OC_CLAIM_MANAGED_SPACES_ENABLED` to `true`. The `frontend` service reads the same variable and then tells clients like the web UI that space memberships are managed by the server, so that they block adding and removing members.
+
+The following settings say how to read the claim:
+
+- `PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME`: the name of the claim. Its value must be an array of strings or a single string.
+- `PROXY_CLAIM_MANAGED_SPACES_REGEXP`: a regular expression with exactly two capture groups. The first one extracts the space ID, the second one the role. The space ID is the part of the drive ID after the `$`. Values that don't match are ignored.
+- `PROXY_CLAIM_MANAGED_SPACES_MAPPING`: an optional mapping of the role names in the claim to OpenCloud space roles, for example `read:spaceviewer,write:spaceeditor,admin:manager`. Without a mapping, the claim must contain OpenCloud role names such as `spaceviewer`, `spaceeditor` or `manager`. With a mapping, values with a role that isn't in the mapping are ignored.
+
+The proxy checks these settings at startup and doesn't start if they are invalid. See the following `proxy.yaml` snippet for an example:
+
+```yaml
+claim_space_management:
+  enabled: true
+  claim: entitlements
+  regexp: "^urn:example:spaces:([a-z0-9-]+):([a-z]+)$"
+  mapping:
+    - read:spaceviewer
+    - write:spaceeditor
+    - admin:manager
+```
+
+### How it Works
+
+When a user who signed in with OpenID Connect sends a request, the proxy compares the user's memberships in all project spaces with the claim, using the service account. It
+
+- adds the user to each space that the claim names, with the role from the claim,
+- changes the role of the user in a space if it differs from the claim, and
+- removes the user from each project space that the claim doesn't name.
+
+If the claim names a space more than once, the role with the most permissions is used. A missing claim counts as empty, so the user is removed from all project spaces. If the claim is neither an array nor a string, the memberships don't change.
+
+The result is kept for 5 minutes per user. A change of the claim takes effect with the next request of the user. A change of a membership made in another way is reverted within 5 minutes, with the next request of the user. If a request to the gateway fails, the next request of the user tries again.
+
+Requests without OpenID Connect claims don't change memberships: signed URLs, app tokens and public links. Requests with basic authentication (`PROXY_ENABLE_BASIC_AUTH`) don't change memberships either.
+
+### Impacts
+
+When enabled, the claim is the only source of the user memberships of project spaces:
+
+- Users who were added to a project space in another way lose their membership unless the claim names the space. This includes memberships that existed before the feature was enabled.
+- A user who creates a project space becomes its manager, but loses that membership within 5 minutes unless the claim names the new space. To keep it, add the new space to the claim in the identity provider.
+- Group memberships of project spaces aren't changed.
+- Memberships of a user only change when that user sends a request. A user who no longer signs in keeps the memberships they had.
+
 ## Recommendations for Production Deployments
 
 In a production deployment, you want to have basic authentication (`PROXY_ENABLE_BASIC_AUTH`) disabled which is the default state. You also want to setup a firewall to only allow requests to the proxy service or the reverse proxy if you have one. Requests to the other services should be blocked by the firewall.
