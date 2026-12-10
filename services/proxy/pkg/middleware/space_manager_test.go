@@ -127,6 +127,8 @@ func TestSpaceManagerSkipsReconciliation(t *testing.T) {
 		{name: "no user", cfg: smConfig, claims: smClaims("spaces:a:manager")},
 		{name: "no OIDC claims", cfg: smConfig, userID: smUserID},
 		{name: "basic auth", cfg: smConfig, userID: smUserID, claims: map[string]any{oidc.PreferredUsername: "einstein"}, basicAuth: true},
+		{name: "claim is a number", cfg: smConfig, userID: smUserID, claims: map[string]any{smClaimName: 42.0}},
+		{name: "claim is an object", cfg: smConfig, userID: smUserID, claims: map[string]any{smClaimName: map[string]any{"a": "manager"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			smGateway(t)
@@ -230,6 +232,15 @@ func TestSpaceManagerReconciles(t *testing.T) {
 			expect: func(gwc *cs3mocks.GatewayAPIClient) {
 				gwc.On("RemoveShare", mock.Anything, isRemove("a")).
 					Return(&collaboration.RemoveShareResponse{Status: smOK}, nil).Once()
+			},
+		},
+		{
+			name:   "accepts a single string as claim",
+			spaces: []*provider.StorageSpace{smSpace("a", map[string]*provider.ResourcePermissions{})},
+			claims: map[string]any{smClaimName: "spaces:a:spaceeditor"},
+			expect: func(gwc *cs3mocks.GatewayAPIClient) {
+				gwc.On("CreateShare", mock.Anything, isCreate("a", conversions.RoleSpaceEditor)).
+					Return(&collaboration.CreateShareResponse{Status: smOK}, nil).Once()
 			},
 		},
 		{

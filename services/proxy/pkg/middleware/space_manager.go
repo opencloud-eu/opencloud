@@ -223,9 +223,17 @@ func (csm *claimSpaceManager) getSpaceAssignments(ctx context.Context) map[strin
 		return nil
 	}
 
-	values, ok := claims[csm.claimName].([]any)
-	if !ok {
-		csm.logger.Error().Str("claimname", csm.claimName).Str("type", fmt.Sprintf("%T", claims[csm.claimName])).Msg("configured claim is not an array")
+	var values []any
+	switch v := claims[csm.claimName].(type) {
+	case nil:
+		csm.logger.Debug().Str("claimname", csm.claimName).Msg("configured claim is missing, treating it as empty")
+	case []any:
+		values = v
+	case string:
+		values = []any{v}
+	default:
+		csm.logger.Error().Str("claimname", csm.claimName).Str("type", fmt.Sprintf("%T", v)).Msg("configured claim is neither an array nor a string, skipping reconciliation")
+		return nil
 	}
 
 	assignments := make(map[string]string)
