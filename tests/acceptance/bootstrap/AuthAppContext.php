@@ -24,6 +24,7 @@ use TestHelpers\BehatHelper;
 use TestHelpers\AuthAppHelper;
 use Behat\Step\Given;
 use Behat\Step\When;
+use PHPUnit\Framework\Assert;
 
 require_once 'bootstrap.php';
 
@@ -32,6 +33,8 @@ require_once 'bootstrap.php';
  */
 class AuthAppContext implements Context {
 	private FeatureContext $featureContext;
+	private AuthContext $authContext;
+	private string $lastCreatedAppToken = '';
 
 	/**
 	 * @BeforeScenario
@@ -45,6 +48,7 @@ class AuthAppContext implements Context {
 		$environment = $scope->getEnvironment();
 		// Get all the contexts you need in this context
 		$this->featureContext = BehatHelper::getContext($scope, $environment, 'FeatureContext');
+		$this->authContext = BehatHelper::getContext($scope, $environment, 'AuthContext');
 	}
 
 	/**
@@ -106,6 +110,7 @@ class AuthAppContext implements Context {
 			["expiry" => $expiration]
 		);
 		$this->featureContext->theHTTPStatusCodeShouldBe(200, "", $response);
+		$this->lastCreatedAppToken = $this->featureContext->getJsonDecodedResponse($response)["token"];
 	}
 
 	/**
@@ -151,6 +156,32 @@ class AuthAppContext implements Context {
 			"Failed creating auth-app token\n"
 			. "HTTP status code 200 is not the expected value " . $response->getStatusCode(),
 			$response
+		);
+		$this->lastCreatedAppToken = $this->featureContext->getJsonDecodedResponse($response)["token"];
+	}
+
+	/**
+	 *
+	 * @param string $user
+	 * @param string $destination
+	 *
+	 * @return void
+	 */
+	#[When('user :user creates folder :destination using the last created app token')]
+	public function userCreatesFolderUsingTheLastCreatedAppToken(string $user, string $destination): void {
+		// basic auth with the app token: the default request helpers would log in with it to get a bearer token
+		Assert::assertNotEmpty(
+			$this->lastCreatedAppToken,
+			"No app token was stored by an earlier step, see the steps that set lastCreatedAppToken"
+		);
+		$user = $this->featureContext->getActualUsername($user);
+		$this->featureContext->setResponse(
+			$this->authContext->sendRequest(
+				"/dav/files/$user/" . \ltrim($destination, "/"),
+				"MKCOL",
+				null,
+				$this->authContext->createBasicAuthHeader($user, $this->lastCreatedAppToken),
+			)
 		);
 	}
 
