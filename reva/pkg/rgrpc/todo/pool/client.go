@@ -32,7 +32,6 @@ import (
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	permissions "github.com/cs3org/go-cs3apis/cs3/permissions/v1beta1"
-	preferences "github.com/cs3org/go-cs3apis/cs3/preferences/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
@@ -115,12 +114,6 @@ func GetOCMInviteManagerClient(id string, opts ...Option) (invitepb.InviteAPICli
 // GetPublicShareProviderClient returns a new PublicShareProviderClient.
 func GetPublicShareProviderClient(id string, opts ...Option) (link.LinkAPIClient, error) {
 	selector, _ := SharingLinkSelector(id, opts...)
-	return selector.Next()
-}
-
-// GetPreferencesClient returns a new PreferencesClient.
-func GetPreferencesClient(id string, opts ...Option) (preferences.PreferencesAPIClient, error) {
-	selector, _ := PreferencesSelector(id, opts...)
 	return selector.Next()
 }
 

@@ -36,7 +36,6 @@ import (
 	ocmInvite "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmProvider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	permissions "github.com/cs3org/go-cs3apis/cs3/permissions/v1beta1"
-	preferences "github.com/cs3org/go-cs3apis/cs3/preferences/v1beta1"
 	sharingCollaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	sharingLink "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	sharingOCM "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
@@ -260,16 +259,6 @@ func SharingLinkSelector(id string, options ...Option) (*Selector[sharingLink.Li
 		"SharingLinkSelector",
 		id,
 		sharingLink.NewLinkAPIClient,
-		options...,
-	), nil
-}
-
-// PreferencesSelector returns a Selector[preferences.PreferencesAPIClient].
-func PreferencesSelector(id string, options ...Option) (*Selector[preferences.PreferencesAPIClient], error) {
-	return GetSelector[preferences.PreferencesAPIClient](
-		"PreferencesSelector",
-		id,
-		preferences.NewPreferencesAPIClient,
 		options...,
 	), nil
 }

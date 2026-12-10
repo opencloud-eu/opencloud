@@ -45,7 +45,6 @@ type config struct {
 	ApplicationAuthEndpoint       string `mapstructure:"applicationauthsvc"`
 	StorageRegistryEndpoint       string `mapstructure:"storageregistrysvc"`
 	AppRegistryEndpoint           string `mapstructure:"appregistrysvc"`
-	PreferencesEndpoint           string `mapstructure:"preferencessvc"`
 	UserShareProviderEndpoint     string `mapstructure:"usershareprovidersvc"`
 	PublicShareProviderEndpoint   string `mapstructure:"publicshareprovidersvc"`
 	OCMShareProviderEndpoint      string `mapstructure:"ocmshareprovidersvc"`
@@ -88,7 +87,6 @@ func (c *config) init() {
 	c.ApplicationAuthEndpoint = sharedconf.GetGatewaySVC(c.ApplicationAuthEndpoint)
 	c.StorageRegistryEndpoint = sharedconf.GetGatewaySVC(c.StorageRegistryEndpoint)
 	c.AppRegistryEndpoint = sharedconf.GetGatewaySVC(c.AppRegistryEndpoint)
-	c.PreferencesEndpoint = sharedconf.GetGatewaySVC(c.PreferencesEndpoint)
 	c.UserShareProviderEndpoint = sharedconf.GetGatewaySVC(c.UserShareProviderEndpoint)
 	c.PublicShareProviderEndpoint = sharedconf.GetGatewaySVC(c.PublicShareProviderEndpoint)
 	c.OCMShareProviderEndpoint = sharedconf.GetGatewaySVC(c.OCMShareProviderEndpoint)

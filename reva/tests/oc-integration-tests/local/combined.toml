@@ -24,7 +24,6 @@ tls_mode = "insecure"
 enabled = true
 
 [grpc.services.gateway]
-#preferencessvc = "localhost:18000"
 #userprovidersvc = "localhost:18000"
 #groupprovidersvc = "localhost:18000"
 # other
