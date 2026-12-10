@@ -473,6 +473,8 @@ Fixtures:
 | RANGE-21 | `mtime:>2021-01-01` | no match | no match | no match | ✅ |
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
+| RANGE-24 | `NOT Mtime:yesterday` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
+| RANGE-25 | `NOT Mtime:today` | ancient.txt | ancient.txt | ancient.txt | ✅ |
 
 ### dateequality
 

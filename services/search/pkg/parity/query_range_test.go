@@ -40,6 +40,9 @@ func rangeGroup() queryGroup {
 			// the KQL range operator .. is not supported
 			{id: 22, query: `size:50..500`},
 			{id: 23, query: `mtime:2019-01-01..2020-12-31`},
+			// a date keyword is one restriction, NOT negates all of it
+			{id: 24, query: `NOT Mtime:yesterday`, want: []string{"small.txt", "big.txt", "ancient.txt"}},
+			{id: 25, query: `NOT Mtime:today`, want: []string{"ancient.txt"}},
 		},
 	}
 }

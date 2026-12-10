@@ -145,8 +145,13 @@ func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, e
 	}, nil
 }
 
-func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]ast.Node, error) {
+func buildNaturalLanguageDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNode, error) {
 	b, err := base(text, pos)
+	if err != nil {
+		return nil, err
+	}
+
+	operator, err := toNode[*ast.OperatorNode](o)
 	if err != nil {
 		return nil, err
 	}
@@ -161,22 +166,13 @@ func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]a
 		return nil, err
 	}
 
-	return []ast.Node{
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *from,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: ">="},
-		},
-		&ast.OperatorNode{Value: BoolAND},
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *to,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: "<="},
-		},
+	return &ast.DateTimeNode{
+		Base:     b,
+		Key:      key,
+		Operator: operator,
+		Value:    *from,
+		Until:    *to,
 	}, nil
-
 }
 
 func buildBooleanNode(k, v any, text []byte, pos position) (*ast.BooleanNode, error) {

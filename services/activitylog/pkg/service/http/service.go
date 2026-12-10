@@ -328,6 +328,10 @@ func (s *svc) getFilters(query string) (*provider.ResourceId, int, func(activity
 				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
 					return a.Timestamp.After(v.Value)
 				})
+			case ":", "=":
+				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
+					return !a.Timestamp.Before(v.Value) && !a.Timestamp.After(v.Until)
+				})
 			}
 		case *ast.OperatorNode:
 			if v.Value != "AND" {
