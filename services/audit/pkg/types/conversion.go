@@ -1,7 +1,6 @@
 package types
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 
 	group "github.com/cs3org/go-cs3apis/cs3/identity/group/v1beta1"
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 
@@ -95,7 +95,7 @@ func LinkCreated(ev events.LinkCreated) AuditEventShareCreated {
 func ShareUpdated(ev events.ShareUpdated) AuditEventShareUpdated {
 	uid := ev.Sharer.OpaqueId
 	with, typ := extractGrantee(ev.GranteeUserID, ev.GranteeGroupID)
-	base := BasicAuditEvent(uid, formatTime(ev.MTime), MessageShareUpdated(uid, ev.ShareID.OpaqueId, ev.Updated), updateType(ev.Updated))
+	base := BasicAuditEvent(uid, formatTime(ev.MTime), MessageShareUpdated(uid, ev.ShareID.GetOpaqueId(), shareUpdatedFields(ev)), updateAction(shareUpdatedFieldList(ev)...))
 	return AuditEventShareUpdated{
 		AuditEventSharing: SharingAuditEvent(ev.ShareID.GetOpaqueId(), ev.ItemID.OpaqueId, uid, base),
 		ShareOwner:        uid,
@@ -115,7 +115,7 @@ func ShareUpdated(ev events.ShareUpdated) AuditEventShareUpdated {
 func LinkUpdated(ev events.LinkUpdated) AuditEventShareUpdated {
 	uid := ev.Sharer.OpaqueId
 	with, typ := "", _linktype
-	base := BasicAuditEvent(uid, formatTime(ev.MTime), MessageLinkUpdated(uid, ev.ShareID.GetOpaqueId(), ev.FieldUpdated), updateType(ev.FieldUpdated))
+	base := BasicAuditEvent(uid, formatTime(ev.MTime), MessageLinkUpdated(uid, ev.ShareID.GetOpaqueId(), ev.FieldUpdated), updateAction(ev.FieldUpdated))
 	return AuditEventShareUpdated{
 		AuditEventSharing: SharingAuditEvent(ev.ShareID.GetOpaqueId(), ev.ItemID.OpaqueId, uid, base),
 		ShareOwner:        uid,
@@ -181,14 +181,17 @@ func ReceivedShareUpdated(ev events.ReceivedShareUpdated) AuditEventReceivedShar
 	with, typ := extractGrantee(ev.GranteeUserID, ev.GranteeGroupID)
 	itemID := ev.ItemID.GetOpaqueId()
 
-	msg, utype := "", ""
+	var msg, utype string
 	switch ev.State {
-	case "SHARE_STATE_ACCEPTED":
+	case collaboration.ShareState_SHARE_STATE_ACCEPTED.String():
 		msg = MessageShareAccepted(with, sid, uid)
 		utype = ActionShareAccepted
-	case "SHARE_STATE_DECLINED":
+	case collaboration.ShareState_SHARE_STATE_REJECTED.String():
 		msg = MessageShareDeclined(with, sid, uid)
 		utype = ActionShareDeclined
+	default:
+		msg = MessageShareStateChanged(with, sid, uid, ev.State)
+		utype = ActionShareStateChanged
 	}
 	base := BasicAuditEvent(with, formatTime(ev.MTime), msg, utype)
 	return AuditEventReceivedShareUpdated{
@@ -552,24 +555,37 @@ func formatTime(t *types.Timestamp) string {
 	return time.Unix(int64(t.Seconds), int64(t.Nanos)).UTC().Format(time.RFC3339)
 }
 
-func updateType(u string) string {
-	switch u {
-	case "permissions":
-		return ActionSharePermissionUpdated
-	case "displayname":
-		return ActionShareDisplayNameUpdated
-	case "TYPE_PERMISSIONS":
-		return ActionSharePermissionUpdated
-	case "TYPE_DISPLAYNAME":
-		return ActionShareDisplayNameUpdated
-	case "TYPE_PASSWORD":
-		return ActionSharePasswordUpdated
-	case "TYPE_EXPIRATION":
-		return ActionShareExpirationUpdated
-	default:
-		fmt.Println("Unknown update type", u)
-		return ""
+// shareUpdatedFieldList returns the fields a share update changed. The
+// events carry them in UpdateMask, Updated is only set by older emitters.
+func shareUpdatedFieldList(ev events.ShareUpdated) []string {
+	if ev.Updated != "" {
+		return []string{ev.Updated}
 	}
+	return ev.UpdateMask
+}
+
+// shareUpdatedFields returns the fields a share update changed, for the message.
+func shareUpdatedFields(ev events.ShareUpdated) string {
+	return strings.Join(shareUpdatedFieldList(ev), ", ")
+}
+
+// updateAction returns the action of a share or link update: the one of the
+// first field it knows, or ActionShareUpdated, so that the action is never
+// empty.
+func updateAction(fields ...string) string {
+	for _, f := range fields {
+		switch f {
+		case "permissions", "TYPE_PERMISSIONS":
+			return ActionSharePermissionUpdated
+		case "displayname", "TYPE_DISPLAYNAME":
+			return ActionShareDisplayNameUpdated
+		case "TYPE_PASSWORD":
+			return ActionSharePasswordUpdated
+		case "expiration", "TYPE_EXPIRATION":
+			return ActionShareExpirationUpdated
+		}
+	}
+	return ActionShareUpdated
 }
 
 // normalizeString tries to create a somewhat stable string
