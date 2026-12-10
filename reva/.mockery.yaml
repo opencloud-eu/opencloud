@@ -4,9 +4,6 @@ dir: "{{.InterfaceDir}}/mocks"
 mockname: "{{.InterfaceName}}"
 outpkg: "mocks"
 packages:
-    github.com/opencloud-eu/reva/v3/pkg/events:
-        interfaces:
-            Stream:
     github.com/opencloud-eu/reva/v3/pkg/events/raw:
         interfaces:
             Stream:
