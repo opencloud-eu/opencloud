@@ -45,6 +45,8 @@ To disable the protection, set one of the two values to `0`.
 
 The failed attempts are kept in a store, which is configured with the `STORAGE_PUBLICLINK_STORE_*` settings. By default, this is the `nats-js-kv` store that the other services use as well. When the service is scaled, all instances must use the same store, so that they count together.
 
+The entries in the store expire on their own: the entry of a link is removed one time gap after the last failed attempt for it was stored.
+
 Public links without a password don't use the store, and stay accessible when it can't be reached. As long as the store can't be read, public links with a password are not accessible, and requests that send a password are answered with `429 Too Many Requests`, also for a link without a password: the check of a password is registered in the store before the link is looked up, and only the lookup tells whether the link has a password.
 
 A failed attempt that can't be written to the store is counted in the memory of the instance that received it, until it can be stored together with a later attempt, or until it is older than the time gap. So while the store can be read but not written, each instance enforces the limit on its own, and an instance that is restarted forgets the attempts it had in memory.
