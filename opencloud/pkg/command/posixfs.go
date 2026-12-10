@@ -97,7 +97,10 @@ the command is aborted with an error before performing any scanning.`,
 				return err
 			}
 
-			storageRoot := cfg.Drivers.Posix.Root
+			storageRoot, err := filepath.Abs(cfg.Drivers.Posix.Root)
+			if err != nil {
+				return fmt.Errorf("failed to make the posixfs root %q absolute: %w", cfg.Drivers.Posix.Root, err)
+			}
 			paths := []string{storageRoot}
 			if len(args) > 0 {
 				paths = []string{}
@@ -436,8 +439,11 @@ func findStorageRoot(path string) (string, error) {
 
 func isStorageRoot(dir string) bool {
 	indexesPath := filepath.Join(dir, "indexes")
-	if info, err := os.Stat(indexesPath); err != nil || !info.IsDir() {
-		return false
+	// the driver creates these indexes, a user directory named indexes has neither
+	for _, index := range []string{indexesPath, filepath.Join(indexesPath, "by-type"), filepath.Join(indexesPath, "by-user-id")} {
+		if info, err := os.Stat(index); err != nil || !info.IsDir() {
+			return false
+		}
 	}
 	id, err := xattr.Get(indexesPath, prefixes.IDAttr)
 	return err != nil || len(id) == 0
@@ -469,7 +475,10 @@ func checkStorageRoot(configured string, paths []string) error {
 	if _, err := os.Stat(configured); err != nil {
 		return fmt.Errorf("the configured posixfs root '%s' is not accessible: %w", configured, err)
 	}
-	configured = filepath.Clean(configured)
+	configured, err := filepath.Abs(configured)
+	if err != nil {
+		return err
+	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("'%s' is not an absolute path", path)
@@ -492,10 +501,14 @@ func isSpaceRoot(path string) bool {
 	return spaceIDOf(path) != ""
 }
 
-// spaceIDOf returns the space ID attribute of the given path, or "" if it has none
+// spaceIDOf returns the space ID of the given path if it is a space root, or ""
 func spaceIDOf(path string) string {
 	spaceID, err := xattr.Get(path, prefixes.SpaceIDAttr)
 	if err != nil {
+		return ""
+	}
+	// every node in a space has the space ID, but only the root has it as its node ID
+	if id, err := xattr.Get(path, prefixes.IDAttr); err != nil || string(id) != string(spaceID) {
 		return ""
 	}
 	return string(spaceID)
@@ -543,13 +556,17 @@ func processPosixFsResources(paths []string,
 		case path == rootPath:
 			// the path templates decide where the spaces are, so look for them
 			// instead of assuming the default users/ and projects/ directories.
-			// The trailing separator makes WalkDir follow a symlinked root.
-			walkRoot := path + string(filepath.Separator)
 			// a copy of a space, e.g. in a backup directory, has the same
 			// space ID, so collect the spaces first and skip duplicates
 			spaceIDs := []string{}
 			spacesByID := map[string][]string{}
-			err := filepath.WalkDir(walkRoot, func(p string, d os.DirEntry, err error) error {
+			// WalkDir does not follow symlinks, so walk a symlinked directory
+			// (e.g. users -> /mnt/disk2/users) on its own. Only follow links
+			// out of the storage, a link inside it is an alias.
+			realRoot, _ := filepath.EvalSymlinks(rootPath)
+			seen := map[string]bool{}
+			var walk func(dir string) error
+			visit := func(p string, d os.DirEntry, err error) error {
 				if err != nil {
 					logFailure("error reading '%s': %v", p, err)
 					errors = append(errors, err)
@@ -558,10 +575,26 @@ func processPosixFsResources(paths []string,
 					}
 					return nil
 				}
+				p = filepath.Clean(p)
+				if d.Type()&os.ModeSymlink != 0 {
+					target, err := filepath.EvalSymlinks(p)
+					if err != nil || seen[target] {
+						return nil
+					}
+					if in, _ := filepathx.IsSameOrContainedBy(realRoot, target); in {
+						return nil
+					}
+					if info, err := os.Stat(target); err != nil || !info.IsDir() {
+						return nil
+					}
+					seen[target] = true
+					// the trailing separator makes WalkDir follow the link
+					return walk(p + string(filepath.Separator))
+				}
 				if !d.IsDir() {
 					return nil
 				}
-				if p != walkRoot && (isStorageInternal(ignorer, p) || isPurgeTombstone(ignorer, p)) {
+				if p != rootPath && (isStorageInternal(ignorer, p) || isPurgeTombstone(ignorer, p)) {
 					return filepath.SkipDir
 				}
 				if id := spaceIDOf(p); id != "" {
@@ -573,7 +606,7 @@ func processPosixFsResources(paths []string,
 				}
 				// a space can contain a directory named indexes, so look for
 				// nested storages only outside of spaces
-				if p != walkRoot && isStorageRoot(p) {
+				if p != rootPath && isStorageRoot(p) {
 					return filepath.SkipDir
 				}
 				// every space keeps its metadata in this directory, so this
@@ -588,7 +621,10 @@ func processPosixFsResources(paths []string,
 					return filepath.SkipDir
 				}
 				return nil
-			})
+			}
+			walk = func(dir string) error { return filepath.WalkDir(dir, visit) }
+			// The trailing separator makes WalkDir follow a symlinked root.
+			err := walk(path + string(filepath.Separator))
 			if err != nil {
 				return errors
 			}
