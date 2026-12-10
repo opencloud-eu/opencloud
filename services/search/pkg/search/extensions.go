@@ -93,6 +93,16 @@ func StoredExtensions(field any) map[string]string {
 	return out
 }
 
+// StoredOnly keeps of an extensions object only the stored values, for an
+// index that takes no further field.
+func StoredOnly(extensions map[string]any) map[string]any {
+	stored, ok := extensions[extensionStored]
+	if !ok {
+		return map[string]any{}
+	}
+	return map[string]any{extensionStored: stored}
+}
+
 // ExtensionDocument is the extensions object of an index document: the typed
 // fields and the stored values, nil without properties.
 func ExtensionDocument(properties map[string]Extension) map[string]any {

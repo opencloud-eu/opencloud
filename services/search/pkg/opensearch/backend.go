@@ -298,16 +298,31 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		return fmt.Errorf("failed to marshal the update: %w", err)
 	}
 
-	_, err = b.client.Update(ctx, opensearchgoAPI.UpdateReq{
-		Index:      b.index,
-		DocumentID: id,
-		Body:       bytes.NewReader(body),
-		Params: opensearchgoAPI.UpdateParams{
-			Refresh:         "wait_for",
-			RetryOnConflict: new(updateRetries),
-		},
-	})
+	send := func(body []byte) error {
+		_, err := b.client.Update(ctx, opensearchgoAPI.UpdateReq{
+			Index:      b.index,
+			DocumentID: id,
+			Body:       bytes.NewReader(body),
+			Params: opensearchgoAPI.UpdateParams{
+				Refresh:         "wait_for",
+				RetryOnConflict: new(updateRetries),
+			},
+		})
+		return err
+	}
+	err = send(body)
 	var structErr *opensearchgo.StructError
+	if script, ok := update["script"].(osu.BodyParamScript); ok && errors.As(err, &structErr) && overFieldLimit(structErr.Err.Reason) {
+		// the index takes no further field: the stored values go in, the
+		// typed fields of the properties do not
+		extensions, _ := script.Params["extensions"].(map[string]any)
+		script.Params["extensions"] = search.StoredOnly(extensions)
+		body, err = json.Marshal(map[string]any{"script": script})
+		if err != nil {
+			return fmt.Errorf("failed to marshal the update: %w", err)
+		}
+		err = send(body)
+	}
 	switch {
 	case errors.As(err, &structErr) && structErr.Err.Type == "document_missing_exception":
 		return fmt.Errorf("document with id %s: %w", id, search.ErrResourceNotFound)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 	"sync"
@@ -227,14 +228,10 @@ func (b *Batch) Push() error {
 	}()
 
 	var bulkOperations []map[string]any
-	pushBulkOperations := func() error {
-		if len(bulkOperations) == 0 {
-			return nil
-		}
-		defer func() { bulkOperations = nil }()
-
+	var bulk func(operations []map[string]any) error
+	bulk = func(operations []map[string]any) error {
 		var body strings.Builder
-		for _, operation := range bulkOperations {
+		for _, operation := range operations {
 			part, err := json.Marshal(operation)
 			if err != nil {
 				return fmt.Errorf("failed to marshal bulk operation: %w", err)
@@ -252,23 +249,48 @@ func (b *Batch) Push() error {
 			return fmt.Errorf("failed to execute bulk operations: %w", err)
 		case resp.Errors:
 			var failed []opensearchgoAPI.BulkRespItem
-			for _, item := range resp.Items {
+			// a document that brings a field too many is refused as a whole,
+			// it goes in again with fewer of its extension fields: the file
+			// has to stay findable by everything else
+			var again []map[string]any
+			for i, item := range resp.Items {
 				for _, result := range item {
-					if result.Error != nil {
-						failed = append(failed, result)
+					if result.Error == nil {
+						continue
 					}
+					if overFieldLimit(result.Error.Reason) && 2*i+1 < len(operations) {
+						if reduced, ok := withFewerExtensionFields(operations[2*i+1]); ok {
+							b.log.Warn().Str("id", result.ID).Msg("the search index has reached its field limit, the extension properties of the resource are not searchable by name")
+							again = append(again, operations[2*i], reduced)
+							continue
+						}
+					}
+					failed = append(failed, result)
 				}
 			}
 
-			failures, err := json.Marshal(failed)
-			if err != nil {
-				return fmt.Errorf("failed to marshal bulk failures: %w", err)
+			var errs []error
+			if len(again) > 0 {
+				errs = append(errs, bulk(again))
 			}
-
-			return fmt.Errorf("failed to execute bulk operations, failures: %s", failures)
+			if len(failed) > 0 {
+				failures, err := json.Marshal(failed)
+				if err != nil {
+					return fmt.Errorf("failed to marshal bulk failures: %w", err)
+				}
+				errs = append(errs, fmt.Errorf("failed to execute bulk operations, failures: %s", failures))
+			}
+			return errors.Join(errs...)
 		}
 
 		return nil
+	}
+	pushBulkOperations := func() error {
+		if len(bulkOperations) == 0 {
+			return nil
+		}
+		defer func() { bulkOperations = nil }()
+		return bulk(bulkOperations)
 	}
 
 	// keep the order of operations in the batch intact,
@@ -306,4 +328,28 @@ func (b *Batch) withSizeLimit(f func() error) error {
 	}
 
 	return nil
+}
+
+// overFieldLimit reports whether OpenSearch refused a document because it
+// would take the mapping of the index beyond index.mapping.total_fields.limit.
+func overFieldLimit(reason string) bool {
+	return strings.Contains(reason, "Limit of total fields")
+}
+
+// withFewerExtensionFields takes extension fields off a document that the
+// index refused: first the typed fields of the properties, the stored values
+// stay, then the extensions as a whole. ok is false when there is nothing left
+// to take off.
+func withFewerExtensionFields(doc map[string]any) (map[string]any, bool) {
+	extensions, ok := doc[search.ExtensionsField].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	reduced := maps.Clone(doc)
+	if stored := search.StoredOnly(extensions); len(stored) > 0 && len(stored) < len(extensions) {
+		reduced[search.ExtensionsField] = stored
+		return reduced, true
+	}
+	delete(reduced, search.ExtensionsField)
+	return reduced, true
 }

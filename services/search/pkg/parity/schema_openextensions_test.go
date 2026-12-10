@@ -176,7 +176,7 @@ var _ = Describe("Open extensions on an existing index", func() {
 		expectHitCarriesStored(again, doc)
 	})
 
-	It("OpenSearch refuses the whole document once the field limit of the index is reached", func() {
+	It("OpenSearch keeps a file findable when its index takes no further field", func() {
 		ctx := context.Background()
 		tc := opensearchtest.NewDefaultTestClient(GinkgoTB(), openSearchClient)
 		base := "opencloud-test-engine-parity-openextensions-limit"
@@ -190,7 +190,8 @@ var _ = Describe("Open extensions on an existing index", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// room for the extensions object, the three name segments, the stored
-		// values and two properties
+		// values and two properties. OpenSearch refuses a document that brings
+		// one field more as a whole.
 		_, err = tc.Client().Indices.Settings.Put(ctx, opensearchgoAPI.SettingsPutReq{
 			Indices: []string{index},
 			Body:    strings.NewReader(`{"index": {"mapping": {"total_fields": {"limit": 111}}}}`),
@@ -204,14 +205,35 @@ var _ = Describe("Open extensions on an existing index", func() {
 		Expect(backend.Upsert(fits.ID, fits)).To(Succeed())
 
 		tooMany := fixtureDoc("toomany.txt", withExtensions(map[string]search.Extension{
+			project + "one":   plain(float64(1)),
 			project + "three": plain(float64(3)),
+			project + "title": searchable("Akte"),
 		}))
-		err = backend.Upsert(tooMany.ID, tooMany)
-		AddReportEntry("upsert beyond the limit", fmt.Sprintf("%v", err))
+		Expect(backend.Upsert(tooMany.ID, tooMany)).To(Succeed())
 		tc.Require.IndicesRefresh([]string{index}, nil)
 
-		AddReportEntry("found by name afterwards", fmt.Sprintf("%v", asks(backend, `name:toomany.txt`)))
+		// the file is there, with what it is and with its searchable values
+		Expect(asks(backend, `name:toomany.txt`)).To(ConsistOf("toomany.txt"))
+		Expect(asks(backend, `extensions:akte`)).To(ConsistOf("toomany.txt"))
+		got, err := backend.Get(ctx, tooMany.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Extensions).To(Equal(tooMany.Extensions))
+		// its properties are not searchable by name, not even the ones the index knows
+		Expect(asks(backend, `extensions.com.example.project.three>2`)).To(BeEmpty())
+		Expect(asks(backend, `extensions.com.example.project.one:1`)).To(ConsistOf("fits.txt"))
+
+		// a metadata update that brings a field too many
+		more := map[string]search.Extension{
+			project + "one":  plain(float64(5)),
+			project + "four": plain(float64(4)),
+		}
+		Expect(backend.Update(ctx, fits.ID, search.MetadataUpdate{Extensions: &more})).To(Succeed())
+		tc.Require.IndicesRefresh([]string{index}, nil)
 		Expect(asks(backend, `name:fits.txt`)).To(ConsistOf("fits.txt"))
+		got, err = backend.Get(ctx, fits.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Extensions).To(Equal(more))
+		Expect(asks(backend, `extensions.com.example.project.one:1`)).To(BeEmpty())
 	})
 })
 
