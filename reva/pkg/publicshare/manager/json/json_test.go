@@ -400,6 +400,28 @@ var _ = Describe("Json", func() {
 				client.AssertNumberOfCalls(GinkgoT(), "Stat", 0)
 			})
 
+			It("fails closed when the caller's deadline has passed but its context is not cancelled yet", func() {
+				user2 := &userpb.UserId{Idp: "https://localhost:9200", OpaqueId: "einstein"}
+				seedShares(tmpFile.Name(), []shareSpec{
+					{ID: "own-1", Token: "t-own-1", Creator: user1.Id, StorageID: "storageid", SpaceID: "space-own", OpaqueID: "oown"},
+					{ID: "foreign-1", Token: "t-f1", Creator: user2, StorageID: "storageid", SpaceID: "space-x", OpaqueID: "o1"},
+				})
+
+				client.On("Stat", mock.Anything, mock.Anything).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info:   &providerv1beta1.ResourceInfo{PermissionSet: &providerv1beta1.ResourcePermissions{ListGrants: true}},
+				}, nil)
+
+				// The state of a context whose deadline has passed while its timer
+				// hasn't fired yet, as on a busy machine: there is no budget left,
+				// even though the context itself isn't cancelled.
+				shares, err := m.ListPublicShares(pastDeadlineContext{ctx}, user1, nil, false)
+
+				Expect(err).ToNot(HaveOccurred())
+				Expect(opaqueIDs(shares)).To(ConsistOf("own-1"))
+				client.AssertNumberOfCalls(GinkgoT(), "Stat", 0)
+			})
+
 			It("fails closed and returns a partial list when the caller's own deadline expires mid-flight", func() {
 				user2 := &userpb.UserId{Idp: "https://localhost:9200", OpaqueId: "einstein"}
 				ridA := &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: "space-x", OpaqueId: "o1"}
@@ -758,3 +780,21 @@ var _ = Describe("Json", func() {
 		})
 	})
 })
+
+// pastDeadlineContext reports a deadline that has already passed, but is not
+// cancelled itself.
+type pastDeadlineContext struct {
+	context.Context
+}
+
+func (pastDeadlineContext) Deadline() (time.Time, bool) {
+	// A deadline in the past, while Done and Err still come from the embedded
+	// context, which never gets cancelled. A real context created with
+	// context.WithTimeout is in this state between its deadline and the moment
+	// its timer fires and cancels it, which can take a while on a busy machine.
+	// For statBudgetContext, no budget is left, so it must hand out a context
+	// that is cancelled already. context.WithTimeout(ctx, 0) doesn't: as the
+	// deadline of ctx is earlier, it returns a context that is only cancelled
+	// together with ctx, i.e. never here.
+	return time.Now().Add(-time.Second), true
+}
