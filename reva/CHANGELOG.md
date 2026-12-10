@@ -1,10 +1,14 @@
 # Changelog
 
-## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-09
+## [3.1.1](https://github.com/opencloud-eu/reva/releases/tag/v3.1.1) - 2026-12-10
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@NickWalters, @butonic, @pbleser-oc
+@NickWalters, @butonic, @pbleser-oc, @v-scharf
+
+### ✅ Tests
+
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ### 🐛 Bug Fixes
 
