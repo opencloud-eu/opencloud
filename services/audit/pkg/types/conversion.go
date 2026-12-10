@@ -569,23 +569,43 @@ func shareUpdatedFields(ev events.ShareUpdated) string {
 	return strings.Join(shareUpdatedFieldList(ev), ", ")
 }
 
-// updateAction returns the action of a share or link update: the one of the
-// first field it knows, or ActionShareUpdated, so that the action is never
-// empty.
+// updateAction returns the action of a share or link update: the action of
+// the fields it knows when they all have the same one, else
+// ActionShareUpdated, so that the action is never empty and doesn't depend
+// on the order of the fields.
 func updateAction(fields ...string) string {
+	action := ""
 	for _, f := range fields {
-		switch f {
-		case "permissions", "TYPE_PERMISSIONS":
-			return ActionSharePermissionUpdated
-		case "displayname", "TYPE_DISPLAYNAME":
-			return ActionShareDisplayNameUpdated
-		case "TYPE_PASSWORD":
-			return ActionSharePasswordUpdated
-		case "expiration", "TYPE_EXPIRATION":
-			return ActionShareExpirationUpdated
+		a := fieldAction(f)
+		switch {
+		case a == "":
+			continue
+		case action != "" && action != a:
+			return ActionShareUpdated
 		}
+		action = a
 	}
-	return ActionShareUpdated
+	if action == "" {
+		return ActionShareUpdated
+	}
+	return action
+}
+
+// fieldAction returns the action of an update of a single field of a share
+// or link, or "" for a field it doesn't know.
+func fieldAction(field string) string {
+	switch field {
+	case "permissions", "TYPE_PERMISSIONS":
+		return ActionSharePermissionUpdated
+	case "displayname", "TYPE_DISPLAYNAME":
+		return ActionShareDisplayNameUpdated
+	case "TYPE_PASSWORD":
+		return ActionSharePasswordUpdated
+	case "expiration", "TYPE_EXPIRATION":
+		return ActionShareExpirationUpdated
+	default:
+		return ""
+	}
 }
 
 // normalizeString tries to create a somewhat stable string

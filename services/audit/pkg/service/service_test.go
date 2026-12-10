@@ -132,7 +132,26 @@ var testCases = []struct {
 			ev := types.AuditEventShareUpdated{}
 			require.NoError(t, json.Unmarshal(b, &ev))
 
-			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'expiration, permissions' of share 'shareid'", "share_expiration_updated")
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'expiration, permissions' of share 'shareid'", "share_updated")
+		},
+	}, {
+		Alias: "ShareUpdated - update mask with an unknown field",
+		SystemEvent: events.Event{
+			Event: events.ShareUpdated{
+				ShareID:       shareID("shareid"),
+				Sharer:        userID("sharing-userid"),
+				GranteeUserID: userID("beshared-userid"),
+				ItemID:        resourceID("provider-1", "storage-1", "itemid-1"),
+				Permissions:   sharePermissions("stat"),
+				MTime:         timestamp(10e8),
+				UpdateMask:    []string{"something_new", "expiration"},
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'something_new, expiration' of share 'shareid'", "share_expiration_updated")
 		},
 	}, {
 		Alias: "ShareUpdated - unknown field",
