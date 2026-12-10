@@ -22,6 +22,14 @@ When hard-stopping OpenCloud, for example with the `kill <pid>` command (SIGKILL
 
 *   If a shutdown error has been logged, the command-line maintenance tool to inspect and manipulate node metadata can help to fix the issue. Please contact support for details.
 
+## Blobstore Outages
+
+With async uploads (`OC_ASYNC_UPLOADS=true`, the default), the client gets its response as soon as an upload is stored in the `uploads` folder, and the content is written to the blobstore after postprocessing. If that fails, for example because the S3 endpoint of the `decomposeds3` driver cannot be reached, it is retried `STORAGE_USERS_EVENTS_COMMIT_MAX_RETRIES` times. The first retry waits `STORAGE_USERS_EVENTS_COMMIT_RETRY_BACKOFF`, every further one twice as long as the one before, up to 2 minutes. While the retries last, the file stays in processing. When all retries failed, the upload is rolled back: a new file is removed and an overwritten file gets its previous content back, and clients sync that like any other change. The defaults, 3 retries starting at 5 seconds, bridge an outage of about a minute.
+
+To bridge longer outages, raise the number of retries, for example `STORAGE_USERS_EVENTS_COMMIT_MAX_RETRIES=720` for about 24 hours. Every file that waits for its next retry occupies one of the `STORAGE_USERS_EVENTS_NUM_CONSUMERS` event consumers, and while all of them are busy, the postprocessing results of further uploads wait for a free one. Raise that setting as well, to more than the number of uploads that can be waiting at the same time.
+
+A restart of the `storage-users` service does not resume the retries that were running: those files, and possibly the next one in the queue, stay in processing, also after the blobstore is reachable again. The uploads queued behind them are delivered again after the restart and are committed without help. Once the blobstore is reachable, `opencloud storage-users uploads sessions --processing` lists the ones that are left, and `opencloud storage-users uploads sessions --processing --restart` commits them.
+
 ## CLI Commands
 
 For any command listed, use `--help` to get more details and possible options and arguments.
