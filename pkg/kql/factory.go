@@ -76,7 +76,7 @@ func buildStringNode(k, v any, exact bool, text []byte, pos position) (*ast.Stri
 	}, nil
 }
 
-func buildDateTimeNode(k, o, v any, text []byte, pos position) (ast.Node, error) {
+func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNode, error) {
 	b, err := base(text, pos)
 	if err != nil {
 		return nil, err
@@ -97,30 +97,21 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (ast.Node, error)
 		return nil, err
 	}
 
-	if operator.Value != ":" && operator.Value != "=" {
-		return &ast.DateTimeNode{
-			Base:     b,
-			Key:      key,
-			Operator: operator,
-			Value:    value,
-		}, nil
+	node := &ast.DateTimeNode{
+		Base:     b,
+		Key:      key,
+		Operator: operator,
+		Value:    value,
 	}
 
-	to := value
-	if raw, _ := toString(v); fullDate.MatchString(raw) {
-		to = value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	if operator.Value == ":" || operator.Value == "=" {
+		node.Until = value
+		if raw, _ := toString(v); fullDate.MatchString(raw) {
+			node.Until = value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+		}
 	}
-	// the engines only know ranges for dates; the key keeps the implicit OR
-	// between restrictions on the same field
-	return &ast.GroupNode{
-		Base: b,
-		Key:  key,
-		Nodes: []ast.Node{
-			&ast.DateTimeNode{Base: b, Key: key, Operator: &ast.OperatorNode{Value: ">="}, Value: value},
-			&ast.OperatorNode{Value: BoolAND},
-			&ast.DateTimeNode{Base: b, Key: key, Operator: &ast.OperatorNode{Value: "<="}, Value: to},
-		},
-	}, nil
+
+	return node, nil
 }
 
 var fullDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
