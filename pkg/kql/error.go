@@ -61,11 +61,36 @@ func isGrammarActionError(err error) bool {
 		danglingOperator       *DanglingOperatorError
 		namedGroupInvalidNodes *NamedGroupInvalidNodesError
 		unsupportedTimeRange   *UnsupportedTimeRangeError
+		geoPredicate           *GeoPredicateError
 	)
 
 	return errors.As(err, &danglingOperator) ||
 		errors.As(err, &namedGroupInvalidNodes) ||
-		errors.As(err, &unsupportedTimeRange)
+		errors.As(err, &unsupportedTimeRange) ||
+		errors.As(err, &geoPredicate)
+}
+
+// GeoPredicateError records a geo predicate the query spelled wrongly.
+type GeoPredicateError struct {
+	Predicate string
+	Reason    string
+}
+
+func (e GeoPredicateError) Error() string {
+	return e.Predicate + ": " + e.Reason
+}
+
+// GeoFieldError records a geo predicate that was used without a field or on a
+// field that is not indexed as a geopoint.
+type GeoFieldError struct {
+	Key string
+}
+
+func (e GeoFieldError) Error() string {
+	if e.Key == "" {
+		return "geo predicate without a field, write it as location:geo.distance(...) or location:(geo.distance(...))"
+	}
+	return fmt.Sprintf("geo predicate on non-geo field %q", e.Key)
 }
 
 // IsValidationError reports whether err is one of the KQL parse/validation
@@ -77,10 +102,14 @@ func IsValidationError(err error) bool {
 		syntax                 *SyntaxError
 		namedGroupInvalidNodes *NamedGroupInvalidNodesError
 		unsupportedTimeRange   *UnsupportedTimeRangeError
+		geoField               *GeoFieldError
+		geoPredicate           *GeoPredicateError
 	)
 
 	return errors.As(err, &danglingOperator) ||
 		errors.As(err, &syntax) ||
 		errors.As(err, &namedGroupInvalidNodes) ||
-		errors.As(err, &unsupportedTimeRange)
+		errors.As(err, &unsupportedTimeRange) ||
+		errors.As(err, &geoField) ||
+		errors.As(err, &geoPredicate)
 }

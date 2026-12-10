@@ -74,7 +74,7 @@ func (s *Service) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conv := service.NewConverter(ctx, r.Header.Get(HeaderAcceptLanguage), s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage)
+	conv := service.NewConverter(ctx, r.Header.Get(HeaderAcceptLanguage), s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage, s.log)
 
 	var outdatedEvents []string
 	resp := GetEventResponseOC10{}

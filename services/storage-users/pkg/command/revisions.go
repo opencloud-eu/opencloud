@@ -15,10 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
+	"github.com/opencloud-eu/opencloud/pkg/metrics/batchjob"
+	"github.com/opencloud-eu/opencloud/pkg/metrics/remotewrite"
 	opencloudstorage "github.com/opencloud-eu/opencloud/pkg/storage"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
@@ -63,9 +66,11 @@ func revisionsCleanupCommand(cfg *config.Config) (*cobra.Command, *revisionsClea
 		Long: `Delete old revisions (versions) of files according to a cleanup strategy.
 
 The storage-users service cleans up the revisions of a file whenever it gets a new one,
-with the strategy configured in STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY. This command
-cleans up the revisions of files that are not changed anymore, or applies a different
-strategy once, e.g. after the strategy was changed or to free storage.
+with the strategy configured in STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY, or the one of
+the type of the file's space, STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL or
+STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT. This command cleans up the revisions of
+files that are not changed anymore, or applies a different strategy once, e.g. after the
+strategy was changed or to free storage.
 
 Exactly one of these selects the files to clean up:
   --space <id>      all files of a space, repeatable; with --path, only that file or
@@ -73,12 +78,21 @@ Exactly one of these selects the files to clean up:
   --all             all files of all spaces
   --fs-path <path>  a file or folder by its path on disk ('posix' driver only)
 
-The strategy and the settings of the background workers default to the configured
-ones (STORAGE_USERS_REVISIONS_CLEANUP_*) and can be overridden for this run. See the
+The strategies and the settings of the background workers default to the configured
+ones (STORAGE_USERS_REVISIONS_CLEANUP_*) and can be overridden for this run:
+--strategy-personal and --strategy-project replace the strategy of the personal or the
+project spaces, --strategy applies one strategy to all spaces, whatever is configured
+for their types, and can't be combined with the other two. See the
 description of STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY for the strategies, e.g. '30d',
 '10' or '7d, auto, 90d'. Only --queue-full defaults to 'block' without a timeout,
 whatever is configured: the command finds files faster than the workers clean them up,
 so dropping the files that find the queue full would skip most of them.
+
+The times of the strategy (midnight for 'D' and 'W', the days, weeks and hours of
+'auto') and the times the command prints are in its local time zone: the one set with
+the TZ environment variable, or else the time zone of the system, or else UTC. Run it
+with the same time zone as the server, otherwise it decides differently than the server
+would, e.g. with 'TZ=UTC' if the server runs in UTC.
 
 The command uses the storage directly, with the configuration of the storage-users
 service, and can run while the service is running. It needs access to the storage and,
@@ -89,8 +103,9 @@ user that runs it, and OpenCloud may not be able to open them otherwise. Unless 
 dry run, the command warns when the storage belongs to another user.
 
 By default, it prints a line for every file it deleted revisions of, could not clean
-up or skipped, and a summary. --verbose prints every file with every revision, what
-was decided about it and why. --json prints the same as JSON objects, one per line.
+up or skipped, and a summary; not for the files of spaces whose strategy is 'disabled'.
+--verbose prints every file with its strategy and every revision, what was decided
+about it and why. --json prints the same as JSON objects, one per line.
 
 The server must learn about the revisions the command deletes: its file metadata cache must
 be shared between processes, e.g. with STORAGE_USERS_FILEMETADATA_CACHE_STORE=nats-js-kv.
@@ -115,14 +130,38 @@ Ctrl-C stops the cleanup like --timeout. A second ctrl-c ends the command right 
 e.g. when it waits for a lock: that can leave the content of a deleted revision on the
 storage, unused, so use it only when the first one doesn't help.
 
+The command can report its runs to the monitoring, e.g. of a cron job: the server exports
+the metrics of the revisions it deletes, but the command ends when it is done and can't be
+scraped. --remote-write-url writes them to a Prometheus remote write receiver (e.g.
+Prometheus started with --web.enable-remote-write-receiver, Mimir or Grafana Cloud) every
+15 seconds and at the end of the run: the counters of the server,
+reva_revision_cleanup_revisions_deleted_total, reva_revision_cleanup_bytes_deleted_total and
+reva_revision_cleanup_purge_failures_total, with the job label of --metrics-job, so that a
+dashboard can add up what the server and the command deleted, and gauges about the run:
+reva_revision_cleanup_last_run_timestamp_seconds,
+reva_revision_cleanup_last_success_timestamp_seconds (a run stopped by --timeout counts as a
+success), reva_revision_cleanup_last_run_duration_seconds and
+reva_revision_cleanup_last_run_outcome, and what the run counted:
+reva_revision_cleanup_last_run_revisions_deleted, reva_revision_cleanup_last_run_bytes_deleted
+and reva_revision_cleanup_last_run_purge_failures. Written only once, the gauges need a query
+with a range, e.g. 'last_over_time(reva_revision_cleanup_last_success_timestamp_seconds[3d])',
+and add up exactly with 'sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d])',
+unlike increase() of the counters, which extrapolates. --metrics-file writes the counters and
+the gauges about the run to a file at the end of the run, for the textfile collector of the
+node exporter; the counters in it add up over the runs. A failed write is only a warning.
+A dry run writes no metrics. The settings can also be given with the
+STORAGE_USERS_REVISIONS_CLEANUP_METRICS_* environment variables, the password and the token
+of the remote write receiver only there or in a file.
+
 Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was interrupted
 (ctrl-c, SIGTERM), 2 if --timeout stopped the cleanup before all files were cleaned up
 (and nothing failed).`,
 		Example: `  opencloud storage-users revisions cleanup --all --strategy "auto, 90d" --dry-run
+  opencloud storage-users revisions cleanup --all --strategy-project "7d, auto, 52w" --dry-run --verbose
   opencloud storage-users revisions cleanup --space <space id> --path /Documents --strategy 10
   opencloud storage-users revisions cleanup --all --timeout 1h --shuffle`,
 		PreRunE: func(_ *cobra.Command, _ []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			code, err := runRevisionsCleanup(cmd, cfg, f)
@@ -140,7 +179,9 @@ Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was inter
 	flags.StringVar(&f.o.request.Path, "path", "", "a file or folder within the space given by --space, to clean up only that")
 	flags.StringVarP(&f.o.request.FSPath, "fs-path", "p", "", "a file or folder to clean up, by its path on disk ('posix' driver only)")
 	flags.BoolVarP(&f.o.request.All, "all", "a", false, "clean up all spaces")
-	flags.StringVarP(&f.strategy, "strategy", "s", "", "the cleanup strategy, defaults to STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY")
+	flags.StringVarP(&f.strategy, "strategy", "s", "", "a cleanup strategy for all spaces, instead of the configured ones (STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY and those of the space types)")
+	flags.StringVar(&f.strategyPersonal, "strategy-personal", "", "the cleanup strategy for personal spaces, defaults to STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL; can't be combined with --strategy")
+	flags.StringVar(&f.strategyProject, "strategy-project", "", "the cleanup strategy for project spaces, defaults to STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT; can't be combined with --strategy")
 	flags.BoolVarP(&f.o.request.DryRun, "dry-run", "n", false, "delete nothing, only print what would be deleted")
 	flags.BoolVarP(&f.o.verbose, "verbose", "v", false, "print every file and every revision, with the decision and its reason")
 	flags.BoolVarP(&f.o.json, "json", "j", false, "print JSON objects, one per line, instead of text")
@@ -152,24 +193,39 @@ Exit codes: 0 when done, 1 if the cleanup or any file failed, or if it was inter
 	flags.StringVar(&f.queueFull, "queue-full", string(revisioncleanup.QueueFullBlock), "'block' (wait for room) or 'drop' (skip) files when the queue is full")
 	flags.DurationVar(&f.queueFullTimeout, "queue-full-timeout", 0, "with --queue-full block, skip a file after waiting this long for room, e.g. 10s; 0 waits as long as it takes")
 	flags.BoolVar(&f.allowLocalCache, "allow-local-cache", false, "run even though the file metadata cache is kept in the memory of each process, so that the server doesn't learn about the deleted revisions")
+	m := &f.metrics
+	flags.StringVar(&m.RemoteWriteURL, "remote-write-url", "", "write the metrics of the run to this Prometheus remote write receiver, e.g. http://prometheus:9090/api/v1/write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_URL")
+	flags.StringVar(&m.RemoteWriteUsername, "remote-write-username", "", "the username for basic auth with the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_USERNAME")
+	flags.StringVar(&m.RemoteWritePasswordFile, "remote-write-password-file", "", "a file with the password for basic auth with the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD_FILE")
+	flags.StringVar(&m.RemoteWriteBearerTokenFile, "remote-write-bearer-token-file", "", "a file with a bearer token for the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN_FILE")
+	flags.StringVar(&m.RemoteWriteCAFile, "remote-write-ca-file", "", "a file with the certificates of the authorities to trust for the remote write receiver, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_CA_FILE")
+	flags.BoolVar(&m.RemoteWriteInsecure, "remote-write-insecure", false, "don't verify the certificate of the remote write receiver, only for tests, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_INSECURE")
+	flags.StringVar(&m.Job, "metrics-job", "", "the job label of the metrics written with remote write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_JOB")
+	flags.StringVar(&m.Instance, "metrics-instance", "", "the instance label of the metrics written with remote write, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_INSTANCE, or else the host name")
+	flags.StringVar(&m.File, "metrics-file", "", "write the metrics of the run to this file at its end, for the textfile collector of the node exporter, defaults to STORAGE_USERS_REVISIONS_CLEANUP_METRICS_FILE")
 	return cmd, f
 }
 
 // revisionsCleanupFlags holds the values of the flags of the revisions cleanup command: in o
 // the ones that are used as they are, the others are turned into options by options.
 type revisionsCleanupFlags struct {
-	o         revisionsCleanupOptions
-	spaces    []string
-	strategy  string
-	async     bool
-	workers   int
-	queueSize int
-	queueFull string
+	o        revisionsCleanupOptions
+	spaces   []string
+	strategy string
+	// the strategies of the space types, see revisioncleanup.Request.StrategyPersonal
+	strategyPersonal string
+	strategyProject  string
+	async            bool
+	workers          int
+	queueSize        int
+	queueFull        string
 	// the settings of a full queue, which, unlike the others, don't default to the configured
 	// ones, see the help of the command
 	queueFullTimeout time.Duration
 	// run even with a file metadata cache local to each process, see checkFileMetadataCache
 	allowLocalCache bool
+	// the settings of the metrics given as flags, see metricsFlags
+	metrics config.RevisionsCleanupMetrics
 }
 
 // revisionsCleanupOptions are the settings of a run of the revisions cleanup command
@@ -178,6 +234,8 @@ type revisionsCleanupOptions struct {
 	timeout time.Duration
 	verbose bool
 	json    bool
+	// where to write the metrics of the run, see revisionsCleanupMetrics
+	metrics config.RevisionsCleanupMetrics
 }
 
 // options builds the options of a run from the flags, with the configured strategy and async
@@ -204,6 +262,22 @@ func (f *revisionsCleanupFlags) options(cfg *config.Config, changed func(name st
 	if r.Path != "" && len(r.SpaceIDs) == 0 {
 		return o, errors.New("--path requires --space")
 	}
+	// without --strategy, the storage driver applies the configured strategies, by the type
+	// of each space, unless the flags of the space types replace them; with it, that one
+	// strategy to all spaces
+	if changed("strategy") {
+		r.Strategy = f.strategy
+	}
+	if changed("strategy-personal") {
+		r.StrategyPersonal = f.strategyPersonal
+	}
+	if changed("strategy-project") {
+		r.StrategyProject = f.strategyProject
+	}
+	if r.Strategy != "" && (r.StrategyPersonal != "" || r.StrategyProject != "") {
+		// the request would be rejected as well, but this names the flags
+		return o, errors.New("--strategy applies to all spaces and can't be combined with --strategy-personal or --strategy-project")
+	}
 	err := r.Validate()
 	if err != nil {
 		return o, err
@@ -218,16 +292,8 @@ func (f *revisionsCleanupFlags) options(cfg *config.Config, changed func(name st
 		}
 	}
 
-	r.Strategy = cfg.RevisionsCleanup.Strategy
-	if changed("strategy") {
-		r.Strategy = f.strategy
-	}
-	// check the strategy before the storage is opened
-	switch cleaner, err := revisioncleanup.New(r.Strategy); {
-	case err != nil:
-		return o, fmt.Errorf("invalid strategy %q: %w", r.Strategy, err)
-	case !cleaner.Enabled():
-		return o, errors.New("no strategy: the revisions cleanup is disabled, give one with --strategy or configure STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY")
+	if err := checkStrategies(cfg, *r); err != nil {
+		return o, err
 	}
 
 	async := revisioncleanup.AsyncOptions{
@@ -252,7 +318,82 @@ func (f *revisionsCleanupFlags) options(cfg *config.Config, changed func(name st
 	if o.timeout < 0 {
 		return o, fmt.Errorf("invalid timeout %s", o.timeout)
 	}
+
+	o.metrics = cfg.RevisionsCleanup.Metrics
+	for _, flag := range f.metricsFlags(&o.metrics) {
+		if changed(flag.name) {
+			*flag.setting = flag.value
+		}
+	}
+	if changed("remote-write-insecure") {
+		o.metrics.RemoteWriteInsecure = f.metrics.RemoteWriteInsecure
+	}
 	return o, nil
+}
+
+// metricsFlag is a string flag of the metrics, with the setting it replaces when given.
+type metricsFlag struct {
+	name    string
+	setting *string
+	value   string
+}
+
+// metricsFlags returns the string flags of the metrics with the settings they replace in m.
+// A file given as a flag also replaces the value configured instead of a file.
+func (f *revisionsCleanupFlags) metricsFlags(m *config.RevisionsCleanupMetrics) []metricsFlag {
+	return []metricsFlag{
+		{"remote-write-url", &m.RemoteWriteURL, f.metrics.RemoteWriteURL},
+		{"remote-write-username", &m.RemoteWriteUsername, f.metrics.RemoteWriteUsername},
+		{"remote-write-password-file", &m.RemoteWritePasswordFile, f.metrics.RemoteWritePasswordFile},
+		{"remote-write-password-file", &m.RemoteWritePassword, ""},
+		{"remote-write-bearer-token-file", &m.RemoteWriteBearerTokenFile, f.metrics.RemoteWriteBearerTokenFile},
+		{"remote-write-bearer-token-file", &m.RemoteWriteBearerToken, ""},
+		{"remote-write-ca-file", &m.RemoteWriteCAFile, f.metrics.RemoteWriteCAFile},
+		{"metrics-job", &m.Job, f.metrics.Job},
+		{"metrics-instance", &m.Instance, f.metrics.Instance},
+		{"metrics-file", &m.File, f.metrics.File},
+	}
+}
+
+// checkStrategies checks the strategies of a run before the storage is opened: each of them,
+// naming the flag or the setting of an invalid one, and that one of them deletes anything.
+func checkStrategies(cfg *config.Config, r revisioncleanup.Request) error {
+	policy := revisioncleanup.PolicyConfig{
+		Default: cfg.RevisionsCleanup.Strategy,
+		SpaceTypes: map[string]string{
+			storagespace.TypePersonal: cfg.RevisionsCleanup.StrategyPersonal,
+			storagespace.TypeProject:  cfg.RevisionsCleanup.StrategyProject,
+		},
+		Forced: r.Strategy,
+	}
+	settings := []struct{ name, strategy string }{
+		{"--strategy", policy.Forced},
+		{"STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY", policy.Default},
+		{"STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL", policy.SpaceTypes[storagespace.TypePersonal]},
+		{"STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT", policy.SpaceTypes[storagespace.TypeProject]},
+	}
+	// the flags of the space types replace the configured ones, as the storage driver does
+	for _, flag := range []struct{ name, spaceType, strategy string }{
+		{"--strategy-personal", storagespace.TypePersonal, r.StrategyPersonal},
+		{"--strategy-project", storagespace.TypeProject, r.StrategyProject},
+	} {
+		if strings.TrimSpace(flag.strategy) != "" {
+			policy.SpaceTypes[flag.spaceType] = flag.strategy
+			settings = append(settings, struct{ name, strategy string }{flag.name, flag.strategy})
+		}
+	}
+	for _, s := range settings {
+		if _, err := revisioncleanup.New(s.strategy); err != nil {
+			return fmt.Errorf("invalid strategy %q in %s: %w", s.strategy, s.name, err)
+		}
+	}
+	switch p, err := revisioncleanup.NewPolicy(policy); {
+	case err != nil:
+		return err
+	case !p.Enabled():
+		return errors.New("no strategy: the revisions cleanup is disabled, give one with --strategy, --strategy-personal or --strategy-project, or configure STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY, STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL or STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT")
+	}
+	return nil
 }
 
 // localCacheStores are the cache stores that keep the cache in the memory of each process.
@@ -304,12 +445,109 @@ func runRevisionsCleanup(cmd *cobra.Command, cfg *config.Config, f *revisionsCle
 	if !o.request.DryRun {
 		warnAboutStorageOwner(cfg, &logger)
 	}
-	onDemand, err := revisionsCleanupDriver(ctx, cfg, o.request.DryRun, &logger)
+	run, err := revisionsCleanupMetrics(ctx, o.metrics, o.request.DryRun)
 	if err != nil {
 		return 0, err
 	}
+	code, err := func() (int, error) {
+		onDemand, err := revisionsCleanupDriver(ctx, cfg, o.request.DryRun, &logger)
+		if err != nil {
+			return 0, err
+		}
+		return cleanupRevisions(ctx, onDemand, o, cmd.OutOrStdout())
+	}()
+	if err := run.Finish(revisionsCleanupOutcome(code, err)); err != nil {
+		logger.Warn().Err(err).Msg("could not write the metrics of the run")
+	}
+	return code, err
+}
 
-	return cleanupRevisions(ctx, onDemand, o, cmd.OutOrStdout())
+// revisionsCleanupMetricsPrefix is the prefix of the names of the metrics of the revision
+// cleanup in reva, which the gauges about a run of the command share.
+const revisionsCleanupMetricsPrefix = "reva_revision_cleanup"
+
+// revisionsCleanupMetrics starts reporting a run of the command as configured in m: with
+// remote write and to a file, both optional. The run writes the counters of the server, which
+// the cleanup increments in this process too, and its own gauges. A dry run deletes nothing
+// and writes no metrics, nor does a run without anything to write to.
+func revisionsCleanupMetrics(ctx context.Context, m config.RevisionsCleanupMetrics, dryRun bool) (*batchjob.Run, error) {
+	if dryRun {
+		if m.RemoteWriteURL != "" || m.File != "" {
+			zerolog.Ctx(ctx).Warn().Msg("a dry run writes no metrics")
+		}
+		return batchjob.Start(ctx, batchjob.Options{})
+	}
+	var client *remotewrite.Client
+	if m.RemoteWriteURL != "" {
+		password, err := secret(m.RemoteWritePassword, m.RemoteWritePasswordFile, "STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD")
+		if err != nil {
+			return nil, err
+		}
+		token, err := secret(m.RemoteWriteBearerToken, m.RemoteWriteBearerTokenFile, "STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN")
+		if err != nil {
+			return nil, err
+		}
+		instance := m.Instance
+		if instance == "" {
+			instance, err = os.Hostname()
+			if err != nil {
+				return nil, fmt.Errorf("could not determine the host name for the instance label of the metrics, set it with --metrics-instance: %w", err)
+			}
+		}
+		if m.Job == "" {
+			return nil, errors.New("the job label of the metrics is empty, set it with --metrics-job")
+		}
+		client, err = remotewrite.NewClient(remotewrite.Options{
+			URL:                m.RemoteWriteURL,
+			Labels:             map[string]string{"job": m.Job, "instance": instance},
+			Username:           m.RemoteWriteUsername,
+			Password:           password,
+			BearerToken:        token,
+			CAFile:             m.RemoteWriteCAFile,
+			InsecureSkipVerify: m.RemoteWriteInsecure,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return batchjob.Start(ctx, batchjob.Options{
+		Prefix: revisionsCleanupMetricsPrefix,
+		Collectors: []prometheus.Collector{
+			revisioncleanup.RevisionsDeleted,
+			revisioncleanup.BytesDeleted,
+			revisioncleanup.PurgeFailures,
+		},
+		RemoteWrite: client,
+		File:        m.File,
+	})
+}
+
+// secret returns a secret given as a value or in a file, without a newline at the end of the
+// file. setting is the name of the setting of the value, for the error if both are given.
+func secret(value, file, setting string) (string, error) {
+	switch {
+	case file == "":
+		return value, nil
+	case value != "":
+		return "", fmt.Errorf("both %s and %s_FILE (or its flag) are set, set only one", setting, setting)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("could not read the secret of %s_FILE: %w", setting, err)
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+}
+
+// revisionsCleanupOutcome returns the outcome of a run for the metrics, by the exit code and
+// the error of the command.
+func revisionsCleanupOutcome(code int, err error) batchjob.Outcome {
+	switch {
+	case err != nil, code == exitFailed:
+		return batchjob.Failed
+	case code == exitStopped:
+		return batchjob.Stopped
+	}
+	return batchjob.Done
 }
 
 // cleanupRevisions runs the cleanup with the given options, prints its results to w and
@@ -567,6 +805,8 @@ type fileJSON struct {
 	DryRun       bool           `json:"dry_run"`
 	Skipped      string         `json:"skipped,omitempty"`
 	Error        string         `json:"error,omitempty"`
+	Strategy     string         `json:"strategy,omitempty"`
+	Source       string         `json:"strategy_source,omitempty"`
 	Revisions    int            `json:"revisions"`
 	Deleted      int            `json:"deleted"`
 	DeletedBytes uint64         `json:"deleted_bytes"`
@@ -598,6 +838,9 @@ func (out *revisionsCleanupOutput) report(r revisioncleanup.Result) {
 		}
 	}
 	failed := r.Err != nil || failedRevisions > 0
+	// a file in a space whose strategy is "disabled", e.g. as that is the strategy of its type,
+	// is skipped on purpose: like a file with nothing to delete, it needs no attention
+	skipped := r.Skipped != "" && r.Strategy != revisionsCleanupDisabled
 
 	out.spaces[r.SpaceID] = struct{}{}
 	out.files++
@@ -606,7 +849,7 @@ func (out *revisionsCleanupOutput) report(r revisioncleanup.Result) {
 	switch {
 	case failed:
 		out.errors++
-	case r.Skipped != "":
+	case skipped:
 		out.skipped++
 	}
 	if deleted > 0 {
@@ -614,7 +857,7 @@ func (out *revisionsCleanupOutput) report(r revisioncleanup.Result) {
 	}
 
 	// without --verbose, only what needs attention or changed something
-	if !out.o.verbose && deleted == 0 && !failed && r.Skipped == "" {
+	if !out.o.verbose && deleted == 0 && !failed && !skipped {
 		return
 	}
 	if out.enc != nil {
@@ -632,6 +875,8 @@ func (out *revisionsCleanupOutput) printJSON(r revisioncleanup.Result, deleted i
 		Path:         r.Path,
 		DryRun:       r.DryRun,
 		Skipped:      r.Skipped,
+		Strategy:     r.Strategy,
+		Source:       string(r.StrategySource),
 		Revisions:    len(r.Revisions),
 		Deleted:      deleted,
 		DeletedBytes: bytes,
@@ -673,6 +918,9 @@ func (out *revisionsCleanupOutput) printText(r revisioncleanup.Result, deleted i
 			line += fmt.Sprintf(", %d could not be deleted", failedRevisions)
 		}
 	}
+	if out.o.verbose && r.Strategy != "" {
+		line += fmt.Sprintf(", strategy %q (%s)", r.Strategy, strategySourceText(r.StrategySource))
+	}
 	_, err := fmt.Fprintln(out.w, line)
 	out.write(err)
 
@@ -685,12 +933,30 @@ func (out *revisionsCleanupOutput) printText(r revisioncleanup.Result, deleted i
 		return
 	}
 	for _, rev := range r.Revisions {
-		// in the server's time zone, like the times in the reasons
+		// in the local time zone of the command, like the times in the reasons, which should
+		// be the server's (see the help)
 		fmt.Fprintf(out.w, "  %-9s %s %9s  %s\n", rev.Decision, rev.Time.Local().Format(time.RFC3339), formatBytes(rev.Size), rev.Reason)
 		if rev.Err != nil {
 			fmt.Fprintf(out.w, "  %-9s could not be deleted: %s\n", "", rev.Err)
 		}
 	}
+}
+
+// revisionsCleanupDisabled is the strategy of a Result for a file whose strategy keeps all
+// revisions, see revisioncleanup.New
+const revisionsCleanupDisabled = "disabled"
+
+// strategySourceText says where the strategy of a file came from, for the text output.
+func strategySourceText(source revisioncleanup.StrategySource) string {
+	switch source {
+	case revisioncleanup.SourceForced:
+		return "--strategy"
+	case revisioncleanup.SourceSpaceType:
+		return "of the space type"
+	case revisioncleanup.SourceDefault:
+		return "the default"
+	}
+	return string(source)
 }
 
 // summary prints the totals, stopped tells why the cleanup stopped early, if it did.

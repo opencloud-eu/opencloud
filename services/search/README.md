@@ -86,6 +86,25 @@ Not all parts are supported, the following list gives an overview of parts that 
 
 In [this ADR](https://github.com/owncloud/ocis/blob/docs/ocis/adr/0020-file-search-query-language.md) you can read why KQL was chosen.
 
+### KQL Extensions
+
+OpenCloud extends KQL with predicates that are not part of Microsoft's
+[KQL](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/keyword-query-language-kql-syntax-reference) specification.
+
+#### Geo queries
+
+KQL defines no geo operations; SharePoint only offers distance-based
+[result ranking via sort formulas](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/sorting-search-results-in-sharepoint#examples).
+OpenCloud supports filtering on geopoint fields (currently `location`) with geo predicates:
+
+*   `location:geo.distance(lat, lon, radius)` within `radius` of a point (units `km`, `m`, `mi`), e.g. `location:geo.distance(48.2, 16.3, 5km)`
+*   `location:geo.bbox(minLat, minLon, maxLat, maxLon)` inside a bounding box
+*   `location:geo.polygon(lat lon, lat lon, ...)` inside a polygon (at least three vertices)
+
+Like other values, predicates can share the field of a group: `location:(geo.distance(48.2, 16.3, 5km) OR geo.distance(52.5, 13.4, 5km))`.
+
+Latitudes outside -90..90, longitudes outside -180..180, a radius that is not greater than zero, a box without area and a polygon with fewer than three distinct points or a repeated point are rejected as a bad request.
+
 ### Quoting values
 
 Put a value in double quotes when it contains a space, a parenthesis or a double quote, or when it should not be read as an operator such as `AND`, `OR` or `NOT`: `name:"quarterly report"`, `tag:"draft (old)"`, `name:"rock AND roll"`.
@@ -163,13 +182,14 @@ As soon as Tika is installed and configured, the search service needs to be told
 The following settings must be set:
 
 *   `SEARCH_EXTRACTOR_TYPE=tika`
-*   `SEARCH_EXTRACTOR_TIKA_TIKA_URL=http://YOUR-TIKA.URL`
+*   `SEARCH_EXTRACTOR_TIKA_TIKA_URL=http://YOUR-TIKA.URL` (or the shared `OC_TIKA_URL`, which the webdav service reads for thumbnails too)
 
 Additionally, the following optional settings can be set:
 
 *   `SEARCH_EXTRACTOR_TIKA_CLEAN_STOP_WORDS=true` (default: `true`): ignore stop words like `I`, `you`, `the` during content extraction.
 *   `SEARCH_CONTENT_EXTRACTION_SIZE_LIMIT=20971520` (default: 20 MiB): files up to this size get their content extracted. Of a larger file only the metadata is extracted, such as EXIF or the image size, from its first bytes up to this size.
 *   `SEARCH_EXTRACTOR_TIKA_TIMEOUT=5m` (default: `5m`): the time one extraction may take, from downloading the file to the answer of Tika. A longer one counts as a failure of the file, see below. Raise it if OCR of large files takes longer, `0` disables the limit.
+*   `SEARCH_CONTENT_EXTRACTION_TEXT_LIMIT=16777216` (default: 16 MiB): only the first this many bytes of the text Tika extracts from a file are indexed, the rest is not searchable. Indexing needs many times the size of the text in memory, and a file Tika takes for text when it is not, such as an unknown binary format, can turn into far more text than the file size suggests. `0` indexes all of it.
 
 #### Files Tika Cannot Parse
 

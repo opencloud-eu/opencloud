@@ -9,12 +9,15 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"strings"
+	"sync"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/proxy/policy"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
+	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/rs/zerolog"
 
 	pkgmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
@@ -28,6 +31,9 @@ type MultiHostReverseProxy struct {
 	PolicySelector policy.Selector
 	logger         log.Logger
 	config         *config.Config
+	// fullDuplexWarning logs that full duplex is unavailable only once: it
+	// fails for every request when it fails at all
+	fullDuplexWarning sync.Once
 }
 
 // NewMultiHostReverseProxy creates a new MultiHostReverseProxy
@@ -44,6 +50,7 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 	}
 
 	rp.Rewrite = func(r *httputil.ProxyRequest) {
+		var remoteUserHeader string
 		// Check if datagateway middleware already handled this request
 		if skip, _ := r.In.Context().Value(middleware.DatagatewaySkipRoutingKey).(bool); skip {
 			r.SetXForwarded()
@@ -51,6 +58,7 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 			// Fallback to standard service routing logic
 			ri := router.ContextRoutingInfo(r.In.Context())
 			ri.Rewrite()(r)
+			remoteUserHeader = ri.RemoteUserHeader()
 		}
 
 		// SetXForwarded uses the peer, which is the reverse proxy in front of us.
@@ -62,6 +70,29 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		if h := options.Config.ClientIP.Header; h != "" {
 			r.Out.Header.Set(h, client)
 		}
+
+		if remoteUserHeader != "" {
+			// On opted-in routes this header must come only from the resolved user.
+			// CGI/WSGI backends can map hyphens and underscores to the same variable.
+			name := strings.ReplaceAll(remoteUserHeader, "_", "-")
+			for k := range r.Out.Header {
+				if strings.EqualFold(strings.ReplaceAll(k, "_", "-"), name) {
+					delete(r.Out.Header, k)
+				}
+			}
+			user, _ := revactx.ContextGetUser(r.In.Context())
+			if id := user.GetId().GetOpaqueId(); id != "" {
+				r.Out.Header.Set(remoteUserHeader, id)
+			}
+		}
+	}
+
+	// The Security middleware sets X-XSS-Protection for every response. A
+	// backend that sets it too, e.g. the built-in IDP, would add a second,
+	// conflicting value.
+	rp.ModifyResponse = func(res *http.Response) error {
+		res.Header.Del("X-XSS-Protection")
+		return nil
 	}
 
 	rp.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
@@ -108,5 +139,20 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 }
 
 func (p *MultiHostReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The transport forwards the request body while the response is already
+	// on its way back: for a body with a Content-Length, it reads the body
+	// once more after the last byte, to see the EOF. Without full duplex, the
+	// HTTP/1.1 server consumes and closes what is left of the request body
+	// when the response headers go out, and if that happens before the
+	// transport's last read, the read fails and the transport closes the
+	// backend connection, cutting off the response it is still copying.
+	// See https://github.com/opencloud-eu/opencloud/issues/4211
+	// HTTP/2 is always full duplex.
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+		// only happens when a middleware wraps the ResponseWriter without Unwrap
+		p.fullDuplexWarning.Do(func() {
+			p.logger.Warn().Err(err).Msg("could not enable full duplex for proxied requests")
+		})
+	}
 	p.ReverseProxy.ServeHTTP(w, r)
 }

@@ -45,4 +45,35 @@ var _ = Describe("ParseConfig", func() {
 			"OC_THUMBNAILS_MAX_INPUT_IMAGE_FILE_SIZE": "100MB",
 		}, "20MB"),
 	)
+
+	It("refuses an empty Tika thumbnail preset", func() {
+		GinkgoT().Setenv("OC_TIKA_THUMBNAIL_PRESET", "")
+
+		Expect(parser.ParseConfig(defaults.DefaultConfig())).To(MatchError(ContainSubstring("OC_TIKA_THUMBNAIL_PRESET")))
+	})
+
+	It("takes the thumbnail preset by default and a configured one instead", func() {
+		cfg := defaults.DefaultConfig()
+		Expect(parser.ParseConfig(cfg)).To(Succeed())
+		Expect(cfg.TikaThumbnailPreset).To(Equal("thumbnail"))
+
+		GinkgoT().Setenv("WEBDAV_TIKA_THUMBNAIL_PRESET", "previews")
+		cfg = defaults.DefaultConfig()
+		Expect(parser.ParseConfig(cfg)).To(Succeed())
+		Expect(cfg.TikaThumbnailPreset).To(Equal("previews"))
+	})
+
+	It("trims the Tika thumbnail preset, so it reaches the URL as configured", func() {
+		GinkgoT().Setenv("OC_TIKA_THUMBNAIL_PRESET", " previews ")
+
+		cfg := defaults.DefaultConfig()
+		Expect(parser.ParseConfig(cfg)).To(Succeed())
+		Expect(cfg.TikaThumbnailPreset).To(Equal("previews"))
+	})
+
+	It("refuses a Tika thumbnail preset of only blanks", func() {
+		GinkgoT().Setenv("OC_TIKA_THUMBNAIL_PRESET", "  ")
+
+		Expect(parser.ParseConfig(defaults.DefaultConfig())).To(MatchError(ContainSubstring("OC_TIKA_THUMBNAIL_PRESET")))
+	})
 })

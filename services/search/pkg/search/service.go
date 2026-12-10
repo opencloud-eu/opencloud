@@ -32,6 +32,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -88,7 +89,7 @@ type Service struct {
 
 	batchSize int
 
-	queryTemplate string
+	queryTemplate *QueryTemplate
 }
 
 var errSkipSpace error
@@ -110,9 +111,13 @@ var (
 const unreachableStreakLimit = 5
 
 // NewService creates a new Provider instance.
-func NewService(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], eng Engine, extractor content.Extractor, metrics *metrics.Metrics, logger log.Logger, cfg *config.Config) *Service {
+func NewService(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], eng Engine, extractor content.Extractor, metrics *metrics.Metrics, logger log.Logger, cfg *config.Config) (*Service, error) {
 	// NewBasicExtractor has no failure path
 	basic, _ := content.NewBasicExtractor(logger)
+	queryTemplate, err := ParseQueryTemplate(cfg.QueryTemplate)
+	if err != nil {
+		return nil, err
+	}
 
 	var s = &Service{
 		gatewaySelector: gatewaySelector,
@@ -127,30 +132,10 @@ func NewService(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], eng E
 
 		batchSize: cfg.BatchSize,
 
-		queryTemplate: cfg.QueryTemplate,
+		queryTemplate: queryTemplate,
 	}
 
-	return s
-}
-
-// ExpandQueryTemplate fills {{.QUERY}} with the user query and the space-root placeholders per space.
-func ExpandQueryTemplate(template, query string, space *provider.StorageSpace) string {
-	if template == "" {
-		return query
-	}
-
-	rootID := func(spaceType string) string {
-		if space.GetSpaceType() == spaceType {
-			return `"` + storagespace.FormatResourceID(space.GetRoot()) + `"`
-		}
-		return `"` + config.NoResourceID + `"`
-	}
-
-	return strings.NewReplacer(
-		config.QueryPlaceholder, query,
-		config.PersonalSpaceRootPlaceholder, rootID(_spaceTypePersonal),
-		config.ProjectSpaceRootPlaceholder, rootID(_spaceTypeProject),
-	).Replace(template)
+	return s, nil
 }
 
 // Search processes a search request and passes it down to the engine.
@@ -187,22 +172,19 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	}
 	currentUser := revactx.ContextMustGetUser(ctx)
 
-	// is:favorite expands in place to the user's favorites field, so it keeps its position and joining operator
-	query := strings.ReplaceAll(req.Query, "is:favorite", `Favorites:"`+currentUser.GetId().GetOpaqueId()+`"`)
-
-	// Extract scope from query if set
-	query, scope := ParseScope(query)
-	if query == "" {
-		return nil, errtypes.BadRequest("empty query provided")
-	}
-	queryAst, err := kql.Builder{}.Build(query)
+	queryAst, err := ParseQuery(req.Query)
 	if err != nil {
-		if kql.IsValidationError(err) {
-			return nil, errtypes.BadRequest(err.Error())
-		}
 		return nil, err
 	}
-	req.Query = query
+	ExpandFavorites(queryAst.Nodes, currentUser.GetId().GetOpaqueId())
+	nodes, scope, err := ExtractScope(queryAst.Nodes)
+	if err != nil {
+		return nil, errtypes.BadRequest(err.Error())
+	}
+	queryAst.Nodes = nodes
+	if len(queryAst.Nodes) == 0 {
+		return nil, errtypes.BadRequest("empty query provided")
+	}
 
 	var scopeRoot *provider.ResourceId
 	if len(scope) > 0 {
@@ -243,7 +225,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	// stays in the query, mountpoints are kept for path mapping
 	var pinnedRoot *provider.ResourceId
 	if req.Ref == nil {
-		if pinned := pinnedRootID(queryAst); pinned != "" {
+		if pinned := PinnedRootID(queryAst); pinned != "" {
 			if rid, err := storagespace.ParseID(pinned); err == nil {
 				pinnedRoot = &rid
 			}
@@ -326,7 +308,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for space := range work {
-				res, err := s.searchIndex(ctx, req, space, mountpointMap[space.Id.OpaqueId], scopeRoot)
+				res, err := s.searchIndex(ctx, req, queryAst, space, mountpointMap[space.Id.OpaqueId], scopeRoot)
 				if err != nil && err != errSkipSpace {
 					return err
 				}
@@ -374,8 +356,15 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		return nil, errtypes.BadRequest(err.Error())
 	}
 
-	// compile one sorted list of matches from all spaces and apply from/limit if needed
-	sort.Sort(matches)
+	// every engine answers in order_by order (by score without one); the merge
+	// re-establishes it across spaces, ties by score and id
+	orderBy := req.GetOrderBy()
+	sort.SliceStable(matches, func(i, j int) bool {
+		if c := CompareMatches(matches[i], matches[j], orderBy); c != 0 {
+			return c < 0
+		}
+		return matches.Less(i, j)
+	})
 	limit := PageSizeOrDefault(req.PageSize)
 	if from := int(req.GetFrom()); from > 0 {
 		if from < len(matches) {
@@ -427,7 +416,7 @@ func engineFetchSize(from int32, pageSize *int32) int32 {
 	return math.MaxInt32
 }
 
-func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, space *provider.StorageSpace, mountpointID string, scopeRoot *provider.ResourceId) (res *IndexResult, err error) {
+func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, mountpointID string, scopeRoot *provider.ResourceId) (res *IndexResult, err error) {
 	// the workers run in an errgroup, which does not recover, one failing space must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
@@ -531,16 +520,22 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		permissions = space.GetRootInfo().GetPermissionSet()
 	}
 
-	query := ExpandQueryTemplate(s.queryTemplate, req.Query, space)
+	expanded := s.queryTemplate.Expand(query, space)
 	if scopeRoot != nil {
 		// the path filter of the engines matches the scope folder as well
-		query = fmt.Sprintf(`(%s) AND NOT id:"%s"`, query, storagespace.FormatResourceID(scopeRoot))
+		expanded = &ast.Ast{Nodes: []ast.Node{
+			&ast.GroupNode{Nodes: expanded.Nodes},
+			&ast.OperatorNode{Value: kql.BoolAND},
+			&ast.OperatorNode{Value: kql.BoolNOT},
+			&ast.StringNode{Key: "id", Value: storagespace.FormatResourceID(scopeRoot), Exact: true},
+		}}
 	}
 
 	searchRequest := &IndexQuery{
-		Query:              query,
+		Query:              expanded,
 		Aggregations:       req.GetAggregations(),
 		AggregationFilters: req.GetAggregationFilters(),
+		OrderBy:            req.GetOrderBy(),
 		Ref: &searchmsg.Reference{
 			ResourceId: searchRootID,
 			Path:       searchPathPrefix,
@@ -560,9 +555,9 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		return nil, err
 	}
 	if duration > _slowQueryDuration {
-		s.logger.Info().Interface("searchRequest", searchRequest).Str("duration", fmt.Sprint(duration)).Str("space", space.Id.OpaqueId).Int("hits", len(res.Matches)).Msg("slow space search")
+		s.logger.Info().Str("query", req.Query).Str("duration", fmt.Sprint(duration)).Str("space", space.Id.OpaqueId).Int("hits", len(res.Matches)).Msg("slow space search")
 	} else {
-		s.logger.Debug().Interface("searchRequest", searchRequest).Str("duration", fmt.Sprint(duration)).Str("space", space.Id.OpaqueId).Int("hits", len(res.Matches)).Msg("space search done")
+		s.logger.Debug().Str("query", req.Query).Str("duration", fmt.Sprint(duration)).Str("space", space.Id.OpaqueId).Int("hits", len(res.Matches)).Msg("space search done")
 	}
 
 	matches := make([]*searchmsg.Match, 0, len(res.Matches))
@@ -1063,6 +1058,10 @@ func (s *Service) extract(ctx context.Context, info *provider.ResourceInfo, unre
 	unreachable.streak++
 	unreachable.files++
 	unreachable.last = err
+	// tika is the cause if it does not answer either, otherwise the file could not be fetched
+	if !unreachable.tikaDown && ok && remote.Probe(ctx) != nil {
+		unreachable.tikaDown = true
+	}
 	if unreachable.streak == unreachableStreakLimit {
 		unreachable.down, unreachable.tripped = true, true
 		s.logger.Warn().Err(err).Int("files", unreachable.streak).Msg("tika or the files stay out of reach, the remaining files are indexed by name without retries until an extraction succeeds")
@@ -1207,18 +1206,26 @@ func tokenExpiry(ctx context.Context) (time.Time, error) {
 // not reach tika or the file. The walk does not stop when tika is down: the
 // files are indexed by name, and IndexSpace reports the outage at the end.
 type unreachableExtractions struct {
-	streak  int
-	down    bool
-	tripped bool
-	files   int
-	last    error
+	streak   int
+	down     bool
+	tripped  bool
+	tikaDown bool
+	files    int
+	last     error
 }
 
+// err reports the outage as soon as tika did not answer after a file could not
+// be extracted, or once the files stayed out of reach for a streak of files.
+// Only a tika outage matches ErrTikaUnreachable, it makes the caller retry the
+// space later, a failure to fetch the files is only reported.
 func (u *unreachableExtractions) err() error {
-	if !u.tripped {
-		return nil
+	switch {
+	case u.tikaDown:
+		return fmt.Errorf("%w, %d files indexed by name only: %w", ErrTikaUnreachable, u.files, u.last)
+	case u.tripped:
+		return fmt.Errorf("the files were out of reach, %d files indexed by name only: %w", u.files, u.last)
 	}
-	return fmt.Errorf("tika or the files were out of reach, %d files indexed by name only: %w", u.files, u.last)
+	return nil
 }
 
 // isUnreachable tells a failure worth retrying from one the next attempt runs

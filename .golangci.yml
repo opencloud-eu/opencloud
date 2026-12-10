@@ -28,6 +28,7 @@ linters:
     - nestif
     - nlreturn
     - noctx
+    - noinlineerr # flags the idiomatic `if err := f(); err != nil`
     - nonamedreturns
     - paralleltest
     - tagliatelle

@@ -17,15 +17,14 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
-	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	searchQuery "github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	bleveQuery "github.com/opencloud-eu/opencloud/services/search/pkg/query/bleve"
 )
 
 const defaultBatchSize = 50
@@ -33,17 +32,15 @@ const defaultBatchSize = 50
 var _ search.Engine = (*Backend)(nil) // ensure Backend implements Engine
 
 type Backend struct {
-	index        *serialIndex
-	queryCreator searchQuery.Creator[query.Query]
-	log          log.Logger
-	optimizeMu   sync.Mutex
+	index      *serialIndex
+	log        log.Logger
+	optimizeMu sync.Mutex
 }
 
-func NewBackend(index bleve.Index, queryCreator searchQuery.Creator[query.Query], log log.Logger) *Backend {
+func NewBackend(index bleve.Index, log log.Logger) *Backend {
 	return &Backend{
-		index:        &serialIndex{bleveIndex: index},
-		queryCreator: queryCreator,
-		log:          log,
+		index: &serialIndex{bleveIndex: index},
+		log:   log,
 	}
 }
 
@@ -68,11 +65,8 @@ func (i *serialIndex) Batch(b *bleve.Batch) error {
 
 // Search executes a search request operation within the index.
 func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.IndexResult, error) {
-	createdQuery, err := b.queryCreator.Create(sir.Query)
+	createdQuery, err := bleveQuery.Compiler{}.Compile(searchQuery.Normalize(sir.Query, search.ResolveField))
 	if err != nil {
-		if kql.IsValidationError(err) {
-			return nil, errtypes.BadRequest(err.Error())
-		}
 		return nil, err
 	}
 
@@ -115,8 +109,19 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 
 	bleveReq := bleve.NewSearchRequest(q)
 	bleveReq.Highlight = bleve.NewHighlight()
-	// ties by id, like the cross-space merge
-	bleveReq.SortBy([]string{"-_score", "_id"})
+	// order_by first, then like the cross-space merge: score, ties by id
+	sortOrder := make([]string, 0, len(sir.OrderBy)+2)
+	for _, sp := range sir.OrderBy {
+		field, ok := search.SortIndexField(sp.GetName())
+		if !ok {
+			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
+		}
+		if sp.GetIsDescending() {
+			field = "-" + field
+		}
+		sortOrder = append(sortOrder, field)
+	}
+	bleveReq.SortBy(append(sortOrder, "-_score", "_id"))
 	bleveReq.Size = search.EnginePageSize(sir.PageSize, math.MaxInt)
 
 	collector, err := newAggCollector(sir.Aggregations)
@@ -217,7 +222,7 @@ func (b *Backend) Update(_ context.Context, id string, u search.MetadataUpdate) 
 	r.Tags = u.Tags
 	r.Favorites = u.Favorites
 
-	doc, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
+	doc, err := prepareDocument(*r)
 	if err != nil {
 		return err
 	}

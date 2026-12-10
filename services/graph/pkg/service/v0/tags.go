@@ -1,68 +1,44 @@
 package svc
 
 import (
-	"maps"
+	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/go-chi/render"
+	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
-	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
 	revaCtx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/tags"
-	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"go-micro.dev/v4/metadata"
 )
 
 // maxListedTags is the maximum number of tags that GetTags returns. It keeps
-// the response small when many distinct tags are in use. Since the tags are
-// sorted before the list is cut, the same tags are always the ones returned.
+// the response small when many distinct tags are in use.
 const maxListedTags = 100
 
-// listedTags returns the distinct tags of the given search matches, sorted in
-// byte order, and cut at maxListedTags.
-//
-// Byte order means that upper case comes before lower case ("Banana" before
-// "apple"). It is used on purpose instead of a case-insensitive order, which
-// would be nicer to read, because it is the order in which search engines sort
-// keyword values, e.g. an OpenSearch terms aggregation ordered by key. With the
-// same order here, the search can return just the first maxListedTags tags of
-// every space, and merging those lists still gives exactly the first
-// maxListedTags tags overall. With a case-insensitive order, that only works by
-// aggregating on a lowercased copy of the field, which needs a mapping change
-// and a reindex, and loses the original casing of the tags. Clients that want
-// another order for display can sort the list themselves.
-func listedTags(matches []*searchmsg.Match) []string {
-	distinct := make(map[string]struct{})
-	for _, match := range matches {
-		for _, tag := range match.GetEntity().GetTags() {
-			if tag != "" {
-				distinct[tag] = struct{}{}
-			}
-		}
-	}
-
-	// never nil: an empty list is rendered as "value": [], not left out
-	list := slices.AppendSeq(make([]string, 0, len(distinct)), maps.Keys(distinct))
-	slices.Sort(list)
-	return list[:min(len(list), maxListedTags)]
-}
-
-// GetTags returns the tags in use, see listedTags
+// GetTags returns the tags in use: the first maxListedTags in byte order,
+// upper case before lower case ("Banana" before "apple"). That is the order
+// of the keys of a terms aggregation, so the search can cut the list. Clients
+// that want another order for display can sort the list themselves.
 func (g Graph) GetTags(w http.ResponseWriter, r *http.Request) {
 	th := r.Header.Get(revaCtx.TokenHeader)
 	ctx := revaCtx.ContextSetToken(r.Context(), th)
 	ctx = metadata.Set(ctx, revaCtx.TokenHeader, th)
 	sr, err := g.searchService.Search(ctx, &searchsvc.SearchRequest{
 		Query:    "Tags:*",
-		PageSize: conversions.ToPointer(int32(-1)),
+		PageSize: conversions.ToPointer(int32(0)),
+		Aggregations: []*searchsvc.AggregationOption{{
+			Field:            "Tags",
+			Size:             maxListedTags,
+			BucketDefinition: &searchsvc.BucketDefinition{SortBy: searchsvc.BucketSortBy_BUCKET_SORT_BY_KEY_AS_STRING},
+		}},
 	})
 	if err != nil {
 		g.logger.Error().Err(err).Msg("Could not search for tags")
@@ -70,8 +46,16 @@ func (g Graph) GetTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// never nil: an empty list is rendered as "value": [], not left out
+	list := []string{}
+	if aggs := sr.GetAggregations(); len(aggs) > 0 {
+		for _, bucket := range aggs[0].GetBuckets() {
+			list = append(list, bucket.GetKey())
+		}
+	}
+
 	tagCollection := libregraph.NewCollectionOfTags()
-	tagCollection.Value = listedTags(sr.GetMatches())
+	tagCollection.Value = list
 
 	render.Status(r, http.StatusOK)
 	render.JSON(w, r, tagCollection)
@@ -90,16 +74,21 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	logger := g.logger.SubloggerWithRequestID(ctx).With().
+		Str("resourceID", assignment.ResourceId).
+		Strs("tags", assignment.Tags).
+		Logger()
+
 	rid, err := storagespace.ParseID(assignment.ResourceId)
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("could not parse resourceId")
+		logger.Debug().Err(err).Msg("could not parse resourceId")
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "invalid resourceId")
 		return
 	}
 
 	client, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Error().Err(err).Msg("error selecting next gateway client")
+		logger.Error().Err(err).Msg("error selecting next gateway client")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -107,7 +96,7 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 		Ref: &provider.Reference{ResourceId: &rid},
 	})
 	if err != nil {
-		g.logger.Error().Err(err).Msg("error stating file")
+		logger.Error().Err(err).Msg("error stating file")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -122,14 +111,14 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 
 	pm := sres.GetInfo().GetPermissionSet()
 	if pm == nil {
-		g.logger.Error().Err(err).Msg("no permissionset on file")
+		logger.Error().Msg("no permissionset on file")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 
 	// it says we need "write access" to set tags. One of those should do
 	if !pm.InitiateFileUpload && !pm.CreateContainer {
-		g.logger.Info().Msg("no permission to create a tag")
+		logger.Info().Msg("no permission to create a tag")
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -140,11 +129,41 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 	}
 
 	allTags := tags.New(currentTags)
-	if added, err := allTags.AddValidated(tags.MaxLengthValidator(g.config.Validation.MaxTagLength), assignment.Tags...); err != nil {
+	existing := len(allTags.AsSlice())
+	// AddValidated passes the requested tags to the validator after splitting
+	// and trimming them as the storage does: remember the distinct new ones,
+	// for the check below and for the event.
+	var newTags []string
+	validateLength := tags.MaxLengthValidator(g.config.Validation.MaxTagLength)
+	added, err := allTags.AddValidated(func(ts []string) error {
+		if err := validateLength(ts); err != nil {
+			return err
+		}
+		seen := make(map[string]bool, existing+len(ts))
+		for _, tag := range allTags.AsSlice() {
+			seen[tag] = true
+		}
+		for _, tag := range ts {
+			if !seen[tag] {
+				seen[tag] = true
+				newTags = append(newTags, tag)
+			}
+		}
+		return nil
+	}, assignment.Tags...)
+	if err != nil {
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, err.Error())
 		return
-	} else if !added {
+	}
+	// tags.Add stops at the maximum number of tags without telling, and only
+	// reports whether at least one tag was added: reject the whole request
+	// unless all the new tags fit.
+	if !added {
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "no new tags in createtagsrequest or maximum reached")
+		return
+	}
+	if len(allTags.AsSlice()) != existing+len(newTags) {
+		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, fmt.Sprintf("too many tags: at most %d per resource", len(allTags.AsSlice())))
 		return
 	}
 
@@ -157,7 +176,7 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil || resp.GetStatus().GetCode() != rpc.Code_CODE_OK {
-		g.logger.Error().Err(err).Interface("status", resp.GetStatus()).Msg("error setting tags")
+		logger.Error().Err(err).Interface("status", resp.GetStatus()).Msg("error setting tags")
 		if resp.GetStatus().GetCode() == rpc.Code_CODE_LOCKED {
 			errorcode.InvalidRequest.Render(w, r, http.StatusLocked, "file is locked")
 			return
@@ -168,7 +187,7 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 
 	if g.eventsPublisher != nil {
 		ev := events.TagsAdded{
-			Tags: strings.Join(assignment.Tags, ","),
+			Tags: strings.Join(newTags, ","),
 			Ref: &provider.Reference{
 				ResourceId: &rid,
 				Path:       ".",
@@ -177,7 +196,7 @@ func (g Graph) AssignTags(w http.ResponseWriter, r *http.Request) {
 			Executant:  revaCtx.ContextMustGetUser(r.Context()).Id,
 		}
 		if err := events.Publish(r.Context(), g.eventsPublisher, ev); err != nil {
-			g.logger.Error().Err(err).Msg("Failed to publish TagsAdded event")
+			logger.Error().Err(err).Msg("Failed to publish TagsAdded event")
 		}
 	}
 }

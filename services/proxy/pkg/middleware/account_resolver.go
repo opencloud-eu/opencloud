@@ -218,6 +218,19 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
+				// refresh the user and token so that the request is processed with the updated group memberships
+				userID := user.GetId().GetOpaqueId()
+				user, token, err = m.userProvider.GetUserByClaims(req.Context(), "userid", userID)
+				switch {
+				case errors.Is(err, backend.ErrAccountNotFound), errors.Is(err, backend.ErrAccountDisabled):
+					m.logger.Debug().Err(err).Str("userid", userID).Msg("User not found or disabled after group membership synchronization")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				case err != nil:
+					m.logger.Error().Err(err).Str("userid", userID).Msg("Could not refresh user after group membership synchronization")
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 				m.lastGroupSyncCache.Set(user.GetId().GetOpaqueId(), struct{}{}, ttlcache.DefaultTTL)
 			}
 		}
@@ -284,9 +297,6 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	span.SetAttributes(attribute.String("enduser.id", user.GetId().GetOpaqueId()))
 
 	ri := router.ContextRoutingInfo(ctx)
-	if ri.RemoteUserHeader() != "" {
-		req.Header.Set(ri.RemoteUserHeader(), user.GetId().GetOpaqueId())
-	}
 	if !ri.SkipXAccessToken() {
 		req.Header.Set(revactx.TokenHeader, token)
 	}

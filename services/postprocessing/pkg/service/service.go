@@ -46,6 +46,8 @@ var (
 	ErrEvent = errors.New("event error")
 	// ErrNotFound is returned when a postprocessing is not found in the store.
 	ErrNotFound = errors.New("postprocessing not found")
+	// ErrStoreRead is returned when reading a postprocessing from the store fails.
+	ErrStoreRead = errors.New("cannot read postprocessing from store")
 )
 
 // NewPostprocessingService returns a new instance of a postprocessing service
@@ -108,6 +110,12 @@ func NewPostprocessingService(ctx context.Context, logger log.Logger, sto store.
 func (pps *PostprocessingService) Run() error {
 	wg := sync.WaitGroup{}
 
+	// the first worker to hit an unrecoverable error stops the service and its
+	// error is returned to the caller, which shuts the service down properly
+	// instead of tearing the whole process down from inside a worker goroutine
+	var fatalErr error
+	var fatalOnce sync.Once
+
 	for range pps.c.Workers {
 		wg.Go(func() {
 
@@ -133,11 +141,17 @@ func (pps *PostprocessingService) Run() error {
 					if err != nil {
 						switch {
 						case errors.Is(err, ErrFatal):
-							pps.log.Fatal().Err(err).Msg("fatal error - exiting")
+							pps.log.Error().Err(err).Msg("fatal error - stopping")
+							fatalOnce.Do(func() { fatalErr = err })
+							pps.Close()
+							break EventLoop
 						case errors.Is(err, ErrEvent):
 							pps.log.Error().Err(err).Msg("continuing")
 						default:
-							pps.log.Fatal().Err(err).Msg("unknown error - exiting")
+							pps.log.Error().Err(err).Msg("unknown error - stopping")
+							fatalOnce.Do(func() { fatalErr = err })
+							pps.Close()
+							break EventLoop
 						}
 					}
 
@@ -152,7 +166,7 @@ func (pps *PostprocessingService) Run() error {
 
 	wg.Wait()
 
-	return nil
+	return fatalErr
 }
 
 // Close will make the postprocessing service to stop processing, so the `Run`
@@ -219,6 +233,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 		next = pp.NextStep(ev)
@@ -258,6 +275,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 		pp.Delay(func(next any) {
@@ -274,6 +294,9 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 		pp, err = pps.getPP(pps.store, ev.UploadID)
 		if err != nil {
 			pps.log.Error().Str("uploadID", ev.UploadID).Err(err).Msg("cannot get upload")
+			// Only a failed store read can go away on a redelivery, so leave just that one
+			// unacked. A missing or broken record would come back the same way every time.
+			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
 
@@ -379,7 +402,7 @@ func (pps *PostprocessingService) getPP(sto store.Store, uploadID string) (*post
 			return nil, ErrNotFound
 		}
 		pps.log.Error().Str("uploadID", uploadID).Err(err).Msg("reading from store: upload store read error")
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrStoreRead, err)
 	}
 
 	if len(recs) == 0 {

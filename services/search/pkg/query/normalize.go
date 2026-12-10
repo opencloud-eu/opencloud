@@ -1,3 +1,4 @@
+// Package query provides functions to work with the different search query flavours.
 package query
 
 import (
@@ -67,6 +68,15 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 			node.Key = resolveKey(node.Key)
 			out = append(out, node)
 		case *ast.NumberNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
+		case *ast.GeoDistanceNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
+		case *ast.GeoBoundingBoxNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
+		case *ast.GeoPolygonNode:
 			node.Key = resolveKey(node.Key)
 			out = append(out, node)
 		case *ast.GroupNode:

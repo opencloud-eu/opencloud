@@ -109,17 +109,22 @@ func (g Webdav) Search(w http.ResponseWriter, r *http.Request) {
 
 	rsp, err := g.searchClient.Search(ctx, req)
 	if err != nil {
-		e := merrors.Parse(err.Error())
-		switch e.Code {
-		case http.StatusBadRequest:
-			renderError(w, r, errBadRequest(e.Detail))
-		default:
-			renderError(w, r, errInternalError(err.Error()))
-		}
+		renderError(w, r, searchErrorResponse(err))
 		logger.Error().Err(err).Msg("could not get search results")
 		return
 	}
 	g.sendSearchResponse(davPrefix, rsp, w, r, user)
+}
+
+// searchErrorResponse is the answer to an error of the search service. Only a
+// bad request says what was wrong with it: any other error can carry internal
+// details, such as paths in the storage, which stay in the log.
+func searchErrorResponse(err error) *errResponse {
+	e := merrors.Parse(err.Error())
+	if e.GetCode() == http.StatusBadRequest {
+		return errBadRequest(e.GetDetail())
+	}
+	return errInternalError("could not get search results")
 }
 
 // searchRequestOf maps the search element of the report: limit -1 is no

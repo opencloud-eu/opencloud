@@ -32,8 +32,11 @@ Node <-
 ////////////////////////////////////////////////////////
 
 GroupNode <-
-    k:Key? (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+    k:Key (OperatorColonNode / OperatorEqualNode) "(" v:Nodes ")" {
         return buildGroupNode(k, v, c.text, c.pos)
+    } /
+    (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+        return buildGroupNode(nil, v, c.text, c.pos)
     }
 
 ////////////////////////////////////////////////////////
@@ -44,6 +47,7 @@ PropertyRestrictionNodes <-
     YesNoPropertyRestrictionNode /
     DateTimeRestrictionNode /
     NumberRestrictionNode /
+    GeoPropertyRestrictionNode /
     TextPropertyRestrictionNode
 
 YesNoPropertyRestrictionNode <-
@@ -88,6 +92,35 @@ TextPropertyRestrictionNode <-
     }
 
 ////////////////////////////////////////////////////////
+// geo property restrictions
+////////////////////////////////////////////////////////
+
+GeoPropertyRestrictionNode <-
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.distance(" a:GeoArgs ")" {
+        return buildGeoDistanceNode(k, a, c.text, c.pos)
+    } /
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.bbox(" a:GeoArgs ")" {
+        return buildGeoBoundingBoxNode(k, a, c.text, c.pos)
+    } /
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.polygon(" a:GeoArgs ")" {
+        return buildGeoPolygonNode(k, a, c.text, c.pos)
+    } /
+    "geo.distance(" a:GeoArgs ")" {
+        return buildGeoDistanceNode("", a, c.text, c.pos)
+    } /
+    "geo.bbox(" a:GeoArgs ")" {
+        return buildGeoBoundingBoxNode("", a, c.text, c.pos)
+    } /
+    "geo.polygon(" a:GeoArgs ")" {
+        return buildGeoPolygonNode("", a, c.text, c.pos)
+    }
+
+GeoArgs <-
+    [^)]* {
+        return string(c.text), nil
+    }
+
+////////////////////////////////////////////////////////
 // free text-keywords
 ////////////////////////////////////////////////////////
 
@@ -115,19 +148,23 @@ OperatorBooleanNodes <-
     OperatorBooleanOrNode
 
 OperatorBooleanAndNode <-
-    ("AND" / "+") {
+    ("AND" KeywordEnd / "+") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanNotNode <-
-    ("NOT" / "-") {
+    ("NOT" KeywordEnd / "-") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanOrNode <-
-    ("OR") {
+    ("OR" KeywordEnd) {
         return buildOperatorNode(c.text, c.pos)
     }
+
+// a keyword is only an operator when the word ends there, ORANGE is a word
+KeywordEnd <-
+    ![^ \t:()"]
 
 OperatorColonNode <-
     ":" {

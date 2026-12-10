@@ -11,7 +11,6 @@ import (
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 
-	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -50,6 +49,7 @@ func aggregationGroups() []aggGroup {
 	return []aggGroup{
 		{name: "aggregations", fixtures: aggregationFixtures(), cases: aggregationCases()},
 		{name: "cardinality", fixtures: cardinalityFixtures(), cases: cardinalityCases()},
+		{name: "geohash", fixtures: geohashFixtures(), cases: geohashCases()},
 	}
 }
 
@@ -95,7 +95,7 @@ func aggregationFixtures() []search.Resource {
 		photo("c.jpg", "2018-09-01T12:00:00Z"),
 		photo("d.jpg", "2021-08-11T08:00:00Z"),
 		// no audio mime type: stays out of the mediatype:audio cases
-		fixtureDoc("live.txt", withAudio(&libregraph.Audio{Artist: libregraph.PtrString(`Wh*t? "Live"`)})),
+		fixtureDoc("live.txt", withAudio(&libregraph.Audio{Artist: libregraph.PtrString(`Wh*t? "Live"`)}), withTags("Apple", "apple", "Banana")),
 	}
 }
 
@@ -271,6 +271,9 @@ func aggregationCases() []aggCase {
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "Saxon")},
 			aggs:    []*searchService.AggregationOption{{Field: "audio.artist"}},
 			want:    []string{"a.mp3", "b.mp3", "audio.artist Saxon=2"}},
+		{id: 49, query: "name:live.txt", reads: "tags keep their case, Apple and apple are two buckets",
+			aggs: []*searchService.AggregationOption{{Field: "Tags"}},
+			want: []string{"Tags Apple=1", "Tags Banana=1", "Tags apple=1"}},
 		{id: 23, query: "mediatype:audio", reads: "filtered to saxon, a bucket key matches case-sensitively",
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "saxon")}},
 		{id: 46, query: "mediatype:audio", reads: "filtered to a fractional key on a whole-number field, no match and no error",
@@ -390,7 +393,12 @@ func renderAggregation(prefix string, a *searchService.AggregationResult) []stri
 func cardinalityFixtures() []search.Resource {
 	docs := make([]search.Resource, 0, 10050)
 	for i := 0; i < 10050; i++ {
-		docs = append(docs, song(fmt.Sprintf("card-%05d.mp3", i), fmt.Sprintf("artist-%05d", i), "Singles", int32(1950+i%50)))
+		// tags only beyond the first 1000 songs, the page OpenSearch returns for "all matches"
+		var tagged []fixtureOption
+		if i >= 2000 {
+			tagged = append(tagged, withTags(fmt.Sprintf("tag-%03d", i%150)))
+		}
+		docs = append(docs, song(fmt.Sprintf("card-%05d.mp3", i), fmt.Sprintf("artist-%05d", i), "Singles", int32(1950+i%50), tagged...))
 	}
 	return docs
 }
@@ -406,7 +414,11 @@ func nested(fields ...string) *searchService.AggregationOption {
 
 func cardinalityCases() []aggCase {
 	count := 10050
+	tags := 150
 	return []aggCase{
+		{id: 47, query: "Tags:*", reads: "one bucket per tag, whichever match carries it",
+			aggs:      []*searchService.AggregationOption{{Field: "Tags"}},
+			wantCount: &tags},
 		{id: 17, query: "mediatype:audio", reads: "one bucket per artist, cardinality above the page size",
 			aggs:      []*searchService.AggregationOption{{Field: "audio.artist"}},
 			wantCount: &count},
@@ -420,6 +432,73 @@ func cardinalityCases() []aggCase {
 			engineOverrides: map[string]override{"opensearch": {wantBadRequest: true}}},
 		{id: 44, query: "mediatype:audio", reads: "more than 65535 buckets in one request are refused",
 			aggs:           []*searchService.AggregationOption{nested("audio.artist", "Name", "ID", "RootID", "ParentID", "audio.album", "audio.year")},
+			wantBadRequest: true},
+	}
+}
+
+// two in one precision-5 cell (u4pru), one in another (u33dc)
+func geohashFixtures() []search.Resource {
+	withGeo := func(name string, lat, lon float64) search.Resource {
+		return fixtureDoc(name, withMime("image/jpeg"),
+			withPhoto(&libregraph.Photo{CameraMake: libregraph.PtrString("Leica")}),
+			withLocation(&libregraph.GeoCoordinates{Latitude: &lat, Longitude: &lon}))
+	}
+	return []search.Resource{
+		withGeo("skagen-a.jpg", 57.64911, 10.40744),
+		withGeo("skagen-b.jpg", 57.6495, 10.4090),
+		withGeo("berlin.jpg", 52.52, 13.405),
+		withGeo("null-island.jpg", 0, 0),
+		withGeo("just-south.jpg", -1e-9, 1),
+		withGeo("north-east-corner.jpg", 90, 180),
+		fixtureDoc("nowhere.jpg", withMime("image/jpeg")),
+	}
+}
+
+func geohashCases() []aggCase {
+	terms := func(field string, keys ...string) *searchService.AggregationFilter {
+		return &searchService.AggregationFilter{Field: field, Terms: keys}
+	}
+	cells := func(field string, precision int32, subs ...*searchService.AggregationOption) *searchService.AggregationOption {
+		return &searchService.AggregationOption{
+			Field:             field,
+			GeohashDefinition: &searchService.GeohashDefinition{Precision: precision},
+			SubAggregations:   subs,
+		}
+	}
+	return []aggCase{
+		{id: 50, query: "mediatype:image", reads: "geohash cells at precision 5",
+			aggs: []*searchService.AggregationOption{cells("location", 5)},
+			want: []string{"location u4pru=2", "location kpbxy=1", "location s0000=1", "location u33dc=1", "location zzzzz=1"}},
+		{id: 51, query: "mediatype:image", reads: "camera buckets nested in geohash cells at precision 3",
+			aggs: []*searchService.AggregationOption{cells("location", 3, &searchService.AggregationOption{Field: "photo.cameraMake"})},
+			want: []string{
+				"location u4p=2", "location u4p=2 / photo.cameraMake Leica=2",
+				"location kpb=1", "location kpb=1 / photo.cameraMake Leica=1",
+				"location s00=1", "location s00=1 / photo.cameraMake Leica=1",
+				"location u33=1", "location u33=1 / photo.cameraMake Leica=1",
+				"location zzz=1", "location zzz=1 / photo.cameraMake Leica=1",
+			}},
+		{id: 52, query: "mediatype:image", reads: "filtered to the cell u4pru, as many matches as the cell counted",
+			filters: []*searchService.AggregationFilter{terms("location", "u4pru")},
+			aggs:    []*searchService.AggregationOption{cells("location", 5)},
+			want:    []string{"skagen-a.jpg", "skagen-b.jpg", "location u4pru=2"}},
+		{id: 53, query: "mediatype:image", reads: "filtered to two cells of different precision",
+			filters: []*searchService.AggregationFilter{terms("location", "u4p", "u33dc")},
+			want:    []string{"berlin.jpg", "skagen-a.jpg", "skagen-b.jpg"}},
+		{id: 54, query: "mediatype:image", reads: "filtered to the cells whose upper edges 0,0 lies on, without the point on the edge",
+			filters: []*searchService.AggregationFilter{terms("location", "7", "e", "k")},
+			want:    []string{"just-south.jpg"}},
+		{id: 55, query: "mediatype:image", reads: "filtered to the cell 0,0 lies in, from its lower edges",
+			filters: []*searchService.AggregationFilter{terms("location", "s")},
+			want:    []string{"null-island.jpg"}},
+		{id: 57, query: "mediatype:image", reads: "filtered to the cell below 0,1, which a point a billionth of a degree south of the edge lies in",
+			filters: []*searchService.AggregationFilter{terms("location", "k")},
+			want:    []string{"just-south.jpg"}},
+		{id: 58, query: "mediatype:image", reads: "filtered to the last cell, which keeps its edges at 90 and 180",
+			filters: []*searchService.AggregationFilter{terms("location", "z")},
+			want:    []string{"north-east-corner.jpg"}},
+		{id: 56, query: "mediatype:image", reads: "filtered to a key that is no geohash",
+			filters:        []*searchService.AggregationFilter{terms("location", "a")},
 			wantBadRequest: true},
 	}
 }
@@ -451,14 +530,10 @@ var _ = Describe("Aggregations", func() {
 								Skip(e.unavailable)
 							}
 
-							request := &search.IndexQuery{
-								Query:              c.query,
-								Aggregations:       c.aggs,
-								AggregationFilters: c.filters,
-							}
-							if c.pageSize != 0 {
-								request.PageSize = conversions.ToPointer(c.pageSize)
-							}
+							request, err := query(c.query, nil, c.pageSize)
+							Expect(err).NotTo(HaveOccurred(), "the query of an aggregation case has to parse")
+							request.Aggregations = c.aggs
+							request.AggregationFilters = c.filters
 							resp, err := e.backend.Search(context.Background(), request)
 							answer := renderAggregations(resp, err)
 							if err == nil && (len(c.filters) > 0 || c.listMatches) {

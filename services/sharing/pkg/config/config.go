@@ -30,10 +30,11 @@ type Config struct {
 	PublicSharingDrivers           PublicSharingDrivers `yaml:"public_sharing_drivers"`
 	WriteableShareMustHavePassword bool                 `yaml:"public_sharing_writeableshare_must_have_password" env:"OC_SHARING_PUBLIC_WRITEABLE_SHARE_MUST_HAVE_PASSWORD;SHARING_PUBLIC_WRITEABLE_SHARE_MUST_HAVE_PASSWORD" desc:"Set this to true if you want to enforce passwords on Uploader, Editor or Contributor shares. If not using the global OC_SHARING_PUBLIC_WRITEABLE_SHARE_MUST_HAVE_PASSWORD, you must define the FRONTEND_OCS_PUBLIC_WRITEABLE_SHARE_MUST_HAVE_PASSWORD (deprecated) in the frontend service." introductionVersion:"1.0.0"`
 	PublicShareMustHavePassword    bool                 `yaml:"public_sharing_share_must_have_password" env:"OC_SHARING_PUBLIC_SHARE_MUST_HAVE_PASSWORD;SHARING_PUBLIC_SHARE_MUST_HAVE_PASSWORD" desc:"Set this to true if you want to enforce passwords on all public shares." introductionVersion:"1.0.0"`
-	EnableExpiredSharesCleanup     bool                 `yaml:"enable_expired_shares_cleanup"`
+	EnableExpiredSharesCleanup     bool                 `yaml:"enable_expired_shares_cleanup" env:"OC_SHARING_ENABLE_EXPIRED_SHARES_CLEANUP;SHARING_ENABLE_EXPIRED_SHARES_CLEANUP" desc:"Enable the periodic removal of expired public shares. When disabled, expired shares are still hidden from listings but never actually deleted." introductionVersion:"%%NEXT%%"`
+	JanitorRunInterval             int                  `yaml:"janitor_run_interval" env:"OC_SHARING_JANITOR_RUN_INTERVAL;SHARING_JANITOR_RUN_INTERVAL" desc:"Interval in seconds between two runs of the janitor that permanently deletes expired public shares. Defaults to '3600' (1 hour). Only relevant when OC_SHARING_ENABLE_EXPIRED_SHARES_CLEANUP is enabled." introductionVersion:"%%NEXT%%"`
 	PasswordPolicy                 PasswordPolicy       `yaml:"password_policy"`
-	DisableNewUserShares           bool                 `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user and group shares. Existing shares keep working. Adding members to spaces is not affected." introductionVersion:"%%NEXT%%"`
-	DisableNewPublicLinks          bool                 `yaml:"disable_new_public_links" env:"OC_DISABLE_NEW_PUBLIC_LINKS" desc:"Reject the creation of new public links and turning internal links into public links. Internal links and existing public links keep working." introductionVersion:"%%NEXT%%"`
+	DisableNewUserShares           bool                 `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user and group shares. Existing shares keep working. Adding members to spaces is not affected." introductionVersion:"9.3.0"`
+	DisableNewPublicLinks          bool                 `yaml:"disable_new_public_links" env:"OC_DISABLE_NEW_PUBLIC_LINKS" desc:"Reject the creation of new public links and turning internal links into public links. Internal links and existing public links keep working." introductionVersion:"9.3.0"`
 
 	Context context.Context `yaml:"-"`
 }
@@ -147,8 +148,8 @@ type PublicSharingCS3Driver struct {
 
 // Audit configures the audit events of the service.
 type Audit struct {
-	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;SHARING_AUDIT_ENABLED" desc:"Emit audit events for the CS3 calls of the service to the audit stream." introductionVersion:"%%NEXT%%"`
-	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;SHARING_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"%%NEXT%%"`
+	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;SHARING_AUDIT_ENABLED" desc:"Emit audit events for the CS3 calls of the service to the audit stream." introductionVersion:"9.3.0"`
+	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;SHARING_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"9.3.0"`
 }
 
 // PublicSharingJSONCS3Driver holds the jsoncs3 driver config

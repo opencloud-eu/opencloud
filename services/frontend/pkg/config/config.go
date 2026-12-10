@@ -63,8 +63,8 @@ type Config struct {
 
 	ConfigurableNotifications bool `yaml:"configurable_notifications" env:"FRONTEND_CONFIGURABLE_NOTIFICATIONS" desc:"Allow configuring notifications via web client." introductionVersion:"1.0.0"`
 
-	DisableNewUserShares  bool `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user, group and federated shares. Existing shares keep working. Adding members to spaces is not affected. The sharee search returns no results and the capabilities announce that user sharing is disabled." introductionVersion:"%%NEXT%%"`
-	DisableNewPublicLinks bool `yaml:"disable_new_public_links" env:"OC_DISABLE_NEW_PUBLIC_LINKS" desc:"Reject the creation of new public links and turning internal links into public links. Internal links and existing public links keep working." introductionVersion:"%%NEXT%%"`
+	DisableNewUserShares  bool `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user, group and federated shares. Existing shares keep working. Adding members to spaces is not affected. The sharee search returns no results and the capabilities announce that user sharing is disabled." introductionVersion:"9.3.0"`
+	DisableNewPublicLinks bool `yaml:"disable_new_public_links" env:"OC_DISABLE_NEW_PUBLIC_LINKS" desc:"Reject the creation of new public links and turning internal links into public links. Internal links and existing public links keep working." introductionVersion:"9.3.0"`
 
 	ServerManagedSpaces bool `yaml:"server_managed_spaces" env:"OC_CLAIM_MANAGED_SPACES_ENABLED" desc:"Mark spaces as managed by the server. Clients like the web UI then block adding or removing users to or from spaces. See the text description for more details." introductionVersion:"9.2.0"`
 
@@ -178,6 +178,8 @@ type OCDav struct {
 
 	AllowPropfindDepthInfinity bool `yaml:"allow_propfind_depth_infinity" env:"OCDAV_ALLOW_PROPFIND_DEPTH_INFINITY;FRONTENT_OCDAV_ALLOW_PROPFIND_DEPTH_INFINITY" desc:"Allow the use of depth infinity in PROPFINDS. When enabled, a propfind will traverse through all subfolders. If many subfolders are expected, depth infinity can cause heavy server load and/or delayed response times." introductionVersion:"1.0.0"`
 
+	DisablePropfindPublicLinkResolution bool `yaml:"disable_propfind_public_link_resolution" env:"OCDAV_DISABLE_PROPFIND_PUBLIC_LINK_RESOLUTION" desc:"Disable the resolution of public link shares when answering PROPFIND requests. When disabled, the oc:share-type property will not be populated with public link share information, which can reduce load on services for large collections." introductionVersion:"%%NEXT%%"`
+
 	NameValidation NameValidation `yaml:"name_validation"`
 }
 
@@ -206,8 +208,8 @@ type Checksums struct {
 
 // Audit configures the audit events of the service.
 type Audit struct {
-	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;FRONTEND_AUDIT_ENABLED" desc:"Emit audit events for archive downloads to the audit stream." introductionVersion:"%%NEXT%%"`
-	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;FRONTEND_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"%%NEXT%%"`
+	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;FRONTEND_AUDIT_ENABLED" desc:"Emit audit events for archive downloads to the audit stream." introductionVersion:"9.3.0"`
+	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;FRONTEND_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"9.3.0"`
 }
 
 // Events combines the configuration options for the event bus. The frontend
@@ -251,5 +253,5 @@ type Thumbnails struct {
 
 // Validation holds limits that are announced to clients as capabilities.
 type Validation struct {
-	MaxTagLength int `yaml:"max_tag_length" env:"OC_MAX_TAG_LENGTH" desc:"The maximum length of a single tag, in characters. Longer tags are rejected when they are assigned; tags that already exist are not affected. Clients are told the limit through the graph.tags.max_tag_length capability, which is why the graph and frontend services share this setting: when setting it in the configuration files of the services instead, set it to the same value for both. Set to 0 to not limit the length of tags." introductionVersion:"%%NEXT%%"`
+	MaxTagLength int `yaml:"max_tag_length" env:"OC_MAX_TAG_LENGTH" desc:"The maximum length of a single tag, in characters. Longer tags are rejected when they are assigned; tags that already exist are not affected. Clients are told the limit through the graph.tags.max_tag_length capability, which is why the graph and frontend services share this setting: when setting it in the configuration files of the services instead, set it to the same value for both. Set to 0 to not limit the length of tags." introductionVersion:"9.3.0"`
 }

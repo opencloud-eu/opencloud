@@ -80,6 +80,7 @@ func Start(envMap []string) {
 	// Fetch logs from the channel and print them
 	go func() {
 		for s := range outChan {
+			collectAuditRecord(s)
 			fmt.Println(s)
 		}
 	}()

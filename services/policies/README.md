@@ -185,6 +185,43 @@ To identify available keys for OPA, you need to look at [`engine.go`](https://gi
 
 Note that which keys are available depends on the module it is used in.
 
+### Request Lengths
+
+In the proxy module, `input.request.content_length` contains the `Content-Length` of the request body and `input.request.upload_length` the total size of an upload as declared by the TUS `Upload-Length` header. They allow rejecting uploads that are too big before any data is transferred:
+
+```rego
+package proxy
+
+import future.keywords.if
+import future.keywords.in
+
+default granted := true
+
+# TUS creation declares the total size of the upload
+granted = false if {
+    input.request.upload_length > 10737418240
+}
+
+# a plain PUT carries the whole file, a PATCH a chunk
+granted = false if {
+    input.request.method in ["PUT", "PATCH"]
+    input.request.content_length > 10737418240
+}
+```
+
+A key is missing from the input if the length is unknown, `content_length` for example when the body is sent with chunked transfer encoding and `upload_length` when the request has no `Upload-Length` header. A body that is known to be empty has a `content_length` of `0`. Rules that compare a missing key do not apply, so the rules above let requests with an unknown length pass. To reject a PUT that does not declare its length:
+
+```rego
+granted = false if {
+    input.request.method == "PUT"
+    not "content_length" in object.keys(input.request)
+}
+```
+
+Some WebDAV clients stream uploads with chunked transfer encoding, so such a rule rejects their uploads. A PATCH does not need it, the TUS server does not accept more data than the declared `Upload-Length`.
+
+This is only an early check based on what the client declares. To check the actual size of the file that was written, use `input.resource.size` in postprocessing.
+
 ## Rego Extensions
 
 Besides the standard rego built-in functions, the following functions are added on top:

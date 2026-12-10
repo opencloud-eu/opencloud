@@ -17,6 +17,7 @@ import (
 	ldapBackendSupport "github.com/libregraph/lico/bootstrap/backends/ldap"
 	libreGraphBackendSupport "github.com/libregraph/lico/bootstrap/backends/libregraph"
 	licoconfig "github.com/libregraph/lico/config"
+	"github.com/libregraph/lico/identity/clients"
 	"github.com/libregraph/lico/server"
 	"github.com/opencloud-eu/opencloud/pkg/ldap"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -41,10 +42,13 @@ func NewService(opts ...Option) Service {
 	ctx := context.Background()
 	options := newOptions(opts...)
 	logger := options.Logger.Logger
-	assetVFS := assets.New(
+	assetVFS, err := assets.New(
 		assets.Logger(options.Logger),
 		assets.Config(options.Config),
 	)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("could not open the asset directory")
+	}
 
 	if err := createTemporaryClientsConfig(
 		options.Config.IDP.IdentifierRegistrationConf,
@@ -125,6 +129,7 @@ func NewService(opts ...Option) Service {
 	managers := bs.Managers()
 	routes := []server.WithRoutes{managers.Must("identity").(server.WithRoutes)}
 	handlers := managers.Must("handler").(http.Handler)
+	registry := managers.Must("clients").(*clients.Registry)
 
 	svc := IDP{
 		logger: options.Logger,
@@ -133,7 +138,7 @@ func NewService(opts ...Option) Service {
 		tp:     options.TraceProvider,
 	}
 
-	svc.initMux(ctx, routes, handlers, options)
+	svc.initMux(ctx, routes, handlers, registry, options)
 
 	return svc
 }
@@ -260,7 +265,7 @@ type IDP struct {
 }
 
 // initMux initializes the internal idp gorilla mux and mounts it in to an OpenCloud chi-router
-func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, options Options) {
+func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, registry *clients.Registry, options Options) {
 	gm := mux.NewRouter()
 	for _, route := range r {
 		route.AddRoutes(ctx, gm)
@@ -276,10 +281,7 @@ func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handl
 
 	idp.mux.Use(middleware.Static(
 		"/signin/v1/",
-		assets.New(
-			assets.Logger(options.Logger),
-			assets.Config(options.Config),
-		),
+		idp.assets,
 		idp.tp,
 	))
 
@@ -297,7 +299,11 @@ func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handl
 	idp.mux.Get("/signin/v1/identifier/", idp.Index())
 	idp.mux.Get("/signin/v1/identifier/index.html", idp.Index())
 
-	idp.mux.Mount("/", gm)
+	// everything else is handled by the OpenID Connect provider
+	idp.mux.Group(func(r chi.Router) {
+		r.Use(middleware.ValidateRedirectURI(registry, options.Logger))
+		r.Mount("/", gm)
+	})
 
 	_ = chi.Walk(idp.mux, func(method string, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		options.Logger.Debug().Str("method", method).Str("route", route).Int("middlewares", len(middlewares)).Msg("serving endpoint")
@@ -330,7 +336,7 @@ func (idp IDP) Index() http.HandlerFunc {
 	indexHTML := bytes.Replace(template, []byte("__PATH_PREFIX__"), []byte(pp), 1)
 
 	background := idp.config.Asset.LoginBackgroundUrl
-	indexHTML = bytes.Replace(template, []byte("__BG_IMG_URL__"), []byte(background), 1)
+	indexHTML = bytes.Replace(indexHTML, []byte("__BG_IMG_URL__"), []byte(background), 1)
 
 	nonce := rndm.GenerateRandomString(32)
 	indexHTML = bytes.Replace(indexHTML, []byte("__CSP_NONCE__"), []byte(nonce), 1)

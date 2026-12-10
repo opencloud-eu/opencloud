@@ -3,6 +3,7 @@ package http
 import (
 	"fmt"
 	stdhttp "net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
@@ -170,6 +171,13 @@ func prepareRoutes(r *chi.Mux, options Options) {
 					stdhttp.Error(w, stdhttp.StatusText(stdhttp.StatusInternalServerError), stdhttp.StatusInternalServerError)
 				}
 			})
+
+			// Collabora remote links, the other office apps don't call it
+			if strings.ToLower(options.Config.App.Product) == "collabora" {
+				r.Post("/linkaccess", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+					adapter.LinkAccess(w, r)
+				})
+			}
 
 			r.Route("/contents", func(r chi.Router) {
 				r.Get("/", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {

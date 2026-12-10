@@ -181,6 +181,9 @@ func DefaultConfig() *config.Config {
 			Async:                 true,
 			AsyncQueueFull:        "drop",
 			AsyncQueueFullTimeout: 5 * time.Second,
+			Metrics: config.RevisionsCleanupMetrics{
+				Job: "opencloud-revisions-cleanup",
+			},
 		},
 		Tasks: config.Tasks{
 			PurgeTrashBin: config.PurgeTrashBin{

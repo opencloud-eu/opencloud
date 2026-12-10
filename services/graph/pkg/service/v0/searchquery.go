@@ -46,10 +46,6 @@ func (g Graph) SearchQuery(w http.ResponseWriter, r *http.Request) {
 	// every request is validated before the first one runs
 	searches := make([]*searchsvc.SearchRequest, 0, len(req.Requests))
 	for _, sr := range req.Requests {
-		if property := unsupportedProperty(sr); property != "" {
-			errorcode.NotSupported.Render(w, r, http.StatusNotImplemented, property+" is not supported yet")
-			return
-		}
 		prepared, err := searchRequestOf(sr)
 		if err != nil {
 			errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, err.Error())
@@ -89,27 +85,6 @@ func validateSearchExpand(r *http.Request) error {
 	return nil
 }
 
-// unsupportedProperty names a property of the spec this endpoint does not
-// evaluate yet.
-func unsupportedProperty(sr libregraph.SearchRequest) string {
-	if len(sr.SortProperties) > 0 {
-		return "sortProperties"
-	}
-	var geohash func(aggs []libregraph.AggregationOption) bool
-	geohash = func(aggs []libregraph.AggregationOption) bool {
-		for _, a := range aggs {
-			if a.LibreGraphGeohashDefinition != nil || geohash(a.LibreGraphSubAggregations) {
-				return true
-			}
-		}
-		return false
-	}
-	if geohash(sr.Aggregations) {
-		return "@libre.graph.geohashDefinition"
-	}
-	return ""
-}
-
 // searchRequestOf validates one request against the spec and the index rules
 // (the search service checks them again) and translates it. Fields are
 // validated under the request's names so an error reads like the request.
@@ -121,6 +96,9 @@ func searchRequestOf(sr libregraph.SearchRequest) (*searchsvc.SearchRequest, err
 		return nil, err
 	}
 	if err := validateAggregations(sr.Aggregations); err != nil {
+		return nil, err
+	}
+	if err := validateSortProperties(sr.SortProperties); err != nil {
 		return nil, err
 	}
 	aggregations := libregraphAggregationsToSearch(sr.Aggregations)
@@ -147,6 +125,7 @@ func searchRequestOf(sr libregraph.SearchRequest) (*searchsvc.SearchRequest, err
 		PageSize:           &size,
 		Aggregations:       aggregations,
 		AggregationFilters: filters,
+		OrderBy:            libregraphSortToSearch(sr.SortProperties),
 	}, nil
 }
 
@@ -240,8 +219,14 @@ func validateAggregations(aggs []libregraph.AggregationOption) error {
 		if a.Field == "" {
 			return fmt.Errorf("aggregation field must not be empty")
 		}
-		if a.BucketDefinition != nil && a.LibreGraphMetricDefinition != nil {
-			return fmt.Errorf("aggregation on %q sets more than one of bucketDefinition and @libre.graph.metricDefinition", a.Field)
+		definitions := 0
+		for _, set := range []bool{a.BucketDefinition != nil, a.LibreGraphMetricDefinition != nil, a.LibreGraphGeohashDefinition != nil} {
+			if set {
+				definitions++
+			}
+		}
+		if definitions > 1 {
+			return fmt.Errorf("aggregation on %q sets more than one of bucketDefinition, @libre.graph.metricDefinition and @libre.graph.geohashDefinition", a.Field)
 		}
 		if a.Size != nil && *a.Size < 1 {
 			return fmt.Errorf("size of the aggregation on %q must be at least 1", a.Field)
@@ -264,6 +249,34 @@ func validateAggregations(aggs []libregraph.AggregationOption) error {
 		}
 	}
 	return nil
+}
+
+// validateSortProperties rejects sorting by unknown or multivalued fields.
+// Sortable are scalar fields carried on the search hit: name, size,
+// lastModifiedDateTime, mimeType and the facet fields (photo.takenDateTime,
+// audio.artist, image.width, ...); see search.IsSortableField.
+func validateSortProperties(sortProperties []libregraph.SortProperty) error {
+	for _, sp := range sortProperties {
+		if !search.IsSortableField(sp.Name) {
+			return fmt.Errorf("field %q is not sortable; sortable are scalar hit fields such as name, size, lastModifiedDateTime, mimeType or photo.takenDateTime", sp.Name)
+		}
+	}
+	return nil
+}
+
+func libregraphSortToSearch(in []libregraph.SortProperty) []*searchsvc.SortProperty {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*searchsvc.SortProperty, 0, len(in))
+	for _, sp := range in {
+		p := &searchsvc.SortProperty{Name: sp.Name}
+		if sp.IsDescending != nil {
+			p.IsDescending = *sp.IsDescending
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // renderSearchError answers with the status the search service failed with.

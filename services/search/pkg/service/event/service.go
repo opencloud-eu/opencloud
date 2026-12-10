@@ -37,12 +37,13 @@ type Service struct {
 	stream              raw.Stream
 	indexSpaceDebouncer *SpaceDebouncer
 	numConsumers        int
+	maxIndexRuns        uint64
 	stopCh              chan struct{}
 	stopped             *atomic.Bool
 }
 
 // New returns a service implementation for Service.
-func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.TracerProvider, m *metrics.Metrics, index search.Searcher, skippedSpaces *search.SkippedSpaces, debounceDuration int, numConsumers int, asyncUploads bool) (Service, error) {
+func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.TracerProvider, m *metrics.Metrics, index search.Searcher, skippedSpaces *search.SkippedSpaces, debounceDuration int, numConsumers int, asyncUploads bool, indexRetryDelay time.Duration, maxIndexRuns uint64) (Service, error) {
 	svc := Service{
 		ctx:           ctx,
 		log:           logger,
@@ -51,6 +52,7 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 		index:         index,
 		skippedSpaces: skippedSpaces,
 		stream:        stream,
+		maxIndexRuns:  maxIndexRuns,
 		stopCh:        make(chan struct{}, 1),
 		stopped:       new(atomic.Bool),
 		events: []events.Unmarshaller{
@@ -79,10 +81,12 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 		svc.events = append(svc.events, events.FileUploaded{})
 	}
 
-	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, func(id *provider.StorageSpaceId, force bool) {
-		if err := svc.index.IndexSpace(id, force); err != nil {
+	svc.indexSpaceDebouncer = NewSpaceDebouncer(time.Duration(debounceDuration)*time.Millisecond, 30*time.Second, indexRetryDelay, func(id *provider.StorageSpaceId, force bool) error {
+		err := svc.index.IndexSpace(id, force)
+		if err != nil {
 			svc.log.Error().Err(err).Interface("spaceID", id).Msg("error while indexing a space")
 		}
+		return err
 	}, svc.log)
 
 	return svc, nil
@@ -164,6 +168,22 @@ func getSpaceID(ref *provider.Reference) *provider.StorageSpaceId {
 	}
 }
 
+// nakWithDelay redelivers the event after delay, unless it was delivered
+// maxIndexRuns times already, then it acknowledges it instead
+func (s Service) nakWithDelay(e *raw.Event, id *provider.StorageSpaceId, delay time.Duration) error {
+	n, err := e.NumDelivered()
+	if err != nil {
+		s.log.Error().Err(err).Interface("spaceID", id).Msg("failed to get the delivery count of the event, giving up on it")
+		return e.Ack()
+	}
+	// NumDelivered also counts redeliveries caused by an expired ack wait
+	if n >= s.maxIndexRuns {
+		s.log.Warn().Interface("spaceID", id).Uint64("deliveries", n).Msg("the space still has files indexed by name only, run `opencloud search index` to retry them once tika is back")
+		return e.Ack()
+	}
+	return e.NakWithDelay(delay)
+}
+
 func (s Service) processEvent(e raw.Event) error {
 	ctx := e.GetTraceContext(s.ctx)
 	_, span := tracer.Start(ctx, "processEvent")
@@ -179,13 +199,17 @@ func (s Service) processEvent(e raw.Event) error {
 
 	debounce := func(id *provider.StorageSpaceId, force bool) {
 		ack = func() error { return nil }
-		s.indexSpaceDebouncer.Debounce(id, e.Ack, force)
+		nack := func(delay time.Duration) error { return s.nakWithDelay(&e, id, delay) }
+		s.indexSpaceDebouncer.Debounce(id, e.Ack, nack, force)
 	}
 
 	var err error
 
 	switch ev := e.Event.Event.(type) {
 	case events.ItemTrashed:
+		// A redelivered event (after NakWithDelay) replays all of processEvent, not just the debounce,
+		// so TrashItem runs again without a stat. A file restored in the meantime stays marked as
+		// deleted until the next walk fixes it.
 		s.index.TrashItem(ev.ID)
 		debounce(getSpaceID(ev.Ref), false)
 	case events.ItemPurged:

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tusd "github.com/tus/tusd/v2/pkg/handler"
+	"github.com/tus/tusd/v2/pkg/memorylocker"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
@@ -48,7 +49,10 @@ func (u *tusAdapter) WriteChunk(ctx context.Context, offset int64, src io.Reader
 
 // FinishUpload runs the coordinator's finish path once all bytes have arrived.
 func (u *tusAdapter) FinishUpload(ctx context.Context) error {
-	_, err := u.coord.finishUpload(u.session.Context(ctx), u.session)
+	err := u.checkStagedSize(ctx)
+	if err == nil {
+		_, err = u.coord.finishUpload(u.session.Context(ctx), u.session)
+	}
 	if err != nil {
 		// tusd only answers the client, so log the cause here
 		appctx.GetLogger(ctx).Error().Err(err).Str("uploadid", u.session.ID()).Msg("failed to finish upload")
@@ -79,6 +83,22 @@ func (u *tusAdapter) FinishUpload(ctx context.Context) error {
 	default:
 		return err
 	}
+}
+
+// checkStagedSize makes sure the staged file holds exactly the declared number of
+// bytes. tusd only finishes an upload whose offset reached its size, but requests
+// handled by another process are not covered by the lock and could still have
+// appended to the file. Such an upload is discarded, the client has to start over.
+func (u *tusAdapter) checkStagedSize(ctx context.Context) error {
+	stat, err := os.Stat(u.session.BinPath())
+	if err != nil {
+		return err
+	}
+	if stat.Size() == u.session.Size() {
+		return nil
+	}
+	u.session.Cleanup(ctx, true, true)
+	return errtypes.ChecksumMismatch(fmt.Sprintf("staged upload holds %d bytes instead of %d", stat.Size(), u.session.Size()))
 }
 
 // Terminate discards an upload, so a cancelled one leaves nothing behind.
@@ -140,6 +160,14 @@ func (c *coordinator) UseIn(composer *tusd.StoreComposer) {
 	composer.UseConcater(c)
 	composer.UseLengthDeferrer(c)
 	composer.UseContentServer(c)
+
+	// tusd needs a locker to serialize requests for the same upload. Without one, a
+	// retried PATCH can append to the upload while an earlier, stalled PATCH is still
+	// writing, interleaving or duplicating bytes. The lock lives in memory, so it only
+	// covers requests handled by this process.
+	if !composer.UsesLocker {
+		memorylocker.New().UseIn(composer)
+	}
 }
 
 // NewUpload is unsupported: uploads always start through the CS3 InitiateUpload call.

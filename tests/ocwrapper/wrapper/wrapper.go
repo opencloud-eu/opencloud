@@ -27,6 +27,7 @@ func Start(port string) {
 	mux.HandleFunc("/command", handlers.CommandHandler)
 	mux.HandleFunc("/stop", handlers.StopOpencloudHandler)
 	mux.HandleFunc("/start", handlers.StartOpencloudHandler)
+	mux.HandleFunc("/audit", handlers.AuditHandler)
 
 	httpServer.Handler = mux
 

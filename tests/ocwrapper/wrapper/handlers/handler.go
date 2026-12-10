@@ -140,6 +140,21 @@ func StopOpencloudHandler(res http.ResponseWriter, req *http.Request) {
 	sendResponse(res, http.StatusInternalServerError, message)
 }
 
+// AuditHandler returns the audit records of the server output (GET) or forgets them (DELETE)
+func AuditHandler(res http.ResponseWriter, req *http.Request) {
+	switch req.Method {
+	case http.MethodGet:
+		res.Header().Set("Content-Type", "application/json")
+		res.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(res).Encode(opencloud.AuditRecords())
+	case http.MethodDelete:
+		opencloud.ClearAuditRecords()
+		sendResponse(res, http.StatusOK, "audit records cleared")
+	default:
+		sendResponse(res, http.StatusMethodNotAllowed, "")
+	}
+}
+
 func StartOpencloudHandler(res http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		sendResponse(res, http.StatusMethodNotAllowed, "")

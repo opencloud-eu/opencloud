@@ -46,7 +46,7 @@ func NewService(opts ...Option) *http.Server {
 	handleProbe(mux, "/readyz", dopts.Ready, dopts.Logger)   // readiness check
 
 	if dopts.ConfigDump != nil {
-		mux.Handle("/config", dopts.ConfigDump)
+		mux.Handle("/config", graphMiddleware.Token(dopts.Token)(dopts.ConfigDump))
 	}
 
 	if dopts.Pprof {

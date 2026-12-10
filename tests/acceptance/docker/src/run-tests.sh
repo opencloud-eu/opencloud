@@ -39,4 +39,4 @@ fi
 sleep 10
 make -C "$OC_ROOT" test-acceptance-api
 
-chmod -R 777 "${OC_ROOT}/vendor-bin/"*"/vendor" "${OC_ROOT}/vendor-bin/"*"/composer.lock" "${OC_ROOT}/tests/acceptance/output" 2>/dev/null || true
+chmod -R 777 "${OC_ROOT}/vendor-bin/"*"/vendor" "${OC_ROOT}/tests/acceptance/output" 2>/dev/null || true

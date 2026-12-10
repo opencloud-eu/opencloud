@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -98,7 +99,9 @@ var _ = Describe("Searchprovider", func() {
 		indexClient = &engineMocks.Engine{}
 		extractor = &contentMocks.Extractor{}
 
-		s = search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+		var err error
+		s, err = search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+		Expect(err).ToNot(HaveOccurred())
 
 		gatewayClient.On("Authenticate", mock.Anything, mock.Anything).Return(&gateway.AuthenticateResponse{
 			Status: status.NewOK(ctx),
@@ -118,7 +121,8 @@ var _ = Describe("Searchprovider", func() {
 
 	Describe("New", func() {
 		It("returns a new instance", func() {
-			s := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+			s, err := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{})
+			Expect(err).ToNot(HaveOccurred())
 			Expect(s).ToNot(BeNil())
 		})
 	})
@@ -316,7 +320,24 @@ var _ = Describe("Searchprovider", func() {
 				Expect(r.ExtractionFailure).To(BeNil())
 			})
 
-			It("indexes a file still out of reach by name without failing the walk", func() {
+			It("indexes a file by name and reports it when tika does not answer, even below the streak limit", func() {
+				files = []string{"gone.pdf"}
+				extract = func(name string, _ int) (content.Document, error) {
+					return content.Document{Name: name}, unreached
+				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return unreached }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
+
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(content.ErrUnreachable))
+				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
+				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
+			})
+
+			It("indexes a file by name without failing the walk when only the download is out of reach", func() {
 				files = []string{"gone.pdf", "report.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					if name == "gone.pdf" {
@@ -324,9 +345,14 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return content.Document{Name: name}, nil
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
 				Expect(attempts).To(Equal(map[string]int{"gone.pdf": 6, "report.pdf": 1}))
+				Expect(upserted).To(HaveKey("storageid$spaceid!report.pdf"))
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
 			})
 
@@ -351,14 +377,19 @@ var _ = Describe("Searchprovider", func() {
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure.Count).To(Equal(1))
 			})
 
-			It("stops retrying once tika stays down, indexes the remaining files by name and reports it", func() {
+			It("stops retrying once the files stay out of reach, indexes the remaining files by name and reports it as no tika outage", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "f.pdf", "g.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					return content.Document{Name: name}, unreached
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(unreached))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(err).To(MatchError(ContainSubstring("7 files indexed by name only")))
 				Expect(attempts).To(Equal(map[string]int{
 					"a.pdf": 6, "b.pdf": 6, "c.pdf": 6, "d.pdf": 6, "e.pdf": 6,
@@ -369,7 +400,7 @@ var _ = Describe("Searchprovider", func() {
 				}
 			})
 
-			It("retries again once an extraction succeeds after tika was down", func() {
+			It("retries again once an extraction succeeds after the files were out of reach", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "back.pdf", "z.pdf"}
 				extract = func(name string, attempt int) (content.Document, error) {
 					switch {
@@ -381,8 +412,10 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, unreached
 				}
 
-				// tika was down during the walk, which is still reported
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				// the files were out of reach during the walk, which is still reported
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("5 files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("back.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("z.pdf", 2))
 			})
@@ -402,9 +435,13 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return nil
 				}}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(unreached))
 				Expect(attempts).To(Equal(map[string]int{"a.pdf": 1, "g.pdf": 1}))
 				for _, name := range files {
 					Expect(upserted).To(HaveKey("storageid$spaceid!" + name))
@@ -427,9 +464,13 @@ var _ = Describe("Searchprovider", func() {
 					},
 					probe: func() error { return nil },
 				}
-				s = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("huge.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("f.pdf", 1))
 			})
@@ -668,19 +709,6 @@ var _ = Describe("Searchprovider", func() {
 		})
 	})
 
-	DescribeTable("ExpandQueryTemplate",
-		func(spaceType, expected string) {
-			space := &sprovider.StorageSpace{
-				SpaceType: spaceType,
-				Root:      &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "spaceid"},
-			}
-			Expect(search.ExpandQueryTemplate(`({{.QUERY}}) AND NOT id:{{.SPACE_ROOT_PERSONAL}} AND NOT id:{{.SPACE_ROOT_PROJECT}}`, "foo", space)).To(Equal(expected))
-		},
-		Entry("a personal space fills the personal placeholder", "personal", `(foo) AND NOT id:"storageid$spaceid!spaceid" AND NOT id:"none$none!none"`),
-		Entry("a project space fills the project placeholder", "project", `(foo) AND NOT id:"none$none!none" AND NOT id:"storageid$spaceid!spaceid"`),
-		Entry("a share fills neither", "grant", `(foo) AND NOT id:"none$none!none" AND NOT id:"none$none!none"`),
-	)
-
 	DescribeTable("SanitizeHighlights",
 		func(highlights, expected string) {
 			Expect(search.SanitizeHighlights(highlights)).To(Equal(expected))
@@ -833,18 +861,19 @@ var _ = Describe("Searchprovider", func() {
 				})
 				Expect(err).ToNot(HaveOccurred())
 				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-					return req.Query == "Size:<10"
+					return render(req.Query.Nodes) == render(parse("Size:<10").Nodes)
 				}))
 			})
 
 			It("adds the query filter with the personal space root filled in", func() {
-				s := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{
+				s, err := search.NewService(gatewaySelector, indexClient, extractor, nil, logger, &config.Config{
 					QueryTemplate: `({{.QUERY}}) AND (NOT path:"./.space" AND NOT id:{{.SPACE_ROOT_PERSONAL}})`,
 				})
-				_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
+				Expect(err).ToNot(HaveOccurred())
+				_, err = s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
 				Expect(err).ToNot(HaveOccurred())
 				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-					return req.Query == `(foo) AND (NOT path:"./.space" AND NOT id:"storageid$personalspace!personalspace")`
+					return render(req.Query.Nodes) == render(parse(`(foo) AND (NOT path:"./.space" AND NOT id:"storageid$personalspace!personalspace")`).Nodes)
 				}))
 			})
 
@@ -853,7 +882,8 @@ var _ = Describe("Searchprovider", func() {
 				failingClient.On("Search", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
 					panic("unexpected")
 				}).Return(nil, nil)
-				s := search.NewService(gatewaySelector, failingClient, extractor, nil, logger, &config.Config{})
+				s, err := search.NewService(gatewaySelector, failingClient, extractor, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo"})
 				Expect(err).ToNot(HaveOccurred())
@@ -981,6 +1011,48 @@ var _ = Describe("Searchprovider", func() {
 				})
 				Expect(err).To(BeAssignableToTypeOf(errtypes.BadRequest("")))
 				Expect(err).To(MatchError(ContainSubstring("65535 buckets")))
+			})
+		})
+
+		Context("with two personal spaces returning photos", func() {
+			photoMatch := func(space, name string, taken int64, score float32) *searchmsg.Match {
+				return &searchmsg.Match{Score: score, Entity: &searchmsg.Entity{
+					Id:    &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: name},
+					Ref:   &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: space}, Path: "./" + name},
+					Name:  name,
+					Photo: &searchmsg.Photo{TakenDateTime: &timestamppb.Timestamp{Seconds: taken}},
+				}}
+			}
+			names := func(req *searchsvc.SearchRequest) []string {
+				res, err := s.Search(ctx, req)
+				Expect(err).ToNot(HaveOccurred())
+				out := []string{}
+				for _, m := range res.Matches {
+					out = append(out, m.GetEntity().GetName())
+				}
+				return out
+			}
+
+			BeforeEach(func() {
+				listsSpacesAB()
+				searchOfSpace("a").Return(&search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{
+					photoMatch("a", "a-old.jpg", 100, 0.9), photoMatch("a", "a-new.jpg", 300, 0.1),
+				}}, nil)
+				searchOfSpace("b").Return(&search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{
+					photoMatch("b", "b-newest.jpg", 400, 0.5), photoMatch("b", "b-mid.jpg", 200, 0.4),
+				}}, nil)
+			})
+
+			It("forwards order_by to the engine and merges matches across spaces in that order", func() {
+				byTaken := []*searchsvc.SortProperty{{Name: "photo.takenDateTime", IsDescending: true}}
+				Expect(names(&searchsvc.SearchRequest{Query: "mediatype:image", OrderBy: byTaken})).To(Equal([]string{"b-newest.jpg", "a-new.jpg", "b-mid.jpg", "a-old.jpg"}))
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return len(req.OrderBy) == 1 && req.OrderBy[0].GetName() == "photo.takenDateTime" && req.OrderBy[0].GetIsDescending()
+				}))
+			})
+
+			It("merges matches by score when no order_by is given", func() {
+				Expect(names(&searchsvc.SearchRequest{Query: "mediatype:image"})).To(Equal([]string{"a-old.jpg", "b-newest.jpg", "b-mid.jpg", "a-new.jpg"}))
 			})
 		})
 
@@ -1113,7 +1185,7 @@ var _ = Describe("Searchprovider", func() {
 				Expect(match.Entity.Ref.Path).To(Equal("./path/to/Foo.pdf"))
 
 				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-					return req.Query == `(foo) AND NOT id:"storageid$personalspace!scopefolder"`
+					return render(req.Query.Nodes) == render(parse(`(foo) AND NOT id:"storageid$personalspace!scopefolder"`).Nodes)
 				}))
 			})
 		})
@@ -1382,59 +1454,6 @@ var _ = Describe("Searchprovider", func() {
 		})
 	})
 })
-
-var _ = DescribeTable("Parse Scope",
-	func(pattern, wantSearch, wantScope string) {
-		gotSearch, gotScope := search.ParseScope(pattern)
-		Expect(gotSearch).To(Equal(wantSearch))
-		Expect(gotScope).To(Equal(wantScope))
-	},
-	Entry("When scope is at the end of the line",
-		`+Name:*file* +Tags:&quot;foo&quot; scope:<uuid>/folder/subfolder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line 2",
-		`+Name:*file* +Tags:&quot;foo&quot; scope:<uuid>/folder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder`,
-	),
-	Entry("When scope is at the end of the line 3",
-		`file scope:<uuid>/folder/subfolder`,
-		`file`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line with a space",
-		`+Name:*file* +Tags:&quot;foo&quot; scope: <uuid>/folder/subfolder`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is in the middle of the line",
-		`+Name:*file* scope:<uuid>/folder/subfolder +Tags:&quot;foo&quot;`,
-		`+Name:*file*  +Tags:&quot;foo&quot;`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the end of the line",
-		`scope:<uuid>/folder/subfolder +Name:*file*`,
-		`+Name:*file*`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When scope is at the begging of the line",
-		`scope:<uuid>/folder/subfolder file`,
-		`file`,
-		`<uuid>/folder/subfolder`,
-	),
-	Entry("When no scope",
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		`+Name:*file* +Tags:&quot;foo&quot;`,
-		``,
-	),
-	Entry("When scope is joined with AND, the operator goes with it",
-		`name:"*mediaTest*" AND mtime:last 30 days AND scope:1234$5678!90`,
-		`name:"*mediaTest*" AND mtime:last 30 days`,
-		`1234$5678!90`,
-	),
-)
 
 func ptr[T any](v T) *T {
 	return &v

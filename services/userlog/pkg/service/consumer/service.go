@@ -160,6 +160,14 @@ func (s *Service) processEvent(event events.Event) {
 		users, err = utils.ResolveID(ctx, e.GranteeUserID, e.GranteeGroupID, gwc)
 	case events.ShareExpired:
 		users, err = utils.ResolveID(ctx, e.GranteeUserID, e.GranteeGroupID, gwc)
+
+	// ocm share related, the grantee is always a local user
+	case events.OCMCoreShareCreated:
+		executant = e.Executant
+		users = append(users, e.GranteeUserID.GetOpaqueId())
+	case events.OCMCoreShareDelete:
+		executant = e.Executant
+		users = append(users, e.Grantee.GetOpaqueId())
 	}
 
 	if err != nil {
@@ -198,7 +206,7 @@ func (s *Service) sendSSE(ctx context.Context, userIDs []string, event events.Ev
 			continue
 		}
 
-		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage).ConvertEvent(event.ID, event.Event)
+		ev, err := service.NewConverter(ctx, loc, s.gatewaySelector, s.cfg.Service.Name, s.cfg.TranslationPath, s.cfg.DefaultLanguage, s.log).ConvertEvent(event.ID, event.Event)
 		if err != nil {
 			if utils.IsErrNotFound(err) || utils.IsErrPermissionDenied(err) {
 				// the resource was not found, we assume it is deleted

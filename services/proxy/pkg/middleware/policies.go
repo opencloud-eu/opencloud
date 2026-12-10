@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -70,6 +72,15 @@ func Policies(qs string, opts ...Option) func(next http.Handler) http.Handler {
 					},
 					Stage: pMessage.Stage_STAGE_HTTP,
 				},
+			}
+
+			// the declared lengths allow policies to reject uploads before the data is transferred
+			// a length of -1 means unknown, e.g. chunked transfer encoding, so the field stays unset
+			if r.ContentLength >= 0 {
+				req.Environment.Request.ContentLength = proto.Uint64(uint64(r.ContentLength))
+			}
+			if uploadLength, err := strconv.ParseUint(r.Header.Get(net.HeaderUploadLength), 10, 64); err == nil {
+				req.Environment.Request.UploadLength = proto.Uint64(uploadLength)
 			}
 
 			resource := &pMessage.Resource{}

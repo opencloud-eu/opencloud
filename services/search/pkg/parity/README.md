@@ -272,7 +272,7 @@ Fixtures:
 - `plain.txt`, ID = 1$1!plain.txt
 - `box`, ID = 1$1!box, folder
 - `boxed.txt`, ID = 1$1!boxed.txt, Path = ./box/boxed.txt
-- `song.mp3`, ID = 1$1!song.mp3, MimeType = audio/mpeg
+- `song.mp3`, ID = 1$1!song.mp3, MimeType = audio/mpeg, audio.duration = 200
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -356,7 +356,7 @@ Fixtures:
 
 - `alpha.txt`, Tags = red
 - `beta.txt`, Tags = blue
-- `gamma.md`, MimeType = text/markdown
+- `gamma.md`, MimeType = text/markdown, Tags = ORANGE, ANDROID, NOTES
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -366,6 +366,18 @@ Fixtures:
 | BOOLEAN-04 | `name:"*a*" AND tag:("red")` | alpha.txt | alpha.txt | alpha.txt | ✅ |
 | BOOLEAN-05 | `(name:"*alpha*" OR name:"*beta*") AND mediatype:text/plain` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
 | BOOLEAN-06 | `name:"*a*" AND mediatype:text/markdown` | gamma.md | gamma.md | gamma.md | ✅ |
+| BOOLEAN-07 | `name:"*a*" AND NOT(name:"*alpha*")` | beta.txt, gamma.md | beta.txt, gamma.md | beta.txt, gamma.md | ✅ |
+| BOOLEAN-08 | `name:"*a*" AND(tag:red)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-09 | `name:"*a*" AND (name:"*alpha*" OR(tag:blue))` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-10 | `alpha.txt(tag:red)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-11 | `tag:(red OR blue)` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-12 | `tag:(red blue)` | no match | no match | no match | ✅ |
+| BOOLEAN-13 | `tag:(red NOT blue)` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-14 | `name:(alpha.txt OR beta.txt)` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-15 | `name:(tag:red)` | bad request | bad request | bad request | ✅ |
+| BOOLEAN-16 | `tag:(ORANGE)` | gamma.md | gamma.md | gamma.md | ✅ |
+| BOOLEAN-17 | `tag:(red OR ANDROID)` | alpha.txt, gamma.md | alpha.txt, gamma.md | alpha.txt, gamma.md | ✅ |
+| BOOLEAN-18 | `tag:(NOTES)` | gamma.md | gamma.md | gamma.md | ✅ |
 
 ### samename
 
@@ -495,6 +507,45 @@ Fixtures:
 | EXTRACTION-02 | `ExtractionFailure.Count>=1` | given-up.pdf, waiting.png | given-up.pdf, waiting.png | given-up.pdf, waiting.png | ✅ |
 | EXTRACTION-03 | `extractionfailure.retryat>"2029-01-01T00:00:00Z"` | waiting.png | waiting.png | waiting.png | ✅ |
 | EXTRACTION-04 | `extractionfailure.retryat<"2029-01-01T00:00:00Z"` | no match | no match | no match | ✅ |
+
+### geo
+
+Fixtures:
+
+- `vienna.txt`
+- `bruck.txt`
+- `berlin.txt`
+- `nowhere.txt`
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| GEO-01 | `location:geo.distance(48.2082, 16.3738, 5km)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-02 | `location:geo.distance(48.2082, 16.3738, 50km)` | bruck.txt, vienna.txt | bruck.txt, vienna.txt | bruck.txt, vienna.txt | ✅ |
+| GEO-03 | `location:geo.distance(48.2082, 16.3738, 1m)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-04 | `location:geo.bbox(47.9, 16.1, 48.3, 16.5)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-05 | `location:geo.bbox(48.3, 16.1, 47.9, 16.5)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-06 | `location:geo.polygon(48.3 16.1, 48.3 16.5, 47.9 16.5, 47.9 16.1)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-07 | `location:geo.distance(0, 0, 20000km)` | berlin.txt, bruck.txt, vienna.txt | berlin.txt, bruck.txt, vienna.txt | berlin.txt, bruck.txt, vienna.txt | ✅ |
+| GEO-08 | `name:geo.distance(48.2082, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-09 | `location:geo.distance(48.2082, 1...(47.9, 16.1, 48.3, 16.5)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-10 | `location:geo.distance(48.2082, 16.3738, 5km) AND name:bruck*` | no match | no match | no match | ✅ |
+| GEO-11 | `Location:geo.distance(48.2082, 16.3738, 5km)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-12 | `location:geo.polygon(48.3 16.1, ...5, 47.9 16.1, 48.3 16.1)` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-13 | `location:geo.distance(95, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-14 | `location:geo.distance(48.2082, 196.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-15 | `location:geo.distance(NaN, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-16 | `location:geo.distance(48.2082, 16.3738, 0km)` | bad request | bad request | bad request | ✅ |
+| GEO-17 | `location:geo.distance(48.2082, 16.3738, -5km)` | bad request | bad request | bad request | ✅ |
+| GEO-18 | `location:geo.bbox(48.2082, 16.1, 48.2082, 16.5)` | bad request | bad request | bad request | ✅ |
+| GEO-19 | `location:geo.bbox(47.9, 16.3738, 48.3, 16.3738)` | bad request | bad request | bad request | ✅ |
+| GEO-20 | `location:geo.polygon(48.3 16.1, 48.3 16.5, 48.3 16.1)` | bad request | bad request | bad request | ✅ |
+| GEO-21 | `location:geo.polygon(48.3 16.1, 48.3 16.1, 48.3 16.5, 47.9 16.5)` | bad request | bad request | bad request | ✅ |
+| GEO-22 | `location:(geo.distance(48.2082, 16.3738, 5km))` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-23 | `location:(geo.distance(48.2082, ...nce(52.52, 13.405, 5km))` | berlin.txt, vienna.txt | berlin.txt, vienna.txt | berlin.txt, vienna.txt | ✅ |
+| GEO-24 | `location:(geo.distance(48.2082, ...47.9, 16.1, 48.3, 16.5))` | vienna.txt | vienna.txt | vienna.txt | ✅ |
+| GEO-25 | `location:(geo.distance(48.2082, ...47.9, 16.1, 48.3, 16.5))` | bruck.txt | bruck.txt | bruck.txt | ✅ |
+| GEO-26 | `geo.distance(48.2082, 16.3738, 5km)` | bad request | bad request | bad request | ✅ |
+| GEO-27 | `name:(geo.distance(48.2082, 16.3738, 5km))` | bad request | bad request | bad request | ✅ |
 
 ### scope
 
@@ -828,7 +879,7 @@ Fixtures:
 
 Fixtures:
 
-- `some_song.mp3`, ID = 1$1!5, MimeType = audio/mpeg
+- `some_song.mp3`, ID = 1$1!5, MimeType = audio/mpeg, audio.duration = 225000, audio.year = 2004
 - `team.jpg`, ID = 1$1!6, MimeType = image/jpeg
 - `lost.jpg`, ID = 1$1!7, MimeType = image/jpeg
 
@@ -845,18 +896,18 @@ Fixtures:
 
 Fixtures:
 
-- `a.mp3`, MimeType = audio/mpeg, Tags = live, remaster
-- `b.mp3`, MimeType = audio/mpeg, Tags = live
-- `c.mp3`, MimeType = audio/mpeg
-- `d.mp3`, MimeType = audio/mpeg
-- `e.mp3`, MimeType = audio/mpeg
-- `f.mp3`, MimeType = audio/mpeg
-- `g.mp3`, MimeType = audio/mpeg
-- `a.jpg`, MimeType = image/jpeg
-- `b.jpg`, MimeType = image/jpeg
-- `c.jpg`, MimeType = image/jpeg
-- `d.jpg`, MimeType = image/jpeg
-- `live.txt`
+- `a.mp3`, MimeType = audio/mpeg, Tags = live, remaster, audio.year = 1971
+- `b.mp3`, MimeType = audio/mpeg, Tags = live, audio.year = 1975
+- `c.mp3`, MimeType = audio/mpeg, audio.year = 1982
+- `d.mp3`, MimeType = audio/mpeg, audio.year = 1999
+- `e.mp3`, MimeType = audio/mpeg, audio.year = 2001
+- `f.mp3`, MimeType = audio/mpeg, audio.year = 2005
+- `g.mp3`, MimeType = audio/mpeg, audio.year = 2009
+- `a.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2018-08-11T09:15:00Z
+- `b.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2018-08-11T19:42:00Z
+- `c.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2018-09-01T12:00:00Z
+- `d.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2021-08-11T08:00:00Z
+- `live.txt`, Tags = Apple, apple, Banana
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -879,6 +930,7 @@ Fixtures:
 | AGG-20 | `mediatype:audio` reads `album buckets in audio.year ranges in artist buckets` | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | ✅ |
 | AGG-21 | `mediatype:image` reads `a metric without a single value has none` | audio.year avg none, audio.year min none, audio.year sum none | audio.year avg none, audio.year min none, audio.year sum none | audio.year avg none, audio.year min none, audio.year sum none | ✅ |
 | AGG-22 | `mediatype:audio` reads `filtered to the Saxon bucket, as many matches as the bucket counted` | a.mp3, audio.artist Saxon=2, b.mp3 | a.mp3, audio.artist Saxon=2, b.mp3 | a.mp3, audio.artist Saxon=2, b.mp3 | ✅ |
+| AGG-49 | `name:live.txt` reads `tags keep their case, Apple and apple are two buckets` | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | ✅ |
 | AGG-23 | `mediatype:audio` reads `filtered to saxon, a bucket key matches case-sensitively` | no match | no match | no match | ✅ |
 | AGG-46 | `mediatype:audio` reads `filtered to a fractional key on a whole-number field, no match and no error` | no match | no match | no match | ✅ |
 | AGG-24 | `mediatype:audio` reads `filtered to the Saxon or the Motörhead bucket` | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | ✅ |
@@ -905,21 +957,77 @@ Fixtures:
 
 Fixtures:
 
-- `card-00000.mp3`, MimeType = audio/mpeg
-- `card-00001.mp3`, MimeType = audio/mpeg
-- `card-00002.mp3`, MimeType = audio/mpeg
-- `card-00003.mp3`, MimeType = audio/mpeg
-- `card-00004.mp3`, MimeType = audio/mpeg
-- `card-00005.mp3`, MimeType = audio/mpeg
-- `card-00006.mp3`, MimeType = audio/mpeg
-- `card-00007.mp3`, MimeType = audio/mpeg
-- `card-00008.mp3`, MimeType = audio/mpeg
-- `card-00009.mp3`, MimeType = audio/mpeg
+- `card-00000.mp3`, MimeType = audio/mpeg, audio.year = 1950
+- `card-00001.mp3`, MimeType = audio/mpeg, audio.year = 1951
+- `card-00002.mp3`, MimeType = audio/mpeg, audio.year = 1952
+- `card-00003.mp3`, MimeType = audio/mpeg, audio.year = 1953
+- `card-00004.mp3`, MimeType = audio/mpeg, audio.year = 1954
+- `card-00005.mp3`, MimeType = audio/mpeg, audio.year = 1955
+- `card-00006.mp3`, MimeType = audio/mpeg, audio.year = 1956
+- `card-00007.mp3`, MimeType = audio/mpeg, audio.year = 1957
+- `card-00008.mp3`, MimeType = audio/mpeg, audio.year = 1958
+- `card-00009.mp3`, MimeType = audio/mpeg, audio.year = 1959
 - ... and 10040 more of the same
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
+| AGG-47 | `Tags:*` reads `one bucket per tag, whichever match carries it` | 150 items | Tags tag-000=53, Tags tag-001=53, Tags tag-002=53, Tags tag-003=53, Tags tag-004=53, Tags tag-005=53, Tags tag-006=53, Tags tag-007=53, … +142 more | Tags tag-000=53, Tags tag-001=53, Tags tag-002=53, Tags tag-003=53, Tags tag-004=53, Tags tag-005=53, Tags tag-006=53, Tags tag-007=53, … +142 more | ✅ |
 | AGG-17 | `mediatype:audio` reads `one bucket per artist, cardinality above the page size` | 10050 items | audio.arti...-00000=1, audio.arti...-00001=1, audio.arti...-00002=1, audio.arti...-00003=1, audio.arti...-00004=1, audio.arti...-00005=1, audio.arti...-00006=1, audio.arti...-00007=1, … +10042 more | audio.arti...-00000=1, audio.arti...-00001=1, audio.arti...-00002=1, audio.arti...-00003=1, audio.arti...-00004=1, audio.arti...-00005=1, audio.arti...-00006=1, audio.arti...-00007=1, … +10042 more | ✅ |
 | AGG-42 | `mediatype:audio` reads `the total counts every match` | 1 of 10050 matches | 1 of 10050 matches | 1 of 10050 matches | ✅ |
 | AGG-43 | `mediatype:audio` reads `a page reaching beyond the first 10000 matches` | 10001 of 10050 matches | 10001 of 10050 matches | bad request | ❌ known |
 | AGG-44 | `mediatype:audio` reads `more than 65535 buckets in one request are refused` | bad request | bad request | bad request | ✅ |
+
+### geohash
+
+Fixtures:
+
+- `skagen-a.jpg`, MimeType = image/jpeg
+- `skagen-b.jpg`, MimeType = image/jpeg
+- `berlin.jpg`, MimeType = image/jpeg
+- `null-island.jpg`, MimeType = image/jpeg
+- `just-south.jpg`, MimeType = image/jpeg
+- `north-east-corner.jpg`, MimeType = image/jpeg
+- `nowhere.jpg`, MimeType = image/jpeg
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| AGG-50 | `mediatype:image` reads `geohash cells at precision 5` | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | location kpbxy=1, location s0000=1, location u33dc=1, location u4pru=2, location zzzzz=1 | ✅ |
+| AGG-51 | `mediatype:image` reads `camera buckets nested in geohash cells at precision 3` | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | location k... Leica=1, location kpb=1, location s... Leica=1, location s00=1, location u... Leica=1, location u... Leica=2, location u33=1, location u4p=2, … +2 more | ✅ |
+| AGG-52 | `mediatype:image` reads `filtered to the cell u4pru, as many matches as the cell counted` | location u4pru=2, skagen-a.jpg, skagen-b.jpg | location u4pru=2, skagen-a.jpg, skagen-b.jpg | location u4pru=2, skagen-a.jpg, skagen-b.jpg | ✅ |
+| AGG-53 | `mediatype:image` reads `filtered to two cells of different precision` | berlin.jpg, skagen-a.jpg, skagen-b.jpg | berlin.jpg, skagen-a.jpg, skagen-b.jpg | berlin.jpg, skagen-a.jpg, skagen-b.jpg | ✅ |
+| AGG-54 | `mediatype:image` reads `filtered to the cells whose upper edges 0,0 lies on, without the point on the edge` | just-south.jpg | just-south.jpg | just-south.jpg | ✅ |
+| AGG-55 | `mediatype:image` reads `filtered to the cell 0,0 lies in, from its lower edges` | null-island.jpg | null-island.jpg | null-island.jpg | ✅ |
+| AGG-57 | `mediatype:image` reads `filtered to the cell below 0,1, which a point a billionth of a degree south of the edge lies in` | just-south.jpg | just-south.jpg | just-south.jpg | ✅ |
+| AGG-58 | `mediatype:image` reads `filtered to the last cell, which keeps its edges at 90 and 180` | north-east-corner.jpg | north-east-corner.jpg | north-east-corner.jpg | ✅ |
+| AGG-56 | `mediatype:image` reads `filtered to a key that is no geohash` | bad request | bad request | bad request | ✅ |
+
+## Sorting
+
+### sorting
+
+Fixtures:
+
+- `b.mp3`, MimeType = audio/mpeg, Size = 300, Mtime = 2024-03-01T00:00:00Z, audio.duration = 200000, audio.year = 1999
+- `a.mp3`, MimeType = audio/mpeg, Size = 100, Mtime = 2024-01-01T00:00:00Z, audio.duration = 300000, audio.year = 2005
+- `C.mp3`, MimeType = audio/mpeg, Size = 200, Mtime = 2024-02-01T00:00:00Z, audio.duration = 100000, audio.year = 1999
+- `d.mp3`, MimeType = audio/mpeg, Size = 200, Mtime = 2024-04-01T00:00:00Z
+- `x.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2020-06-01T12:00:00Z
+- `y.jpg`, MimeType = image/jpeg, photo.takenDateTime = 2010-06-01T12:00:00Z
+- `z.jpg`, MimeType = image/jpeg
+- `apple.txt`
+- `Zebra.txt`
+- `Übung.txt`
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SORT-01 | `mediatype:audio` reads `by size, a tie in the order of the ids` | a.mp3, C.mp3, d.mp3, b.mp3 | a.mp3, C.mp3, d.mp3, b.mp3 | a.mp3, C.mp3, d.mp3, b.mp3 | ✅ |
+| SORT-02 | `mediatype:audio` reads `by size descending, a tie still in the order of the ids` | b.mp3, C.mp3, d.mp3, a.mp3 | b.mp3, C.mp3, d.mp3, a.mp3 | b.mp3, C.mp3, d.mp3, a.mp3 | ✅ |
+| SORT-03 | `mediatype:audio` reads `newest first` | d.mp3, b.mp3, C.mp3, a.mp3 | d.mp3, b.mp3, C.mp3, a.mp3 | d.mp3, b.mp3, C.mp3, a.mp3 | ✅ |
+| SORT-04 | `mediatype:audio` reads `shortest track first, a file without a duration last` | C.mp3, b.mp3, a.mp3, d.mp3 | C.mp3, b.mp3, a.mp3, d.mp3 | C.mp3, b.mp3, a.mp3, d.mp3 | ✅ |
+| SORT-05 | `mediatype:audio` reads `longest track first, a file without a duration still last` | a.mp3, b.mp3, C.mp3, d.mp3 | a.mp3, b.mp3, C.mp3, d.mp3 | a.mp3, b.mp3, C.mp3, d.mp3 | ✅ |
+| SORT-06 | `mediatype:audio` reads `by year, within a year the longest track first` | b.mp3, C.mp3, a.mp3, d.mp3 | b.mp3, C.mp3, a.mp3, d.mp3 | b.mp3, C.mp3, a.mp3, d.mp3 | ✅ |
+| SORT-07 | `name:"*.txt"` reads `by name in code point order: upper case before lower case, an umlaut after z` | Zebra.txt, apple.txt, Übung.txt | Zebra.txt, apple.txt, Übung.txt | Zebra.txt, apple.txt, Übung.txt | ✅ |
+| SORT-08 | `mediatype:image` reads `latest photo first, a file without a date last` | x.jpg, y.jpg, z.jpg | x.jpg, y.jpg, z.jpg | x.jpg, y.jpg, z.jpg | ✅ |
+| SORT-09 | `mediatype:image` reads `earliest photo first, a file without a date still last` | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | ✅ |
+| SORT-10 | `mediatype:audio` reads `a field with several values is not sortable` | bad request | bad request | bad request | ✅ |
+| SORT-11 | `mediatype:audio` reads `an unknown field is not sortable` | bad request | bad request | bad request | ✅ |

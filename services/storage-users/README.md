@@ -341,6 +341,29 @@ The `decomposed`, `decomposeds3` and `posix` storage drivers are supported, with
 
 The default strategy `disabled` keeps all revisions and, as one would expect, does not perform any cleanup process for revisions at all.
 
+Personal spaces and project spaces can have strategies of their own, for example to keep fewer versions of the files of each user than of the files a team works on together:
+
+| Variable | Applies to |
+|---|---|
+| `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY` | all spaces that the two below don't apply to |
+| `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL` | the personal spaces |
+| `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT` | the project spaces |
+
+When `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL` or `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT` is empty, which is the default, `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY` applies to the spaces of that type. When it is `disabled`, all revisions of the spaces of that type are kept, whatever `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY` says. No cleanup runs at all only when none of the three has a strategy.
+
+For example, to keep the versions of personal files for 30 days, but always the 5 newest, and to thin out the versions in project spaces and keep them for a year:
+
+```bash
+STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL="5, 30d"
+STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT="7d, auto, 52w"
+```
+
+Or to clean up only the project spaces, and keep all versions of personal files:
+
+```bash
+STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT="auto, 90d"
+```
+
 The service only cleans up a file when it gets a new revision, so files that are never changed again keep their revisions.
 
 The `revisions cleanup` command cleans up the revisions of whole spaces, folders or files on demand, to cover those files as well, or to apply a different strategy once, e.g. after changing the strategy or to free storage.
@@ -363,7 +386,7 @@ Each `X` is either
 * a number, which is a number of revisions, always counting from the newest one,
 * or a duration with one of the units `w` (weeks), `d` (days), `h` (hours), `m` (minutes) or `s` (seconds).
 
-Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight (server time) instead of from now: `1d` means the last 24 hours, `1D` since yesterday 00:00.
+Durations in days or weeks can use an uppercase unit, `D` or `W`, to count from midnight instead of from now: `1d` means the last 24 hours, `1D` since yesterday 00:00, in the local time zone of the server (see below).
 
 | Strategy | Meaning | Examples |
 |---|---|---|
@@ -379,6 +402,8 @@ A restore keeps the revision of the content it replaced as long as the file has 
 
 Note that the age of a revision is the time it was created, i.e. when the file was changed and its previous content became the revision, by the clock of the server. The revisions are also ordered by it, e.g. for a number of revisions to keep. It is not the modification time of the content of the revision, which is the date the version list shows for it, as clients can set that to any time. A document that was unchanged for two months gets a revision that is a few seconds old when it is changed, and e.g. `30d` keeps that revision for 30 days. `auto` keeps the oldest revision of each time slot, which holds the content the file had when the slot began. Revisions created before OpenCloud recorded the time of their creation get an estimate: the time they were replaced, as far as it can be told from the dates of the newer revisions and of the file.
 
+All times of the cleanup are in the local time zone of the server: midnight for `D` and `W`, and the time slots of `auto`, whose days start at midnight, whose weeks start on Monday at midnight, and whose hours start at the full hour, also when daylight saving time begins or ends. That time zone is the one set with the `TZ` environment variable, or else the time zone of the system (`/etc/localtime`), or else UTC: container images often have no time zone configured, and then use UTC. To use UTC on a system with another time zone, set `TZ=UTC`. The `revisions cleanup` command uses its own local time zone in the same way, also for the times it prints: run it with the same time zone as the server, otherwise it puts revisions into other time slots than the server and decides differently.
+
 #### Selecting the Files
 
 Exactly one of these selects the files to clean up:
@@ -390,11 +415,13 @@ Exactly one of these selects the files to clean up:
 
 #### Options
 
-The strategy and the settings of the background workers default to the configured ones and can be overridden for a run. Only `--queue-full` defaults to `block` without a timeout, whatever is configured: the command finds files faster than the workers clean them up, so dropping the files that find the queue full would skip most of them.
+The strategies and the settings of the background workers default to the configured ones and can be overridden for a run. Only `--queue-full` defaults to `block` without a timeout, whatever is configured: the command finds files faster than the workers clean them up, so dropping the files that find the queue full would skip most of them.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--strategy`, `-s` | `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY` | The strategy, see above. The command fails if there is none. |
+| `--strategy`, `-s` | the configured ones | One strategy for all spaces, see above, instead of the configured strategies, including those of the space types. Without it, every space gets the strategy configured for its type, or `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY`. The command fails if no strategy is given or configured. |
+| `--strategy-personal` | `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL` | The strategy for the personal spaces. Can't be combined with `--strategy`. |
+| `--strategy-project` | `STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT` | The strategy for the project spaces. Can't be combined with `--strategy`. |
 | `--async` | `STORAGE_USERS_REVISIONS_CLEANUP_ASYNC` | Clean up files in background workers while looking for more. |
 | `--workers` | `STORAGE_USERS_REVISIONS_CLEANUP_ASYNC_WORKERS` | The number of background workers, `0` for half the available CPUs, at least 2. |
 | `--queue-size` | `STORAGE_USERS_REVISIONS_CLEANUP_ASYNC_QUEUE_SIZE` | The number of files that can wait for a worker, `0` for 64 per worker. |
@@ -407,7 +434,7 @@ The strategy and the settings of the background workers default to the configure
 | `--shuffle` | off | Clean up the spaces, and the files within each folder, in a random order. |
 | `--allow-local-cache` | off | Run even though the file metadata cache is kept in the memory of each process, see above. |
 
-By default, the command prints a line for every file whose revisions it deleted, that it could not clean up or that it skipped, with the space ID and the path of the file within the space, and a summary:
+By default, the command prints a line for every file whose revisions it deleted, that it could not clean up or that it skipped, with the space ID and the path of the file within the space, and a summary. The files of spaces whose strategy is `disabled`, e.g. as that is the strategy of their type, are left out, and not counted as skipped:
 
 ```plaintext
 25b69780-5f39-43be-a7ac-a9b9e9fe4230 /Documents/report.odt: deleted 3 of 12 revisions (4.2 MiB)
@@ -415,27 +442,27 @@ By default, the command prints a line for every file whose revisions it deleted,
 1520 files in 3 spaces: deleted 3 revisions (4.2 MiB) of 1 file, 1 skipped, 0 failed
 ```
 
-With `--verbose`, every revision is listed with the decision (`deleted`, `kept` or `protected`), its time, its size and the reason. The time is when the revision was created, see above, which can differ from the date the version list shows for it:
+With `--verbose`, every file is listed with its strategy and where it came from (`--strategy`, `of the space type` or `the default`), and every revision with the decision (`deleted`, `kept` or `protected`), its time, its size and the reason. The time is when the revision was created, see above, which can differ from the date the version list shows for it:
 
 ```plaintext
-25b69780-5f39-43be-a7ac-a9b9e9fe4230 /dir1/file1 (node 43ca5408-c77b-4d9a-8a3b-d4470b1253b8): would delete 1 of 3 revisions (1.2 KiB)
+25b69780-5f39-43be-a7ac-a9b9e9fe4230 /dir1/file1 (node 43ca5408-c77b-4d9a-8a3b-d4470b1253b8): would delete 1 of 3 revisions (1.2 KiB), strategy "1, 30d" (of the space type)
   protected 2026-10-15T13:24:35+02:00   1.2 KiB  protected by "1": one of the 1 newest
   kept      2026-10-13T15:24:35+02:00   1.2 KiB  kept by "30d": not older than 2026-09-15T15:24:35+02:00
   deleted   2026-03-29T15:24:35+02:00   1.2 KiB  deleted by "30d": older than 2026-09-15T15:24:35+02:00
 ```
 
-With `--json`, every file is an object of the `type` `file`, with the revisions in `details` when `--verbose` is set, and the last line is an object of the `type` `summary`. The sizes are in bytes. The same run as above:
+With `--json`, every file is an object of the `type` `file`, with its `strategy` and its `strategy_source` (`forced`, `space type` or `default`), and with the revisions in `details` when `--verbose` is set, and the last line is an object of the `type` `summary`. The sizes are in bytes. The same run as above:
 
 ```json
-{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"8a1c0e2f-6b4d-4f7a-9c3e-2d5b7f1a0c94","path":"/Documents/report.odt","dry_run":false,"revisions":12,"deleted":3,"deleted_bytes":4404019,"failed":0}
-{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"f3e9d2c1-0a7b-4c8e-b6d5-9e4f1a2b3c7d","path":"/Photos/holiday.jpg","dry_run":false,"skipped":"an upload to the file is still being processed","revisions":0,"deleted":0,"deleted_bytes":0,"failed":0}
+{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"8a1c0e2f-6b4d-4f7a-9c3e-2d5b7f1a0c94","path":"/Documents/report.odt","dry_run":false,"strategy":"auto, 90d","strategy_source":"default","revisions":12,"deleted":3,"deleted_bytes":4404019,"failed":0}
+{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"f3e9d2c1-0a7b-4c8e-b6d5-9e4f1a2b3c7d","path":"/Photos/holiday.jpg","dry_run":false,"skipped":"an upload to the file is still being processed","strategy":"auto, 90d","strategy_source":"default","revisions":0,"deleted":0,"deleted_bytes":0,"failed":0}
 {"type":"summary","dry_run":false,"spaces":3,"files":1520,"cleaned":1,"deleted":3,"deleted_bytes":4404019,"skipped":1,"failed":0}
 ```
 
 With `--verbose` as well, a file object lists its revisions in `details`, here from the dry run above:
 
 ```json
-{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8","path":"/dir1/file1","dry_run":true,"revisions":3,"deleted":1,"deleted_bytes":1234,"failed":0,"details":[{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-10-15T11:24:35.118424081Z","time":"2026-10-15T11:24:35.118424081Z","size":1234,"decision":"protected","reason":"protected by \"1\": one of the 1 newest"},{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-10-13T13:24:35.118424081Z","time":"2026-10-13T13:24:35.118424081Z","size":1234,"decision":"kept","reason":"kept by \"30d\": not older than 2026-09-15T15:24:35+02:00"},{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-03-29T13:24:35.118424081Z","time":"2026-03-29T13:24:35.118424081Z","size":1234,"decision":"deleted","reason":"deleted by \"30d\": older than 2026-09-15T15:24:35+02:00"}]}
+{"type":"file","space_id":"25b69780-5f39-43be-a7ac-a9b9e9fe4230","node_id":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8","path":"/dir1/file1","dry_run":true,"strategy":"1, 30d","strategy_source":"space type","revisions":3,"deleted":1,"deleted_bytes":1234,"failed":0,"details":[{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-10-15T11:24:35.118424081Z","time":"2026-10-15T11:24:35.118424081Z","size":1234,"decision":"protected","reason":"protected by \"1\": one of the 1 newest"},{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-10-13T13:24:35.118424081Z","time":"2026-10-13T13:24:35.118424081Z","size":1234,"decision":"kept","reason":"kept by \"30d\": not older than 2026-09-15T15:24:35+02:00"},{"key":"43ca5408-c77b-4d9a-8a3b-d4470b1253b8.REV.2026-03-29T13:24:35.118424081Z","time":"2026-03-29T13:24:35.118424081Z","size":1234,"decision":"deleted","reason":"deleted by \"30d\": older than 2026-09-15T15:24:35+02:00"}]}
 ```
 
 A file that failed has an `error`, and so has a revision in `details` that could not be deleted. When `--timeout` stopped the cleanup, the summary has a `stopped` field with the reason.
@@ -447,6 +474,92 @@ Things to keep in mind:
 *   **Every run starts over from the beginning.** For regular runs with a timeout, e.g. by a cron job, add `--shuffle`, so that every run starts in a different place and the runs eventually reach all files, also in spaces too large for a single run.
 
 The exit code is `0` when the cleanup is done, `1` if the cleanup or any file failed, or if Ctrl-C (or `SIGTERM`) interrupted it, and `2` if `--timeout` stopped the cleanup before all files were cleaned up, and nothing failed.
+
+#### Metrics
+
+The `storage-users` service exports the metrics of the revisions it deletes, for Prometheus to scrape, among them:
+
+| Metric | Meaning |
+|---|---|
+| `reva_revision_cleanup_revisions_deleted_total{space_type}` | the number of revisions deleted |
+| `reva_revision_cleanup_bytes_deleted_total{space_type}` | their size in bytes |
+| `reva_revision_cleanup_purge_failures_total{space_type}` | the number of revisions that could not be deleted |
+
+`space_type` is `personal`, `project` or `other`.
+
+The `revisions cleanup` command counts what it deletes in the same counters, but it runs in a process of its own and ends when it is done, so Prometheus can't scrape it. It can report its runs in two ways, both off by default, and both possible at the same time:
+
+* **With remote write**, to a receiver of the [Prometheus remote write protocol](https://prometheus.io/docs/specs/prw/remote_write_spec/): Prometheus itself, if it runs with [`--web.enable-remote-write-receiver`](https://prometheus.io/docs/prometheus/latest/querying/api/#remote-write-receiver), or [Grafana Mimir](https://grafana.com/docs/mimir/latest/), [Thanos Receive](https://thanos.io/tip/components/receive.md/), [VictoriaMetrics](https://docs.victoriametrics.com/victoriametrics/integrations/prometheus/) or [Grafana Cloud](https://grafana.com/docs/grafana-cloud/send-data/metrics/metrics-prometheus/). The command writes the counters every 15 seconds while it runs and once more at its end, with a `job` label of its own (`opencloud-revisions-cleanup` by default) and an `instance` label (the host name by default). At its end, it also writes what the run counted, as gauges (see below).
+
+  The counters have the same names as those of the server, so a dashboard can show the progress of a run next to the server. To add up what was freed, though, use the gauges of what each run counted for the command: `increase()` only estimates the increase of a counter, and it extrapolates past the last sample of a series. For the server, scraped all the time, that makes little difference, but a run of the command has only a few samples, and `increase()` can count a short run up to half as much again. Each run writes its gauges once, so `sum_over_time()` adds them up exactly. For example, the space freed per day, by the server and by the command, which `job` tells apart:
+
+  ```promql
+  sum by (job) (increase(reva_revision_cleanup_bytes_deleted_total{job!="opencloud-revisions-cleanup"}[1d]))
+    or sum by (job) (sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d]))
+  ```
+
+  Stacked in a panel, the height of the stack is the total. To add up both in a single value instead:
+
+  ```promql
+    (sum(increase(reva_revision_cleanup_bytes_deleted_total{job!="opencloud-revisions-cleanup"}[1d])) or vector(0))
+  + (sum(sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d])) or vector(0))
+  ```
+
+  The `or vector(0)` keeps the sum when one side has no data, e.g. on a day without a run of the command: `+` gives no result if one of its sides has none. By the type of space:
+
+  ```promql
+    sum by (space_type) (increase(reva_revision_cleanup_bytes_deleted_total{job!="opencloud-revisions-cleanup"}[1d]))
+  + sum by (space_type) (sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d]))
+    or sum by (space_type) (increase(reva_revision_cleanup_bytes_deleted_total{job!="opencloud-revisions-cleanup"}[1d]))
+    or sum by (space_type) (sum_over_time(reva_revision_cleanup_last_run_bytes_deleted[1d]))
+  ```
+
+  Here, the two `or` keep a space type that only one side has. Each run writes its gauges once, at its end, so it counts in the range in which it ended. In Grafana, `[$__range]` instead of `[1d]` gives the total of the time range of the dashboard, and `[$__interval]` a value per point of a time series panel, e.g. per day with a minimum interval of `1d` in its query options. Each point shows the interval that ends at its time, so a point at midnight shows the day before: in a panel with bars, set the bar alignment to "Before" (`barAlignment: -1`), so that each bar is drawn over the interval it counts.
+
+  Prometheus sets the `job` label of the server's metrics itself when it scrapes them, from the `job_name` of its scrape configuration, so its value differs between installations. To select the command or the server in a query, filter by the job of the command, e.g. `job="opencloud-revisions-cleanup"` or `job!="opencloud-revisions-cleanup"`, rather than by the job of the server.
+
+  The counters of each run start at zero, which Prometheus takes as a reset of the counter: `increase()` and `rate()` handle that. The `instance` label keeps the runs on several hosts apart. In a Kubernetes CronJob, the host name is the name of the pod, which changes with every run: set a fixed instance there, e.g. `--metrics-instance cleanup`, so that the series of the runs follow each other. Two runs at the same time with the same labels write into the same series, so their samples don't follow each other in time: Prometheus rejects a write with samples older than those it already has, as a whole.
+
+* **To a file**, at the end of the run, for the [textfile collector](https://github.com/prometheus/node_exporter#textfile-collector) of the [node exporter](https://github.com/prometheus/node_exporter) (`--collector.textfile.directory`): `--metrics-file /var/lib/node_exporter/textfile/opencloud_revisions_cleanup.prom`. The file has no `job` and `instance` labels, as the node exporter adds its own. Each run adds its counts to the counters already in the file, so they only grow, as Prometheus expects of a counter. The file is replaced as a whole, by renaming a new file in the same directory, so the node exporter never reads a partial file. Two runs at the same time both add their counts to the same file, and the one that ends last replaces it, so the counts of the other one are lost. Don't let runs overlap, e.g. with `flock -n /run/opencloud-revisions-cleanup.lock opencloud storage-users revisions cleanup ...` in the cron job.
+
+At the end of a run, the command adds gauges about the run:
+
+| Metric | Meaning |
+|---|---|
+| `reva_revision_cleanup_last_run_timestamp_seconds` | when the last run ended, in seconds since the epoch |
+| `reva_revision_cleanup_last_success_timestamp_seconds` | when the last run ended that didn't fail; a run stopped by `--timeout` counts as a success |
+| `reva_revision_cleanup_last_run_duration_seconds` | how long the last run took |
+| `reva_revision_cleanup_last_run_outcome{outcome}` | `1` for the outcome of the last run, `done`, `failed` or `stopped`, `0` for the other two |
+| `reva_revision_cleanup_last_run_revisions_deleted{space_type}` | the number of revisions the last run deleted; only with remote write |
+| `reva_revision_cleanup_last_run_bytes_deleted{space_type}` | their size in bytes; only with remote write |
+| `reva_revision_cleanup_last_run_purge_failures{space_type}` | the number of revisions the last run could not delete; only with remote write |
+
+The gauges of what the last run counted are only written with remote write, not to the file: the node exporter reads the file again on every scrape, so that `sum_over_time()` would count a run once per scrape. The counters in the file add up over the runs, which `increase()` handles well.
+
+With remote write, these gauges are written only once per run. A plain query only finds a value for the 5 minutes Prometheus looks back by default, so query them with a range that covers the time between two runs. For example, an alert when no run succeeded for two days, also when no run reported at all:
+
+```promql
+time() - last_over_time(reva_revision_cleanup_last_success_timestamp_seconds{job="opencloud-revisions-cleanup"}[3d]) > 2 * 86400
+  or absent_over_time(reva_revision_cleanup_last_success_timestamp_seconds{job="opencloud-revisions-cleanup"}[3d])
+```
+
+A failed write of the metrics, e.g. when the receiver can't be reached, is logged as a warning and doesn't change the result or the exit code of the cleanup. A setting that can't be used, e.g. an invalid URL or a missing password file, is an error, though: the command stops before it cleans up anything, so that the broken setting shows at once. A dry run deletes nothing and writes no metrics.
+
+| Flag | Environment variable | Meaning |
+|---|---|---|
+| `--remote-write-url` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_URL` | The URL of the remote write receiver, e.g. `http://prometheus:9090/api/v1/write`. |
+| `--remote-write-username` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_USERNAME` | The username for basic auth. |
+| | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD` | The password for basic auth. |
+| `--remote-write-password-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_PASSWORD_FILE` | A file with the password, instead. |
+| | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN` | A bearer token, instead of basic auth. |
+| `--remote-write-bearer-token-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_BEARER_TOKEN_FILE` | A file with the bearer token, instead. |
+| `--remote-write-ca-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_CA_FILE` | The certificates of the authorities to trust for an `https` URL, instead of those of the system. |
+| `--remote-write-insecure` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_REMOTE_WRITE_INSECURE` | Don't verify the certificate of an `https` URL. Only for tests. |
+| `--metrics-job` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_JOB` | The `job` label, `opencloud-revisions-cleanup` by default. |
+| `--metrics-instance` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_INSTANCE` | The `instance` label, the host name by default. |
+| `--metrics-file` | `STORAGE_USERS_REVISIONS_CLEANUP_METRICS_FILE` | The file for the textfile collector. |
+
+The password and the token have no flags, as the arguments of a command can be seen by all users of the system, e.g. with `ps`. A newline at the end of a file with a secret is ignored. A flag replaces the environment variable, and a file given as a flag also replaces a password or token given as an environment variable.
 
 #### Command Examples
 
@@ -460,11 +573,20 @@ opencloud storage-users revisions cleanup --space 25b69780-5f39-43be-a7ac-a9b9e9
 # clean up a folder by its path on disk, with the posix driver
 opencloud storage-users revisions cleanup --fs-path /var/lib/opencloud/storage/users/projects/25b69780-5f39-43be-a7ac-a9b9e9fe4230/Documents
 
-# a nightly cron job: the configured strategy, at most one hour, in a random order
+# show what a stricter strategy for project spaces would delete; the other spaces keep the configured one
+opencloud storage-users revisions cleanup --all --strategy-project "7d, auto, 52w" --dry-run --verbose
+
+# a nightly cron job: the configured strategies, at most one hour, in a random order
 opencloud storage-users revisions cleanup --all --timeout 1h --shuffle
 
 # the same with the short flags
 opencloud storage-users revisions cleanup -a -t 1h --shuffle
+
+# the nightly cron job, reporting to Prometheus with remote write
+opencloud storage-users revisions cleanup --all --timeout 1h --shuffle --remote-write-url http://prometheus:9090/api/v1/write
+
+# the nightly cron job, reporting to the textfile collector of the node exporter
+opencloud storage-users revisions cleanup --all --timeout 1h --shuffle --metrics-file /var/lib/node_exporter/textfile/opencloud_revisions_cleanup.prom
 ```
 
 ## Caching
