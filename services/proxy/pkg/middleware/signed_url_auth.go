@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/hmac"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
@@ -170,14 +171,17 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 		m.Logger.Error().Err(err).Msg("could not retrieve signing key")
 		return err
 	}
-	if len(signingKey[0].Value) == 0 {
-		m.Logger.Error().Err(err).Msg("signing key empty")
-		return err
+	// Some stores, e.g. the noop store, return no records and no error for a missing key.
+	if len(signingKey) == 0 || len(signingKey[0].Value) == 0 {
+		m.Logger.Error().Str("userid", c.GetId().GetOpaqueId()).Msg("no signing key for the user")
+		return errors.New("no signing key for the user")
 	}
 	u := m.buildUrlToSign(req)
 	computedSignature := m.createSignature(u, signingKey[0].Value)
 	signatureInURL := req.URL.Query().Get(_paramOCSignature)
-	if computedSignature == signatureInURL {
+	// hmac.Equal takes the same time wherever the signatures differ, so the
+	// response time doesn't tell how much of a guessed signature was right.
+	if hmac.Equal([]byte(computedSignature), []byte(signatureInURL)) {
 		return nil
 	}
 
@@ -185,12 +189,14 @@ func (m SignedURLAuthenticator) signatureIsValid(req *http.Request) (err error) 
 	// Some reverse proxies might replace $ with %24 in the URL leading to a mismatch in the signature
 	u = strings.Replace(u, "$", "%24", 1)
 	computedSignature = m.createSignature(u, signingKey[0].Value)
-	signatureInURL = req.URL.Query().Get(_paramOCSignature)
-	if computedSignature == signatureInURL {
+	// in constant time as well, see above
+	if hmac.Equal([]byte(computedSignature), []byte(signatureInURL)) {
 		return nil
 	}
 
-	return fmt.Errorf("signature mismatch: expected %s != actual %s", computedSignature, signatureInURL)
+	// Leave both signatures out of the error: it gets logged, and the expected
+	// one would be a valid signature for the URL.
+	return errors.New("signature mismatch")
 }
 
 func (m SignedURLAuthenticator) buildUrlToSign(req *http.Request) string {
@@ -326,12 +332,14 @@ func (m SignedURLAuthenticator) authenticateLegacy(r *http.Request) Authenticati
 	r = r.WithContext(ctx)
 
 	if err := m.validate(r); err != nil {
+		// Without the query: it holds the signature of the URL, which can still be
+		// valid, e.g. when only the method doesn't match. Logging it would let
+		// whoever reads the logs use the URL until it expires.
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
 			Str("path", r.URL.Path).
-			Str("url", r.URL.String()).
-			Msg("Could not get user by claim")
+			Msg("Could not validate the signed URL")
 		return FailedWithErr(err)
 	}
 
