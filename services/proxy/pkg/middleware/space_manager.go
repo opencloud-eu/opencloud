@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -168,7 +169,7 @@ func (csm claimSpaceManager) getSpaceAssignments(ctx context.Context) map[string
 
 	values, ok := claims[csm.claimName].([]any)
 	if !ok {
-		csm.logger.Error().Interface("claims", claims).Str("claimname", csm.claimName).Msg("configured claims are not an array")
+		csm.logger.Error().Str("claimname", csm.claimName).Str("type", fmt.Sprintf("%T", claims[csm.claimName])).Msg("configured claim is not an array")
 	}
 
 	assignments := make(map[string]string)
