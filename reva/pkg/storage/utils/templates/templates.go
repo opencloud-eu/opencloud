@@ -74,7 +74,9 @@ type (
 var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
 // Glob returns a filepath.Match pattern for the paths the given template
-// string can produce. A path segment with an action matches any name.
+// string can produce. The actions in a path segment become a *. The text
+// before the first and after the last action stays, the text between them
+// can be inside an {{if}}.
 func Glob(tpl string) string {
 	// replace the actions first, they can contain separators
 	var b strings.Builder
@@ -94,8 +96,9 @@ func Glob(tpl string) string {
 	b.WriteString(tpl)
 	segments := strings.Split(clean(b.String()), "/")
 	for n, segment := range segments {
-		if strings.Contains(segment, "\x00") {
-			segments[n] = "*"
+		if first := strings.IndexByte(segment, 0); first != -1 {
+			last := strings.LastIndexByte(segment, 0)
+			segments[n] = globEscaper.Replace(segment[:first]) + "*" + globEscaper.Replace(segment[last+1:])
 		} else {
 			segments[n] = globEscaper.Replace(segment)
 		}

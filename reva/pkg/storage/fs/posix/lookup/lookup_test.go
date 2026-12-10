@@ -1,6 +1,7 @@
 package lookup_test
 
 import (
+	"os"
 	"path/filepath"
 
 	cs3permissions "github.com/cs3org/go-cs3apis/cs3/permissions/v1beta1"
@@ -141,5 +142,31 @@ var _ = Describe("GenerateSpaceID", func() {
 	},
 		Entry("to another directory", "users/moved/{{.User.Username}}"),
 		Entry("to one with the space type", "spaces/{{.SpaceType}}/{{.User.Username}}"),
+		Entry("to one with another depth", "users/{{.User.Id.Idp}}/{{.User.Username}}"),
 	)
+
+	It("finds the personal space when the template renders a directory without a space id", func() {
+		env, err := helpers.NewTestEnv(map[string]any{})
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(env.Cleanup)
+
+		// the space id is not known yet, so this renders the parent of the space root
+		env.Options.PersonalSpacePathTemplate = "spaces/{{.User.Username}}/{{.SpaceId}}"
+		Expect(os.MkdirAll(filepath.Join(env.Root, "spaces", env.Owner.Username), 0o700)).To(Succeed())
+		spaceID, err := env.Lookup.GenerateSpaceID("personal", env.Owner)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spaceID).To(Equal(env.SpaceRootRes.SpaceId))
+	})
+
+	It("finds the personal space after the template changed and the id cache is cold", func() {
+		env, err := helpers.NewTestEnv(map[string]any{})
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(env.Cleanup)
+
+		Expect(env.Lookup.ForgetSpaceRoot(env.SpaceRootRes.SpaceId)).To(Succeed())
+		env.Options.PersonalSpacePathTemplate = "users/{{.User.Id.Idp}}/{{.User.Username}}"
+		spaceID, err := env.Lookup.GenerateSpaceID("personal", env.Owner)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spaceID).To(Equal(env.SpaceRootRes.SpaceId))
+	})
 })

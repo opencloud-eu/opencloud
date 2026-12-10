@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,8 +132,10 @@ func (o *Options) SpacePathGlobs() (personal, general []string) {
 // action, the storage still works with it.
 func (o *Options) ValidateSpacePathTemplates() error {
 	reserved := map[string]bool{dfslookup.IndexesDir: true, propagator.ChangesDir: true, "..": true}
+	// a space path may share a parent with the upload directory, but must not be in it
+	var uploads []string
 	if rel, err := filepath.Rel(o.Root, o.UploadDirectory); err == nil && rel != "." {
-		reserved[strings.Split(filepath.ToSlash(rel), "/")[0]] = true
+		uploads = strings.Split(filepath.ToSlash(rel), "/")
 	}
 	var deprecated error
 	personal, general := o.SpacePathGlobs()
@@ -149,6 +152,8 @@ func (o *Options) ValidateSpacePathTemplates() error {
 			deprecated = fmt.Errorf("%w: %q", ErrDeprecatedSpacePathTemplate, tpl)
 		case reserved[first]:
 			return fmt.Errorf("space path template %q must not start with the storage directory %q", tpl, first)
+		case uploads != nil && len(t.segments) > len(uploads) && slices.Equal(t.segments[:len(uploads)], uploads):
+			return fmt.Errorf("space path template %q must not put spaces in the upload directory %q", tpl, o.UploadDirectory)
 		}
 	}
 	return deprecated

@@ -162,6 +162,26 @@ var _ = Describe("Ignore", func() {
 			Expect(i.IsIgnored("/storage/users/user-bob/" + lookup.TrashDir)).To(BeTrue())
 		})
 
+		It("keeps the fixed text around an action", func() {
+			i := newIgnorer("/storage", "spaces/user-{{.User.Username}}", "spaces/{{.SpaceType}}/{{.SpaceId}}")
+			Expect(i.IsSpaceRoot("/storage/spaces/user-alice")).To(BeTrue())
+			Expect(i.IsSpaceRoot("/storage/spaces/project")).To(BeFalse())
+			Expect(i.IsSpaceRoot("/storage/spaces/project/id1")).To(BeTrue())
+		})
+
+		It("does not look for space roots in a space or through a symlink", func() {
+			root := GinkgoT().TempDir()
+			for _, dir := range []string{"spaces/personal/alice/Docs/x", "spaces/project/Team/id1"} {
+				Expect(os.MkdirAll(filepath.Join(root, dir), 0o700)).To(Succeed())
+			}
+			Expect(os.Symlink(filepath.Join(root, "spaces/project/Team"), filepath.Join(root, "spaces/project/Alias"))).To(Succeed())
+			i := newIgnorer(root, "spaces/personal/{{.User.Username}}", "spaces/{{.SpaceType}}/{{.SpaceName}}/{{.SpaceId}}")
+			Expect(i.SpaceRoots()).To(ConsistOf(
+				filepath.Join(root, "spaces/personal/alice"),
+				filepath.Join(root, "spaces/project/Team/id1"),
+			))
+		})
+
 		It("finds the space roots on disk", func() {
 			root := GinkgoT().TempDir()
 			for _, dir := range []string{"users/alice", "spaces/project/Team/id1", "spaces/project/Other/id2", lookup.IndexesDir + "/by-type/x", ".snapshot/daily/x"} {

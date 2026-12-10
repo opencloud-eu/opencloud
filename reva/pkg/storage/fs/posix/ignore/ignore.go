@@ -175,6 +175,10 @@ func (i *Ignorer) SpaceRoots() ([]string, error) {
 		for _, pattern := range tpl {
 			var next []string
 			for _, dir := range dirs {
+				// nothing below a space root is a space root
+				if dir != i.root && i.IsSpaceRoot(dir) {
+					continue
+				}
 				entries, err := os.ReadDir(dir)
 				// a pattern can match a file, e.g. a .DS_Store in the storage root
 				if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -189,13 +193,17 @@ func (i *Ignorer) SpaceRoots() ([]string, error) {
 				}
 				for _, entry := range entries {
 					path := filepath.Join(dir, entry.Name())
+					// a symlink that a wildcard matched can be an alias of another space
+					if entry.Type()&fs.ModeSymlink != 0 && strings.Contains(pattern, "*") {
+						continue
+					}
 					if ok, _ := filepath.Match(pattern, entry.Name()); ok && !i.isStorageInternal(path) {
 						next = append(next, path)
 					}
 				}
 			}
 			dirs = next
-			wildcard = wildcard || pattern == "*"
+			wildcard = wildcard || strings.Contains(pattern, "*")
 		}
 		for _, dir := range dirs {
 			if !seen[dir] && i.IsSpaceRoot(dir) {

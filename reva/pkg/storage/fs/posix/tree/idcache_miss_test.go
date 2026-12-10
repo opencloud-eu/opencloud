@@ -6,9 +6,12 @@ package tree_test
 import (
 	"io"
 	"os"
+	"path/filepath"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
 	"github.com/stretchr/testify/mock"
 
@@ -95,6 +98,22 @@ var _ = Describe("a node that is missing from the id cache", func() {
 	It("returns not found when the file is gone from disk", func() {
 		Expect(os.Remove(path)).To(Succeed())
 		_, _, err := env.Fs.Download(env.Ctx, byID, func(*provider.ResourceInfo) bool { return true })
+		Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
+	})
+
+	It("stops at a cycle in the parent ids", func() {
+		Expect(env.Lookup.CacheID(env.Ctx, file.SpaceID, file.ID, path)).To(Succeed())
+		Expect(env.Lookup.MetadataBackend().Set(env.Ctx, file, prefixes.ParentidAttr, []byte(file.ID))).To(Succeed())
+		Expect(env.Lookup.IDCache.Delete(env.Ctx, file.SpaceID, file.ID)).To(Succeed())
+		_, err := env.Fs.GetMD(env.Ctx, byID, nil, nil)
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("does not follow a symlink", func() {
+		target := filepath.Join(env.Root, "outside.txt")
+		Expect(os.Rename(path, target)).To(Succeed())
+		Expect(os.Symlink(target, path)).To(Succeed())
+		_, err := env.Fs.GetMD(env.Ctx, byID, nil, nil)
+		Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
 	})
 })

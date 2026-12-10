@@ -33,6 +33,28 @@ func TestValidatePersonalSpacePathTemplate(t *testing.T) {
 	}
 }
 
+func TestValidateSpacePathTemplatesUploadDirectory(t *testing.T) {
+	for general, valid := range map[string]bool{
+		"data/projects/{{.SpaceId}}":  true,
+		"data/uploads/{{.SpaceId}}":   false,
+		"data/uploads/x/{{.SpaceId}}": false,
+		"other/{{.SpaceId}}":          true,
+	} {
+		o, err := options.New(map[string]any{
+			"root":                       "/storage",
+			"upload_directory":           "/storage/data/uploads",
+			"personalspacepath_template": "users/{{.User.Id.OpaqueId}}",
+			"generalspacepath_template":  general,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := o.ValidateSpacePathTemplates(); (err == nil) != valid {
+			t.Errorf("%q: got %v, valid %v", general, err, valid)
+		}
+	}
+}
+
 func TestValidateSpacePathTemplates(t *testing.T) {
 	for _, tc := range []struct {
 		general    string
@@ -46,7 +68,8 @@ func TestValidateSpacePathTemplates(t *testing.T) {
 		{general: "projects/p{{ 0 }}/{{.SpaceId}}", valid: true},
 		{general: "{{.SpaceId}}", deprecated: true},
 		{general: "{{.SpaceType}}/{{.SpaceId}}", deprecated: true},
-		{general: "p{{.SpaceType}}/{{.SpaceId}}", deprecated: true},
+		// the fixed text keeps it from matching every directory
+		{general: "p{{.SpaceType}}/{{.SpaceId}}", valid: true},
 		{general: "indexes/{{.SpaceId}}"},
 		{general: "changes/{{.SpaceId}}"},
 		{general: "uploads/{{.SpaceId}}"},
