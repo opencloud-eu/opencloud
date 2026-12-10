@@ -122,6 +122,44 @@ func TestProcessPosixFsResourcesFindsSpaces(t *testing.T) {
 	}
 }
 
+func TestProcessPosixFsResourcesSkipsDuplicateSpaceIDs(t *testing.T) {
+	root := newStorage(t, t.TempDir())
+	spaces := map[string]string{
+		"users/alice":       "alice",
+		"backup/alice-old":  "alice", // a copy of alice's space
+		"users/bob":         "bob",
+		"project/.snapshot": "",
+	}
+	for dir, id := range spaces {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
+		if id != "" {
+			require.NoError(t, xattr.Set(filepath.Join(root, dir), prefixes.SpaceIDAttr, []byte(id)))
+		}
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "project/.snapshot/daily/bob"), 0o700))
+	require.NoError(t, xattr.Set(filepath.Join(root, "project/.snapshot/daily/bob"), prefixes.SpaceIDAttr, []byte("bob")))
+
+	for _, keepGoing := range []bool{true, false} {
+		found := []string{}
+		log := zerolog.Nop()
+		errs := processPosixFsResources([]string{root}, ignore.NewIgnorer(newOptions(t, root), &log), keepGoing,
+			func(path string) error { found = append(found, path); return nil },
+			func(path string) error { t.Errorf("unexpected entity %s", path); return nil },
+		)
+		// neither copy of a space ID is processed
+		require.Empty(t, found)
+		if keepGoing {
+			require.Len(t, errs, 2)
+			require.Contains(t, errs[1].Error(), filepath.Join(root, "project/.snapshot/daily/bob"))
+			require.Contains(t, errs[1].Error(), filepath.Join(root, "users/bob"))
+		} else {
+			require.Len(t, errs, 1)
+		}
+		require.Contains(t, errs[0].Error(), filepath.Join(root, "backup/alice-old"))
+		require.Contains(t, errs[0].Error(), filepath.Join(root, "users/alice"))
+	}
+}
+
 func TestConsistencyIgnoresSpaceInternals(t *testing.T) {
 	root := t.TempDir()
 	space := filepath.Join(root, "personal/alice-123")
