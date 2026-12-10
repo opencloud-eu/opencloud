@@ -20,7 +20,6 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 	microstore "go-micro.dev/v4/store"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
@@ -173,12 +172,6 @@ func seedAttempts(s microstore.Store, token string, ages ...time.Duration) {
 	value, err := json.Marshal(list)
 	Expect(err).ToNot(HaveOccurred())
 	Expect(s.Write(&microstore.Record{Key: keyOf(token), Value: value})).To(Succeed())
-}
-
-// asIncoming turns the metadata a client would send into the metadata a server receives.
-func asIncoming(ctx context.Context) context.Context {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	return metadata.NewIncomingContext(context.Background(), md)
 }
 
 var _ = Describe("BruteForceProtection", func() {
@@ -718,37 +711,6 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(store.Write(&microstore.Record{Key: keyOf(token), Value: []byte("not json")})).To(Succeed())
 
 			Expect(bfp.Verify(ctx, token)).To(BeFalse())
-		})
-	})
-
-	Describe("skipping attempts", func() {
-		It("is not requested by default", func() {
-			Expect(CheckSkipAttempt(ctx, token)).To(BeFalse())
-			Expect(CheckSkipAttempt(metadata.NewIncomingContext(ctx, metadata.Pairs("other", token)), token)).To(BeFalse())
-		})
-
-		It("is requested for the marked share only", func() {
-			incoming := asIncoming(MarkSkipAttemptContext(ctx, token))
-
-			Expect(CheckSkipAttempt(incoming, token)).To(BeTrue())
-			Expect(CheckSkipAttempt(incoming, "othertoken")).To(BeFalse())
-			Expect(CheckSkipAttempt(incoming, "")).To(BeFalse())
-		})
-
-		It("can be requested for several shares", func() {
-			incoming := asIncoming(MarkSkipAttemptContext(MarkSkipAttemptContext(ctx, token), "othertoken"))
-
-			Expect(CheckSkipAttempt(incoming, token)).To(BeTrue())
-			Expect(CheckSkipAttempt(incoming, "othertoken")).To(BeTrue())
-		})
-
-		It("uses a metadata key that the gRPC servers pass on", func() {
-			md, _ := metadata.FromOutgoingContext(MarkSkipAttemptContext(ctx, token))
-
-			Expect(md).To(HaveLen(1))
-			for key := range md {
-				Expect(key).To(HavePrefix("autoprop-"))
-			}
 		})
 	})
 })

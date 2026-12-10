@@ -15,11 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	microstore "go-micro.dev/v4/store"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 )
 
 // maxWriteRetries is how often a failed attempt is written again when another
@@ -425,24 +423,4 @@ func (bfp *BruteForceProtection) write(key string, attempts []*attemptData) erro
 		Value:  value,
 		Expiry: bfp.timeGap,
 	})
-}
-
-// skipAttemptKey is the gRPC metadata key that names the share tokens whose
-// failed attempts must not be counted. The gRPC servers pass it on.
-const skipAttemptKey = rgrpc.AutoPropPrefix + "bfp-skip"
-
-// MarkSkipAttemptContext returns a context for a gRPC call during which a
-// wrong password for the share doesn't count as a failed attempt. It is meant
-// for callers that authenticate a request which is authenticated again later,
-// so that one wrong password doesn't count twice.
-//
-// A blocked share stays blocked for such a call.
-func MarkSkipAttemptContext(ctx context.Context, shareToken string) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, skipAttemptKey, shareToken)
-}
-
-// CheckSkipAttempt returns whether the caller asked not to count a wrong
-// password for the share, see MarkSkipAttemptContext.
-func CheckSkipAttempt(ctx context.Context, shareToken string) bool {
-	return shareToken != "" && slices.Contains(metadata.ValueFromIncomingContext(ctx, skipAttemptKey), shareToken)
 }

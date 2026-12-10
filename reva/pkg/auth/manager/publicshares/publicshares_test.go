@@ -103,12 +103,6 @@ func (s *countingStore) Write(r *microstore.Record, opts ...microstore.WriteOpti
 	return s.Store.Write(r, opts...)
 }
 
-// asIncoming turns the metadata a client would send into the metadata a server receives.
-func asIncoming(ctx context.Context) context.Context {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	return metadata.NewIncomingContext(context.Background(), md)
-}
-
 var _ = Describe("Authenticate", func() {
 	var (
 		ctx   context.Context
@@ -408,28 +402,13 @@ var _ = Describe("Authenticate", func() {
 		Entry("no credentials at all", ""),
 	)
 
-	It("does not count wrong passwords of a request that is marked to be skipped", func() {
-		skip := asIncoming(publicshares.MarkSkipAttemptContext(ctx, token))
-		for i := 0; i < maxAttempts+2; i++ {
-			expectInvalidCredentials(skip, token, "password|wrong")
-		}
-		expectSuccess(ctx, token, "password|"+password)
-	})
-
-	It("counts wrong passwords when another share is marked to be skipped", func() {
-		skip := asIncoming(publicshares.MarkSkipAttemptContext(ctx, "othertoken"))
+	// a caller can't ask for a wrong password not to be counted
+	It("counts wrong passwords whatever metadata the request has", func() {
+		marked := metadata.NewIncomingContext(ctx, metadata.Pairs("autoprop-bfp-skip", token))
 		for i := 0; i < maxAttempts; i++ {
-			expectInvalidCredentials(skip, token, "password|wrong")
+			expectInvalidCredentials(marked, token, "password|wrong")
 		}
-		expectTooManyRequests(skip, token, "password|wrong")
-	})
-
-	It("still blocks a blocked share for a request that is marked to be skipped", func() {
-		for i := 0; i <= maxAttempts; i++ {
-			_, _, _ = m.Authenticate(ctx, token, "password|wrong")
-		}
-
-		expectTooManyRequests(asIncoming(publicshares.MarkSkipAttemptContext(ctx, token)), token, "password|"+password)
+		expectTooManyRequests(marked, token, "password|wrong")
 	})
 
 	It("does not count requests for a share that doesn't exist", func() {
@@ -536,25 +515,6 @@ var _ = Describe("Authenticate", func() {
 			other := unique("sharetoken")
 			protectShare(other)
 			expectSuccess(ctx, other, "password|"+password)
-		})
-
-		It("also limits the parallel checks of requests that are marked to be skipped", func() {
-			skip := asIncoming(publicshares.MarkSkipAttemptContext(ctx, token))
-			for range maxAttempts + 3 {
-				go func() {
-					_, _, err := m.Authenticate(skip, token, "password|wrong")
-					results <- err
-				}()
-			}
-
-			Eventually(checking.Load).Should(BeEquivalentTo(maxAttempts + 1))
-			Consistently(checking.Load, "200ms").Should(BeEquivalentTo(maxAttempts + 1))
-			release()
-
-			// none of them is counted, so all of them are checked in the end
-			_, invalid, tooMany := collect(results, maxAttempts+3)
-			Expect(invalid).To(Equal(maxAttempts + 3))
-			Expect(tooMany).To(BeZero())
 		})
 	})
 

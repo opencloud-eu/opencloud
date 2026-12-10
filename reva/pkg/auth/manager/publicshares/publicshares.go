@@ -183,7 +183,7 @@ func (m *manager) Authenticate(ctx context.Context, token, secret string) (*user
 			if !m.bfp.Verify(ctx, token) {
 				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 			}
-		case !CheckSkipAttempt(ctx, token):
+		default:
 			if allowed, _ := m.bfp.AddAttemptAndCheckAllow(ctx, token); !allowed {
 				return nil, nil, errtypes.TooManyRequests("too many failed attempts")
 			}
