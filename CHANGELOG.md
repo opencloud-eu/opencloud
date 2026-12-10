@@ -1,10 +1,14 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-09
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-10
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @RyoKusnadi, @asaah262, @pbleser-oc, @thelastbackspace
+@IgorPolyakov, @RyoKusnadi, @asaah262, @pbleser-oc, @thelastbackspace, @v-scharf
+
+### ✅ Tests
+
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 🐛 Bug Fixes
 
