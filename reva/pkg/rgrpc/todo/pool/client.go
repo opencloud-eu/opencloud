@@ -38,7 +38,6 @@ import (
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	storageregistry "github.com/cs3org/go-cs3apis/cs3/storage/registry/v1beta1"
-	datatx "github.com/cs3org/go-cs3apis/cs3/tx/v1beta1"
 )
 
 // GetGatewayServiceClient returns a GatewayServiceClient.
@@ -158,11 +157,5 @@ func GetOCMProviderAuthorizerClient(id string, opts ...Option) (ocmprovider.Prov
 // GetOCMCoreClient returns a new OCMCoreClient.
 func GetOCMCoreClient(id string, opts ...Option) (ocmcore.OcmCoreAPIClient, error) {
 	selector, _ := OCMCoreSelector(id, opts...)
-	return selector.Next()
-}
-
-// GetDataTxClient returns a new DataTxClient.
-func GetDataTxClient(id string, opts ...Option) (datatx.TxAPIClient, error) {
-	selector, _ := TXSelector(id, opts...)
 	return selector.Next()
 }

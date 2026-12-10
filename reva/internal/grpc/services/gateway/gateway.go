@@ -55,7 +55,6 @@ type config struct {
 	UserProviderEndpoint          string `mapstructure:"userprovidersvc"`
 	GroupProviderEndpoint         string `mapstructure:"groupprovidersvc"`
 	TenantProviderEndpoint        string `mapstructure:"tenantprovidersvc"`
-	DataTxEndpoint                string `mapstructure:"datatx"`
 	DataGatewayEndpoint           string `mapstructure:"datagateway"`
 	PermissionsEndpoint           string `mapstructure:"permissionssvc"`
 	CommitShareToStorageGrant     bool   `mapstructure:"commit_share_to_storage_grant"`
@@ -66,7 +65,6 @@ type config struct {
 	// ShareFolder is the location where to create shares in the recipient's storage provider.
 	// FIXME get rid of ShareFolder, there are findByPath calls in the ocmshareporvider.go and usershareprovider.go
 	ShareFolder         string                            `mapstructure:"share_folder"`
-	DataTransfersFolder string                            `mapstructure:"data_transfers_folder"`
 	TokenManagers       map[string]map[string]interface{} `mapstructure:"token_managers"`
 	AllowedUserAgents   map[string][]string               `mapstructure:"allowed_user_agents"` // map[path][]user-agent
 	ProviderCacheConfig cache.Config                      `mapstructure:"provider_cache_config"`
@@ -79,10 +77,6 @@ func (c *config) init() {
 	}
 
 	c.ShareFolder = strings.Trim(c.ShareFolder, "/")
-
-	if c.DataTransfersFolder == "" {
-		c.DataTransfersFolder = "DataTransfers"
-	}
 
 	if c.TokenManager == "" {
 		c.TokenManager = "jwt"
@@ -109,8 +103,6 @@ func (c *config) init() {
 	} else {
 		c.TenantProviderEndpoint = sharedconf.GetGatewaySVC(c.TenantProviderEndpoint)
 	}
-	c.DataTxEndpoint = sharedconf.GetGatewaySVC(c.DataTxEndpoint)
-
 	c.DataGatewayEndpoint = sharedconf.GetDataGateway(c.DataGatewayEndpoint)
 
 	// use shared secret if not set
@@ -132,6 +124,8 @@ func (c *config) init() {
 }
 
 type svc struct {
+	gateway.UnimplementedGatewayAPIServer
+
 	c              *config
 	dataGatewayURL url.URL
 	tokenmgr       token.Manager

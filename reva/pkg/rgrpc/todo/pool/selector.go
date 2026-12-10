@@ -42,7 +42,6 @@ import (
 	sharingOCM "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	storageProvider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	storageRegistry "github.com/cs3org/go-cs3apis/cs3/storage/registry/v1beta1"
-	tx "github.com/cs3org/go-cs3apis/cs3/tx/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/registry"
 	"github.com/pkg/errors"
 	"github.com/sercand/kuberesolver/v5"
@@ -341,16 +340,6 @@ func OCMInviteSelector(id string, options ...Option) (*Selector[ocmInvite.Invite
 		"OCMInviteSelector",
 		id,
 		ocmInvite.NewInviteAPIClient,
-		options...,
-	), nil
-}
-
-// TXSelector returns a Selector[tx.TxAPIClient].
-func TXSelector(id string, options ...Option) (*Selector[tx.TxAPIClient], error) {
-	return GetSelector[tx.TxAPIClient](
-		"TXSelector",
-		id,
-		tx.NewTxAPIClient,
 		options...,
 	), nil
 }
