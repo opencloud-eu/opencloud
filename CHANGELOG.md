@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @RyoKusnadi, @asaah262, @junkerderprovinz, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
+@IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
 ### 🐛 Bug Fixes
 
