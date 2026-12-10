@@ -1286,11 +1286,8 @@ func unwrap(ref *provider.Reference, mountPoint string, root *provider.ResourceI
 func decodeSpaces(r *registry.ProviderInfo) []*provider.StorageSpace {
 	spaces := []*provider.StorageSpace{}
 	if r.Opaque != nil {
-		if entry, ok := r.Opaque.Map["spaces"]; ok {
-			switch entry.Decoder {
-			case "json":
-				_ = json.Unmarshal(entry.Value, &spaces)
-			}
+		if entry, ok := r.Opaque.Map["spaces"]; ok && entry.Decoder == "json" {
+			_ = json.Unmarshal(entry.Value, &spaces)
 		}
 	}
 	if len(spaces) == 0 {

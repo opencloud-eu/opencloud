@@ -149,14 +149,12 @@ func (s *service) GetStorageProviders(ctx context.Context, req *registrypb.GetSt
 
 func decodeSpace(o *typespb.Opaque) (*provider.StorageSpace, error) {
 	if entry, ok := o.Map["space"]; ok {
-		var unmarshal func([]byte, interface{}) error
-		switch entry.Decoder {
-		case "json":
-			unmarshal = json.Unmarshal
+		if entry.Decoder != "json" {
+			return nil, fmt.Errorf("unsupported decoder %q for space", entry.Decoder)
 		}
 
 		space := &provider.StorageSpace{}
-		return space, unmarshal(entry.Value, space)
+		return space, json.Unmarshal(entry.Value, space)
 	}
 
 	return nil, fmt.Errorf("missing space in opaque property")
