@@ -1,7 +1,6 @@
 name: Require Pull Request Labels
-# pull_request_target provides a write token for forks too: never check out or run PR code here.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, labeled, unlabeled, synchronize]
 jobs:
   label:
@@ -26,4 +25,6 @@ jobs:
             Type:Dependencies
             Type:DevOps
             dependencies
-          add_comment: true
+          # Pull requests from forks get a read-only token, which can read the
+          # labels but not comment.
+          add_comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
