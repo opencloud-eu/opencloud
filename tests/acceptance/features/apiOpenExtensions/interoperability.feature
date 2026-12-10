@@ -80,6 +80,47 @@ Feature: open extensions of a file over the Graph API and over WebDAV
     And the open extension in the response should spell '"ratio":3.0'
 
 
+  Scenario: an extension is created with POST and updated with PATCH
+    When user "Alice" creates an open extension of file "textfile.txt" in space "Personal" using the Graph API with:
+      """
+      {
+        "@odata.type": "microsoft.graph.openTypeExtension",
+        "extensionName": "com.example.project",
+        "status": "reviewed",
+        "priority": 3
+      }
+      """
+    Then the HTTP status code should be "201"
+    And the open extension in the response should be:
+      """
+      {"extensionName": "com.example.project", "status": "reviewed", "priority": 3}
+      """
+    When user "Alice" creates an open extension of file "textfile.txt" in space "Personal" using the Graph API with:
+      """
+      {"extensionName": "com.example.project", "status": "again"}
+      """
+    Then the HTTP status code should be "409"
+    When user "Alice" updates the open extension "com.example.project" of file "textfile.txt" in space "Personal" using the Graph API with:
+      """
+      {"status": "approved"}
+      """
+    Then the HTTP status code should be "200"
+    And the open extension in the response should be:
+      """
+      {"extensionName": "com.example.project", "status": "approved", "priority": 3}
+      """
+    When user "Alice" updates the open extension "com.example.other" of file "textfile.txt" in space "Personal" using the Graph API with:
+      """
+      {"status": "approved"}
+      """
+    Then the HTTP status code should be "404"
+    When user "Alice" gets the following properties of file "textfile.txt" in space "Personal" in the namespace of the open extension "com.example.project" using the WebDAV API:
+      | status   |
+      | priority |
+    Then the response should contain the property "status" of the open extension "com.example.project" with value "approved" and type ""
+    And the response should contain the property "priority" of the open extension "com.example.project" with value "3" and type "xs:integer"
+
+
   Scenario: both protocols write to the same extension without losing the properties of the other
     Given user "Alice" has set the open extension "com.example.project" of file "textfile.txt" in space "Personal" using the Graph API to:
       """

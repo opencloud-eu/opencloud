@@ -31,6 +31,8 @@ const (
 	typeDouble   = "#Double"
 	typeBoolean  = "#Boolean"
 	typeGeo      = "#microsoft.graph.geoCoordinates"
+
+	typeOpenExtension = "microsoft.graph.openTypeExtension"
 )
 
 // a list is annotated as a collection of the type of its values
@@ -76,20 +78,42 @@ func (g Graph) GetDriveItemExtension(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, extensionJSON(name, properties))
 }
 
+type extensionWrite int
+
+const (
+	extensionUpsert extensionWrite = iota
+	extensionCreate
+	extensionUpdate
+)
+
 // UpsertDriveItemExtension creates an open extension or merges properties into
 // it: a property in the body is written, null removes it, any other stays.
 func (g Graph) UpsertDriveItemExtension(w http.ResponseWriter, r *http.Request) {
-	name, ok := extensionNameParam(w, r)
-	if !ok {
-		return
-	}
+	g.writeDriveItemExtension(w, r, extensionUpsert)
+}
 
+// CreateDriveItemExtension creates the open extension the body names.
+func (g Graph) CreateDriveItemExtension(w http.ResponseWriter, r *http.Request) {
+	g.writeDriveItemExtension(w, r, extensionCreate)
+}
+
+// UpdateDriveItemExtension merges properties into an open extension of the item.
+func (g Graph) UpdateDriveItemExtension(w http.ResponseWriter, r *http.Request) {
+	g.writeDriveItemExtension(w, r, extensionUpdate)
+}
+
+func (g Graph) writeDriveItemExtension(w http.ResponseWriter, r *http.Request, mode extensionWrite) {
 	dec := json.NewDecoder(r.Body)
 	// a number stays the literal the client wrote
 	dec.UseNumber()
 	var body map[string]any
 	if err := dec.Decode(&body); err != nil {
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "invalid body schema definition")
+		return
+	}
+	name, err := extensionNameOf(r, body, mode)
+	if err != nil {
+		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	set, remove, err := extensionUpdateOf(body)
@@ -108,7 +132,14 @@ func (g Graph) UpsertDriveItemExtension(w http.ResponseWriter, r *http.Request) 
 	}
 
 	before, existed := extensionsOf(info)[name]
-	if !existed && len(set) == 0 {
+	switch {
+	case mode == extensionCreate && existed:
+		errorcode.NameAlreadyExists.Render(w, r, http.StatusConflict, "the item already has the extension "+name)
+		return
+	case mode == extensionUpdate && !existed:
+		errorcode.ItemNotFound.Render(w, r, http.StatusNotFound, "the item has no extension "+name)
+		return
+	case !existed && len(set) == 0:
 		errorcode.InvalidRequest.Render(w, r, http.StatusBadRequest, "the body sets no property")
 		return
 	}
@@ -220,6 +251,31 @@ func (g Graph) DeleteDriveItemExtension(w http.ResponseWriter, r *http.Request) 
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// extensionNameOf takes the members of the body that describe the extension
+// itself out of it and returns the name the request writes to.
+func extensionNameOf(r *http.Request, body map[string]any, mode extensionWrite) (string, error) {
+	if declared, typed := body["@"+typeAnnotation]; typed {
+		t, _ := declared.(string)
+		if strings.TrimPrefix(t, "#") != typeOpenExtension {
+			return "", fmt.Errorf("the type of an extension is %s", typeOpenExtension)
+		}
+		delete(body, "@"+typeAnnotation)
+	}
+	inBody, named := body[extensionNameMember]
+	delete(body, extensionNameMember)
+
+	name := chi.URLParam(r, "extensionName")
+	if mode == extensionCreate {
+		name, _ = inBody.(string)
+	} else if named && inBody != name {
+		return "", errors.New("the extension name of the body is not the one of the path")
+	}
+	if !openextensions.ValidExtensionName(name) {
+		return "", errors.New("invalid extension name")
+	}
+	return name, nil
 }
 
 func extensionNameParam(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -424,9 +480,6 @@ func extensionUpdateOf(body map[string]any) (set map[string]openextensions.Value
 	for member, raw := range body {
 		if strings.Contains(member, "@") {
 			continue
-		}
-		if member == extensionNameMember {
-			return nil, nil, errors.New("the extension name comes from the path and is no member of the body")
 		}
 		if !openextensions.ValidPropertyName(member) {
 			return nil, nil, fmt.Errorf("invalid property name %q", member)

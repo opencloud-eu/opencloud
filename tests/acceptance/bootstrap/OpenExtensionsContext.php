@@ -182,6 +182,50 @@ class OpenExtensionsContext implements Context {
 
 	/**
 	 * @param string $user
+	 * @param string $file
+	 * @param string $space
+	 * @param PyStringNode $body the extension with its name
+	 *
+	 * @return void
+	 * @throws Exception
+	 */
+	#[When('user :user creates an open extension of file :file in space :space using the Graph API with:')]
+	public function userCreatesAnOpenExtensionUsingTheGraphApi(
+		string $user,
+		string $file,
+		string $space,
+		PyStringNode $body
+	): void {
+		$this->featureContext->setResponse(
+			$this->sendGraphRequest($user, 'POST', '', $file, $space, $body->getRaw())
+		);
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $extension
+	 * @param string $file
+	 * @param string $space
+	 * @param PyStringNode $body
+	 *
+	 * @return void
+	 * @throws Exception
+	 */
+	#[When('user :user updates the open extension :extension of file :file in space :space using the Graph API with:')]
+	public function userUpdatesTheOpenExtensionUsingTheGraphApi(
+		string $user,
+		string $extension,
+		string $file,
+		string $space,
+		PyStringNode $body
+	): void {
+		$this->featureContext->setResponse(
+			$this->sendGraphRequest($user, 'PATCH', $extension, $file, $space, $body->getRaw())
+		);
+	}
+
+	/**
+	 * @param string $user
 	 * @param string $extension
 	 * @param string $file
 	 * @param string $space

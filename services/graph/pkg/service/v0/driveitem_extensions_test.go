@@ -287,7 +287,8 @@ var _ = Describe("Open extensions of a driveItem", func() {
 			Entry("no JSON", `status`),
 			Entry("a property name with a dot", `{"due.date": "x"}`),
 			Entry("a property name with a hyphen", `{"due-date": "x"}`),
-			Entry("the extension name in the body", `{"extensionName": "com.example.project"}`),
+			Entry("another extension name in the body", `{"extensionName": "com.example.other", "status": "x"}`),
+			Entry("another type in the body", `{"@odata.type": "#microsoft.graph.message", "status": "x"}`),
 			Entry("an object", `{"assignee": {"name": "alice"}}`),
 			Entry("a position without its annotation", `{"site": {"latitude": 52.5, "longitude": 13.4}}`),
 			Entry("a position without a longitude", `{"site": {"latitude": 52.5}, "site@odata.type": "#microsoft.graph.geoCoordinates"}`),
@@ -309,6 +310,17 @@ var _ = Describe("Open extensions of a driveItem", func() {
 			Entry("an unknown annotation", `{"status": "x", "status@example.unit": "kg"}`),
 		)
 
+		It("takes the extension as it was read: its name and its type are no properties", func() {
+			expectSet(map[string]string{namespace + project + "/status": "s:approved"})
+			svc.UpsertDriveItemExtension(tape, request(http.MethodPut, project, `{
+				"@odata.type": "#microsoft.graph.openTypeExtension",
+				"extensionName": "com.example.project",
+				"status": "approved"
+			}`))
+			Expect(tape.Code).To(Equal(http.StatusOK), tape.Body.String())
+			Expect(answer()).To(HaveKeyWithValue("status", "approved"))
+		})
+
 		It("answers 400 when nothing would be stored for a new extension", func() {
 			svc.UpsertDriveItemExtension(tape, request(http.MethodPut, "com.example.fresh", `{"a": null}`))
 			Expect(tape.Code).To(Equal(http.StatusBadRequest))
@@ -325,6 +337,70 @@ var _ = Describe("Open extensions of a driveItem", func() {
 				Return(&provider.SetArbitraryMetadataResponse{Status: &rpc.Status{Code: rpc.Code_CODE_LOCKED}}, nil)
 			svc.UpsertDriveItemExtension(tape, request(http.MethodPut, project, `{"status": "x"}`))
 			Expect(tape.Code).To(Equal(http.StatusLocked))
+		})
+	})
+
+	Describe("creating", func() {
+		It("creates the extension the body names and answers 201 with it", func() {
+			expectSet(map[string]string{
+				namespace + "com.example.fresh/theme": "s:dark",
+				namespace + "com.example.fresh/size":  "n:3",
+			})
+			svc.CreateDriveItemExtension(tape, request(http.MethodPost, "", `{
+				"@odata.type": "microsoft.graph.openTypeExtension",
+				"extensionName": "com.example.fresh",
+				"theme": "dark",
+				"size": 3
+			}`))
+			Expect(tape.Code).To(Equal(http.StatusCreated), tape.Body.String())
+			Expect(answer()).To(Equal(map[string]any{
+				"extensionName": "com.example.fresh",
+				"theme":         "dark",
+				"size":          json.Number("3"),
+			}))
+		})
+
+		It("answers 409 for an extension the item already has", func() {
+			svc.CreateDriveItemExtension(tape, request(http.MethodPost, "", `{"extensionName": "com.example.project", "status": "x"}`))
+			Expect(tape.Code).To(Equal(http.StatusConflict), tape.Body.String())
+		})
+
+		DescribeTable("answers 400 and writes nothing",
+			func(body string) {
+				svc.CreateDriveItemExtension(tape, request(http.MethodPost, "", body))
+				Expect(tape.Code).To(Equal(http.StatusBadRequest), tape.Body.String())
+			},
+			Entry("no extension name", `{"theme": "dark"}`),
+			Entry("a name that is no extension name", `{"extensionName": "fresh", "theme": "dark"}`),
+			Entry("a name that is no string", `{"extensionName": 3, "theme": "dark"}`),
+			Entry("no property", `{"extensionName": "com.example.fresh"}`),
+			Entry("another type", `{"@odata.type": "microsoft.graph.message", "extensionName": "com.example.fresh", "theme": "dark"}`),
+		)
+	})
+
+	Describe("updating", func() {
+		It("merges into the extension and answers 200 with it", func() {
+			expectSet(map[string]string{namespace + project + "/status": "s:approved"})
+			expectUnset(namespace + project + "/priority")
+			svc.UpdateDriveItemExtension(tape, request(http.MethodPatch, project, `{"status": "approved", "priority": null}`))
+			Expect(tape.Code).To(Equal(http.StatusOK), tape.Body.String())
+			Expect(answer()).To(Equal(map[string]any{
+				"extensionName":  project,
+				"status":         "approved",
+				"due":            "2026-10-01T00:00:00Z",
+				"due@odata.type": "#DateTimeOffset",
+				"done":           true,
+			}))
+		})
+
+		It("answers 404 for an extension the item does not have", func() {
+			svc.UpdateDriveItemExtension(tape, request(http.MethodPatch, "com.example.fresh", `{"theme": "dark"}`))
+			Expect(tape.Code).To(Equal(http.StatusNotFound), tape.Body.String())
+		})
+
+		It("answers 400 for another extension name in the body", func() {
+			svc.UpdateDriveItemExtension(tape, request(http.MethodPatch, project, `{"extensionName": "com.example.other", "status": "x"}`))
+			Expect(tape.Code).To(Equal(http.StatusBadRequest), tape.Body.String())
 		})
 	})
 
