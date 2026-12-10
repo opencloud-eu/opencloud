@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(audit): never write an empty action for share updates [[#4303](https://github.com/opencloud-eu/opencloud/pull/4303)]
 - fix(idp): replace __PATH_PREFIX__ in the sign-in page [[#4301](https://github.com/opencloud-eu/opencloud/pull/4301)]
 - fix(proxy): reject signed URLs when the user has no signing key [[#4302](https://github.com/opencloud-eu/opencloud/pull/4302)]
 - fix(proxy): mask secrets in the config dump and require the debug token [[#4274](https://github.com/opencloud-eu/opencloud/pull/4274)]
