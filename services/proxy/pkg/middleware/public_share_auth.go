@@ -92,7 +92,7 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 	if signature := query.Get(_paramSignature); signature != "" {
 		expiration := query.Get(_paramExpiration)
 		if expiration == "" {
-			a.Logger.Warn().Str("signature", signature).Msg("cannot do signature auth without the expiration")
+			a.Logger.Warn().Msg("cannot do signature auth without the expiration")
 			return publicShareFailure(Failed(), http.StatusUnauthorized)
 		}
 		sharePassword = strings.Join([]string{"signature", signature, expiration}, "|")
@@ -111,7 +111,6 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 		a.Logger.Error().
 			Err(err).
 			Str("authenticator", "public_share").
-			Str("public_share_token", shareToken).
 			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("could not select next gateway client")
 		return publicShareFailure(AuthenticationErrorResult(err), http.StatusInternalServerError)
@@ -130,7 +129,6 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 		a.Logger.Error().
 			Err(err).
 			Str("authenticator", "public_share").
-			Str("public_share_token", shareToken).
 			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("failed to authenticate request")
 		return publicShareFailure(AuthenticationErrorResult(err), http.StatusInternalServerError)
