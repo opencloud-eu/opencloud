@@ -285,6 +285,12 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 			_ = os.Remove(tempName)
 		}
 	}()
+	// The temp file got the default ACL of the tmp dir, if it has one. Drop it: a target without
+	// an ACL must not get one by the restore, and the ACL of a target that has one is copied below.
+	if err := xattr.Remove(tempName, posixACLAccessAttr); err != nil &&
+		!metadata.IsAttrUnset(err) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
 
 	if _, err := io.Copy(wf, rf); err != nil {
 		return err
@@ -326,7 +332,9 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 		}
 		if err := xattr.Set(tempName, name, value); err != nil {
 			// Without its ACL, the group bits of the mode would apply to the owning group,
-			// and could grant more than the ACL did: rather leave the target as it is.
+			// and could grant more than the ACL did: rather leave the target as it is. Only
+			// POSIX ACLs are kept that strictly, NFSv4 ACLs (system.nfs4_acl) only log a
+			// warning like the other xattrs.
 			if strings.HasPrefix(name, prefixes.OcPrefix) || name == posixACLAccessAttr {
 				return err
 			}

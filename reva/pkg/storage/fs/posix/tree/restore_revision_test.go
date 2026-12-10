@@ -3,6 +3,7 @@ package tree_test
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,29 +98,66 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(fi.Mode() & (os.ModePerm | os.ModeSetgid)).To(Equal(0640 | os.ModeSetgid))
 		})
 
-		It("keeps the POSIX ACL of the target", func() {
-			n := createFile("file.txt", []byte("old content"))
-			rev := createRevision(n, "2020-01-01T00:00:00Z")
-			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
-			// version 2, then tag, permissions and id of each entry: the owner rw, the user
-			// 12345 r, the owning group r, the mask r, others nothing
+		// an ACL in the format of the system.posix_acl_* xattrs (version 2, then tag, permissions
+		// and id of each entry): the owner rw, the user 12345 rwx, the owning group nothing, the
+		// mask rwx, others nothing. The group bits of the mode are then the mask, rwx.
+		posixACL := func() []byte {
 			acl := []byte{2, 0, 0, 0}
 			for _, e := range []struct {
 				tag, perm uint16
 				id        uint32
-			}{{0x01, 6, 0xffffffff}, {0x02, 4, 12345}, {0x04, 4, 0xffffffff}, {0x10, 4, 0xffffffff}, {0x20, 0, 0xffffffff}} {
+			}{{0x01, 6, 0xffffffff}, {0x02, 7, 12345}, {0x04, 0, 0xffffffff}, {0x10, 7, 0xffffffff}, {0x20, 0, 0xffffffff}} {
 				acl = binary.LittleEndian.AppendUint16(acl, e.tag)
 				acl = binary.LittleEndian.AppendUint16(acl, e.perm)
 				acl = binary.LittleEndian.AppendUint32(acl, e.id)
 			}
-			if err := xattr.Set(n.InternalPath(), "system.posix_acl_access", acl); err != nil {
-				Skip("the file system doesn't support POSIX ACLs: " + err.Error())
+			return acl
+		}
+		setACL := func(path, name string) {
+			err := xattr.Set(path, name, posixACL())
+			if errors.Is(err, syscall.ENOTSUP) {
+				Skip("the file system doesn't support POSIX ACLs")
 			}
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		It("keeps the POSIX ACL of the target", func() {
+			n := createFile("file.txt", []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+			setACL(n.InternalPath(), "system.posix_acl_access")
+			before, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
 
 			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, time.Now())).To(Succeed())
 
 			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
-			Expect(xattr.Get(n.InternalPath(), "system.posix_acl_access")).To(Equal(acl))
+			Expect(xattr.Get(n.InternalPath(), "system.posix_acl_access")).To(Equal(posixACL()))
+			after, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(after.Mode()).To(Equal(before.Mode()))
+		})
+
+		It("doesn't give the target the default ACL of the tmp dir", func() {
+			n := createFile("file.txt", []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+			tmpDir := filepath.Join(renv.Lookup.InternalSpaceRoot(renv.SpaceRootRes.SpaceId), blobstore.TMPDir)
+			Expect(os.MkdirAll(tmpDir, 0700)).To(Succeed())
+			setACL(tmpDir, "system.posix_acl_default")
+			// group bits that would let the inherited entry of the user 12345 through
+			Expect(os.Chmod(n.InternalPath(), 0750)).To(Succeed())
+			before, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, time.Now())).To(Succeed())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
+			_, err = xattr.Get(n.InternalPath(), "system.posix_acl_access")
+			Expect(metadata.IsAttrUnset(err)).To(BeTrue(), "unexpected ACL or error: %v", err)
+			after, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(after.Mode()).To(Equal(before.Mode()))
 		})
 
 		It("restores a file whose name is as long as the file system allows", func() {
