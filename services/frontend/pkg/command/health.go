@@ -1,7 +1,6 @@
 package command
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -30,10 +29,6 @@ func Health(cfg *config.Config) *cobra.Command {
 					cfg.Debug.Addr,
 				),
 			)
-
-			if resp.StatusCode != http.StatusOK {
-				err = errors.New("foo")
-			}
 
 			if err != nil {
 				return fmt.Errorf("failed to request health check: %w", err)
