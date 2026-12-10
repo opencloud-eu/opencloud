@@ -21,10 +21,8 @@ package storageregistry
 import (
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 
-	"github.com/BurntSushi/toml"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	registrypb "github.com/cs3org/go-cs3apis/cs3/storage/registry/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
@@ -155,10 +153,6 @@ func decodeSpace(o *typespb.Opaque) (*provider.StorageSpace, error) {
 		switch entry.Decoder {
 		case "json":
 			unmarshal = json.Unmarshal
-		case "toml":
-			unmarshal = toml.Unmarshal
-		case "xml":
-			unmarshal = xml.Unmarshal
 		}
 
 		space := &provider.StorageSpace{}

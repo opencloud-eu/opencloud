@@ -21,7 +21,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -49,7 +48,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 
-	"github.com/BurntSushi/toml"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
@@ -1292,10 +1290,6 @@ func decodeSpaces(r *registry.ProviderInfo) []*provider.StorageSpace {
 			switch entry.Decoder {
 			case "json":
 				_ = json.Unmarshal(entry.Value, &spaces)
-			case "toml":
-				_ = toml.Unmarshal(entry.Value, &spaces)
-			case "xml":
-				_ = xml.Unmarshal(entry.Value, &spaces)
 			}
 		}
 	}
@@ -1321,10 +1315,6 @@ func decodePath(s *provider.StorageSpace) (path string) {
 				path = string(entry.Value)
 			case "json":
 				_ = json.Unmarshal(entry.Value, &path)
-			case "toml":
-				_ = toml.Unmarshal(entry.Value, &path)
-			case "xml":
-				_ = xml.Unmarshal(entry.Value, &path)
 			}
 		}
 	}
