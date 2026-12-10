@@ -1,7 +1,9 @@
 package kql
 
 import (
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 )
@@ -74,7 +76,10 @@ func buildStringNode(k, v any, exact bool, text []byte, pos position) (*ast.Stri
 	}, nil
 }
 
-func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNode, error) {
+// buildDateTimeNode builds the restriction of a date field. With : and = it
+// compares for equality: a date means that day, a date and time that instant.
+// Both are the range the engines know how to answer.
+func buildDateTimeNode(k, o, v any, text []byte, pos position) (ast.Node, error) {
 	b, err := base(text, pos)
 	if err != nil {
 		return nil, err
@@ -95,13 +100,34 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 		return nil, err
 	}
 
-	return &ast.DateTimeNode{
-		Base:     b,
-		Key:      key,
-		Operator: operator,
-		Value:    value,
+	if operator.Value != ":" && operator.Value != "=" {
+		return &ast.DateTimeNode{
+			Base:     b,
+			Key:      key,
+			Operator: operator,
+			Value:    value,
+		}, nil
+	}
+
+	to := value
+	if raw, _ := toString(v); fullDate.MatchString(raw) {
+		to = value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	}
+	// a group, so that an operator in front of the restriction applies to both
+	// ends. It carries the key: restrictions on the same field stay connected
+	// by OR when no operator stands between them.
+	return &ast.GroupNode{
+		Base: b,
+		Key:  key,
+		Nodes: []ast.Node{
+			&ast.DateTimeNode{Base: b, Key: key, Operator: &ast.OperatorNode{Value: ">="}, Value: value},
+			&ast.OperatorNode{Value: BoolAND},
+			&ast.DateTimeNode{Base: b, Key: key, Operator: &ast.OperatorNode{Value: "<="}, Value: to},
+		},
 	}, nil
 }
+
+var fullDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, error) {
 	b, err := base(text, pos)
