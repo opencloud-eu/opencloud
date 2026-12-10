@@ -43,7 +43,11 @@ Once there were more, the link is blocked, and requests for it are answered with
 
 To disable the protection, set one of the two values to `0`.
 
-The failed attempts are kept in a store, which is configured with the `STORAGE_PUBLICLINK_STORE_*` settings. By default, this is the `nats-js-kv` store that the other services use as well. When the service is scaled, all instances must use the same store, so that they count together. As long as the store can't be reached, password protected and other public links are not accessible.
+The failed attempts are kept in a store, which is configured with the `STORAGE_PUBLICLINK_STORE_*` settings. By default, this is the `nats-js-kv` store that the other services use as well. When the service is scaled, all instances must use the same store, so that they count together.
+
+Public links without a password don't use the store, and stay accessible when it can't be reached. As long as the store can't be read, public links with a password are not accessible, and requests that send a password are answered with `429 Too Many Requests`, also for a link without a password: the check of a password is registered in the store before the link is looked up, and only the lookup tells whether the link has a password.
+
+A failed attempt that can't be written to the store is counted in the memory of the instance that received it, until it can be stored together with a later attempt, or until it is older than the time gap. So while the store can be read but not written, each instance enforces the limit on its own, and an instance that is restarted forgets the attempts it had in memory.
 
 Within one instance, the limit is exact, also for wrong passwords that are sent at the same time. With several instances it is not: failed attempts that different instances register at the same moment can overwrite each other in the store. Every instance still enforces the limit for the passwords that it checks itself, so in the worst case, the number of wrong passwords that can be tried is the limit times the number of instances.
 
