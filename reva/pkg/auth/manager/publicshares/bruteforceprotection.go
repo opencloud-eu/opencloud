@@ -82,9 +82,9 @@ type passwordChecks struct {
 // holds per instance only, and a restart of the instance forgets these
 // attempts. While the store can't be read, no password is checked at all.
 //
-// The attempts are stored under a hash of the token of the share, and no log
-// entry contains the token: the token alone gives access to a share without a
-// password.
+// The attempts are stored under a hash of the token of the share, and the log
+// entries name the share by that hash (share_key), never by its token: the
+// token alone gives access to a share without a password.
 type BruteForceProtection struct {
 	// mutex protects checks, and the refs and unstored of its entries. It is
 	// never held while the store is used.
@@ -142,7 +142,7 @@ func (bfp *BruteForceProtection) Reserve(ctx context.Context, shareToken string)
 		if err != nil {
 			checks.mutex.Unlock()
 			bfp.release(key, checks)
-			_ = bfp.logError(ctx, err, "could not read the failed attempts of a public share")
+			_ = bfp.logError(ctx, key, err, "could not read the failed attempts of a public share")
 			return nil, errTooManyAttempts
 		}
 		failed := len(attempts)
@@ -286,6 +286,7 @@ func (bfp *BruteForceProtection) AddAttemptAndCheckAllow(ctx context.Context, sh
 	allowed := len(bfp.recent(merge(attempts, bfp.unstored(key)))) <= bfp.maxAttempts
 	if !allowed {
 		appctx.GetLogger(ctx).Warn().
+			Str("share_key", key).
 			Int("max_attempts", bfp.maxAttempts).
 			Dur("time_gap", bfp.timeGap).
 			Msg("too many failed password attempts, the public share is blocked")
@@ -299,26 +300,26 @@ func (bfp *BruteForceProtection) register(ctx context.Context, key string, attem
 	for range maxWriteRetries {
 		attempts, err := bfp.read(key)
 		if err != nil {
-			return nil, bfp.logError(ctx, err, "could not read the failed attempts of a public share")
+			return nil, bfp.logError(ctx, key, err, "could not read the failed attempts of a public share")
 		}
 
 		attempts = insert(merge(attempts, bfp.unstored(key)), attempt)
 		if err := bfp.write(key, bfp.recent(attempts)); err != nil {
-			return nil, bfp.logError(ctx, err, "could not store a failed attempt for a public share")
+			return nil, bfp.logError(ctx, key, err, "could not store a failed attempt for a public share")
 		}
 
 		// another instance may have written at the same time: read again, to
 		// see whether the attempt is there
 		attempts, err = bfp.read(key)
 		if err != nil {
-			return nil, bfp.logError(ctx, err, "could not read the failed attempts of a public share")
+			return nil, bfp.logError(ctx, key, err, "could not read the failed attempts of a public share")
 		}
 		if slices.ContainsFunc(attempts, func(a *attemptData) bool { return a.ID == attempt.ID }) {
 			return attempts, nil
 		}
 	}
 
-	return nil, bfp.logError(ctx, errors.New("the attempt was overwritten too often"), "could not store a failed attempt for a public share")
+	return nil, bfp.logError(ctx, key, errors.New("the attempt was overwritten too often"), "could not store a failed attempt for a public share")
 }
 
 // Verify returns whether the public share is accessible. If the attempts
@@ -333,19 +334,20 @@ func (bfp *BruteForceProtection) Verify(ctx context.Context, shareToken string) 
 		return true
 	}
 
-	attempts, err := bfp.attempts(storeKey(shareToken))
+	key := storeKey(shareToken)
+	attempts, err := bfp.attempts(key)
 	if err != nil {
-		_ = bfp.logError(ctx, err, "could not read the failed attempts of a public share")
+		_ = bfp.logError(ctx, key, err, "could not read the failed attempts of a public share")
 		return false
 	}
 
 	return len(attempts) <= bfp.maxAttempts
 }
 
-// logError logs the error and returns it. The entry doesn't say which share
-// it is about: its token must not be logged.
-func (bfp *BruteForceProtection) logError(ctx context.Context, err error, msg string) error {
-	appctx.GetLogger(ctx).Error().Err(err).Msg(msg)
+// logError logs the error and returns it. The entry names the share by the
+// key its attempts are stored under: its token must not be logged.
+func (bfp *BruteForceProtection) logError(ctx context.Context, key string, err error, msg string) error {
+	appctx.GetLogger(ctx).Error().Err(err).Str("share_key", key).Msg(msg)
 	return err
 }
 

@@ -500,7 +500,7 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(keys).To(ConsistOf(keyOf(token)))
 		})
 
-		It("does not log the token when the share gets blocked", func() {
+		It("logs the key of the share instead of its token when the share gets blocked", func() {
 			bfp := NewBruteForceProtection(store, time.Hour, 1)
 			ctx, log := logged(ctx)
 
@@ -510,10 +510,11 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(allowed).To(BeFalse())
 
 			Expect(log.String()).To(ContainSubstring("the public share is blocked"))
+			Expect(log.String()).To(ContainSubstring(`"share_key":"` + keyOf(token) + `"`))
 			Expect(log.String()).ToNot(ContainSubstring(token))
 		})
 
-		It("does not log the token when the attempts can't be read", func() {
+		It("logs the key of the share instead of its token when the attempts can't be read", func() {
 			bfp := NewBruteForceProtection(&leakyStore{Store: store, failReads: true}, time.Hour, 3)
 			ctx, log := logged(ctx)
 
@@ -524,10 +525,11 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(err).To(HaveOccurred())
 
 			Expect(log.String()).To(ContainSubstring("could not read the failed attempts"))
+			Expect(log.String()).To(ContainSubstring(`"share_key":"` + keyOf(token) + `"`))
 			Expect(log.String()).ToNot(ContainSubstring(token))
 		})
 
-		It("does not log the token when an attempt can't be stored", func() {
+		It("logs the key of the share instead of its token when an attempt can't be stored", func() {
 			bfp := NewBruteForceProtection(&leakyStore{Store: store}, time.Hour, 3)
 			ctx, log := logged(ctx)
 
@@ -535,6 +537,7 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(err).To(HaveOccurred())
 
 			Expect(log.String()).To(ContainSubstring("could not store a failed attempt"))
+			Expect(log.String()).To(ContainSubstring(`"share_key":"` + keyOf(token) + `"`))
 			Expect(log.String()).ToNot(ContainSubstring(token))
 		})
 	})
