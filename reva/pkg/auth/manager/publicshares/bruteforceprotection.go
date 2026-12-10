@@ -5,6 +5,8 @@ package publicshares
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -34,16 +36,26 @@ type attemptData struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-// passwordChecks is the state of the password checks of one public share
-// that are going on in this instance.
+// passwordChecks is the state of one public share in this instance: the
+// password checks that are going on, and the failed attempts that could not
+// be stored.
 type passwordChecks struct {
+	// mutex serializes the password checks and the store updates of the
+	// share. It protects running and changed.
+	mutex sync.Mutex
 	// running is the number of checks that were let through by Reserve and
 	// haven't finished yet
 	running int
-	// waiting is the number of requests that wait in Reserve
-	waiting int
 	// changed is closed when a check finishes
 	changed chan struct{}
+
+	// refs is the number of requests that use this state. It is protected by
+	// the mutex of the BruteForceProtection.
+	refs int
+	// unstored are the failed attempts that could not be stored. The slice is
+	// replaced, never changed. It is protected by the mutex of the
+	// BruteForceProtection.
+	unstored []*attemptData
 }
 
 // BruteForceProtection limits the rate of failed password attempts for a
@@ -63,9 +75,19 @@ type passwordChecks struct {
 // Every instance still enforces the limit for the passwords that it checks
 // itself, so in the worst case, each instance allows maxAttempts within
 // timeGap.
+//
+// An attempt that can't be stored is kept in the memory of the instance and
+// counted there, until it can be stored with a later attempt or is older than
+// timeGap. So while the store can be read but not written, the limit also
+// holds per instance only, and a restart of the instance forgets these
+// attempts. While the store can't be read, no password is checked at all.
+//
+// The attempts are stored under a hash of the token of the share, and no log
+// entry contains the token: the token alone gives access to a share without a
+// password.
 type BruteForceProtection struct {
-	// mutex protects checks, and keeps this instance from overwriting its
-	// own attempts in the store
+	// mutex protects checks, and the refs and unstored of its entries. It is
+	// never held while the store is used.
 	mutex       sync.Mutex
 	checks      map[string]*passwordChecks
 	timeGap     time.Duration
@@ -89,6 +111,12 @@ func (bfp *BruteForceProtection) enabled() bool {
 	return bfp.timeGap > 0 && bfp.maxAttempts > 0
 }
 
+// storeKey returns the key under which the attempts of the share are stored.
+func storeKey(shareToken string) string {
+	sum := sha256.Sum256([]byte(shareToken))
+	return hex.EncodeToString(sum[:])
+}
+
 // Reserve must be called before the password of a request for the public
 // share is checked. It returns an error if the share is blocked, or if the
 // failed attempts can't be read. Otherwise, the caller checks the password,
@@ -103,47 +131,44 @@ func (bfp *BruteForceProtection) Reserve(ctx context.Context, shareToken string)
 		return func() {}, nil
 	}
 
+	key := storeKey(shareToken)
+	checks := bfp.use(key)
+
 	for {
-		bfp.mutex.Lock()
-		attempts, err := bfp.read(shareToken)
+		// the store is read while the share is locked, so that the failed
+		// attempts and the running checks fit together
+		checks.mutex.Lock()
+		attempts, err := bfp.attempts(key)
 		if err != nil {
-			bfp.mutex.Unlock()
-			_ = bfp.logError(ctx, shareToken, err, "could not read the failed attempts of a public share")
+			checks.mutex.Unlock()
+			bfp.release(key, checks)
+			_ = bfp.logError(ctx, err, "could not read the failed attempts of a public share")
 			return nil, errTooManyAttempts
 		}
-		failed := len(bfp.recent(attempts))
+		failed := len(attempts)
 		if failed > bfp.maxAttempts {
-			bfp.mutex.Unlock()
+			checks.mutex.Unlock()
+			bfp.release(key, checks)
 			return nil, errTooManyAttempts
 		}
 
-		checks := bfp.checks[shareToken]
-		if checks == nil {
-			checks = &passwordChecks{changed: make(chan struct{})}
-			bfp.checks[shareToken] = checks
-		}
 		if failed+checks.running <= bfp.maxAttempts {
 			checks.running++
-			bfp.mutex.Unlock()
-			return sync.OnceFunc(func() { bfp.finish(shareToken, checks) }), nil
+			checks.mutex.Unlock()
+			return sync.OnceFunc(func() { bfp.finish(key, checks) }), nil
 		}
 
 		// if all the running checks fail, the share is blocked: wait for them
-		checks.waiting++
 		changed := checks.changed
-		bfp.mutex.Unlock()
+		checks.mutex.Unlock()
 
 		select {
 		case <-changed:
 		case <-ctx.Done():
 		}
 
-		bfp.mutex.Lock()
-		checks.waiting--
-		bfp.forget(shareToken, checks)
-		bfp.mutex.Unlock()
-
 		if err := ctx.Err(); err != nil {
+			bfp.release(key, checks)
 			return nil, err
 		}
 	}
@@ -151,99 +176,197 @@ func (bfp *BruteForceProtection) Reserve(ctx context.Context, shareToken string)
 
 // finish ends a check that Reserve let through, and wakes up the requests
 // that wait for it.
-func (bfp *BruteForceProtection) finish(shareToken string, checks *passwordChecks) {
-	bfp.mutex.Lock()
-	defer bfp.mutex.Unlock()
-
+func (bfp *BruteForceProtection) finish(key string, checks *passwordChecks) {
+	checks.mutex.Lock()
 	checks.running--
 	close(checks.changed)
 	checks.changed = make(chan struct{})
-	bfp.forget(shareToken, checks)
+	checks.mutex.Unlock()
+
+	bfp.release(key, checks)
 }
 
-// forget drops the state of a share that nobody uses anymore. The caller
-// holds the mutex.
-func (bfp *BruteForceProtection) forget(shareToken string, checks *passwordChecks) {
-	if checks.running == 0 && checks.waiting == 0 && bfp.checks[shareToken] == checks {
-		delete(bfp.checks, shareToken)
+// use returns the state of the share, and keeps it until release is called.
+func (bfp *BruteForceProtection) use(key string) *passwordChecks {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+
+	checks := bfp.checks[key]
+	if checks == nil {
+		checks = &passwordChecks{changed: make(chan struct{})}
+		bfp.checks[key] = checks
 	}
+	checks.refs++
+	return checks
+}
+
+// release gives back the state that use returned.
+func (bfp *BruteForceProtection) release(key string, checks *passwordChecks) {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+
+	checks.refs--
+	bfp.forget(key, checks)
+}
+
+// forget drops the unstored attempts that are outdated, and the state of a
+// share that nobody uses anymore. The caller holds the mutex.
+func (bfp *BruteForceProtection) forget(key string, checks *passwordChecks) {
+	if len(checks.unstored) > 0 {
+		checks.unstored = bfp.recent(checks.unstored)
+	}
+	if checks.refs == 0 && len(checks.unstored) == 0 && bfp.checks[key] == checks {
+		delete(bfp.checks, key)
+	}
+}
+
+// unstored returns the recent attempts of the share that could not be stored.
+func (bfp *BruteForceProtection) unstored(key string) []*attemptData {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+
+	checks := bfp.checks[key]
+	if checks == nil {
+		return nil
+	}
+	bfp.forget(key, checks)
+	return checks.unstored
+}
+
+// setUnstored replaces the attempts of the share that could not be stored.
+// The caller uses the state of the share.
+func (bfp *BruteForceProtection) setUnstored(checks *passwordChecks, attempts []*attemptData) {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+
+	checks.unstored = attempts
+}
+
+// attempts returns the recent failed attempts of the share: the stored ones,
+// and the ones that this instance could not store.
+func (bfp *BruteForceProtection) attempts(key string) ([]*attemptData, error) {
+	stored, err := bfp.read(key)
+	if err != nil {
+		return nil, err
+	}
+	return bfp.recent(merge(stored, bfp.unstored(key))), nil
 }
 
 // AddAttemptAndCheckAllow registers a failed attempt for the public share. It
 // returns whether the share is still accessible. If the attempt can't be
-// registered, the share is not accessible, and the error is returned.
+// stored, the share is not accessible, and the error is returned: the attempt
+// is then counted in the memory of this instance.
 func (bfp *BruteForceProtection) AddAttemptAndCheckAllow(ctx context.Context, shareToken string) (bool, error) {
 	if !bfp.enabled() {
 		return true, nil
 	}
 
-	bfp.mutex.Lock()
-	defer bfp.mutex.Unlock()
+	key := storeKey(shareToken)
+	checks := bfp.use(key)
+	defer bfp.release(key, checks)
+
+	// keeps this instance from overwriting its own attempts in the store
+	checks.mutex.Lock()
+	defer checks.mutex.Unlock()
 
 	attempt := &attemptData{
 		ID:        uuid.NewString(),
 		Timestamp: time.Now().Unix(),
 	}
 
+	attempts, err := bfp.register(ctx, key, attempt)
+	if err != nil {
+		// it may have been stored after all: merge tells them apart by their id
+		bfp.setUnstored(checks, append(slices.Clone(bfp.unstored(key)), attempt))
+		return false, err
+	}
+	// the attempts that could not be stored before are stored now
+	bfp.setUnstored(checks, missing(bfp.unstored(key), attempts))
+
+	allowed := len(bfp.recent(merge(attempts, bfp.unstored(key)))) <= bfp.maxAttempts
+	if !allowed {
+		appctx.GetLogger(ctx).Warn().
+			Int("max_attempts", bfp.maxAttempts).
+			Dur("time_gap", bfp.timeGap).
+			Msg("too many failed password attempts, the public share is blocked")
+	}
+	return allowed, nil
+}
+
+// register stores the attempt, together with the attempts that could not be
+// stored before, and returns the stored attempts.
+func (bfp *BruteForceProtection) register(ctx context.Context, key string, attempt *attemptData) ([]*attemptData, error) {
 	for range maxWriteRetries {
-		attempts, err := bfp.read(shareToken)
+		attempts, err := bfp.read(key)
 		if err != nil {
-			return false, bfp.logError(ctx, shareToken, err, "could not read the failed attempts of a public share")
+			return nil, bfp.logError(ctx, err, "could not read the failed attempts of a public share")
 		}
 
-		if err := bfp.write(shareToken, bfp.recent(insert(attempts, attempt))); err != nil {
-			return false, bfp.logError(ctx, shareToken, err, "could not store a failed attempt for a public share")
+		attempts = insert(merge(attempts, bfp.unstored(key)), attempt)
+		if err := bfp.write(key, bfp.recent(attempts)); err != nil {
+			return nil, bfp.logError(ctx, err, "could not store a failed attempt for a public share")
 		}
 
 		// another instance may have written at the same time: read again, to
 		// see whether the attempt is there
-		attempts, err = bfp.read(shareToken)
+		attempts, err = bfp.read(key)
 		if err != nil {
-			return false, bfp.logError(ctx, shareToken, err, "could not read the failed attempts of a public share")
+			return nil, bfp.logError(ctx, err, "could not read the failed attempts of a public share")
 		}
 		if slices.ContainsFunc(attempts, func(a *attemptData) bool { return a.ID == attempt.ID }) {
-			allowed := len(bfp.recent(attempts)) <= bfp.maxAttempts
-			if !allowed {
-				appctx.GetLogger(ctx).Warn().
-					Str("share_token", shareToken).
-					Int("max_attempts", bfp.maxAttempts).
-					Dur("time_gap", bfp.timeGap).
-					Msg("too many failed password attempts, the public share is blocked")
-			}
-			return allowed, nil
+			return attempts, nil
 		}
 	}
 
-	return false, bfp.logError(ctx, shareToken, errors.New("the attempt was overwritten too often"), "could not store a failed attempt for a public share")
+	return nil, bfp.logError(ctx, errors.New("the attempt was overwritten too often"), "could not store a failed attempt for a public share")
 }
 
 // Verify returns whether the public share is accessible. If the attempts
 // can't be read, the share is not accessible.
 //
-// It only reads from the store: writing here could overwrite an attempt that
-// another instance registers at the same time. The outdated attempts are
-// removed when the next attempt is registered, or by the store when its
-// records expire.
+// It doesn't wait for the password checks of the share, and it only reads
+// from the store: writing here could overwrite an attempt that another
+// instance registers at the same time. The outdated attempts are removed when
+// the next attempt is registered, or by the store when its records expire.
 func (bfp *BruteForceProtection) Verify(ctx context.Context, shareToken string) bool {
 	if !bfp.enabled() {
 		return true
 	}
 
-	bfp.mutex.Lock()
-	defer bfp.mutex.Unlock()
-
-	attempts, err := bfp.read(shareToken)
+	attempts, err := bfp.attempts(storeKey(shareToken))
 	if err != nil {
-		_ = bfp.logError(ctx, shareToken, err, "could not read the failed attempts of a public share")
+		_ = bfp.logError(ctx, err, "could not read the failed attempts of a public share")
 		return false
 	}
 
-	return len(bfp.recent(attempts)) <= bfp.maxAttempts
+	return len(attempts) <= bfp.maxAttempts
 }
 
-func (bfp *BruteForceProtection) logError(ctx context.Context, shareToken string, err error, msg string) error {
-	appctx.GetLogger(ctx).Error().Err(err).Str("share_token", shareToken).Msg(msg)
+// logError logs the error and returns it. The entry doesn't say which share
+// it is about: its token must not be logged.
+func (bfp *BruteForceProtection) logError(ctx context.Context, err error, msg string) error {
+	appctx.GetLogger(ctx).Error().Err(err).Msg(msg)
 	return err
+}
+
+// merge adds the attempts of more that are not among the attempts yet,
+// keeping them sorted by time.
+func merge(attempts, more []*attemptData) []*attemptData {
+	for _, m := range missing(more, attempts) {
+		attempts = insert(attempts, m)
+	}
+	return attempts
+}
+
+// missing returns the attempts that are not among the others.
+func missing(attempts, others []*attemptData) []*attemptData {
+	var missing []*attemptData
+	for _, a := range attempts {
+		if !slices.ContainsFunc(others, func(o *attemptData) bool { return o.ID == a.ID }) {
+			missing = append(missing, a)
+		}
+	}
+	return missing
 }
 
 // insert adds the attempt, keeping the attempts sorted by time: another
@@ -265,8 +388,8 @@ func (bfp *BruteForceProtection) recent(attempts []*attemptData) []*attemptData 
 }
 
 // read returns the stored attempts of the share, sorted by time.
-func (bfp *BruteForceProtection) read(shareToken string) ([]*attemptData, error) {
-	records, err := bfp.store.Read(shareToken)
+func (bfp *BruteForceProtection) read(key string) ([]*attemptData, error) {
+	records, err := bfp.store.Read(key)
 	if errors.Is(err, microstore.ErrNotFound) || (err == nil && len(records) == 0) {
 		return nil, nil
 	}
@@ -282,9 +405,9 @@ func (bfp *BruteForceProtection) read(shareToken string) ([]*attemptData, error)
 }
 
 // write stores the attempts of the share. Nothing is kept for a share without attempts.
-func (bfp *BruteForceProtection) write(shareToken string, attempts []*attemptData) error {
+func (bfp *BruteForceProtection) write(key string, attempts []*attemptData) error {
 	if len(attempts) == 0 {
-		err := bfp.store.Delete(shareToken)
+		err := bfp.store.Delete(key)
 		if errors.Is(err, microstore.ErrNotFound) {
 			return nil
 		}
@@ -296,7 +419,7 @@ func (bfp *BruteForceProtection) write(shareToken string, attempts []*attemptDat
 		return err
 	}
 	return bfp.store.Write(&microstore.Record{
-		Key:    shareToken,
+		Key:    key,
 		Value:  value,
 		Expiry: bfp.timeGap,
 	})

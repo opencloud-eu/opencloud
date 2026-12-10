@@ -4,18 +4,25 @@
 package publicshares
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/rs/zerolog"
 	microstore "go-micro.dev/v4/store"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 )
 
@@ -84,10 +91,66 @@ func (s *hookedStore) Delete(key string, opts ...microstore.DeleteOption) error 
 	return s.Store.Delete(key, opts...)
 }
 
+// leakyStore is a store whose errors name the key, as the errors of real
+// stores do. Its writes always fail, and its reads if failReads is set.
+type leakyStore struct {
+	microstore.Store
+	failReads bool
+}
+
+func (s *leakyStore) Read(key string, opts ...microstore.ReadOption) ([]*microstore.Record, error) {
+	if s.failReads {
+		return nil, fmt.Errorf("failed to read the key '%s'", key)
+	}
+	return s.Store.Read(key, opts...)
+}
+
+func (s *leakyStore) Write(r *microstore.Record, _ ...microstore.WriteOption) error {
+	return fmt.Errorf("failed to store data for the key '%s'", r.Key)
+}
+
+// stuckStore is a working store whose first read doesn't return before
+// release is called, like a store that answers slowly.
+type stuckStore struct {
+	microstore.Store
+	first   atomic.Bool
+	reading chan struct{} // closed when the first read has started
+	release func()
+	gate    chan struct{}
+}
+
+func newStuckStore(s microstore.Store) *stuckStore {
+	stuck := &stuckStore{Store: s, reading: make(chan struct{}), gate: make(chan struct{})}
+	stuck.release = sync.OnceFunc(func() { close(stuck.gate) })
+	return stuck
+}
+
+func (s *stuckStore) Read(key string, opts ...microstore.ReadOption) ([]*microstore.Record, error) {
+	if s.first.CompareAndSwap(false, true) {
+		close(s.reading)
+		<-s.gate
+	}
+	return s.Store.Read(key, opts...)
+}
+
+// keyOf returns the key under which the attempts of a share are stored: a
+// hash of the token, since the token itself gives access to the share.
+func keyOf(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// logged returns a context whose logger writes to the returned buffer.
+func logged(ctx context.Context) (context.Context, *bytes.Buffer) {
+	buf := &bytes.Buffer{}
+	logger := zerolog.New(buf)
+	return appctx.WithLogger(ctx, &logger), buf
+}
+
 // storedAttempts returns the ages of the attempts in the store, in minutes.
 func storedAttempts(s microstore.Store, token string) []int {
 	GinkgoHelper()
-	records, err := s.Read(token)
+	records, err := s.Read(keyOf(token))
 	if errors.Is(err, microstore.ErrNotFound) {
 		return nil
 	}
@@ -109,7 +172,7 @@ func seedAttempts(s microstore.Store, token string, ages ...time.Duration) {
 	}
 	value, err := json.Marshal(list)
 	Expect(err).ToNot(HaveOccurred())
-	Expect(s.Write(&microstore.Record{Key: token, Value: value})).To(Succeed())
+	Expect(s.Write(&microstore.Record{Key: keyOf(token), Value: value})).To(Succeed())
 }
 
 // asIncoming turns the metadata a client would send into the metadata a server receives.
@@ -369,6 +432,113 @@ var _ = Describe("BruteForceProtection", func() {
 		})
 	})
 
+	Describe("while a read from the store hangs", func() {
+		const other = "othertoken"
+
+		var (
+			stuck *stuckStore
+			bfp   *BruteForceProtection
+		)
+
+		BeforeEach(func() {
+			stuck = newStuckStore(store)
+			bfp = NewBruteForceProtection(stuck, time.Hour, 3)
+
+			// the password check of a share that waits for the store
+			ctx, bfp := ctx, bfp
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				if done, err := bfp.Reserve(ctx, token); err == nil {
+					done()
+				}
+			}()
+			Eventually(stuck.reading).Should(BeClosed())
+			DeferCleanup(func() {
+				stuck.release()
+				Eventually(finished).Should(BeClosed())
+			})
+		})
+
+		It("does not make the check whether a share is accessible wait", func() {
+			ctx, bfp := ctx, bfp // the goroutines may outlive the test when it fails
+			verified := make(chan bool, 2)
+			go func() { verified <- bfp.Verify(ctx, other) }()
+			go func() { verified <- bfp.Verify(ctx, token) }()
+
+			Eventually(verified).Should(Receive(BeTrue()))
+			Eventually(verified).Should(Receive(BeTrue()))
+		})
+
+		It("does not make the password checks of other shares wait", func() {
+			ctx, bfp := ctx, bfp // the goroutine may outlive the test when it fails
+			checked := make(chan error, 1)
+			go func() {
+				done, err := bfp.Reserve(ctx, other)
+				if err != nil {
+					checked <- err
+					return
+				}
+				defer done()
+				_, err = bfp.AddAttemptAndCheckAllow(ctx, other)
+				checked <- err
+			}()
+
+			Eventually(checked).Should(Receive(BeNil()))
+		})
+	})
+
+	Describe("keeping the token secret", func() {
+		It("stores the attempts under a hash of the token", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 3)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+
+			keys, err := store.List()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(keys).To(ConsistOf(keyOf(token)))
+		})
+
+		It("does not log the token when the share gets blocked", func() {
+			bfp := NewBruteForceProtection(store, time.Hour, 1)
+			ctx, log := logged(ctx)
+
+			_, _ = bfp.AddAttemptAndCheckAllow(ctx, token)
+			allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(allowed).To(BeFalse())
+
+			Expect(log.String()).To(ContainSubstring("the public share is blocked"))
+			Expect(log.String()).ToNot(ContainSubstring(token))
+		})
+
+		It("does not log the token when the attempts can't be read", func() {
+			bfp := NewBruteForceProtection(&leakyStore{Store: store, failReads: true}, time.Hour, 3)
+			ctx, log := logged(ctx)
+
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+			_, err := bfp.Reserve(ctx, token)
+			Expect(err).To(HaveOccurred())
+			_, err = bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(HaveOccurred())
+
+			Expect(log.String()).To(ContainSubstring("could not read the failed attempts"))
+			Expect(log.String()).ToNot(ContainSubstring(token))
+		})
+
+		It("does not log the token when an attempt can't be stored", func() {
+			bfp := NewBruteForceProtection(&leakyStore{Store: store}, time.Hour, 3)
+			ctx, log := logged(ctx)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(HaveOccurred())
+
+			Expect(log.String()).To(ContainSubstring("could not store a failed attempt"))
+			Expect(log.String()).ToNot(ContainSubstring(token))
+		})
+	})
+
 	Describe("when it is disabled", func() {
 		DescribeTable("never blocks and never touches the store",
 			func(timeGap time.Duration, maxAttempts int) {
@@ -454,9 +624,95 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(hooked.writes).To(Equal(maxWriteRetries))
 		})
 
+		It("counts the attempts that can't be stored, so that the limit holds", func() {
+			hooked := &hookedStore{Store: store, failWrite: func(int) bool { return true }}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 2)
+
+			for i := 0; i < 3; i++ {
+				done, err := bfp.Reserve(ctx, token)
+				Expect(err).ToNot(HaveOccurred(), "check %d is still within the limit", i+1)
+				_, err = bfp.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).To(MatchError(errBroken))
+				done()
+			}
+
+			_, err := bfp.Reserve(ctx, token)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooManyRequests("")))
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+			Expect(bfp.Verify(ctx, "othertoken")).To(BeTrue())
+		})
+
+		It("counts the attempts that can't be stored together with the stored ones", func() {
+			hooked := &hookedStore{Store: store, failWrite: func(int) bool { return true }}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 2)
+			seedAttempts(store, token, 2*time.Minute, time.Minute)
+
+			Expect(bfp.Verify(ctx, token)).To(BeTrue())
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(MatchError(errBroken))
+
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+		})
+
+		It("does not count an attempt twice that was stored, but couldn't be read back", func() {
+			hooked := &hookedStore{Store: store, failRead: func(n int) bool { return n == 2 }}
+			bfp := NewBruteForceProtection(hooked, time.Hour, 1)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).To(MatchError(errBroken))
+
+			Expect(bfp.Verify(ctx, token)).To(BeTrue(), "one attempt is within the limit")
+		})
+
+		It("stores the attempts that couldn't be stored once the store works again", func() {
+			failing := true
+			hooked := &hookedStore{Store: store, failWrite: func(int) bool { return failing }}
+			one := NewBruteForceProtection(hooked, time.Hour, 5)
+			two := NewBruteForceProtection(store, time.Hour, 5)
+
+			for i := 0; i < 2; i++ {
+				_, err := one.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).To(MatchError(errBroken))
+			}
+			Expect(storedAttempts(store, token)).To(BeEmpty())
+
+			failing = false
+			allowed, err := one.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(allowed).To(BeTrue())
+
+			Expect(storedAttempts(store, token)).To(HaveLen(3), "the other instances see them now")
+			_, _ = two.AddAttemptAndCheckAllow(ctx, token)
+			_, _ = two.AddAttemptAndCheckAllow(ctx, token)
+			allowed, err = two.AddAttemptAndCheckAllow(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(allowed).To(BeFalse())
+
+			one.mutex.Lock()
+			defer one.mutex.Unlock()
+			Expect(one.checks).To(BeEmpty(), "nothing is kept in memory anymore")
+		})
+
+		It("forgets the attempts that couldn't be stored after the time gap", func() {
+			hooked := &hookedStore{Store: store, failWrite: func(int) bool { return true }}
+			bfp := NewBruteForceProtection(hooked, time.Second, 1)
+
+			for i := 0; i < 2; i++ {
+				_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).To(MatchError(errBroken))
+			}
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+
+			Eventually(func() bool { return bfp.Verify(ctx, token) }, "4s", "100ms").Should(BeTrue())
+
+			bfp.mutex.Lock()
+			defer bfp.mutex.Unlock()
+			Expect(bfp.checks).To(BeEmpty())
+		})
+
 		It("blocks the share when the stored data can't be read", func() {
 			bfp := NewBruteForceProtection(store, time.Hour, 5)
-			Expect(store.Write(&microstore.Record{Key: token, Value: []byte("not json")})).To(Succeed())
+			Expect(store.Write(&microstore.Record{Key: keyOf(token), Value: []byte("not json")})).To(Succeed())
 
 			Expect(bfp.Verify(ctx, token)).To(BeFalse())
 		})
