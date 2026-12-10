@@ -32,7 +32,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmproviderauthorizer"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmshareprovider"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/permissions"
-	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/preferences"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/publicshareprovider"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/publicstorageprovider"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/sharesstorageprovider"

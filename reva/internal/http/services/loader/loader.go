@@ -27,7 +27,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/ocmd"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/preferences"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/prometheus"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/reverseproxy"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/sciencemesh"
