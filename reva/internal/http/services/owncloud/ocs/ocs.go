@@ -23,7 +23,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/jellydator/ttlcache/v2"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/config"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/apps/sharing/sharees"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/apps/sharing/shares"
@@ -42,9 +41,8 @@ func init() {
 }
 
 type svc struct {
-	c                  *config.Config
-	router             *chi.Mux
-	warmupCacheTracker *ttlcache.Cache
+	c      *config.Config
+	router *chi.Mux
 }
 
 // New initializes the service
@@ -64,11 +62,6 @@ func New(m map[string]interface{}, log *zerolog.Logger) (global.Service, error) 
 
 	if err := s.routerInit(log); err != nil {
 		return nil, err
-	}
-
-	if conf.CacheWarmupDriver == "first-request" && conf.StatCacheConfig.Store != "noop" {
-		s.warmupCacheTracker = ttlcache.NewCache()
-		_ = s.warmupCacheTracker.SetTTL(conf.StatCacheConfig.TTL)
 	}
 
 	return s, nil
@@ -174,9 +167,6 @@ func (s *svc) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log := appctx.GetLogger(r.Context())
 		log.Debug().Str("path", r.URL.Path).Msg("ocs routing")
-
-		// Warmup the share cache for the user
-		go s.cacheWarmup(w, r)
 
 		// unset raw path, otherwise chi uses it to route and then fails to match percent encoded path segments
 		r.URL.RawPath = ""

@@ -39,7 +39,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/pkg/permission/manager/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx/manager/loader"
-	_ "github.com/opencloud-eu/reva/v3/pkg/share/cache/warmup/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/share/manager/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/loader"
 	_ "github.com/opencloud-eu/reva/v3/pkg/storage/registry/loader"
