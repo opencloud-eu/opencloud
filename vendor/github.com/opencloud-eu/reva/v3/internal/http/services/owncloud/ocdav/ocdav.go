@@ -35,6 +35,7 @@ import (
 	"github.com/jellydator/ttlcache/v2"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/config"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/net"
+	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/prop"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/propfind"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
@@ -43,6 +44,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"github.com/opencloud-eu/reva/v3/pkg/signedurl"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
@@ -107,6 +109,12 @@ func New(m map[string]interface{}, log *zerolog.Logger) (global.Service, error) 
 func NewWith(conf *config.Config, ls LockSystem, _ *zerolog.Logger, selector pool.Selectable[gateway.GatewayAPIClient]) (global.Service, error) {
 	// be safe - init the conf again
 	conf.Init()
+
+	schema, err := schemaextensions.NewSchema(conf.SchemaExtensions)
+	if err != nil {
+		return nil, err
+	}
+	prop.SetSchemaExtensions(schema)
 
 	var signer signedurl.Signer
 	if conf.URLSigningSharedSecret != "" {

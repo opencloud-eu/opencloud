@@ -1,10 +1,17 @@
 package config
 
-import "github.com/opencloud-eu/reva/v3/pkg/sharedconf"
+import (
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
+	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
+)
 
 // Config holds the config options that need to be passed down to all ocdav handlers
 type Config struct {
 	Prefix string `mapstructure:"prefix"`
+	// SchemaExtensions are the schema extension definitions of the instance.
+	// A property in their namespace is typed by its definition, one without a
+	// definition is refused.
+	SchemaExtensions []schemaextensions.Definition `mapstructure:"schema_extensions"`
 	// FilesNamespace prefixes the namespace, optionally with user information.
 	// Example: if FilesNamespace is /users/{{substr 0 1 .Username}}/{{.Username}}
 	// and received path is /docs the internal path will be:
