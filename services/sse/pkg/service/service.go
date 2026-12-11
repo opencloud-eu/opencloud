@@ -86,12 +86,24 @@ func (s SSE) HandleSSE(w http.ResponseWriter, r *http.Request) {
 
 	if s.c.KeepAliveInterval != 0 {
 		ticker := time.NewTicker(s.c.KeepAliveInterval)
-		defer ticker.Stop()
+		// Stop doesn't close the ticker's channel, so the goroutine needs its own signal to end
+		done := make(chan struct{})
+		defer func() {
+			ticker.Stop()
+			close(done)
+		}()
 		go func() {
-			for range ticker.C {
-				s.sse.Publish(uid, &sse.Event{
-					Comment: []byte("keepalive"),
-				})
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					// a keepalive may be dropped if the stream is full; waiting would keep this
+					// goroutine alive after the connection has ended
+					s.sse.TryPublish(uid, &sse.Event{
+						Comment: []byte("keepalive"),
+					})
+				}
 			}
 		}()
 	}
