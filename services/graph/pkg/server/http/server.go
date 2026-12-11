@@ -19,6 +19,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/keycloak"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
+	"github.com/opencloud-eu/opencloud/pkg/schemaextensions"
 	"github.com/opencloud-eu/opencloud/pkg/service/grpc"
 	"github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/storage/metadata"
@@ -30,6 +31,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/metrics"
 	graphMiddleware "github.com/opencloud-eu/opencloud/services/graph/pkg/middleware"
 	svc "github.com/opencloud-eu/opencloud/services/graph/pkg/service/v0"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // Server initializes the http service and server.
@@ -159,8 +161,16 @@ func Server(identityBackend identity.Backend, eduBackend identity.EducationBacke
 		}
 	}
 
+	schema, err := schemaextensions.Load(options.Config.SchemaExtensionsFileLocation)
+	if err != nil {
+		return http.Service{}, err
+	}
+	// the search fields of a request are validated against the definitions
+	search.SetSchemaExtensions(schema)
+
 	var handle svc.Service
 	handle, err = svc.NewService(
+		svc.WithSchemaExtensions(schema),
 		svc.Context(options.Context),
 		svc.UserProfilePhotoService(userProfilePhotoService),
 		svc.Logger(options.Logger),

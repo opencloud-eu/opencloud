@@ -121,6 +121,10 @@ type Service interface { //nolint:interfacebloat
 	AssignTags(w http.ResponseWriter, r *http.Request)
 	UnassignTags(w http.ResponseWriter, r *http.Request)
 
+	ListSchemaExtensions(w http.ResponseWriter, r *http.Request)
+	GetSchemaExtension(w http.ResponseWriter, r *http.Request)
+	UpdateDriveItem(shareJail http.HandlerFunc) http.HandlerFunc
+
 	SearchQuery(w http.ResponseWriter, r *http.Request)
 }
 
@@ -200,6 +204,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 		eventsPublisher:          options.EventsPublisher,
 		auditEmitter:             options.AuditEmitter,
 		searchService:            options.SearchService,
+		schemaExtensions:         options.SchemaExtensions,
 		identityBackend:          options.IdentityBackend,
 		identityEducationBackend: options.IdentityEducationBackend,
 		keycloakClient:           options.KeycloakClient,
@@ -296,7 +301,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 					})
 					r.Route("/items/{itemID}", func(r chi.Router) {
 						r.Get("/", drivesDriveItemApi.GetDriveItem)
-						r.Patch("/", drivesDriveItemApi.UpdateDriveItem)
+						r.Patch("/", svc.UpdateDriveItem(drivesDriveItemApi.UpdateDriveItem))
 						r.Delete("/", drivesDriveItemApi.DeleteDriveItem)
 						r.Post("/invite", driveItemPermissionsApi.Invite)
 						r.Post("/createLink", driveItemPermissionsApi.CreateLink)
@@ -315,6 +320,10 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 			r.Route("/roleManagement/permissions/roleDefinitions", func(r chi.Router) {
 				r.Get("/", svc.GetRoleDefinitions)
 				r.Get("/{roleID}", svc.GetRoleDefinition)
+			})
+			r.Route("/schemaExtensions", func(r chi.Router) {
+				r.Get("/", svc.ListSchemaExtensions)
+				r.Get("/{schemaExtensionID}", svc.GetSchemaExtension)
 			})
 			r.Post("/search/query", svc.SearchQuery)
 		})

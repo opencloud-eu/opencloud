@@ -15,6 +15,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/filtertoken"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 var bucketSortBy = map[string]searchsvc.BucketSortBy{
@@ -50,6 +51,9 @@ func indexField(field string) string {
 		return index
 	}
 	if strings.Contains(field, ".") {
+		if index := search.ExtensionsField + "." + field; search.ResolveField(field) == index {
+			return index
+		}
 		return field
 	}
 	return ""

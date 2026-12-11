@@ -438,7 +438,7 @@ func (api DrivesDriveItemApi) UpdateDriveItem(w http.ResponseWriter, r *http.Req
 
 	shareID := ExtractShareIdFromResourceId(itemID)
 	requestDriveItem := libregraph.DriveItem{}
-	if err := StrictJSONUnmarshal(r.Body, &requestDriveItem); err != nil {
+	if err := StrictJSONUnmarshal(r.Body, &requestDriveItem); err != nil || len(requestDriveItem.AdditionalProperties) > 0 {
 		api.logger.Debug().Err(err).Msg(ErrInvalidRequestBody.Error())
 		ErrInvalidRequestBody.Render(w, r)
 		return
@@ -506,7 +506,7 @@ func (api DrivesDriveItemApi) CreateDriveItem(w http.ResponseWriter, r *http.Req
 	}
 
 	requestDriveItem := libregraph.DriveItem{}
-	if err := StrictJSONUnmarshal(r.Body, &requestDriveItem); err != nil {
+	if err := StrictJSONUnmarshal(r.Body, &requestDriveItem); err != nil || len(requestDriveItem.AdditionalProperties) > 0 {
 		api.logger.Debug().Err(err).Msg(ErrInvalidRequestBody.Error())
 		ErrInvalidRequestBody.Render(w, r)
 		return
