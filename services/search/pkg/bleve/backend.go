@@ -1,6 +1,7 @@
 package bleve
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,7 +172,7 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 				Deleted:     getFieldValue[bool](hit.Fields, "Deleted"),
 				Tags:        getFieldSliceValue[string](hit.Fields, "Tags"),
 				Favorites:   getFieldSliceValue[string](hit.Fields, "Favorites"),
-				Highlights:  getFragmentValue(hit.Fragments, "Content", 0),
+				Highlights:  cmp.Or(getFragmentValue(hit.Fragments, "Content", 0), getFragmentValue(hit.Fragments, search.ExtensionValuesField, 0)),
 				Audio:       hitToFacet[searchMessage.Audio](hit.Fields, "audio"),
 				Image:       hitToFacet[searchMessage.Image](hit.Fields, "image"),
 				Location:    hitToFacet[searchMessage.GeoCoordinates](hit.Fields, "location"),
@@ -179,6 +180,7 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 				Video:       hitToFacet[searchMessage.Video](hit.Fields, "video"),
 				MotionPhoto: hitToFacet[searchMessage.MotionPhoto](hit.Fields, "motionPhoto"),
 				LivePhoto:   hitToFacet[searchMessage.LivePhoto](hit.Fields, "livePhoto"),
+				Extensions:  search.StoredExtensions(extensionsOf(hit.Fields)),
 			},
 		}
 
@@ -221,6 +223,9 @@ func (b *Backend) Update(_ context.Context, id string, u search.MetadataUpdate) 
 	}
 	r.Tags = u.Tags
 	r.Favorites = u.Favorites
+	if u.Extensions != nil {
+		r.SetExtensions(*u.Extensions)
+	}
 
 	doc, err := prepareDocument(*r)
 	if err != nil {

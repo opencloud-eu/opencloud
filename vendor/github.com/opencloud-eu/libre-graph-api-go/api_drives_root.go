@@ -551,7 +551,7 @@ type ApiGetRootRequest struct {
 	expand *[]string
 }
 
-// Select additional properties to be returned.
+// Select additional properties to be returned:  * &#x60;@microsoft.graph.downloadUrl&#x60; * &#x60;@libre.graph.permissions.actions.allowedValues&#x60; * &#x60;@libre.graph.shareTypes&#x60; * the &#x60;id&#x60; of a schema extension, for its data on the item 
 func (r ApiGetRootRequest) Select_(select_ []string) ApiGetRootRequest {
 	r.select_ = &select_
 	return r

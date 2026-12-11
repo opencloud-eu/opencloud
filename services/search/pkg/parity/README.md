@@ -229,6 +229,7 @@ Fixtures:
 | MEDIATYPE-08 | `NOT mediatype:file` | albums, drafts | albums, drafts | albums, drafts | ✅ |
 | MEDIATYPE-09 | `mediatype:file OR mediatype:image` | notes.md, photo.jpg | notes.md, photo.jpg | notes.md, photo.jpg | ✅ |
 | MEDIATYPE-10 | `NOT mediatype:(image OR folder)` | notes.md | notes.md | notes.md | ✅ |
+| MEDIATYPE-11 | `NOT mediatype:(image OR folder) AND name:drafts` | no match | no match | no match | ✅ |
 
 ### path
 
@@ -473,6 +474,69 @@ Fixtures:
 | RANGE-21 | `mtime:>2021-01-01` | no match | no match | no match | ✅ |
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
+
+### schemaextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `one.txt`, ID = 1$1!one.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SCHEMAEXTENSIONS-01 | `contoso_project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-02 | `contoso_project.status:REVIEWED` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-03 | `contoso_project.status=Reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-04 | `contoso_project.status:rev*` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-05 | `contoso_project.status:review` | c.txt | c.txt | c.txt | ✅ |
+| SCHEMAEXTENSIONS-06 | `contoso_project.status="in review"` | c.txt | c.txt | c.txt | ✅ |
+| SCHEMAEXTENSIONS-07 | `Contoso_Project.Status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-08 | `CONTOSO_PROJECT.PRIORITY>5` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-09 | `acme_review.status:reviewed` | d.txt | d.txt | d.txt | ✅ |
+| SCHEMAEXTENSIONS-10 | `contoso_project.priority>5` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-11 | `contoso_project.priority<=3` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-12 | `contoso_project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-13 | `contoso_project.ratio<1` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-14 | `contoso_project.due>2026-12-31` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-15 | `contoso_project.due<2026-12-31` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-16 | `contoso_project.done:true` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-17 | `contoso_project.done:false` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-18 | `contoso_project.note:2026*` | f.txt | f.txt | f.txt | ✅ |
+| SCHEMAEXTENSIONS-19 | `contoso_project.priority>5 AND contoso_project.status:draft` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-20 | `contoso_project.priority:3 OR contoso_project.status:draft` | a.txt, b.txt | a.txt, b.txt | a.txt, b.txt | ✅ |
+| SCHEMAEXTENSIONS-21 | `NOT contoso_project.status:draft` | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | ✅ |
+| SCHEMAEXTENSIONS-22 | `name:a.txt AND contoso_project.priority<5` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-23 | `contoso_project.unknown:reviewed` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-24 | `contoso_other.status:reviewed` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-25 | `extensions:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-26 | `extensions:bauantrag` | g.txt | g.txt | g.txt | ✅ |
+| SCHEMAEXTENSIONS-27 | `extensions:"Bauantrag Müller"` | g.txt | g.txt | g.txt | ✅ |
+| SCHEMAEXTENSIONS-28 | `extensions:2026*` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-29 | `extensions:3` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-30 | `contoso_project.labels:urgent` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-31 | `contoso_project.labels:customer` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-32 | `contoso_project.labels:cust*` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-33 | `contoso_project.sizes>7` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-34 | `contoso_project.sizes:5` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-35 | `contoso_project.sizes>10` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-36 | `contoso_project.dates>2027-06-01` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-37 | `contoso_project.flags:false` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-38 | `extensions:customer` | h.txt | h.txt | h.txt | ✅ |
+| SCHEMAEXTENSIONS-39 | `contoso_project.site:geo.distance(52.5, 13.4, 50km)` | i.txt | i.txt | i.txt | ✅ |
+| SCHEMAEXTENSIONS-40 | `contoso_project.site:geo.bbox(-40, 140, -30, 160)` | j.txt | j.txt | j.txt | ✅ |
+| SCHEMAEXTENSIONS-41 | `contoso_project.site:(geo.distan...nce(-33.9, 151.2, 50km))` | i.txt, j.txt | i.txt, j.txt | i.txt, j.txt | ✅ |
+| SCHEMAEXTENSIONS-42 | `contoso_project.site.latitude>50` | i.txt | i.txt | i.txt | ✅ |
+| SCHEMAEXTENSIONS-43 | `contoso_project.status:geo.distance(52.5, 13.4, 50km)` | bad request | bad request | bad request | ✅ |
+| SCHEMAEXTENSIONS-44 | `reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-45 | `content:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-46 | `content:"Bauantrag Müller"` | g.txt | g.txt | g.txt | ✅ |
+| SCHEMAEXTENSIONS-47 | `content:(bauantrag OR customer)` | g.txt, h.txt | g.txt, h.txt | g.txt, h.txt | ✅ |
+| SCHEMAEXTENSIONS-48 | `bauantrag OR e.txt` | e.txt, g.txt | e.txt, g.txt | e.txt, g.txt | ✅ |
+| SCHEMAEXTENSIONS-49 | `name:reviewed` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-50 | `NOT content:reviewed AND name:a.txt` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-51 | `content:2026*` | no match | no match | no match | ✅ |
 
 ### photo
 
@@ -842,6 +906,42 @@ Fixtures:
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*added*"` | added.pdf | added.pdf | added.pdf | ✅ |
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*other*"` | no match | no match | no match | ✅ |
 
+### schemaextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `one.txt`, ID = 1$1!one.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SCHEMAEXTENSIONS-01 | a file written again takes the new values, then `contoso_project.priority:3` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-01 | a file written again takes the new values, then `contoso_project.priority>5` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-01 | a file written again takes the new values, then `extensions:akte` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-01 | a file written again takes the new values, then `extensions:vorgang` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-02 | a metadata update takes the new values, then `contoso_project.priority:3` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-02 | a metadata update takes the new values, then `contoso_project.priority>5` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-02 | a metadata update takes the new values, then `extensions:akte` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-02 | a metadata update takes the new values, then `extensions:vorgang` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-02 | a metadata update takes the new values, then `tag:old` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-03 | a metadata update takes a property away, then `contoso_project.priority>2` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-03 | a metadata update takes a property away, then `contoso_project.subject:akte` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-03 | a metadata update takes a property away, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-04 | a metadata update can take the last property away, then `contoso_project.priority>2` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-04 | a metadata update can take the last property away, then `extensions:akte` | no match | no match | no match | ✅ |
+| SCHEMAEXTENSIONS-04 | a metadata update can take the last property away, then `name:a.txt` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-05 | a tag update keeps the extensions, then `contoso_project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-05 | a tag update keeps the extensions, then `contoso_project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-05 | a tag update keeps the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-05 | a tag update keeps the extensions, then `tag:new` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-06 | delete and restore keep the extensions, then `contoso_project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-06 | delete and restore keep the extensions, then `contoso_project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-06 | delete and restore keep the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| SCHEMAEXTENSIONS-07 | a move keeps the extensions, then `contoso_project.priority>2` | b.txt | b.txt | b.txt | ✅ |
+| SCHEMAEXTENSIONS-07 | a move keeps the extensions, then `extensions:akte` | b.txt | b.txt | b.txt | ✅ |
+
 ## Response
 
 ### entity
@@ -1001,6 +1101,24 @@ Fixtures:
 | AGG-58 | `mediatype:image` reads `filtered to the last cell, which keeps its edges at 90 and 180` | north-east-corner.jpg | north-east-corner.jpg | north-east-corner.jpg | ✅ |
 | AGG-56 | `mediatype:image` reads `filtered to a key that is no geohash` | bad request | bad request | bad request | ✅ |
 
+### schemaextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `one.txt`, ID = 1$1!one.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| AGG-60 | `mediatype:application/pdf` reads `term buckets on a string property` | Extensions... draft=2, Extensions...viewed=2 | Extensions... draft=2, Extensions...viewed=2 | Extensions... draft=2, Extensions...viewed=2 | ✅ |
+| AGG-61 | `mediatype:application/pdf` reads `term buckets on a list count every value` | Extensions...stomer=1, Extensions...urgent=2 | Extensions...stomer=1, Extensions...urgent=2 | Extensions...stomer=1, Extensions...urgent=2 | ✅ |
+| AGG-62 | `mediatype:application/pdf` reads `metrics on a number property` | Extensions... count=3, Extensions...ty max=7, Extensions...ty min=1 | Extensions... count=3, Extensions...ty max=7, Extensions...ty min=1 | Extensions... count=3, Extensions...ty max=7, Extensions...ty min=1 | ✅ |
+| AGG-63 | `mediatype:application/pdf` reads `numeric ranges on a number property` | Extensions...ty ..5=2, Extensions...ty 5..=1 | Extensions...ty ..5=2, Extensions...ty 5..=1 | Extensions...ty ..5=2, Extensions...ty 5..=1 | ✅ |
+| AGG-64 | `mediatype:application/pdf` reads `date ranges on a date property` | Extensions...00:00Z=2, Extensions...:00Z..=1 | Extensions...00:00Z=2, Extensions...:00Z..=1 | Extensions...00:00Z=2, Extensions...:00Z..=1 | ✅ |
+| AGG-65 | `mediatype:application/pdf` reads `metrics nested in the buckets of another extension property` | Extensions... draft=2, Extensions...ty max=4, Extensions...ty max=7, Extensions...viewed=2 | Extensions... draft=2, Extensions...ty max=4, Extensions...ty max=7, Extensions...viewed=2 | Extensions... draft=2, Extensions...ty max=4, Extensions...ty max=7, Extensions...viewed=2 | ✅ |
+
 ## Sorting
 
 ### sorting
@@ -1031,3 +1149,21 @@ Fixtures:
 | SORT-09 | `mediatype:image` reads `earliest photo first, a file without a date still last` | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | ✅ |
 | SORT-10 | `mediatype:audio` reads `a field with several values is not sortable` | bad request | bad request | bad request | ✅ |
 | SORT-11 | `mediatype:audio` reads `an unknown field is not sortable` | bad request | bad request | bad request | ✅ |
+
+### schemaextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `one.txt`, ID = 1$1!one.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SORT-12 | `name:"*.txt"` reads `a number property, a file without it last` | one.txt, three.txt, ten.txt, none.txt | one.txt, three.txt, ten.txt, none.txt | one.txt, three.txt, ten.txt, none.txt | ✅ |
+| SORT-13 | `name:"*.txt"` reads `descending, a file without it still last` | ten.txt, three.txt, one.txt, none.txt | ten.txt, three.txt, one.txt, none.txt | ten.txt, three.txt, one.txt, none.txt | ✅ |
+| SORT-14 | `contoso_project.priority>2` reads `a string property` | ten.txt, three.txt | ten.txt, three.txt | ten.txt, three.txt | ✅ |
+| SORT-15 | `contoso_project.priority>2` reads `a date property, the name in any case` | ten.txt, three.txt | ten.txt, three.txt | ten.txt, three.txt | ✅ |
+| SORT-16 | `name:"*.txt"` reads `a list is not sortable` | bad request | bad request | bad request | ✅ |
+| SORT-17 | `name:"*.txt"` reads `a property that is not defined is not sortable` | bad request | bad request | bad request | ✅ |

@@ -1,0 +1,24 @@
+schemaExtensions:
+  - id: contoso_project
+    description: Project tracking
+    targetTypes:
+      - driveItem
+    properties:
+      - name: status
+        type: String
+      - name: subject
+        type: String
+        fullText: true
+      - name: priority
+        type: Integer
+      - name: ratio
+        type: Double
+      - name: done
+        type: Boolean
+      - name: due
+        type: DateTime
+      - name: labels
+        type: Collection(String)
+      - name: site
+        type: GeoCoordinates
+        deprecated: true

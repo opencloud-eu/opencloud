@@ -269,10 +269,21 @@ Char <-
         return c.text, nil
     }
 
+// a schema extension property is named by the id of its extension and the
+// property: the id takes digits and underscores, which no other field name has
 Key <-
+    ExtensionId ("." ExtensionSegment)+ {
+        return c.text, nil
+    } /
     Char+ ("." Char+)* {
         return c.text, nil
     }
+
+ExtensionId <-
+    [A-Za-z] [A-Za-z0-9]* ("_" [A-Za-z0-9]+)+
+
+ExtensionSegment <-
+    [A-Za-z] [A-Za-z0-9]*
 
 // a double quote inside the quotes is written as two double quotes, nothing
 // else is special in there (MS-KQL 2.3.1)

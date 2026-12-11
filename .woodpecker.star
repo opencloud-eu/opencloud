@@ -63,6 +63,7 @@ dirs = {
     "ocWrapper": "/woodpecker/src/github.com/%s/tests/ocwrapper" % repo_slug,
     "bannedPasswordList": "tests/config/woodpecker/banned-password-list.txt",
     "ocmProviders": "tests/config/woodpecker/providers.json",
+    "schemaExtensions": "tests/config/woodpecker/schema-extensions.yaml",
     "opencloudBinPath": "opencloud/bin",
     "opencloudBin": "opencloud/bin/opencloud",
     "opencloudBinArtifact": "opencloud-binary-amd64",
@@ -209,6 +210,16 @@ config = {
                 "apiSpacesDavOperation",
             ],
             "skip": False,
+        },
+        "schemaExtensions": {
+            "suites": [
+                "apiSchemaExtensions",
+            ],
+            "skip": False,
+            "openSearch": True,
+            "extraServerEnvironment": {
+                "OC_SCHEMA_EXTENSIONS_FILE_LOCATION": "%s" % dirs["schemaExtensions"],
+            },
         },
         "search1": {
             "suites": [

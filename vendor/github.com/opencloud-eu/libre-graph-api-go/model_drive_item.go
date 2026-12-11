@@ -18,7 +18,7 @@ import (
 // checks if the DriveItem type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &DriveItem{}
 
-// DriveItem Represents a resource inside a drive. Read-only.
+// DriveItem Represents a resource inside a drive. Read-only.  Besides the properties below, a driveItem holds the data of the schema extensions that target it: one complex property per schema extension, named by its `id`, with the properties the schema extension defines. It is returned only when `$select` names it, see `/v1beta1/schemaExtensions`. 
 type DriveItem struct {
 	// Read-only.
 	Id *string `json:"id,omitempty"`
@@ -83,7 +83,10 @@ type DriveItem struct {
 	LibreGraphPermissionsActionsAllowedValues []string `json:"@libre.graph.permissions.actions.allowedValues,omitempty"`
 	// The types of shares existing on this item, aggregated over all of its grants. Absent or empty if the item is not shared.  This is a summary of the item's `permissions` collection. For the full grants use the permissions endpoints, for the caller's own capabilities use `@libre.graph.permissions.actions.allowedValues`.  Only returned when explicitly requested via `$select`. 
 	LibreGraphShareTypes []string `json:"@libre.graph.shareTypes,omitempty"`
+	AdditionalProperties map[string]interface{}
 }
+
+type _DriveItem DriveItem
 
 // NewDriveItem instantiates a new DriveItem object
 // This constructor will assign default values to properties that have it defined,
@@ -1547,7 +1550,73 @@ func (o DriveItem) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.LibreGraphShareTypes) {
 		toSerialize["@libre.graph.shareTypes"] = o.LibreGraphShareTypes
 	}
+
+	for key, value := range o.AdditionalProperties {
+		toSerialize[key] = value
+	}
+
 	return toSerialize, nil
+}
+
+func (o *DriveItem) UnmarshalJSON(data []byte) (err error) {
+	varDriveItem := _DriveItem{}
+
+	err = json.Unmarshal(data, &varDriveItem)
+
+	if err != nil {
+		return err
+	}
+
+	*o = DriveItem(varDriveItem)
+
+	additionalProperties := make(map[string]interface{})
+
+	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "id")
+		delete(additionalProperties, "createdBy")
+		delete(additionalProperties, "createdDateTime")
+		delete(additionalProperties, "description")
+		delete(additionalProperties, "eTag")
+		delete(additionalProperties, "lastModifiedBy")
+		delete(additionalProperties, "lastModifiedDateTime")
+		delete(additionalProperties, "name")
+		delete(additionalProperties, "parentReference")
+		delete(additionalProperties, "webUrl")
+		delete(additionalProperties, "content")
+		delete(additionalProperties, "cTag")
+		delete(additionalProperties, "deleted")
+		delete(additionalProperties, "pendingOperations")
+		delete(additionalProperties, "file")
+		delete(additionalProperties, "fileSystemInfo")
+		delete(additionalProperties, "folder")
+		delete(additionalProperties, "image")
+		delete(additionalProperties, "photo")
+		delete(additionalProperties, "location")
+		delete(additionalProperties, "thumbnails")
+		delete(additionalProperties, "root")
+		delete(additionalProperties, "trash")
+		delete(additionalProperties, "specialFolder")
+		delete(additionalProperties, "remoteItem")
+		delete(additionalProperties, "size")
+		delete(additionalProperties, "webDavUrl")
+		delete(additionalProperties, "children")
+		delete(additionalProperties, "permissions")
+		delete(additionalProperties, "audio")
+		delete(additionalProperties, "video")
+		delete(additionalProperties, "@libre.graph.motionPhoto")
+		delete(additionalProperties, "@libre.graph.livePhoto")
+		delete(additionalProperties, "lockInfo")
+		delete(additionalProperties, "@client.synchronize")
+		delete(additionalProperties, "@microsoft.graph.downloadUrl")
+		delete(additionalProperties, "@UI.Hidden")
+		delete(additionalProperties, "@libre.graph.me.following")
+		delete(additionalProperties, "@libre.graph.tags")
+		delete(additionalProperties, "@libre.graph.permissions.actions.allowedValues")
+		delete(additionalProperties, "@libre.graph.shareTypes")
+		o.AdditionalProperties = additionalProperties
+	}
+
+	return err
 }
 
 type NullableDriveItem struct {

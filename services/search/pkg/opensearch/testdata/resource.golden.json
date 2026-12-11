@@ -9,6 +9,11 @@
       "Deleted": {
         "type": "boolean"
       },
+      "ExtensionValues": {
+        "analyzer": "words",
+        "term_vector": "with_positions_offsets",
+        "type": "text"
+      },
       "ExtractionFailure": {
         "properties": {
           "Count": {

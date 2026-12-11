@@ -56,9 +56,16 @@ func FieldValueIsNormalized(field string) bool {
 	return ok
 }
 
+func siblingsOf(field string) mapping.Siblings {
+	if siblings, ok := siblingFields()[field]; ok {
+		return siblings
+	}
+	return search.ExtensionSiblings()[field]
+}
+
 // FieldIsCaseInsensitive reports whether a field's default search is case-insensitive.
 func FieldIsCaseInsensitive(field string) bool {
-	return siblingFields()[field].Lowercase
+	return siblingsOf(field).Lowercase
 }
 
 // FieldIsPath reports whether a field is a hierarchical path field.
@@ -76,7 +83,7 @@ func FieldIsFulltext(field string) bool {
 // FieldIsWordBroken reports whether a field is split into words, so a value
 // without a wildcard matches it as a phrase of those words instead of as a whole.
 func FieldIsWordBroken(field string) bool {
-	return siblingFields()[field].Words
+	return siblingsOf(field).Words
 }
 
 // FieldIsNumeric reports whether a field is indexed as a number, so a range

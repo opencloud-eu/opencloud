@@ -9,6 +9,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/opencloud-eu/opencloud/pkg/keycloak"
@@ -44,6 +45,7 @@ type Options struct {
 	EventsPublisher          events.Publisher
 	AuditEmitter             audit.Emitter
 	SearchService            searchsvc.SearchProviderService
+	SchemaExtensions         *schemaextensions.Schema
 	KeycloakClient           keycloak.Client
 	EventHistoryClient       ehsvc.EventHistoryService
 	TraceProvider            trace.TracerProvider
@@ -142,6 +144,13 @@ func WithRoleService(val RoleService) Option {
 func WithValueService(val settingssvc.ValueService) Option {
 	return func(o *Options) {
 		o.ValueService = val
+	}
+}
+
+// WithSchemaExtensions provides a function to set the SchemaExtensions option.
+func WithSchemaExtensions(val *schemaextensions.Schema) Option {
+	return func(o *Options) {
+		o.SchemaExtensions = val
 	}
 }
 

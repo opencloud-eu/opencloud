@@ -21,7 +21,7 @@ var _ MappedNullable = &SearchQuery{}
 
 // SearchQuery Represents the search query. Follows the [MS Graph searchQuery](https://learn.microsoft.com/en-us/graph/api/resources/searchquery) resource type. 
 type SearchQuery struct {
-	// The search query string in KQL (Keyword Query Language) format. The query string can contain free-text keywords and property filters.  Examples: - `budget report`: free text search - `mediatype:audio`: filter by media type - `audio.artist:\"Saxon\"`: filter by audio metadata - `audio.genre:Rock AND audio.year:1979`: combined filters 
+	// The search query string in KQL (Keyword Query Language) format. The query string can contain free-text keywords and property filters.  Examples: - `budget report`: free text search - `mediatype:audio`: filter by media type - `audio.artist:\"Saxon\"`: filter by audio metadata - `audio.genre:Rock AND audio.year:1979`: combined filters - `contoso_project.priority>3`: filter by a property of a schema extension - `extensions:reviewed`: search only the schema extension properties marked `@libre.graph.fullText`  A property of a schema extension is a search field like the built-in ones, with the key `{id}.{property}` and the operators of its type. The properties marked `@libre.graph.fullText` are also found by a free text keyword and by `content:`. 
 	QueryString string `json:"queryString"`
 }
 

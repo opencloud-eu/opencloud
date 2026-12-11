@@ -48,6 +48,9 @@ func (b *Batch) Upsert(id string, r search.Resource) error {
 		if err != nil {
 			return fmt.Errorf("failed to marshal resource: %w", err)
 		}
+		if extensions := search.ExtensionDocument(r.Extensions); extensions != nil {
+			body[search.ExtensionsField] = extensions
+		}
 
 		op := func() []map[string]any {
 			return []map[string]any{

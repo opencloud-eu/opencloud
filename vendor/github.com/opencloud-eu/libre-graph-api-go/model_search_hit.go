@@ -23,7 +23,7 @@ type SearchHit struct {
 	HitId *string `json:"hitId,omitempty"`
 	// The rank or the order of the result.
 	Rank *int32 `json:"rank,omitempty"`
-	// A summary of the result, if a summary is available. 
+	// A summary of the result, if a summary is available. When the content of the file has no match, it is the matching value of a schema extension property marked `@libre.graph.fullText`. 
 	Summary *string `json:"summary,omitempty"`
 	Resource *DriveItem `json:"resource,omitempty"`
 }

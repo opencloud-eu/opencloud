@@ -144,6 +144,7 @@ func validateEntityTypes(entityTypes []string) error {
 func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest, prepared *searchsvc.SearchRequest, expandThumbnails bool) (libregraph.SearchResponse, error) {
 	from, size := prepared.GetFrom(), prepared.GetPageSize()
 
+	extensions := g.definedExtensions(sr.GetFields())
 	rsp, err := g.searchService.Search(ctx, prepared)
 	if err != nil {
 		return libregraph.SearchResponse{}, err
@@ -161,6 +162,9 @@ func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest,
 		item.WebUrl = webURLForID(g.publicBaseURL, item.GetId())
 		if expandThumbnails {
 			setDriveItemThumbnailsByID(item, item.GetId(), g.config.Commons.OpenCloudURL, g.sourceTypes)
+		}
+		if len(extensions) > 0 {
+			item.AdditionalProperties = g.hitExtensionsJSON(match.GetEntity().GetExtensions(), extensions)
 		}
 		hit := libregraph.SearchHit{HitId: item.Id, Rank: libregraph.PtrInt32(from + int32(i) + 1), Resource: item}
 		if h := match.GetEntity().GetHighlights(); h != "" {

@@ -103,6 +103,33 @@ func sortGroups() []sortGroup {
 					reads: "an unknown field is not sortable", wantBadRequest: true},
 			},
 		},
+		{
+			name: "schemaextensions",
+			fixtures: []search.Resource{
+				fixtureDoc("three.txt", withExtensions(map[string]any{"contoso_project.priority": 3, "contoso_project.status": "beta", "contoso_project.due": day(2027, time.January, 1)})),
+				fixtureDoc("ten.txt", withExtensions(map[string]any{"contoso_project.priority": 10, "contoso_project.status": "alpha", "contoso_project.due": day(2026, time.January, 1)})),
+				fixtureDoc("one.txt", withExtensions(map[string]any{"contoso_project.priority": 1, "contoso_project.sizes": []float64{1, 20}})),
+				fixtureDoc("none.txt"),
+			},
+			cases: []sortCase{
+				{id: 12, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("contoso_project.priority")},
+					reads: "a number property, a file without it last",
+					want:  []string{"one.txt", "three.txt", "ten.txt", "none.txt"}},
+				{id: 13, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{desc("contoso_project.priority")},
+					reads: "descending, a file without it still last",
+					want:  []string{"ten.txt", "three.txt", "one.txt", "none.txt"}},
+				{id: 14, query: `contoso_project.priority>2`, orderBy: []*searchService.SortProperty{asc("contoso_project.status")},
+					reads: "a string property",
+					want:  []string{"ten.txt", "three.txt"}},
+				{id: 15, query: `contoso_project.priority>2`, orderBy: []*searchService.SortProperty{asc("Contoso_Project.Due")},
+					reads: "a date property, the name in any case",
+					want:  []string{"ten.txt", "three.txt"}},
+				{id: 16, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("contoso_project.sizes")},
+					reads: "a list is not sortable", wantBadRequest: true},
+				{id: 17, query: `name:"*.txt"`, orderBy: []*searchService.SortProperty{asc("contoso_project.unknown")},
+					reads: "a property that is not defined is not sortable", wantBadRequest: true},
+			},
+		},
 	}
 }
 

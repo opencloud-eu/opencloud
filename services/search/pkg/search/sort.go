@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -50,6 +51,12 @@ func IsSortableField(name string) bool {
 // SortIndexField translates a graph sortProperties name into the index field
 // name to sort on, reporting whether the field is sortable at all.
 func SortIndexField(name string) (string, bool) {
+	if key, p, ok := extensionProperty(name); ok {
+		if p.IsList() || p.Kind() == schemaextensions.Geo {
+			return "", false
+		}
+		return ExtensionsField + "." + key, true
+	}
 	field := name
 	if alias, ok := sortIndexAliases[name]; ok {
 		field = alias
@@ -217,6 +224,9 @@ func matchSortKey(m *searchmsg.Match, name string) sortKey {
 	if entity == nil {
 		return sortKey{}
 	}
+	if key, p, ok := extensionProperty(name); ok {
+		return extensionSortKey(p, entity.GetExtensions()[key])
+	}
 	msg := entity.ProtoReflect()
 	segments := entityPath(name)
 	for i, seg := range segments {
@@ -263,6 +273,30 @@ func matchSortKey(m *searchmsg.Match, name string) sortKey {
 			return sortKey{present: true, num: float64(seconds) + float64(nanos)/1e9}
 		}
 		return sortKey{}
+	}
+	return sortKey{}
+}
+
+// extensionSortKey is the sort key of an extension property on a match, read
+// from its stored value.
+func extensionSortKey(p schemaextensions.Property, stored string) sortKey {
+	v, err := schemaextensions.Decode(stored)
+	if err != nil || p.Check(v) != nil || v.IsList {
+		return sortKey{}
+	}
+	switch v.Kind {
+	case schemaextensions.String:
+		return sortKey{present: true, isString: true, str: v.Text}
+	case schemaextensions.Number:
+		n, err := v.Number.Float64()
+		return sortKey{present: err == nil, num: n}
+	case schemaextensions.Boolean:
+		if v.Bool {
+			return sortKey{present: true, num: 1}
+		}
+		return sortKey{present: true}
+	case schemaextensions.DateTime:
+		return sortKey{present: true, num: float64(v.Time.Unix()) + float64(v.Time.Nanosecond())/1e9}
 	}
 	return sortKey{}
 }

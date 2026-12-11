@@ -320,7 +320,7 @@ func nextNode(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		return gq, offset + 1, nil
+		return gq, offset, nil
 	}
 	if n, ok := nodes[offset].(*ast.OperatorNode); ok {
 		if n.Value == kql.BoolNOT {

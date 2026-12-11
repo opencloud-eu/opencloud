@@ -95,6 +95,8 @@ type APIClient struct {
 
 	RoleManagementApi *RoleManagementApiService
 
+	SchemaExtensionsApi *SchemaExtensionsApiService
+
 	SearchApi *SearchApiService
 
 	TagsApi *TagsApiService
@@ -149,6 +151,7 @@ func NewAPIClient(cfg *Configuration) *APIClient {
 	c.MePhotoApi = (*MePhotoApiService)(&c.common)
 	c.MeUserApi = (*MeUserApiService)(&c.common)
 	c.RoleManagementApi = (*RoleManagementApiService)(&c.common)
+	c.SchemaExtensionsApi = (*SchemaExtensionsApiService)(&c.common)
 	c.SearchApi = (*SearchApiService)(&c.common)
 	c.TagsApi = (*TagsApiService)(&c.common)
 	c.UserApi = (*UserApiService)(&c.common)

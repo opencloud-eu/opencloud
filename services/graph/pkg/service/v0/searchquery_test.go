@@ -22,6 +22,8 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 )
 
 type stubSearchService struct {
@@ -38,6 +40,33 @@ func (s stubSearchService) IndexSpace(_ context.Context, _ *searchsvc.IndexSpace
 
 func (s stubSearchService) OptimizeIndex(_ context.Context, _ *searchsvc.OptimizeIndexRequest, _ ...client.CallOption) (*searchsvc.OptimizeIndexResponse, error) {
 	return nil, nil
+}
+
+// withSchemaExtensions defines a schema extension for the fields of a search,
+// until the end of the spec
+func withSchemaExtensions() *schemaextensions.Schema {
+	ginkgo.GinkgoHelper()
+	schema, err := schemaextensions.NewSchema([]schemaextensions.Definition{
+		{
+			ID:          "contoso_project",
+			TargetTypes: []string{schemaextensions.TargetDriveItem},
+			Properties: []schemaextensions.Property{
+				{Name: "status", Type: "String"},
+				{Name: "priority", Type: "Integer"},
+				{Name: "due", Type: "DateTime"},
+				{Name: "labels", Type: "Collection(String)"},
+			},
+		},
+		{
+			ID:          "acme_review",
+			TargetTypes: []string{schemaextensions.TargetDriveItem},
+			Properties:  []schemaextensions.Property{{Name: "state", Type: "String"}},
+		},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	search.SetSchemaExtensions(schema)
+	ginkgo.DeferCleanup(func() { search.SetSchemaExtensions(nil) })
+	return schema
 }
 
 func graphWithSearch(stub stubSearchService) Graph {
@@ -512,6 +541,84 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		ginkgo.Entry("bare audio facet", "audio"),
 		ginkgo.Entry("bare location facet", "location"),
 	)
+
+	ginkgo.It("runs an aggregation and a sort on a schema extension property", func() {
+		withSchemaExtensions()
+		g, captured := graphWithSearchAnswer(&searchsvc.SearchResponse{})
+		rr := postSearchQuery(g, searchQueryBody(`"aggregations": [
+			{"field": "contoso_project.status"},
+			{"field": "contoso_project.priority", "@libre.graph.metricDefinition": {"kind": "max"}},
+			{"field": "contoso_project.due", "bucketDefinition": {"sortBy": "keyAsString", "ranges": [{"from": "2026-01-01T00:00:00Z"}]}}
+		], "sortProperties": [{"name": "contoso_project.priority", "isDescending": true}]`))
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+		aggs := captured().GetAggregations()
+		Expect(aggs).To(HaveLen(3))
+		Expect(aggs[0].GetField()).To(Equal("Extensions.contoso_project.status"))
+		Expect(aggs[1].GetField()).To(Equal("Extensions.contoso_project.priority"))
+		Expect(aggs[2].GetField()).To(Equal("Extensions.contoso_project.due"))
+		Expect(captured().GetOrderBy()[0].GetName()).To(Equal("contoso_project.priority"))
+	})
+
+	ginkgo.DescribeTable("rejects with 400 on a schema extension property",
+		func(request string) {
+			withSchemaExtensions()
+			rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(request))
+			Expect(rr.Code).To(Equal(http.StatusBadRequest), rr.Body.String())
+		},
+		ginkgo.Entry("an aggregation on a property that is not defined", `"aggregations": [{"field": "contoso_project.owner"}]`),
+		ginkgo.Entry("an aggregation on a schema extension that is not defined", `"aggregations": [{"field": "contoso_other.status"}]`),
+		ginkgo.Entry("a sort on a collection", `"sortProperties": [{"name": "contoso_project.labels"}]`),
+		ginkgo.Entry("a sort on a property that is not defined", `"sortProperties": [{"name": "contoso_project.owner"}]`),
+	)
+
+	ginkgo.It("returns the schema extensions of a hit that the fields of the request name", func() {
+		schema := withSchemaExtensions()
+		entity := &searchmsg.Entity{
+			Id:   &searchmsg.ResourceID{StorageId: "s", SpaceId: "sp", OpaqueId: "o"},
+			Name: "a.txt",
+			Extensions: map[string]string{
+				"contoso_project.status":   "s:reviewed",
+				"contoso_project.priority": "n:3",
+				"contoso_project.due":      "d:2026-10-01T00:00:00Z",
+				"contoso_project.labels":   `S:["a","b"]`,
+				"acme_review.state":        "s:open",
+			},
+		}
+		search := func(fields string) map[string]any {
+			g, _ := graphWithSearchAnswer(oneMatch(entity))
+			g.schemaExtensions = schema
+			req := httptest.NewRequest(http.MethodPost, "/search/query", bytes.NewBufferString(searchQueryBody(`"fields": [`+fields+`]`)))
+			rr := httptest.NewRecorder()
+			g.SearchQuery(rr, req)
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+			var decoded struct {
+				Value []struct {
+					HitsContainers []struct {
+						Hits []struct {
+							Resource map[string]any `json:"resource"`
+						} `json:"hits"`
+					} `json:"hitsContainers"`
+				} `json:"value"`
+			}
+			dec := json.NewDecoder(rr.Body)
+			dec.UseNumber()
+			Expect(dec.Decode(&decoded)).To(Succeed())
+			return decoded.Value[0].HitsContainers[0].Hits[0].Resource
+		}
+
+		Expect(search("")).NotTo(HaveKey("contoso_project"))
+		selected := search(`"name", "contoso_project", "contoso_other"`)
+		Expect(selected).NotTo(HaveKey("acme_review"))
+		Expect(selected["contoso_project"]).To(Equal(map[string]any{
+			"status":   "reviewed",
+			"priority": json.Number("3"),
+			"due":      "2026-10-01T00:00:00Z",
+			"labels":   []any{"a", "b"},
+		}))
+		Expect(search(`"contoso_project", "acme_review"`)).To(HaveKey("acme_review"))
+	})
 
 	ginkgo.It("rejects an $expand it does not know with 400", func() {
 		req := httptest.NewRequest(http.MethodPost, "/search/query?$expand=thumbnails,permissions", bytes.NewBufferString(searchQueryBody(`"from": 0`)))

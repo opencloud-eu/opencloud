@@ -100,6 +100,7 @@ var _ = Describe("Driveitems", func() {
 			service.WithGatewaySelector(gatewaySelector),
 			service.EventsPublisher(&eventsPublisher),
 			service.WithIdentityBackend(identityBackend),
+			service.WithSchemaExtensions(testSchemaExtensions()),
 		)
 		Expect(err).ToNot(HaveOccurred())
 	})
@@ -326,6 +327,47 @@ var _ = Describe("Driveitems", func() {
 				Status: status.NewOK(ctx),
 				Infos:  []*provider.ResourceInfo{childInfo},
 			}, nil)
+		})
+
+		It("leaves the schema extensions out without $select", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/contoso_project/status": "s:reviewed",
+			}}
+			Expect(getItem(newRequest("")).AdditionalProperties).To(BeEmpty())
+		})
+
+		It("returns the schema extensions $select names, of the children too", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/contoso_project/status":   "s:reviewed",
+				"http://opencloud.eu/ns/extensions/contoso_project/priority": "n:3",
+				"http://opencloud.eu/ns/extensions/contoso_project/site":     "g:52.5,13.4",
+				// not defined, of another type than defined, not selected
+				"http://opencloud.eu/ns/extensions/contoso_project/owner": "s:alice",
+				"http://opencloud.eu/ns/extensions/contoso_project/due":   "s:soon",
+				"http://opencloud.eu/ns/extensions/acme_review/state":     "s:open",
+				"tags": "a,b",
+			}}
+			childInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/contoso_project/done":   "b:true",
+				"http://opencloud.eu/ns/extensions/contoso_project/labels": `S:["urgent","customer"]`,
+			}}
+
+			item := getItem(newRequest("?$expand=children&$select=contoso_project,contoso_unknown"))
+			Expect(item.AdditionalProperties).To(Equal(map[string]any{
+				"contoso_project": map[string]any{
+					"status":   "reviewed",
+					"priority": float64(3),
+					"site":     map[string]any{"latitude": 52.5, "longitude": 13.4},
+				},
+			}))
+			Expect(item.Children).To(HaveLen(1))
+			Expect(item.Children[0].AdditionalProperties).To(Equal(map[string]any{
+				"contoso_project": map[string]any{"done": true, "labels": []any{"urgent", "customer"}},
+			}))
+		})
+
+		It("leaves a selected schema extension out of an item without its data", func() {
+			Expect(getItem(newRequest("?$select=contoso_project")).AdditionalProperties).To(BeEmpty())
 		})
 
 		It("leaves children unset without $expand", func() {

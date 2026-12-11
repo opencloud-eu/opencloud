@@ -1551,6 +1551,7 @@ github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/nextcloud
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry
 github.com/opencloud-eu/reva/v3/pkg/ocm/storage/received
 github.com/opencloud-eu/reva/v3/pkg/ocm/user
+github.com/opencloud-eu/reva/v3/pkg/schemaextensions
 github.com/opencloud-eu/reva/v3/pkg/owncloud/ocs
 github.com/opencloud-eu/reva/v3/pkg/password
 github.com/opencloud-eu/reva/v3/pkg/permission

@@ -13,6 +13,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/capabilities"
 	"github.com/opencloud-eu/opencloud/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/pkg/schemaextensions"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	"github.com/opencloud-eu/opencloud/services/frontend/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
@@ -25,6 +26,11 @@ func FrontendConfigFromStruct(cfg *config.Config, logger log.Logger) (map[string
 		return nil, err
 	}
 	webURL.Path = path.Join(webURL.Path, "external")
+
+	schema, err := schemaextensions.Load(cfg.OCDav.SchemaExtensionsFileLocation)
+	if err != nil {
+		return nil, err
+	}
 	webOpenInAppURL := webURL.String()
 
 	passwordPolicyCfg, err := passwordPolicyConfig(cfg)
@@ -409,6 +415,7 @@ func FrontendConfigFromStruct(cfg *config.Config, logger log.Logger) (map[string
 					},
 					"url_signing_shared_secret": cfg.Commons.URLSigningSecret,
 					"machine_auth_apikey":       cfg.MachineAuthAPIKey,
+					"schema_extensions":         schema.Definitions(),
 				},
 			},
 		},

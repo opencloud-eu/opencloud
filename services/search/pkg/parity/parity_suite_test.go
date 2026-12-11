@@ -10,7 +10,14 @@ import (
 
 	"github.com/opencloud-eu/opencloud/services/search/internal/opensearchtest"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
+
+// the fixtures are built with the spec tree and read their extension
+// properties by the definitions
+func init() {
+	search.SetSchemaExtensions(paritySchema())
+}
 
 var (
 	// openSearchClient points every process at the one OpenSearch started by
