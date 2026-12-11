@@ -140,17 +140,21 @@ var _ = Describe("handleTusPost", func() {
 			}, nil)
 		}
 
-		post := func(length string) *httptest.ResponseRecorder {
+		postIfMatch := func(ifMatch, length string) *httptest.ResponseRecorder {
 			r := httptest.NewRequest(http.MethodPost, "/", nil)
 			r.Header.Set(net.HeaderTusResumable, "1.0.0")
 			r.Header.Set(net.HeaderUploadLength, length)
 			r.Header.Set(net.HeaderIfNoneMatch, "*")
+			if ifMatch != "" {
+				r.Header.Set(net.HeaderIfMatch, ifMatch)
+			}
 			rec := httptest.NewRecorder()
 
 			meta := map[string]string{"filename": "existing.txt"}
 			s.handleTusPost(context.Background(), rec, r, meta, &provider.Reference{Path: "/existing.txt"}, zerolog.Nop())
 			return rec
 		}
+		post := func(length string) *httptest.ResponseRecorder { return postIfMatch("", length) }
 
 		existing := &provider.StatResponse{
 			Status: status.NewOK(context.Background()),
@@ -190,6 +194,35 @@ var _ = Describe("handleTusPost", func() {
 			Expect(post("4").Code).To(Equal(http.StatusCreated))
 			Expect(initiated.GetIfNotExist()).To(BeTrue())
 		})
+
+		// If-Match needs the file to exist, If-None-Match: * needs it not to
+		DescribeTable("refuses the combination with If-Match",
+			func(exists bool, ifMatch, length string) {
+				if exists {
+					statReturns(existing)
+				} else {
+					statReturns(missing)
+				}
+				initiateReturns(exists)
+				touched := status.NewOK(context.Background())
+				if exists {
+					touched = status.NewAlreadyExists(context.Background(), nil, "already exists")
+				}
+				client.On("TouchFile", mock.Anything, mock.Anything).Return(&provider.TouchFileResponse{Status: touched}, nil)
+
+				Expect(postIfMatch(ifMatch, length).Code).To(Equal(http.StatusPreconditionFailed))
+				if !exists {
+					client.AssertNotCalled(GinkgoT(), "TouchFile", mock.Anything, mock.Anything)
+					client.AssertNotCalled(GinkgoT(), "InitiateFileUpload", mock.Anything, mock.Anything)
+				}
+			},
+			Entry("missing file", false, `"etag"`, "4"),
+			Entry("missing file, empty upload", false, `"etag"`, "0"),
+			Entry("missing file, If-Match: *", false, "*", "4"),
+			Entry("existing file with the matching etag", true, `"etag"`, "4"),
+			Entry("existing file with the matching etag, empty upload", true, `"etag"`, "0"),
+			Entry("existing file, If-Match: *", true, "*", "4"),
+		)
 	})
 
 	Describe("If-Match", func() {
