@@ -66,11 +66,11 @@ DateTimeRestrictionNode <-
     ) v:DateTimeValue {
         return buildDateTimeNode(k, o, v, c.text, c.pos)
     } /
-    k:Key (
+    k:Key o:(
         OperatorEqualNode /
         OperatorColonNode
     ) v:NaturalLanguageDateTimeValue {
-        return buildNaturalLanguageDateTimeNodes(k, v, c.text, c.pos)
+        return buildNaturalLanguageDateTimeNode(k, o, v, c.text, c.pos)
     }
 
 NumberRestrictionNode <-

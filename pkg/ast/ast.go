@@ -62,6 +62,9 @@ type DateTimeNode struct {
 	Key      string
 	Operator *OperatorNode
 	Value    time.Time
+	// Until is the inclusive end of a ":" or "=" restriction, which spans
+	// from Value to Until; the other operators leave it zero.
+	Until time.Time
 }
 
 // NumberNode represents a numeric value

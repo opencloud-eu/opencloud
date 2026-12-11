@@ -249,6 +249,8 @@ func dateTimeNodeQuery(node *ast.DateTimeNode) (osu.Builder, error) {
 		return query.Lt(node.Value), nil
 	case "<=":
 		return query.Lte(node.Value), nil
+	case ":", "=":
+		return query.Gte(node.Value).Lte(node.Until), nil
 	}
 
 	return nil, fmt.Errorf("unsupported operator %s for date time node: %w", node.Operator.Value, ErrUnsupportedNodeType)

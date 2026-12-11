@@ -1,7 +1,9 @@
 package kql
 
 import (
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 )
@@ -95,13 +97,24 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 		return nil, err
 	}
 
-	return &ast.DateTimeNode{
+	node := &ast.DateTimeNode{
 		Base:     b,
 		Key:      key,
 		Operator: operator,
 		Value:    value,
-	}, nil
+	}
+
+	if operator.Value == ":" || operator.Value == "=" {
+		node.Until = value
+		if raw, _ := toString(v); fullDate.MatchString(raw) {
+			node.Until = value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+		}
+	}
+
+	return node, nil
 }
+
+var fullDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, error) {
 	b, err := base(text, pos)
@@ -132,8 +145,13 @@ func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, e
 	}, nil
 }
 
-func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]ast.Node, error) {
+func buildNaturalLanguageDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNode, error) {
 	b, err := base(text, pos)
+	if err != nil {
+		return nil, err
+	}
+
+	operator, err := toNode[*ast.OperatorNode](o)
 	if err != nil {
 		return nil, err
 	}
@@ -148,22 +166,13 @@ func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]a
 		return nil, err
 	}
 
-	return []ast.Node{
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *from,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: ">="},
-		},
-		&ast.OperatorNode{Value: BoolAND},
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *to,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: "<="},
-		},
+	return &ast.DateTimeNode{
+		Base:     b,
+		Key:      key,
+		Operator: operator,
+		Value:    *from,
+		Until:    *to,
 	}, nil
-
 }
 
 func buildBooleanNode(k, v any, text []byte, pos position) (*ast.BooleanNode, error) {
