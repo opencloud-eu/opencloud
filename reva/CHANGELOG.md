@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(publicshare): cancel the stat budget when the deadline has passed [[#1142](https://github.com/opencloud-eu/reva/pull/1142)]
 - fix(publicshares): drop outdated in-memory attempts of unused public links [[#1152](https://github.com/opencloud-eu/reva/pull/1152)]
 - fix(publicshares): count every wrong password of a public link [[#1150](https://github.com/opencloud-eu/reva/pull/1150)]
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
