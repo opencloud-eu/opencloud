@@ -6,6 +6,13 @@
 
 @IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
+### 📈 Enhancement
+
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
+
 ### 🐛 Bug Fixes
 
 - fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
@@ -24,12 +31,6 @@
 - test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
 - test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
 - test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
-
-### 📈 Enhancement
-
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
