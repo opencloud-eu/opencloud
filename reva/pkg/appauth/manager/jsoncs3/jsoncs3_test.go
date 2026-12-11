@@ -3,12 +3,14 @@ package jsoncs3_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/alexedwards/argon2id"
 	apppb "github.com/cs3org/go-cs3apis/cs3/auth/applications/v1beta1"
 	authpb "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
+	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
@@ -382,6 +384,110 @@ var _ = Describe("Jsoncs3", func() {
 
 				_, err = manager.GetAppPassword(ctx, &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}, "password")
 				Expect(err).Should(MatchError(errtypes.NotFound("password not found")))
+			})
+		})
+		Describe("Expired app passwords", func() {
+			var (
+				passwords  map[string]*apppb.AppPassword
+				uploadedPw map[string]*apppb.AppPassword
+				// cheap parameters, the tests hash many passwords
+				params = &argon2id.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}
+			)
+			hashFor := func(password string) string {
+				hash, err := argon2id.CreateHash(password, params)
+				Expect(err).ToNot(HaveOccurred())
+				return hash
+			}
+			expired := func() *typespb.Timestamp { return utils.TimeToTS(time.Now().Add(-time.Hour)) }
+			stored := func() {
+				content, err := json.Marshal(passwords)
+				Expect(err).ToNot(HaveOccurred())
+				md.EXPECT().Download(mock.Anything, mock.Anything).Return(&metadata.DownloadResponse{Content: content}, nil)
+			}
+			expectUpload := func() {
+				md.EXPECT().Upload(
+					mock.Anything,
+					mock.MatchedBy(func(req metadata.UploadRequest) bool {
+						uploadedPw = map[string]*apppb.AppPassword{}
+						return req.Path == testUserID+".json" && json.Unmarshal(req.Content, &uploadedPw) == nil
+					}),
+				).Return(nil, nil).Once()
+			}
+			BeforeEach(func() {
+				uploadedPw = nil
+				passwords = map[string]*apppb.AppPassword{
+					"valid-id":   {Password: hashFor("valid"), Utime: utils.TSNow(), Expiration: utils.TimeToTS(time.Now().Add(time.Hour))},
+					"forever-id": {Password: hashFor("forever"), Utime: utils.TSNow()},
+				}
+			})
+
+			It("are skipped when looking up an app password", func() {
+				// The same password as the valid one: if an expired app password
+				// was compared first, it would match and the lookup would fail.
+				for i := range 50 {
+					passwords[fmt.Sprintf("expired-id-%d", i)] = &apppb.AppPassword{Password: hashFor("valid"), Utime: utils.TSNow(), Expiration: expired()}
+				}
+				stored()
+				pw, err := manager.GetAppPassword(ctx, &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}, "valid")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(pw.Password).To(Equal("valid-id"))
+			})
+			It("are not accepted", func() {
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				_, err := manager.GetAppPassword(ctx, &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}, "expired")
+				Expect(err).To(MatchError(errtypes.NotFound("password not found")))
+			})
+			It("are removed when the last use of an app password is written", func() {
+				passwords["valid-id"].Utime = utils.TimeToTS(time.Now().Add(-time.Hour))
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				expectUpload()
+				_, err := manager.GetAppPassword(ctx, &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}, "valid")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(uploadedPw).To(HaveLen(2))
+				Expect(uploadedPw).To(HaveKey("valid-id"))
+				Expect(uploadedPw).To(HaveKey("forever-id"))
+			})
+			It("are kept when nothing else is written", func() {
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				// no upload expected
+				_, err := manager.GetAppPassword(ctx, &user.UserId{OpaqueId: testUserID, Idp: testUserIDP}, "valid")
+				Expect(err).ToNot(HaveOccurred())
+			})
+			It("are removed when an app password is created", func() {
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				expectUpload()
+				_, err := manager.GenerateAppPassword(ctx, scopes, "new", utils.TimeToTS(time.Now().Add(time.Hour)))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(uploadedPw).To(HaveLen(3))
+				Expect(uploadedPw).ToNot(HaveKey("expired-id"))
+			})
+			It("are removed when an app password is invalidated", func() {
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				expectUpload()
+				Expect(manager.InvalidateAppPassword(ctx, "forever-id")).To(Succeed())
+				Expect(uploadedPw).To(HaveLen(1))
+				Expect(uploadedPw).To(HaveKey("valid-id"))
+			})
+			It("are not listed", func() {
+				passwords["expired-id"] = &apppb.AppPassword{Password: hashFor("expired"), Utime: utils.TSNow(), Expiration: expired()}
+				stored()
+				// no upload expected
+				res, err := manager.ListAppPasswords(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				ids := []string{}
+				for _, pw := range res {
+					ids = append(ids, pw.GetPassword())
+				}
+				Expect(ids).To(ConsistOf("valid-id", "forever-id"))
+			})
+			It("can't be created", func() {
+				_, err := manager.GenerateAppPassword(ctx, scopes, "new", expired())
+				Expect(err).To(MatchError(errtypes.BadRequest("the expiration of an app password must be in the future")))
 			})
 		})
 		Describe("ListAppPasswords", func() {
