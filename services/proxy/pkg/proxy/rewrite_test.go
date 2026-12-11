@@ -98,9 +98,12 @@ func TestRewriteRemoteUserHeaderIsRouteLocal(t *testing.T) {
 		},
 	}}
 	selector := &config.PolicySelector{Static: &config.StaticSelectorConf{Policy: "default"}}
-	route := router.Middleware(nil, selector, policies, func(*http.Request) {
+	route, err := router.Middleware(nil, selector, policies, func(*http.Request) {
 		t.Error("routing failed")
 	}, log.NopLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		name      string

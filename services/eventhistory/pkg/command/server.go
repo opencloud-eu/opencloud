@@ -90,7 +90,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
-				service := grpc.NewService(
+				service, err := grpc.NewService(
 					grpc.Logger(logger),
 					grpc.Context(ctx),
 					grpc.Config(cfg),
@@ -100,6 +100,9 @@ func Server(cfg *config.Config) *cobra.Command {
 					grpc.Metrics(m),
 					grpc.TraceProvider(traceProvider),
 				)
+				if err != nil {
+					return err
+				}
 
 				if err := ehsvc.RegisterEventHistoryServiceHandler(service.Server(), eh); err != nil {
 					return err

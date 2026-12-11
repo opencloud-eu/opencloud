@@ -66,7 +66,7 @@ func CreateIdentityBackends(name string, cfg *config.Config, logger *log.Logger,
 			if err := ocldap.WaitForCA(*logger,
 				cfg.Identity.LDAP.Insecure,
 				cfg.Identity.LDAP.CACert); err != nil {
-				logger.Fatal().Err(err).Msg("The configured LDAP CA cert does not exist")
+				return nil, nil, fmt.Errorf("the configured LDAP CA cert does not exist: %w", err)
 			}
 			if tlsConf == nil {
 				tlsConf = &tls.Config{

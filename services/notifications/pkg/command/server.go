@@ -127,7 +127,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				pool.WithTracerProvider(traceProvider),
 			)
 			if err != nil {
-				logger.Fatal().Err(err).Str("addr", cfg.Notifications.RevaGateway).Msg("could not get reva gateway selector")
+				return fmt.Errorf("could not get reva gateway selector %s: %w", cfg.Notifications.RevaGateway, err)
 			}
 			valueService := settingssvc.NewValueService("eu.opencloud.api.settings", grpcClient)
 			historyClient := ehsvc.NewEventHistoryService("eu.opencloud.api.eventhistory", grpcClient)

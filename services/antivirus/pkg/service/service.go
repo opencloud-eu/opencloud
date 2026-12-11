@@ -137,6 +137,11 @@ func (av Antivirus) Run() error {
 		return err
 	}
 
+	// the first worker to hit an unrecoverable error stops the others and
+	// Run returns that error
+	var fatalErr error
+	var fatalOnce sync.Once
+
 	wg := sync.WaitGroup{}
 	for range av.config.Workers {
 		wg.Go(func() {
@@ -152,12 +157,13 @@ func (av Antivirus) Run() error {
 					err := av.processEvent(e, natsStream)
 					if err != nil {
 						switch {
-						case errors.Is(err, ErrFatal):
-							av.log.Fatal().Err(err).Msg("fatal error - exiting")
 						case errors.Is(err, ErrEvent):
 							av.log.Error().Err(err).Msg("continuing")
 						default:
-							av.log.Fatal().Err(err).Msg("unknown error - exiting")
+							av.log.Error().Err(err).Msg("stopping")
+							fatalOnce.Do(func() { fatalErr = err })
+							av.Close()
+							break EventLoop
 						}
 					}
 
@@ -173,7 +179,7 @@ func (av Antivirus) Run() error {
 
 	wg.Wait()
 
-	return nil
+	return fatalErr
 }
 
 func (av Antivirus) Close() {
@@ -207,7 +213,7 @@ func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
 				ResourceID:  ev.ResourceID,
 			},
 		}); err != nil {
-			av.log.Fatal().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events - exiting")
+			av.log.Error().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events")
 			return fmt.Errorf("%w: cannot publish events", ErrFatal)
 		}
 		return fmt.Errorf("%w: no actual virus scan performed", ErrEvent)
@@ -251,7 +257,7 @@ func (av Antivirus) processEvent(e events.Event, s events.Publisher) error {
 			ErrorMsg:    errmsg,
 		},
 	}); err != nil {
-		av.log.Fatal().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events - exiting")
+		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Interface("resourceID", ev.ResourceID).Msg("cannot publish events")
 		return fmt.Errorf("%w: %s", ErrFatal, err)
 	}
 	return nil

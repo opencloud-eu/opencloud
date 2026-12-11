@@ -54,7 +54,11 @@ func NewMDC(s *Store) error {
 	case "unit":
 		mdc = &MockedMetadataClient{data: make(map[string][]byte)}
 	case "integration":
-		mdc = NewMetadataClient(defaults.DefaultConfig().Metadata)
+		var err error
+		mdc, err = NewMetadataClient(defaults.DefaultConfig().Metadata)
+		if err != nil {
+			return err
+		}
 	}
 	return s.initMetadataClient(mdc)
 }

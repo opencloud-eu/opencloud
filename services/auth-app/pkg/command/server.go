@@ -86,7 +86,7 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			tm, err := pool.StringToTLSMode(cfg.GRPCClientTLS.Mode)
@@ -124,7 +124,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					http.TracerProvider(traceProvider),
 				)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("failed to initialize http server")
+					return fmt.Errorf("failed to initialize http server: %w", err)
 				}
 
 				gr.Add(runner.NewGoMicroHttpServerRunner("auth-app_http", server))

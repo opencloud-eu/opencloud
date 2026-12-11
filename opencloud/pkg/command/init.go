@@ -3,7 +3,6 @@ package command
 import (
 	"bufio"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -40,7 +39,7 @@ func InitCommand(_ *config.Config) *cobra.Command {
 			adminPasswordFlag := viper.GetString("admin-password")
 			err := ocinit.CreateConfig(insecure, forceOverwriteFlag, diffFlag, configPathFlag, adminPasswordFlag, quietFlag)
 			if err != nil {
-				log.Fatalf("Could not create config: %s", err)
+				return fmt.Errorf("could not create config: %w", err)
 			}
 			return nil
 		},
