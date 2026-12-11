@@ -21,7 +21,7 @@ var _ MappedNullable = &SortProperty{}
 
 // SortProperty Indicates the order to sort search results in. Follows the [MS Graph sortProperty](https://learn.microsoft.com/en-us/graph/api/resources/sortproperty) resource type. 
 type SortProperty struct {
-	// The name of the property to sort the search results by. Required.  Sortable are the scalar search fields of the search hit's resource: `name`, `size`, `lastModifiedDateTime`, `mimeType` and the scalar facet properties such as `photo.takenDateTime`, `photo.iso`, `audio.artist`, `audio.year` or `image.width`. Strings sort lexicographically, numbers and dates by value. Multivalued properties (e.g. `@libre.graph.tags`) and unknown properties are rejected with `invalidRequest`. 
+	// The name of the property to sort the search results by. Required.  Sortable are the scalar search fields of the search hit's resource: `name`, `size`, `lastModifiedDateTime`, `mimeType` and the scalar facet properties such as `photo.takenDateTime`, `photo.iso`, `audio.artist`, `audio.year` or `image.width`, and the scalar properties of a schema extension such as `contoso_project.priority`. Strings sort lexicographically, numbers and dates by value. Multivalued properties (e.g. `@libre.graph.tags`) and unknown properties are rejected with `invalidRequest`. 
 	Name string `json:"name"`
 	// Set to `true` to specify the sort order as descending. Optional, defaults to `false` (ascending). 
 	IsDescending *bool `json:"isDescending,omitempty"`
