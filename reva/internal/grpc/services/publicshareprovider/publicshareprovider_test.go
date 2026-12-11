@@ -307,7 +307,17 @@ var _ = Describe("PublicShareProvider", func() {
 			req := &link.CreatePublicShareRequest{}
 
 			res, err := provider.CreatePublicShare(ctx, req)
-			Expect(err).To(HaveOccurred())
+			// an error would make gRPC drop the response with its status
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_INTERNAL))
+			Expect(res.GetStatus().GetMessage()).To(Equal("failed check user permission to write public link"))
+		})
+
+		It("fails when the permission check of the user role fails", func() {
+			checkPermissionResponse.Status.Code = rpc.Code_CODE_INTERNAL
+
+			res, err := provider.CreatePublicShare(ctx, &link.CreatePublicShareRequest{})
+			Expect(err).ToNot(HaveOccurred())
 			Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_INTERNAL))
 			Expect(res.GetStatus().GetMessage()).To(Equal("failed check user permission to write public link"))
 		})
@@ -1486,6 +1496,38 @@ var _ = Describe("PublicShareProvider", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_PERMISSION_DENIED))
 				Expect(res.GetStatus().GetMessage()).To(Equal("no permission to update public share"))
+			})
+			It("fails when the permission check of the user role fails and the user is not the creator", func() {
+				checkPermissionResponse.Status.Code = rpc.Code_CODE_INTERNAL
+				gatewayClient.
+					EXPECT().
+					CheckPermission(mock.Anything, mock.Anything).
+					Return(checkPermissionResponse, nil)
+
+				existingLink.Creator = &userpb.UserId{
+					OpaqueId: "admin",
+				}
+				gatewayClient.
+					EXPECT().
+					Stat(mock.Anything, mock.Anything).
+					Unset()
+
+				req := &link.UpdatePublicShareRequest{
+					Update: &link.UpdatePublicShareRequest_Update{
+						Type: link.UpdatePublicShareRequest_Update_TYPE_PERMISSIONS,
+						Grant: &link.Grant{
+							Permissions: &link.PublicSharePermissions{
+								Permissions: linkPermissions,
+							},
+						},
+					},
+				}
+
+				res, err := provider.UpdatePublicShare(ctx, req)
+				// an error would make gRPC drop the response with its status
+				Expect(err).ToNot(HaveOccurred())
+				Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_INTERNAL))
+				Expect(res.GetStatus().GetMessage()).To(Equal("error checking permission to write public share"))
 			})
 			It("fails when the user is not the creator and has no manager or owner permissions", func() {
 				existingLink.Creator = &userpb.UserId{
