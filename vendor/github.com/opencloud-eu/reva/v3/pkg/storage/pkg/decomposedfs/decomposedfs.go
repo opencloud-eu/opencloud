@@ -24,6 +24,7 @@ package decomposedfs
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -345,8 +346,12 @@ func (fs *Decomposedfs) WithDisabledSpaces() storage.FS {
 
 // Shutdown shuts down the storage
 func (fs *Decomposedfs) Shutdown(ctx context.Context) error {
+	// stop the background work of the tree first, e.g. the posix watcher, whose assimilation can create revisions, so
+	// that it picks up no new changes. An assimilation that is already running may still create a revision after the
+	// revision cleanup has stopped: its cleanup then waits for the next change of the node.
+	treeErr := fs.tp.Shutdown(ctx)
 	// stop the background revision cleanup workers, see revisioncleanup.Service.Shutdown
-	return fs.revisionsCleanup.Shutdown(ctx)
+	return stderrors.Join(treeErr, fs.revisionsCleanup.Shutdown(ctx))
 }
 
 // Capabilities declares decomposedfs fully writeable, stated explicitly so it is

@@ -1355,7 +1355,7 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.1.0
+# github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78
 ## explicit; go 1.26.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
@@ -1844,19 +1844,6 @@ github.com/rwcarlsen/goexif/tiff
 # github.com/sagikazarmark/locafero v0.11.0
 ## explicit; go 1.23.0
 github.com/sagikazarmark/locafero
-# github.com/samber/lo v1.53.0
-## explicit; go 1.18
-github.com/samber/lo
-github.com/samber/lo/internal/constraints
-github.com/samber/lo/internal/xrand
-github.com/samber/lo/internal/xtime
-github.com/samber/lo/mutable
-# github.com/samber/slog-common v0.21.0
-## explicit; go 1.21
-github.com/samber/slog-common
-# github.com/samber/slog-zerolog/v2 v2.9.2
-## explicit; go 1.21
-github.com/samber/slog-zerolog/v2
 # github.com/segmentio/asm v1.2.1
 ## explicit; go 1.18
 github.com/segmentio/asm/base64
