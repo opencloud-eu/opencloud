@@ -23,9 +23,13 @@ var _ search.BatchOperator = (*Batch)(nil) // ensure Batch implements BatchOpera
 const maxBatchBytes = 16 * 1024 * 1024
 
 type Batch struct {
-	batch    *bleve.Batch
-	index    bleve.Index
-	size     int
+	batch *bleve.Batch
+	index bleve.Index
+	size  int
+	// bytes is the document data the batch holds. The batch of bleve only
+	// counts what it maps itself, and a document with extension fields is
+	// built here.
+	bytes    uint64
 	maxBytes uint64
 	log      log.Logger
 }
@@ -53,18 +57,22 @@ func (b *Batch) Upsert(id string, r search.Resource) error {
 // type-specific adaptations via the mapping package) and appends it to the
 // batch under id.
 func (b *Batch) indexResource(id string, r search.Resource) error {
-	doc, err := prepareDocument(r)
+	doc, err := newDocument(b.index.Mapping(), id, r)
 	if err != nil {
 		return err
 	}
 	// push first if r would overflow the batch, so a batch holds at most
 	// maxBytes or a single larger document
-	if b.batch.Size() > 0 && b.batch.TotalDocsSize()+uint64(len(r.Content)) > b.maxBytes {
+	if b.batch.Size() > 0 && b.bytes+uint64(len(r.Content)) > b.maxBytes {
 		if err := b.Push(); err != nil {
 			return err
 		}
 	}
-	return b.batch.Index(id, doc)
+	if err := b.batch.IndexAdvanced(doc); err != nil {
+		return err
+	}
+	b.bytes += uint64(doc.Size() + len(id))
+	return nil
 }
 
 // prepareDocument is what every write of a resource indexes: the prepared
@@ -178,7 +186,7 @@ func (b *Batch) pushing(fn func(*search.Resource) error) func(*search.Resource) 
 
 // full reports whether the batch holds enough documents or enough data to be pushed
 func (b *Batch) full() bool {
-	return b.batch.Size() >= b.size || b.batch.TotalDocsSize() >= b.maxBytes
+	return b.batch.Size() >= b.size || b.bytes >= b.maxBytes
 }
 
 func (b *Batch) Push() error {
@@ -191,6 +199,7 @@ func (b *Batch) Push() error {
 	}
 
 	b.batch.Reset()
+	b.bytes = 0
 
 	return nil
 }

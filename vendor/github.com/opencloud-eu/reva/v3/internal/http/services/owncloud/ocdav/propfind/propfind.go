@@ -47,6 +47,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/conversions"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/reva/v3/pkg/openextensions"
 	"github.com/opencloud-eu/reva/v3/pkg/publicshare"
 	rstatus "github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
@@ -1763,7 +1764,14 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 				} else if amd := k.GetMetadata(); amd == nil {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				} else if v, ok := amd[metadataKeyOf(&pf.Prop[i])]; ok && v != "" {
-					appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, v))
+					if !prop.IsExtension(pf.Prop[i].Space) {
+						appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, v))
+					} else if value, err := openextensions.Decode(v); err == nil {
+						appendToOK(prop.ExtensionProperty(pf.Prop[i].Space, pf.Prop[i].Local, value))
+					} else {
+						// a value without a known type is not readable
+						appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
+					}
 				} else {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				}

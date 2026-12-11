@@ -30,6 +30,44 @@
           }
         ]
       },
+      "ExtensionValues": {
+        "enabled": true,
+        "dynamic": true,
+        "fields": [
+          {
+            "type": "text",
+            "analyzer": "keyword",
+            "store": true,
+            "index": true,
+            "include_term_vectors": true,
+            "docvalues": true
+          }
+        ]
+      },
+      "ExtensionValues_lowercase": {
+        "enabled": true,
+        "dynamic": true,
+        "fields": [
+          {
+            "type": "text",
+            "analyzer": "keyword",
+            "index": true,
+            "include_term_vectors": true
+          }
+        ]
+      },
+      "ExtensionValues_words": {
+        "enabled": true,
+        "dynamic": true,
+        "fields": [
+          {
+            "type": "text",
+            "analyzer": "words",
+            "index": true,
+            "include_term_vectors": true
+          }
+        ]
+      },
       "ExtractionFailure": {
         "enabled": true,
         "dynamic": true,

@@ -474,6 +474,68 @@ Fixtures:
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
 
+### openextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `list.txt`, ID = 1$1!list.txt
+- `date.txt`, ID = 1$1!date.txt
+- `later.txt`, ID = 1$1!later.txt
+- `Alt.txt`, ID = 1$1!Alt.txt
+- `hoch.txt`, ID = 1$1!hoch.txt
+- `flag.txt`, ID = 1$1!flag.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| OPENEXTENSIONS-01 | `extensions.com.example.project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | `extensions.com.example.project.status:REVIEWED` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-03 | `extensions.com.example.project.status=Reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | `extensions.com.example.project.status:rev*` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | `extensions.com.example.project.Status:other` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-06 | `extensions.com.example.project.Status:reviewed` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-07 | `extensions.com.Example.project.status:draft` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-08 | `EXTENSIONS.com.example.project.status:draft` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-09 | `extensions.org.other-app.x2.status:reviewed` | d.txt | d.txt | d.txt | ✅ |
+| OPENEXTENSIONS-10 | `extensions.com.example.project.priority>5` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-11 | `extensions.com.example.project.priority<=3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-12 | `extensions.com.example.project.due>2026-12-31` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-13 | `extensions.com.example.project.due<2026-12-31` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-14 | `extensions.com.example.project.priority:3` | a.txt, f.txt | a.txt, f.txt | a.txt, f.txt | ✅ |
+| OPENEXTENSIONS-15 | `extensions.com.example.project.status:3` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-16 | `extensions.com.example.project.done:true` | a.txt, f.txt | a.txt, f.txt | a.txt, f.txt | ✅ |
+| OPENEXTENSIONS-17 | `extensions.com.example.project.due:2026*` | f.txt | f.txt | f.txt | ✅ |
+| OPENEXTENSIONS-18 | `extensions.com.example.project.p...ple.project.status:draft` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-19 | `extensions.com.example.project.p....project.status:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-20 | `extensions.com.example.project.p...ple.project.status:draft` | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | a.txt, b.txt, f.txt | ✅ |
+| OPENEXTENSIONS-21 | `NOT extensions.com.example.project.status:draft` | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | a.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, … +1 more | ✅ |
+| OPENEXTENSIONS-22 | `name:a.txt AND extensions.com.example.project.priority<5` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-23 | `extensions.com.example.project.unknown:reviewed` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-24 | `extensions.status:reviewed` | bad request | bad request | bad request | ✅ |
+| OPENEXTENSIONS-43 | `extensions.com.example.project.due-date:x` | bad request | bad request | bad request | ✅ |
+| OPENEXTENSIONS-44 | `name:a.txt AND extensions.project.status>3` | bad request | bad request | bad request | ✅ |
+| OPENEXTENSIONS-45 | `extensions.status:(a OR b)` | bad request | bad request | bad request | ✅ |
+| OPENEXTENSIONS-25 | `extensions:reviewed` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-26 | `extensions:bauantrag` | g.txt | g.txt | g.txt | ✅ |
+| OPENEXTENSIONS-27 | `extensions:"Bauantrag Müller"` | g.txt | g.txt | g.txt | ✅ |
+| OPENEXTENSIONS-28 | `extensions:3` | c.txt | c.txt | c.txt | ✅ |
+| OPENEXTENSIONS-29 | `extensions:draft` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-30 | `extensions.com.example.project.labels:urgent` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-31 | `extensions.com.example.project.labels:customer` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-32 | `extensions.com.example.project.labels:cust*` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-33 | `extensions.com.example.project.sizes>7` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-34 | `extensions.com.example.project.sizes:5` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-35 | `extensions.com.example.project.sizes>10` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-36 | `extensions.com.example.project.dates>2027-06-01` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-37 | `extensions.com.example.project.flags:false` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-38 | `extensions:customer` | h.txt | h.txt | h.txt | ✅ |
+| OPENEXTENSIONS-39 | `extensions.com.example.project.s...stance(52.5, 13.4, 50km)` | i.txt | i.txt | i.txt | ✅ |
+| OPENEXTENSIONS-40 | `extensions.com.example.project.site:geo.bbox(-40, 140, -30, 160)` | j.txt | j.txt | j.txt | ✅ |
+| OPENEXTENSIONS-41 | `extensions.com.example.project.s...nce(-33.9, 151.2, 50km))` | i.txt, j.txt | i.txt, j.txt | i.txt, j.txt | ✅ |
+| OPENEXTENSIONS-42 | `extensions.com.example.project.s...stance(52.5, 13.4, 50km)` | no match | no match | no match | ✅ |
+
 ### photo
 
 Fixtures:
@@ -842,6 +904,47 @@ Fixtures:
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*added*"` | added.pdf | added.pdf | added.pdf | ✅ |
 | BATCH-05 | keeps what another batch holds out of its push, then `name:"*other*"` | no match | no match | no match | ✅ |
 
+### openextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `list.txt`, ID = 1$1!list.txt
+- `date.txt`, ID = 1$1!date.txt
+- `later.txt`, ID = 1$1!later.txt
+- `Alt.txt`, ID = 1$1!Alt.txt
+- `hoch.txt`, ID = 1$1!hoch.txt
+- `flag.txt`, ID = 1$1!flag.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions.com.example.project.priority:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-01 | a property written with another type loses the old one, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions.com.example.project.priority:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions:hoch` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-02 | a metadata update with another type loses the old one too, then `tag:old` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions.com.example.project.priority>2` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions.com.example.project.priority:3` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `extensions:akte` | no match | no match | no match | ✅ |
+| OPENEXTENSIONS-03 | a metadata update can take the last property away, then `name:a.txt` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions.com.example.project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions.com.example.project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-04 | a tag update keeps the extensions, then `tag:new` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions.com.example.project.priority>2` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions.com.example.project.priority:3` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-05 | delete and restore keep the extensions, then `extensions:akte` | a.txt | a.txt | a.txt | ✅ |
+| OPENEXTENSIONS-06 | a move keeps the extensions, then `extensions.com.example.project.priority>2` | b.txt | b.txt | b.txt | ✅ |
+| OPENEXTENSIONS-06 | a move keeps the extensions, then `extensions:akte` | b.txt | b.txt | b.txt | ✅ |
+
 ## Response
 
 ### entity
@@ -1001,6 +1104,30 @@ Fixtures:
 | AGG-58 | `mediatype:image` reads `filtered to the last cell, which keeps its edges at 90 and 180` | north-east-corner.jpg | north-east-corner.jpg | north-east-corner.jpg | ✅ |
 | AGG-56 | `mediatype:image` reads `filtered to a key that is no geohash` | bad request | bad request | bad request | ✅ |
 
+### openextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `list.txt`, ID = 1$1!list.txt
+- `date.txt`, ID = 1$1!date.txt
+- `later.txt`, ID = 1$1!later.txt
+- `Alt.txt`, ID = 1$1!Alt.txt
+- `hoch.txt`, ID = 1$1!hoch.txt
+- `flag.txt`, ID = 1$1!flag.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| AGG-60 | `mediatype:application/pdf` reads `term buckets on the strings of an extension property` | Extensions... draft=2, Extensions...viewed=2 | Extensions... draft=2, Extensions...viewed=2 | Extensions... draft=2, Extensions...viewed=2 | ✅ |
+| AGG-61 | `mediatype:application/pdf` reads `term buckets on a list count every value` | Extensions...stomer=1, Extensions...urgent=2 | Extensions...stomer=1, Extensions...urgent=2 | Extensions...stomer=1, Extensions...urgent=2 | ✅ |
+| AGG-62 | `mediatype:application/pdf` reads `metrics run on the numbers of the property, the string takes no part` | Extensions... count=3, Extensions..._n max=7, Extensions..._n min=1 | Extensions... count=3, Extensions..._n max=7, Extensions..._n min=1 | Extensions... count=3, Extensions..._n max=7, Extensions..._n min=1 | ✅ |
+| AGG-63 | `mediatype:application/pdf` reads `numeric ranges run on the numbers` | Extensions..._n ..5=2, Extensions..._n 5..=1 | Extensions..._n ..5=2, Extensions..._n 5..=1 | Extensions..._n ..5=2, Extensions..._n 5..=1 | ✅ |
+| AGG-64 | `mediatype:application/pdf` reads `date ranges run on the dates` | Extensions...00:00Z=2, Extensions...:00Z..=1 | Extensions...00:00Z=2, Extensions...:00Z..=1 | Extensions...00:00Z=2, Extensions...:00Z..=1 | ✅ |
+| AGG-65 | `mediatype:application/pdf` reads `metrics nested in the buckets of another extension property` | Extensions... draft=2, Extensions..._n max=4, Extensions..._n max=7, Extensions...viewed=2 | Extensions... draft=2, Extensions..._n max=4, Extensions..._n max=7, Extensions...viewed=2 | Extensions... draft=2, Extensions..._n max=4, Extensions..._n max=7, Extensions...viewed=2 | ✅ |
+| AGG-66 | `mediatype:application/pdf` reads `a property no file has: no buckets, no value` | Extensions...max none | Extensions...max none | Extensions...max none | ✅ |
+
 ## Sorting
 
 ### sorting
@@ -1031,3 +1158,25 @@ Fixtures:
 | SORT-09 | `mediatype:image` reads `earliest photo first, a file without a date still last` | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | y.jpg, x.jpg, z.jpg | ✅ |
 | SORT-10 | `mediatype:audio` reads `a field with several values is not sortable` | bad request | bad request | bad request | ✅ |
 | SORT-11 | `mediatype:audio` reads `an unknown field is not sortable` | bad request | bad request | bad request | ✅ |
+
+### openextensions
+
+Fixtures:
+
+- `three.txt`, ID = 1$1!three.txt
+- `ten.txt`, ID = 1$1!ten.txt
+- `list.txt`, ID = 1$1!list.txt
+- `date.txt`, ID = 1$1!date.txt
+- `later.txt`, ID = 1$1!later.txt
+- `Alt.txt`, ID = 1$1!Alt.txt
+- `hoch.txt`, ID = 1$1!hoch.txt
+- `flag.txt`, ID = 1$1!flag.txt
+- `none.txt`, ID = 1$1!none.txt
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SORT-12 | `name:"*.txt"` reads `an extension property: numbers, dates, strings, booleans, a file without it last; a list by its smallest value` | list.txt, three.txt, ten.txt, date.txt, later.txt, Alt.txt, hoch.txt, flag.txt, none.txt | list.txt, three.txt, ten.txt, date.txt, later.txt, Alt.txt, hoch.txt, flag.txt, none.txt | list.txt, three.txt, ten.txt, date.txt, later.txt, Alt.txt, hoch.txt, flag.txt, none.txt | ✅ |
+| SORT-13 | `name:"*.txt"` reads `descending: the types keep their order, the values turn around, a list by its largest value` | list.txt, ten.txt, three.txt, later.txt, date.txt, hoch.txt, Alt.txt, flag.txt, none.txt | list.txt, ten.txt, three.txt, later.txt, date.txt, hoch.txt, Alt.txt, flag.txt, none.txt | list.txt, ten.txt, three.txt, later.txt, date.txt, hoch.txt, Alt.txt, flag.txt, none.txt | ✅ |
+| SORT-14 | `extensions.com.example.project.priority>2` reads `with a range on the property only its numbers are left to sort` | list.txt, ten.txt, three.txt | list.txt, ten.txt, three.txt | list.txt, ten.txt, three.txt | ✅ |
+| SORT-15 | `name:"*.txt"` reads `a property no file has sorts nothing, the next field decides` | Alt.txt, date.txt, flag.txt, hoch.txt, later.txt, list.txt, none.txt, ten.txt, three.txt | Alt.txt, date.txt, flag.txt, hoch.txt, later.txt, list.txt, none.txt, ten.txt, three.txt | Alt.txt, date.txt, flag.txt, hoch.txt, later.txt, list.txt, none.txt, ten.txt, three.txt | ✅ |
+| SORT-16 | `name:"*.txt"` reads `a name that is no extension property is not sortable` | bad request | bad request | bad request | ✅ |
