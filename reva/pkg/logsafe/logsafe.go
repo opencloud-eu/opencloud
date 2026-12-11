@@ -12,6 +12,7 @@ package logsafe
 
 import (
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -57,7 +58,7 @@ var secretQueryParameters = []string{
 // s must be escaped, as in a URL. If s can't be parsed, its query is left out.
 // For a path that isn't escaped, such as url.URL.Path, use Path.
 func URL(s string) string {
-	u, err := url.Parse(s)
+	u, err := parseURL(s)
 	if err != nil {
 		p, _, _ := strings.Cut(s, "?")
 		return redactPath(p)
@@ -103,6 +104,16 @@ func Query(q string) string {
 	return redactQuery(q)
 }
 
+// parseURL parses s like url.Parse, except that a leading "//" starts a path,
+// as in a request URI, not a host: the routers take "//dav/public-files/..."
+// as a path too.
+func parseURL(s string) (*url.URL, error) {
+	if strings.HasPrefix(s, "//") {
+		return url.ParseRequestURI(s)
+	}
+	return url.Parse(s)
+}
+
 // escapePath escapes the segments of p, an unescaped path, except for
 // Redacted, which url.URL would escape otherwise.
 func escapePath(p string) string {
@@ -115,7 +126,33 @@ func escapePath(p string) string {
 	return strings.Join(segments, "/")
 }
 
+// redactPath redacts the secrets in p. The routers clean the path before they
+// route it, so a token behind e.g. "//" or "/./" reaches the public link
+// handlers all the same: if the cleaned path holds a secret, take the cleaned
+// path, even if that loses the original form of p.
 func redactPath(p string) string {
+	if cleaned := cleanPath(p); cleaned != p {
+		if redacted := redactCleanPath(cleaned); redacted != cleaned {
+			return redacted
+		}
+	}
+	return redactCleanPath(p)
+}
+
+// cleanPath returns path.Clean of p, but keeps a trailing slash, and an empty
+// path empty.
+func cleanPath(p string) string {
+	if p == "" {
+		return p
+	}
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
+}
+
+func redactCleanPath(p string) string {
 	for _, prefix := range tokenPathPrefixes {
 		rest, ok := strings.CutPrefix(p, prefix)
 		if !ok || rest == "" {

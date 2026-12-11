@@ -46,6 +46,11 @@ func TestURL(t *testing.T) {
 		{"unparseable", "/s/aBcDeF/%zz?signature=s3cr3t", "/s/***/%zz"},
 		{"host and port", "cloud.example.com:443", "cloud.example.com:443"},
 		{"cs3 public namespace", "/public/aBcDeF/file.txt?signature=s3cr3t", "/public/***/file.txt?signature=***"},
+		{"double slash after the public files prefix", "/dav/public-files//aBcDeF/f", "/dav/public-files/***/f"},
+		{"double slash in the public files prefix", "/remote.php//dav/public-files/aBcDeF/x", "/remote.php/dav/public-files/***/x"},
+		{"leading double slash", "//dav/public-files/aBcDeF/f?signature=s3cr3t", "/dav/public-files/***/f?signature=***"},
+		{"dot segment in the public link prefix", "/./s/aBcDeF", "/s/***"},
+		{"double slash without secrets is kept", "/remote.php//dav/spaces/abc/f", "/remote.php//dav/spaces/abc/f"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,6 +97,8 @@ func TestPath(t *testing.T) {
 		{"not the public namespace", "/users/alice/public/aBcDeF", "/users/alice/public/aBcDeF"},
 		{"public files", "/dav/public-files/aBcDeF/file.txt", "/dav/public-files/***/file.txt"},
 		{"jwt", "/data/" + jwt, "/data/***"},
+		{"double slash in the cs3 public namespace", "/public//aBcDeF/file.txt", "/public/***/file.txt"},
+		{"dot dot segment before the public namespace", "/users/../public/aBcDeF", "/public/***"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
