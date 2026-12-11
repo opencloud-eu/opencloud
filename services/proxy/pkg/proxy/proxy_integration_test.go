@@ -387,3 +387,54 @@ func TestProxyKeepsTheFinalResponseAfterAnInformationalResponse(t *testing.T) {
 		})
 	}
 }
+
+// A backend can send an informational response, such as 103 Early Hints,
+// before it switches protocols: the 101 response must have the headers set
+// before the reverse proxy too, although it never goes through WriteHeader.
+func TestProxyKeepsTheHeadersOfSwitchingProtocolsAfterAnInformationalResponse(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", "</style.css>; rel=preload")
+		w.WriteHeader(http.StatusEarlyHints)
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n")
+		_ = brw.Flush()
+	}))
+	defer backend.Close()
+	backendURL, _ := url.Parse(backend.URL)
+
+	rp, err := NewMultiHostReverseProxy(Config(testConfig(nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp.Rewrite = func(r *httputil.ProxyRequest) { r.SetURL(backendURL) }
+	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
+	front := httptest.NewServer(middleware.Security(cspConfig, middleware.SecurityOptions{})(rp))
+	defer front.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, front.URL+"/socket", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "test")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("expected 101 from the backend, got %d", res.StatusCode)
+	}
+	for name, want := range map[string]string{
+		"Content-Security-Policy": "default-src 'none'",
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "SAMEORIGIN",
+	} {
+		if got := res.Header.Values(name); len(got) != 1 || got[0] != want {
+			t.Errorf("%s should be [%s], got %v", name, want, got)
+		}
+	}
+}
