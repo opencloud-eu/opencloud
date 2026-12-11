@@ -372,11 +372,10 @@ func TestListAppPasswords(t *testing.T) {
 			},
 		},
 		{
-			description: "ListAppPasswords with not empty state with expired password (only one user)",
-			stateJSON:   string(dummyDataUserExpiredJSON),
-			expectedState: []*apppb.AppPassword{
-				dummyDataUserExpired[user0Test.GetId().String()][token],
-			},
+			// expired passwords are removed when the file is loaded
+			description:   "ListAppPasswords with not empty state with expired password (only one user)",
+			stateJSON:     string(dummyDataUserExpiredJSON),
+			expectedState: make([]*apppb.AppPassword, 0),
 		},
 		{
 			description: "ListAppPasswords with not empty state (different users)",
