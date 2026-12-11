@@ -4,6 +4,7 @@
 package authprovider
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/rs/zerolog"
+
+	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 )
 
 func TestAuthProvider(t *testing.T) {
@@ -107,5 +111,37 @@ var _ = Describe("service.Authenticate", func() {
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res.Status.InnerError).To(BeNil())
+	})
+})
+
+var _ = Describe("the log entry of a failed authentication", func() {
+	// authenticate fails an authentication with the auth manager and returns
+	// what was logged.
+	authenticate := func(manager string) string {
+		var buf bytes.Buffer
+		logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
+		ctx := appctx.WithLogger(context.Background(), &logger)
+		s := &service{
+			authmgr:     &mockAuthManager{err: errors.New("invalid credentials")},
+			logClientID: !clientIDGivesAccess(manager),
+		}
+
+		_, err := s.Authenticate(ctx, &authpb.AuthenticateRequest{ClientId: "the-client-id", ClientSecret: "secret"})
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(buf.String()).To(ContainSubstring("error in Authenticate"))
+		return buf.String()
+	}
+
+	DescribeTable("leaves out the client ID when it gives access on its own",
+		func(manager string) {
+			Expect(authenticate(manager)).ToNot(ContainSubstring("the-client-id"))
+		},
+		Entry("the token of a public link", "publicshares"),
+		Entry("the shared secret of an OCM 1.0 share", "ocmshares"),
+	)
+
+	It("keeps the client ID of other auth managers", func() {
+		Expect(authenticate("ldap")).To(ContainSubstring("the-client-id"))
 	})
 })
