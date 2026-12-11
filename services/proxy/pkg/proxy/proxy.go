@@ -23,6 +23,23 @@ import (
 	pkgmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 )
 
+// securityHeaders are the headers that the Security middleware sets on every
+// response, with one value each. The proxy removes them from the responses of
+// the backends, so that its own value is the only one.
+//
+// Not in the list: Content-Security-Policy, since a browser enforces every
+// policy it gets, so a backend's own policy only adds restrictions; and
+// Strict-Transport-Security, which the Security middleware doesn't send on
+// every response.
+var securityHeaders = []string{
+	"Referrer-Policy",
+	"X-Content-Type-Options",
+	"X-Frame-Options",
+	"X-Permitted-Cross-Domain-Policies",
+	"X-Robots-Tag",
+	"X-XSS-Protection",
+}
+
 // MultiHostReverseProxy extends "httputil" to support multiple hosts with different policies
 type MultiHostReverseProxy struct {
 	httputil.ReverseProxy
@@ -87,11 +104,13 @@ func NewMultiHostReverseProxy(opts ...Option) (*MultiHostReverseProxy, error) {
 		}
 	}
 
-	// The Security middleware sets X-XSS-Protection for every response. A
-	// backend that sets it too, e.g. the built-in IDP, would add a second,
+	// The Security middleware sets these headers for every response. A
+	// backend that sets them too, e.g. the built-in IDP, would add a second,
 	// conflicting value.
 	rp.ModifyResponse = func(res *http.Response) error {
-		res.Header.Del("X-XSS-Protection")
+		for _, h := range securityHeaders {
+			res.Header.Del(h)
+		}
 		return nil
 	}
 
