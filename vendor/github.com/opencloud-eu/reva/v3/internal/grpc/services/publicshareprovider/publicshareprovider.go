@@ -235,7 +235,7 @@ func (s *service) CreatePublicShare(ctx context.Context, req *link.CreatePublicS
 		if err != nil {
 			return &link.CreatePublicShareResponse{
 				Status: status.NewInternal(ctx, "failed check user permission to write public link"),
-			}, err
+			}, nil
 		}
 		if !ok {
 			return &link.CreatePublicShareResponse{
@@ -514,7 +514,7 @@ func (s *service) UpdatePublicShare(ctx context.Context, req *link.UpdatePublicS
 		if err != nil {
 			return &link.UpdatePublicShareResponse{
 				Status: status.NewInternal(ctx, "error checking permission to write public share"),
-			}, err
+			}, nil
 		}
 		if !canWriteLink {
 			return &link.UpdatePublicShareResponse{

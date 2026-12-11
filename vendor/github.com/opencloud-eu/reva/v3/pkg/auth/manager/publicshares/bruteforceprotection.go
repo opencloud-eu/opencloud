@@ -80,14 +80,23 @@ type passwordChecks struct {
 // holds per instance only, and a restart of the instance forgets these
 // attempts. While the store can't be read, no password is checked at all.
 //
+// The attempts in memory that are outdated are dropped when their share is
+// used again. For the shares that are not, all shares are gone through when a
+// failed attempt is registered, at most once per timeGap: going through them
+// for every attempt would let the sender of wrong passwords decide how often
+// that happens.
+//
 // The attempts are stored under a hash of the token of the share, and the log
 // entries name the share by that hash (share_key), never by its token: the
 // token alone gives access to a share without a password.
 type BruteForceProtection struct {
-	// mutex protects checks, and the refs and unstored of its entries. It is
-	// never held while the store is used.
-	mutex       sync.Mutex
-	checks      map[string]*passwordChecks
+	// mutex protects checks, the refs and unstored of its entries, and
+	// swept. It is never held while the store is used.
+	mutex  sync.Mutex
+	checks map[string]*passwordChecks
+	// swept is when the outdated attempts of all shares were last dropped
+	swept time.Time
+
 	timeGap     time.Duration
 	maxAttempts int
 	store       microstore.Store
@@ -232,12 +241,30 @@ func (bfp *BruteForceProtection) unstored(key string) []*attemptData {
 }
 
 // setUnstored replaces the attempts of the share that could not be stored.
-// The caller uses the state of the share.
+// The caller uses the state of the share. It is called for every failed
+// attempt that is registered, so it is also where the outdated attempts of
+// the other shares are dropped now and then.
 func (bfp *BruteForceProtection) setUnstored(checks *passwordChecks, attempts []*attemptData) {
 	bfp.mutex.Lock()
 	defer bfp.mutex.Unlock()
 
 	checks.unstored = attempts
+	bfp.sweep()
+}
+
+// sweep drops the outdated unstored attempts of all shares, so that a share
+// that is not used again doesn't keep them, and its state, forever. It does
+// so at most once per timeGap. The caller holds the mutex.
+func (bfp *BruteForceProtection) sweep() {
+	now := time.Now()
+	if now.Sub(bfp.swept) < bfp.timeGap {
+		return
+	}
+	bfp.swept = now
+
+	for key, checks := range bfp.checks {
+		bfp.forget(key, checks)
+	}
 }
 
 // attempts returns the recent failed attempts of the share: the stored ones,
