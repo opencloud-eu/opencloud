@@ -1,0 +1,14 @@
+schemaExtensions:
+  - id: contoso_project
+    description: Project tracking
+    targetTypes: [driveItem]
+    properties:
+      - name: status
+        type: String
+        fullText: true
+      - name: priority
+        type: Integer
+      - name: due
+        type: DateTime
+      - name: labels
+        type: Collection(String)
