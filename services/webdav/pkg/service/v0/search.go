@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -24,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/tags"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
@@ -297,12 +299,36 @@ func matchToPropResponse(ctx context.Context, davPrefix, publicURL string, match
 	propstatOK.Prop = appendFacet(propstatOK.Prop, "video", match.Entity.Video)
 	propstatOK.Prop = appendFacet(propstatOK.Prop, "motion-photo", match.Entity.MotionPhoto)
 	propstatOK.Prop = appendFacet(propstatOK.Prop, "live-photo", match.Entity.LivePhoto)
+	propstatOK.Prop = appendExtensions(propstatOK.Prop, match.Entity.GetExtensions())
 
 	if len(propstatOK.Prop) > 0 {
 		response.Propstat = append(response.Propstat, propstatOK)
 	}
 
 	return &response, nil
+}
+
+// appendExtensions adds the schema extension properties of a hit, each in the
+// namespace of its extension and typed the way a PROPFIND answers it. The hit
+// carries them as "<id>.<property>" to the stored value.
+func appendExtensions(props []prop.PropertyXML, stored map[string]string) []prop.PropertyXML {
+	for _, key := range slices.Sorted(maps.Keys(stored)) {
+		at := strings.LastIndex(key, ".")
+		if at < 0 {
+			continue
+		}
+		value, err := schemaextensions.Decode(stored[key])
+		if err != nil {
+			continue
+		}
+		inner, attrs := schemaextensions.ToXML(value)
+		props = append(props, prop.PropertyXML{
+			XMLName:  xml.Name{Space: schemaextensions.Namespace + key[:at], Local: key[at+1:]},
+			InnerXML: inner,
+			Attrs:    attrs,
+		})
+	}
+	return props
 }
 
 // appendFacet renders a facet in the xml shape PROPFIND uses for it.
