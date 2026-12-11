@@ -206,6 +206,9 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 			// OC10 and Nextcloud (OCM 1.0) are using basic auth for carrying the
 			// ocm share id.
 			var ocmshare, sharedSecret string
+			// With OCM 1.0, the share id is the shared secret too, so it
+			// must not be logged.
+			ocmlog := log.With().Logger()
 			username, _, ok := r.BasicAuth()
 			if ok {
 				// OCM 1.0
@@ -215,6 +218,7 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 			} else {
 				ocmshare, _ = router.ShiftPath(r.URL.Path)
 				sharedSecret = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				ocmlog = log.With().Str("ocmshare", ocmshare).Logger()
 			}
 
 			authRes, err := handleOCMAuth(ctx, c, ocmshare, sharedSecret)
@@ -224,18 +228,18 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			case authRes.Status.Code == rpc.Code_CODE_PERMISSION_DENIED:
-				log.Debug().Str("ocmshare", ocmshare).Msg("permission denied")
+				ocmlog.Debug().Msg("permission denied")
 				fallthrough
 			case authRes.Status.Code == rpc.Code_CODE_UNAUTHENTICATED:
-				log.Debug().Str("ocmshare", ocmshare).Msg("unauthorized")
+				ocmlog.Debug().Msg("unauthorized")
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			case authRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
-				log.Debug().Str("ocmshare", ocmshare).Msg("not found")
+				ocmlog.Debug().Msg("not found")
 				w.WriteHeader(http.StatusNotFound)
 				return
 			case authRes.Status.Code != rpc.Code_CODE_OK:
-				log.Error().Str("ocmshare", ocmshare).Interface("status", authRes.Status).Msg("grpc auth request failed")
+				ocmlog.Error().Interface("status", authRes.Status).Msg("grpc auth request failed")
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
@@ -244,7 +248,7 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 			ctx = ctxpkg.ContextSetUser(ctx, authRes.User)
 			ctx = metadata.AppendToOutgoingContext(ctx, ctxpkg.TokenHeader, authRes.Token)
 
-			log.Debug().Str("ocmshare", ocmshare).Interface("user", authRes.User).Msg("OCM user authenticated")
+			ocmlog.Debug().Interface("user", authRes.User).Msg("OCM user authenticated")
 
 			r = r.WithContext(ctx)
 			h.OCMSharesHandler.Handler(s).ServeHTTP(w, r)
