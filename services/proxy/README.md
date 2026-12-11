@@ -13,6 +13,20 @@ The following request authentication schemes are implemented:
 -   Signed URL
 -   Public Share Token
 
+### Client certificate for the OIDC provider
+
+If your identity provider requires mutual TLS, configure the OpenCloud proxy with the paths to its PEM client certificate and matching private key.
+
+```console
+PROXY_OIDC_CLIENT_CERTIFICATE_FILE=/run/secrets/issuer/client.crt
+PROXY_OIDC_CLIENT_KEY_FILE=/run/secrets/issuer/client.key
+PROXY_OIDC_INSECURE=false
+```
+
+The provider must trust the client certificate. OpenCloud verifies the HTTPS provider using its existing trust roots. Restart the proxy after rotating either file. Leave both paths unset to retain the default connection settings.
+
+The proxy presents the certificate only to the configured issuer's HTTPS origin, including its port. In this mode it does not follow redirects or send user tokens to another origin. It can still fetch public signing keys from a separate HTTPS origin without presenting the client certificate. An HTTPS forward proxy is unsupported for the credentialed connection.
+
 ### OIDC Access Token Audiences
 
 For production deployments, **enable audience validation** so that OpenCloud only

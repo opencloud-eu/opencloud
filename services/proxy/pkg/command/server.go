@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net/http"
 	"os/signal"
@@ -103,16 +102,9 @@ func Server(cfg *config.Config) *cobra.Command {
 				return err
 			}
 
-			oidcHTTPClient := &http.Client{
-				Transport: &http.Transport{
-					TLSClientConfig: &tls.Config{
-						MinVersion:         tls.VersionTLS12,
-						InsecureSkipVerify: cfg.OIDC.Insecure, //nolint:gosec
-					},
-					DisableKeepAlives: true,
-					Proxy:             http.ProxyFromEnvironment,
-				},
-				Timeout: time.Second * 10,
+			oidcHTTPClient, err := newIssuerHTTPClient(cfg.OIDC.Issuer, cfg.OIDC.Insecure, cfg.OIDC.ClientCertificateFile, cfg.OIDC.ClientKeyFile)
+			if err != nil {
+				return err
 			}
 
 			oidcClient, err := oidc.NewOIDCClient(
@@ -398,16 +390,9 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		logger.Fatal().Msgf("Invalid role assignment driver '%s'", cfg.RoleAssignment.Driver)
 	}
 
-	oidcHTTPClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion:         tls.VersionTLS12,
-				InsecureSkipVerify: cfg.OIDC.Insecure, //nolint:gosec
-			},
-			DisableKeepAlives: true,
-			Proxy:             http.ProxyFromEnvironment,
-		},
-		Timeout: time.Second * 10,
+	oidcHTTPClient, err := newIssuerHTTPClient(cfg.OIDC.Issuer, cfg.OIDC.Insecure, cfg.OIDC.ClientCertificateFile, cfg.OIDC.ClientKeyFile)
+	if err != nil {
+		return alice.Chain{}, err
 	}
 
 	var authenticators []middleware.Authenticator
