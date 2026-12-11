@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -137,6 +139,20 @@ func (s *stuckStore) Read(key string, opts ...microstore.ReadOption) ([]*microst
 func keyOf(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// readableFormsOf returns the token, and the common encodings that it could
+// be read back from.
+func readableFormsOf(token string) []string {
+	raw := []byte(token)
+	return []string{
+		token,
+		hex.EncodeToString(raw),
+		base64.StdEncoding.EncodeToString(raw),
+		base64.RawURLEncoding.EncodeToString(raw),
+		base32.StdEncoding.EncodeToString(raw),
+		base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw),
+	}
 }
 
 // logged returns a context whose logger writes to the returned buffer.
@@ -717,6 +733,48 @@ var _ = Describe("BruteForceProtection", func() {
 			for i := 0; i < 2; i++ {
 				_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
 				Expect(err).To(MatchError(errBroken))
+			}
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+
+			Eventually(func() bool { return bfp.Verify(ctx, token) }, "4s", "100ms").Should(BeTrue())
+
+			bfp.mutex.Lock()
+			defer bfp.mutex.Unlock()
+			Expect(bfp.checks).To(BeEmpty())
+		})
+
+		It("counts the attempts in memory when the store keeps nothing", func() {
+			bfp := NewBruteForceProtection(microstore.NewNoopStore(), time.Hour, 2)
+			ctx, logs := logged(ctx)
+
+			for i := 0; i < 3; i++ {
+				done, err := bfp.Reserve(ctx, token)
+				Expect(err).ToNot(HaveOccurred(), "check %d is still within the limit", i+1)
+				allowed, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).To(HaveOccurred())
+				Expect(allowed).To(BeFalse())
+				done()
+				Expect(inMemory(bfp, token).unstored).To(HaveLen(i + 1))
+			}
+			Expect(logs.String()).To(ContainSubstring("could not store a failed attempt for a public share"))
+			Expect(logs.String()).ToNot(ContainSubstring("the public share is blocked"), "the warning is only logged for a stored attempt")
+			Expect(logs.String()).To(ContainSubstring(`"share_key":"` + keyOf(token) + `"`))
+			for _, readable := range readableFormsOf(token) {
+				Expect(logs.String()).ToNot(ContainSubstring(readable))
+			}
+
+			_, err := bfp.Reserve(ctx, token)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooManyRequests("")))
+			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+			Expect(bfp.Verify(ctx, "othertoken")).To(BeTrue())
+		})
+
+		It("forgets the attempts after the time gap when the store keeps nothing", func() {
+			bfp := NewBruteForceProtection(microstore.NewNoopStore(), time.Second, 1)
+
+			for i := 0; i < 2; i++ {
+				_, err := bfp.AddAttemptAndCheckAllow(ctx, token)
+				Expect(err).To(HaveOccurred())
 			}
 			Expect(bfp.Verify(ctx, token)).To(BeFalse())
 

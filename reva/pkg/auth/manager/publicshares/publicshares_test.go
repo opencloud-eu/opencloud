@@ -357,6 +357,18 @@ var _ = Describe("Authenticate", func() {
 			expectTooManyRequests(ctx, token, "password|")
 		})
 
+		It("accepts the right password while the wrong ones can't be stored, until the share is blocked", func() {
+			attempts.readOnly.Store(true)
+
+			for i := 0; i < maxAttempts; i++ {
+				expectTooManyRequests(ctx, token, "password|wrong")
+				expectSuccess(ctx, token, "password|"+password)
+			}
+
+			expectTooManyRequests(ctx, token, "password|wrong")
+			expectTooManyRequests(ctx, token, "password|"+password)
+		})
+
 		DescribeTable("blocks a share with a password when the store fails",
 			func(secret string) {
 				attempts.broken.Store(true)
@@ -368,6 +380,50 @@ var _ = Describe("Authenticate", func() {
 			Entry("a valid signature", "signature|"+signature+"|2030-01-01T00:00:00Z"),
 			Entry("an invalid signature", "signature|invalid|2030-01-01T00:00:00Z"),
 		)
+	})
+
+	// the noop store accepts every write and keeps nothing: a failed attempt
+	// is never found in it, so it is counted in memory, like one that
+	// couldn't be written
+	Describe("with a store that keeps nothing", func() {
+		var addr string
+
+		BeforeEach(func() {
+			addr = unique("publicshares-test-gateway")
+			gw = mockGateway(addr)
+			m = publicshares.NewWithStore(addr, microstore.NewNoopStore(), time.Hour, maxAttempts)
+			protectShare(token)
+		})
+
+		It("answers a wrong password like a blocked share, and accepts the right one until the share is blocked", func() {
+			for i := 0; i < maxAttempts; i++ {
+				expectTooManyRequests(ctx, token, "password|wrong")
+				expectSuccess(ctx, token, "password|"+password)
+			}
+		})
+
+		It("blocks the share once there were too many wrong passwords", func() {
+			for i := 0; i <= maxAttempts; i++ {
+				expectTooManyRequests(ctx, token, "password|wrong")
+			}
+			lookups := len(gw.Calls)
+
+			expectTooManyRequests(ctx, token, "password|"+password)
+			expectTooManyRequests(ctx, token, "password|wrong")
+			Expect(gw.Calls).To(HaveLen(lookups), "the passwords are not checked anymore")
+			expectTooManyRequests(ctx, token, "password|")
+		})
+
+		It("counts in every instance on its own, and not across a restart", func() {
+			for i := 0; i <= maxAttempts; i++ {
+				expectTooManyRequests(ctx, token, "password|wrong")
+			}
+			expectTooManyRequests(ctx, token, "password|"+password)
+
+			// another instance, or this one after a restart
+			m = publicshares.NewWithStore(addr, microstore.NewNoopStore(), time.Hour, maxAttempts)
+			expectSuccess(ctx, token, "password|"+password)
+		})
 	})
 
 	It("keeps other shares accessible", func() {
