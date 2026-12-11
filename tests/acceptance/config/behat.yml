@@ -258,6 +258,17 @@ default:
         - ArchiverContext:
         - SharingNgContext:
 
+    apiSchemaExtensions:
+      paths:
+        - "%paths.base%/../features/apiSchemaExtensions"
+      context: *common_ldap_suite_context
+      contexts:
+        - FeatureContext: *common_feature_context_params
+        - GraphContext:
+        - SpacesContext:
+        - SearchContext:
+        - SchemaExtensionsContext:
+
     apiSearch1:
       paths:
         - "%paths.base%/../features/apiSearch1"
