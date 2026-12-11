@@ -60,6 +60,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/permissions"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
@@ -138,6 +139,8 @@ type Tree struct {
 
 	es  events.Stream
 	log *zerolog.Logger
+
+	moveHook movetx.Hook
 
 	// ctx ends the watcher and the assimilation workers, see Shutdown
 	ctx    context.Context
@@ -484,6 +487,13 @@ func (t *Tree) CreateDir(ctx context.Context, n *node.Node) (err error) {
 	}
 
 	return t.Propagate(ctx, n, 0)
+}
+
+var _ movetx.HookSetter = &Tree{}
+
+// SetMoveHook sets the hook that is called before each step of a move, see movetx.Hook.
+func (t *Tree) SetMoveHook(h movetx.Hook) {
+	t.moveHook = h
 }
 
 // Move replaces the target with the source

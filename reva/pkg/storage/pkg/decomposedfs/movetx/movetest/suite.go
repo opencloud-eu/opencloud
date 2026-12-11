@@ -1,0 +1,678 @@
+// Copyright 2026 OpenCloud GmbH <mail@opencloud.eu>
+// SPDX-License-Identifier: Apache-2.0
+
+package movetest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math/rand"
+	"path"
+	"sync"
+	"time"
+
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// the most steps a move may have, so that a matrix stops if the hook is called forever
+const maxSteps = 500
+
+var errInjected = errors.New("injected failure")
+
+var shareeID = &userpb.UserId{Idp: "idp", OpaqueId: "sharee", Type: userpb.UserType_USER_TYPE_PRIMARY}
+
+func ownerID(s *suite) *userpb.UserId {
+	return ctxpkg.ContextMustGetUser(s.env.Ctx()).GetId()
+}
+
+type suite struct {
+	env      Env
+	personal *provider.ResourceId
+	projectA *provider.ResourceId
+	projectB *provider.ResourceId
+	spaces   []*provider.ResourceId
+}
+
+func newSuite(env Env) *suite {
+	s := &suite{env: env}
+	s.personal = env.CreateSpace("personal", 0)
+	s.projectA = env.CreateSpace("project", 0)
+	s.projectB = env.CreateSpace("project", 0)
+	s.spaces = []*provider.ResourceId{s.personal, s.projectA, s.projectB}
+	return s
+}
+
+func (s *suite) addSpace(quota uint64) *provider.ResourceId {
+	root := s.env.CreateSpace("project", quota)
+	s.spaces = append(s.spaces, root)
+	return root
+}
+
+func ref(root *provider.ResourceId, p string) *provider.Reference {
+	return &provider.Reference{ResourceId: root, Path: "./" + path.Clean(p)}
+}
+
+func content(seed int64, size int) []byte {
+	b := make([]byte, size)
+	_, _ = rand.New(rand.NewSource(seed)).Read(b)
+	return b
+}
+
+func (s *suite) mkdir(root *provider.ResourceId, p string) {
+	_, err := s.env.FS().CreateDir(s.env.Ctx(), ref(root, p))
+	Expect(err).ToNot(HaveOccurred(), "creating %s", p)
+}
+
+func (s *suite) upload(root *provider.ResourceId, p string, b []byte) {
+	Expect(s.env.Upload(ref(root, p), b)).To(Succeed(), "uploading %s", p)
+}
+
+func (s *suite) setMetadata(root *provider.ResourceId, p string, md map[string]string) {
+	_, err := s.env.FS().SetArbitraryMetadata(s.env.Ctx(), ref(root, p), &provider.ArbitraryMetadata{Metadata: md})
+	Expect(err).ToNot(HaveOccurred(), "setting metadata on %s", p)
+}
+
+func (s *suite) share(root *provider.ResourceId, p string) {
+	err := s.env.FS().AddGrant(s.env.Ctx(), ref(root, p), &provider.Grant{
+		Grantee: &provider.Grantee{
+			Type: provider.GranteeType_GRANTEE_TYPE_USER,
+			Id:   &provider.Grantee_UserId{UserId: shareeID},
+		},
+		Permissions: &provider.ResourcePermissions{Stat: true, ListContainer: true, InitiateFileDownload: true},
+	})
+	Expect(err).ToNot(HaveOccurred(), "sharing %s", p)
+}
+
+// the longest a move in the suite may take, so that a move that hangs fails its test only
+const moveTimeout = time.Minute
+
+func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *provider.ResourceId, dstPath string) error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.env.FS().Move(s.env.Ctx(), ref(srcRoot, srcPath), ref(dstRoot, dstPath))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(moveTimeout):
+		Fail(fmt.Sprintf("moving %s to %s did not end within %s", srcPath, dstPath, moveTimeout))
+		return nil
+	}
+}
+
+// a fixture builds what is moved below root and returns its path
+type fixture struct {
+	name  string
+	build func(s *suite, root *provider.ResourceId) string
+}
+
+var (
+	fileFixture = fixture{"a file with revisions, metadata and a share", func(s *suite, root *provider.ResourceId) string {
+		s.upload(root, "src.txt", content(1, 4096))
+		s.upload(root, "src.txt", content(2, 5000))
+		s.setMetadata(root, "src.txt", map[string]string{
+			"http://owncloud.org/ns/favorite": "1",
+			"custom:tags":                     "red,green",
+		})
+		s.share(root, "src.txt")
+		return "src.txt"
+	}}
+	emptyFolderFixture = fixture{"an empty folder", func(s *suite, root *provider.ResourceId) string {
+		s.mkdir(root, "src")
+		return "src"
+	}}
+	treeFixture = fixture{"a tree of folders and files", func(s *suite, root *provider.ResourceId) string {
+		s.mkdir(root, "src")
+		s.upload(root, "src/a.txt", content(3, 1024))
+		s.upload(root, "src/a.txt", content(4, 2048))
+		s.setMetadata(root, "src/a.txt", map[string]string{"http://owncloud.org/ns/favorite": "1"})
+		s.mkdir(root, "src/sub")
+		s.upload(root, "src/sub/b.bin", content(5, 64*1024))
+		s.setMetadata(root, "src/sub/b.bin", map[string]string{"custom:tags": "blue"})
+		s.share(root, "src/sub")
+		s.mkdir(root, "src/sub/deeper")
+		s.upload(root, "src/sub/deeper/c.txt", content(6, 10))
+		s.mkdir(root, "src/empty")
+		s.upload(root, "src/ünïcødé 名前 #%.txt", content(7, 100))
+		return "src"
+	}}
+	largeFileFixture = fixture{"a large file", func(s *suite, root *provider.ResourceId) string {
+		s.upload(root, "src.bin", content(8, 8*1024*1024))
+		return "src.bin"
+	}}
+	unicodeFixture = fixture{"a folder with a unicode name", func(s *suite, root *provider.ResourceId) string {
+		s.mkdir(root, "ünïcødé 名前 #%")
+		s.upload(root, "ünïcødé 名前 #%/ü.txt", content(9, 10))
+		return "ünïcødé 名前 #%"
+	}}
+)
+
+// a pair names the source and the destination of a move
+type pair struct {
+	name string
+	// dst returns the space and the path to move to; it may create folders
+	src func(s *suite) *provider.ResourceId
+	dst func(s *suite) (*provider.ResourceId, string)
+}
+
+var (
+	personalToProject = pair{"from the personal space into a project space",
+		func(s *suite) *provider.ResourceId { return s.personal },
+		func(s *suite) (*provider.ResourceId, string) { return s.projectA, "moved" }}
+	projectToPersonal = pair{"from a project space into the personal space",
+		func(s *suite) *provider.ResourceId { return s.projectA },
+		func(s *suite) (*provider.ResourceId, string) { return s.personal, "moved" }}
+	projectToProject = pair{"from a project space into a folder of another project space",
+		func(s *suite) *provider.ResourceId { return s.projectA },
+		func(s *suite) (*provider.ResourceId, string) {
+			s.mkdir(s.projectB, "target")
+			return s.projectB, "target/moved"
+		}}
+	sameSpaceFolder = pair{"into a folder of the same space",
+		func(s *suite) *provider.ResourceId { return s.projectA },
+		func(s *suite) (*provider.ResourceId, string) {
+			s.mkdir(s.projectA, "target")
+			return s.projectA, "target/moved"
+		}}
+	sameSpaceRename = pair{"to another name in the same folder",
+		func(s *suite) *provider.ResourceId { return s.projectA },
+		func(s *suite) (*provider.ResourceId, string) { return s.projectA, "renamed" }}
+)
+
+// prepare builds the fixture and the destination of the pair
+func (s *suite) prepare(fx fixture, pr pair) (src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string) {
+	src = pr.src(s)
+	srcPath = fx.build(s, src)
+	dst, dstPath = pr.dst(s)
+	return
+}
+
+func (s *suite) movedIDs(snap Snapshot, space *provider.ResourceId, p string) []string {
+	var ids []string
+	for q, e := range snap[space.GetSpaceId()] {
+		if isBelow(q, p) {
+			ids = append(ids, e.OpaqueID)
+		}
+	}
+	return ids
+}
+
+// expectMovedCompletely checks the state after a successful move, also after a restart
+func (s *suite) expectMovedCompletely(before Snapshot, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string) {
+	after := s.snapshot()
+	expectMoved(before, after, src.GetSpaceId(), path.Clean(srcPath), dst.GetSpaceId(), path.Clean(dstPath))
+	Expect(s.env.PendingMoves()).To(BeEmpty())
+
+	for _, id := range s.movedIDs(before, src, srcPath) {
+		_, err := s.env.FS().GetMD(s.env.Ctx(), &provider.Reference{ResourceId: &provider.ResourceId{
+			StorageId: dst.GetStorageId(), SpaceId: dst.GetSpaceId(), OpaqueId: id,
+		}}, nil, nil)
+		Expect(err).ToNot(HaveOccurred(), "the moved node %s is not found by its id in the destination space", id)
+		Expect(s.env.NodeFiles(dst.GetSpaceId(), id)).ToNot(BeEmpty(), "node %s has no files in the destination space", id)
+		if src.GetSpaceId() != dst.GetSpaceId() {
+			_, err := s.env.FS().GetMD(s.env.Ctx(), &provider.Reference{ResourceId: &provider.ResourceId{
+				StorageId: src.GetStorageId(), SpaceId: src.GetSpaceId(), OpaqueId: id,
+			}}, nil, nil)
+			Expect(err).To(HaveOccurred(), "the moved node %s is still found by its id in the source space", id)
+			Expect(s.env.NodeFiles(src.GetSpaceId(), id)).To(BeEmpty(), "node %s left files in the source space", id)
+		}
+	}
+
+	s.env.Restart()
+	expectUnchanged(after, s.snapshot())
+}
+
+// DescribeMoves registers the conformance suite for moves, with a new Env for each test.
+func DescribeMoves(name string, newEnv func() Env) bool {
+	return Describe(name, func() {
+		var s *suite
+
+		setup := func() *suite {
+			env := newEnv()
+			DeferCleanup(env.Cleanup)
+			return newSuite(env)
+		}
+
+		fixtures := []fixture{fileFixture, emptyFolderFixture, treeFixture, largeFileFixture, unicodeFixture}
+		pairs := []pair{personalToProject, projectToPersonal, projectToProject, sameSpaceFolder, sameSpaceRename}
+
+		Context("when a move succeeds", func() {
+			for _, fx := range fixtures {
+				for _, pr := range pairs {
+					It(fmt.Sprintf("moves %s %s with all its content and metadata", fx.name, pr.name), func() {
+						s = setup()
+						src, srcPath, dst, dstPath := s.prepare(fx, pr)
+						before := s.snapshot()
+						Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+					})
+				}
+			}
+
+			It("moves a node back and forth across all spaces without losing anything", Label("stress"), func() {
+				s = setup()
+				rng := rand.New(rand.NewSource(42))
+				s.mkdir(s.personal, "item")
+				dirs := []string{"item"}
+				for i := 0; i < 15; i++ {
+					parent := dirs[rng.Intn(len(dirs))]
+					if rng.Intn(3) == 0 {
+						d := fmt.Sprintf("%s/d%d", parent, i)
+						s.mkdir(s.personal, d)
+						dirs = append(dirs, d)
+						continue
+					}
+					f := fmt.Sprintf("%s/f%d", parent, i)
+					s.upload(s.personal, f, content(int64(100+i), rng.Intn(10000)))
+					if rng.Intn(2) == 0 {
+						s.upload(s.personal, f, content(int64(200+i), rng.Intn(10000)))
+					}
+				}
+				route := []*provider.ResourceId{s.projectA, s.personal, s.projectB, s.projectA, s.projectB, s.personal}
+				at, atPath := s.personal, "item"
+				for round := 0; round < 100; round++ {
+					to := route[round%len(route)]
+					toPath := fmt.Sprintf("item%d", round)
+					before := s.snapshot()
+					Expect(s.move(at, atPath, to, toPath)).To(Succeed(), "round %d", round)
+					expectMoved(before, s.snapshot(), at.GetSpaceId(), atPath, to.GetSpaceId(), toPath)
+					Expect(s.env.PendingMoves()).To(BeEmpty(), "round %d", round)
+					at, atPath = to, toPath
+				}
+			})
+
+			It("keeps trashed children of a moved folder restorable", func() {
+				s = setup()
+				src, srcPath := s.projectA, treeFixture.build(s, s.projectA)
+				before := s.snapshot()
+				deleted := before[src.GetSpaceId()]["src/sub/b.bin"]
+				_, err := s.env.FS().Delete(s.env.Ctx(), ref(src, "src/sub/b.bin"))
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(s.move(src, srcPath, s.projectB, "moved")).To(Succeed())
+
+				items, err := s.env.FS().ListRecycle(s.env.Ctx(), ref(src, "."), "", "")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(items).To(HaveLen(1))
+				_, err = s.env.FS().RestoreRecycleItem(s.env.Ctx(), ref(src, "."), items[0].GetKey(), "", ref(src, "restored.bin"))
+				Expect(err).ToNot(HaveOccurred())
+				restored := s.snapshot()[src.GetSpaceId()]["restored.bin"]
+				Expect(restored.Content).To(Equal(deleted.Content))
+			})
+		})
+
+		Context("when a node is moved on disk, past the storage", func() {
+			for _, fx := range []fixture{fileFixture, emptyFolderFixture, treeFixture, unicodeFixture} {
+				for _, pr := range []pair{personalToProject, projectToPersonal, projectToProject, sameSpaceFolder, sameSpaceRename} {
+					It(fmt.Sprintf("picks up %s moved %s with all its content and metadata", fx.name, pr.name), func() {
+						s = setup()
+						dm, ok := s.env.(DiskMover)
+						if !ok {
+							Skip("the storage does not pick up changes on disk")
+						}
+						src, srcPath, dst, dstPath := s.prepare(fx, pr)
+						before := s.snapshot()
+						dm.MoveOnDisk(src, srcPath, dst, dstPath)
+						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+					})
+				}
+			}
+
+			It("picks up a tree moved into another space and back", func() {
+				s = setup()
+				dm, ok := s.env.(DiskMover)
+				if !ok {
+					Skip("the storage does not pick up changes on disk")
+				}
+				srcPath := treeFixture.build(s, s.projectA)
+				before := s.snapshot()
+				dm.MoveOnDisk(s.projectA, srcPath, s.projectB, "moved")
+				dm.MoveOnDisk(s.projectB, "moved", s.projectA, "back")
+				s.expectMovedCompletely(before, s.projectA, srcPath, s.projectA, "back")
+			})
+
+			It("picks up a tree moved across two spaces in a row", func() {
+				s = setup()
+				dm, ok := s.env.(DiskMover)
+				if !ok {
+					Skip("the storage does not pick up changes on disk")
+				}
+				srcPath := treeFixture.build(s, s.projectA)
+				before := s.snapshot()
+				dm.MoveOnDisk(s.projectA, srcPath, s.personal, "moved")
+				dm.MoveOnDisk(s.personal, "moved", s.projectB, "moved again")
+				s.expectMovedCompletely(before, s.projectA, srcPath, s.projectB, "moved again")
+			})
+		})
+
+		// matrix runs the move once for each of its steps, with the hook failing at that step,
+		// each time in a new storage, until the move has no more steps
+		matrix := func(fx fixture, pr pair, failure error, check func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error)) {
+			for n := 0; ; n++ {
+				Expect(n).To(BeNumerically("<", maxSteps), "the move does not end")
+				done := func() bool {
+					env := newEnv()
+					defer env.Cleanup()
+					s := newSuite(env)
+					src, srcPath, dst, dstPath := s.prepare(fx, pr)
+					before := s.snapshot()
+					rawBefore := env.Raw()
+
+					hit, stepName := false, ""
+					env.SetMoveHook(func(step int, name string) error {
+						if step == n {
+							hit, stepName = true, name
+							return failure
+						}
+						return nil
+					})
+					err := s.move(src, srcPath, dst, dstPath)
+					env.SetMoveHook(nil)
+
+					if !hit {
+						Expect(n).To(BeNumerically(">", 0), "the move ran no steps through the hook")
+						Expect(err).ToNot(HaveOccurred())
+						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+						return true
+					}
+					By(fmt.Sprintf("step %d: %s", n, stepName))
+					check(s, before, rawBefore, src, srcPath, dst, dstPath, err)
+					return false
+				}()
+				if done {
+					return
+				}
+			}
+		}
+
+		matrixPairs := []pair{personalToProject, projectToProject, sameSpaceFolder, sameSpaceRename}
+		matrixFixtures := []fixture{fileFixture, treeFixture}
+
+		Context("when a step of a move fails", func() {
+			for _, fx := range matrixFixtures {
+				for _, pr := range matrixPairs {
+					It(fmt.Sprintf("leaves the storage as it was when moving %s %s", fx.name, pr.name), func() {
+						matrix(fx, pr, errInjected, func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error) {
+							Expect(err).To(MatchError(errInjected))
+							expectRawUnchanged(rawBefore, s.env.Raw())
+							expectUnchanged(before, s.snapshot())
+							Expect(s.env.PendingMoves()).To(BeEmpty())
+
+							By("moving again without a failure")
+							Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+							s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+						})
+					})
+				}
+			}
+		})
+
+		Context("when the process stops in the middle of a move", func() {
+			for _, fx := range matrixFixtures {
+				for _, pr := range matrixPairs {
+					It(fmt.Sprintf("recovers to the state before or after moving %s %s", fx.name, pr.name), func() {
+						matrix(fx, pr, movetx.ErrSimulatedCrash, func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, _ error) {
+							s.env.Restart()
+							Expect(s.env.PendingMoves()).To(BeEmpty(), "recovery left moves pending")
+							after := s.snapshot()
+							if len(unchangedDiffs(before, after)) == 0 {
+								expectRawUnchanged(rawBefore, s.env.Raw())
+								return
+							}
+							expectMoved(before, after, src.GetSpaceId(), path.Clean(srcPath), dst.GetSpaceId(), path.Clean(dstPath))
+						})
+					})
+				}
+			}
+		})
+
+		Context("when a move is refused", func() {
+			// refused checks that the move fails as expected and changes nothing
+			refused := func(s *suite, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, match func(error) bool) {
+				before := s.snapshot()
+				rawBefore := s.env.Raw()
+				err := s.move(src, srcPath, dst, dstPath)
+				Expect(err).To(HaveOccurred())
+				Expect(match(err)).To(BeTrue(), "unexpected error %T: %v", err, err)
+				expectRawUnchanged(rawBefore, s.env.Raw())
+				expectUnchanged(before, s.snapshot())
+				Expect(s.env.PendingMoves()).To(BeEmpty())
+			}
+
+			It("refuses a folder with a locked file below", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				_, err := s.env.FS().SetLock(s.env.Ctx(), ref(s.projectA, "src/sub/b.bin"), &provider.Lock{
+					LockId: "the-lock", Type: provider.LockType_LOCK_TYPE_EXCL, User: ownerID(s),
+				})
+				Expect(err).ToNot(HaveOccurred())
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var locked errtypes.IsLocked
+					return errors.As(err, &locked)
+				})
+			})
+
+			It("refuses a folder with a file below that is still processed", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				Expect(s.env.FS().MarkProcessing(s.env.Ctx(), ref(s.projectA, "src/sub/b.bin"), true, "a-session")).To(Succeed())
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var processing errtypes.IsResourceProcessing
+					var tooEarly errtypes.IsTooEarly
+					return errors.As(err, &processing) || errors.As(err, &tooEarly)
+				})
+			})
+
+			It("refuses a destination space without enough quota", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				small := s.addSpace(1000)
+				refused(s, s.projectA, srcPath, small, "moved", func(err error) bool {
+					var insufficient errtypes.IsInsufficientStorage
+					return errors.As(err, &insufficient)
+				})
+			})
+
+			It("refuses a source the user may not move", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				id := s.snapshot()[s.projectA.GetSpaceId()][srcPath].OpaqueID
+				s.env.SetPermissions(func(_, nodeID string) *provider.ResourcePermissions {
+					if nodeID == id {
+						return &provider.ResourcePermissions{Stat: true, ListContainer: true, InitiateFileDownload: true, ListGrants: true, ListFileVersions: true}
+					}
+					return nil
+				})
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var denied errtypes.IsPermissionDenied
+					return errors.As(err, &denied)
+				})
+			})
+
+			It("refuses a destination the user may not create in", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.mkdir(s.projectB, "readonly")
+				id := s.snapshot()[s.projectB.GetSpaceId()]["readonly"].OpaqueID
+				s.env.SetPermissions(func(_, nodeID string) *provider.ResourcePermissions {
+					if nodeID == id {
+						return &provider.ResourcePermissions{Stat: true, ListContainer: true, ListGrants: true}
+					}
+					return nil
+				})
+				refused(s, s.projectA, srcPath, s.projectB, "readonly/moved", func(err error) bool {
+					var denied errtypes.IsPermissionDenied
+					var notFound errtypes.IsNotFound
+					return errors.As(err, &denied) || errors.As(err, &notFound)
+				})
+			})
+
+			It("refuses an existing destination", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.upload(s.projectB, "moved", content(10, 10))
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var exists errtypes.IsAlreadyExists
+					return errors.As(err, &exists)
+				})
+			})
+
+			It("refuses to move a folder into itself", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				refused(s, s.projectA, srcPath, s.projectA, "src/sub/moved", func(err error) bool { return true })
+			})
+		})
+
+		Context("when moves run concurrently", Label("concurrency"), func() {
+			// where returns the spaces and paths a node is found at
+			where := func(snap Snapshot, id string) []string {
+				var found []string
+				for sid, sp := range snap {
+					for p, e := range sp {
+						if e.OpaqueID == id {
+							found = append(found, sid+":"+p)
+						}
+					}
+				}
+				return found
+			}
+
+			It("moves a node only once when it is moved to two places at the same time", func() {
+				for i := 0; i < 10; i++ {
+					func() {
+						env := newEnv()
+						defer env.Cleanup()
+						s := newSuite(env)
+						srcPath := treeFixture.build(s, s.projectA)
+						before := s.snapshot()
+						id := before[s.projectA.GetSpaceId()][srcPath].OpaqueID
+
+						var wg sync.WaitGroup
+						errs := make([]error, 2)
+						for j, dst := range []*provider.ResourceId{s.projectB, s.personal} {
+							wg.Add(1)
+							go func() {
+								defer GinkgoRecover()
+								defer wg.Done()
+								errs[j] = s.move(s.projectA, srcPath, dst, "moved")
+							}()
+						}
+						wg.Wait()
+
+						Expect(where(s.snapshot(), id)).To(HaveLen(1))
+						switch {
+						case errs[0] == nil && errs[1] == nil:
+							Fail("both moves succeeded")
+						case errs[0] == nil:
+							expectMoved(before, s.snapshot(), s.projectA.GetSpaceId(), srcPath, s.projectB.GetSpaceId(), "moved")
+						case errs[1] == nil:
+							expectMoved(before, s.snapshot(), s.projectA.GetSpaceId(), srcPath, s.personal.GetSpaceId(), "moved")
+						default:
+							expectUnchanged(before, s.snapshot())
+						}
+						Expect(env.PendingMoves()).To(BeEmpty())
+					}()
+				}
+			})
+
+			It("loses nothing when a node is deleted while it is moved", func() {
+				for i := 0; i < 10; i++ {
+					func() {
+						env := newEnv()
+						defer env.Cleanup()
+						s := newSuite(env)
+						srcPath := treeFixture.build(s, s.projectA)
+						before := s.snapshot()
+						id := before[s.projectA.GetSpaceId()][srcPath].OpaqueID
+
+						var wg sync.WaitGroup
+						var moveErr, deleteErr error
+						wg.Add(2)
+						go func() {
+							defer GinkgoRecover()
+							defer wg.Done()
+							moveErr = s.move(s.projectA, srcPath, s.projectB, "moved")
+						}()
+						go func() {
+							defer GinkgoRecover()
+							defer wg.Done()
+							_, deleteErr = env.FS().Delete(env.Ctx(), ref(s.projectA, srcPath))
+						}()
+						wg.Wait()
+
+						found := where(s.snapshot(), id)
+						var trashed []*provider.RecycleItem
+						for _, root := range s.spaces {
+							items, err := env.FS().ListRecycle(env.Ctx(), ref(root, "."), "", "")
+							Expect(err).ToNot(HaveOccurred())
+							trashed = append(trashed, items...)
+						}
+						Expect(len(found)+len(trashed)).To(Equal(1), "move: %v, delete: %v, found: %v, trashed: %d", moveErr, deleteErr, found, len(trashed))
+						if moveErr == nil && deleteErr != nil {
+							expectMoved(before, s.snapshot(), s.projectA.GetSpaceId(), srcPath, s.projectB.GetSpaceId(), "moved")
+						}
+						Expect(env.PendingMoves()).To(BeEmpty())
+					}()
+				}
+			})
+
+			It("loses no upload into a folder while it is moved", func() {
+				for i := 0; i < 10; i++ {
+					func() {
+						env := newEnv()
+						defer env.Cleanup()
+						s := newSuite(env)
+						srcPath := treeFixture.build(s, s.projectA)
+						uploaded := content(int64(1000+i), 3000)
+
+						var wg sync.WaitGroup
+						var moveErr, uploadErr error
+						wg.Add(2)
+						go func() {
+							defer GinkgoRecover()
+							defer wg.Done()
+							moveErr = s.move(s.projectA, srcPath, s.projectB, "moved")
+						}()
+						go func() {
+							defer GinkgoRecover()
+							defer wg.Done()
+							uploadErr = env.Upload(ref(s.projectA, srcPath+"/new.txt"), uploaded)
+						}()
+						wg.Wait()
+
+						snap := s.snapshot()
+						folder := snap[s.projectA.GetSpaceId()][srcPath]
+						if moveErr == nil {
+							folder = snap[s.projectB.GetSpaceId()]["moved"]
+							Expect(snap[s.projectA.GetSpaceId()]).ToNot(HaveKey(srcPath))
+						}
+						Expect(folder.OpaqueID).ToNot(BeEmpty(), "the folder is gone, move: %v, upload: %v", moveErr, uploadErr)
+						if uploadErr == nil {
+							var found []Node
+							for _, sp := range snap {
+								for p, e := range sp {
+									if path.Base(p) == "new.txt" {
+										found = append(found, e)
+									}
+								}
+							}
+							Expect(found).To(HaveLen(1), "move: %v", moveErr)
+							Expect(found[0].Content).To(Equal(hash(bytes.NewReader(uploaded))))
+						}
+						Expect(env.PendingMoves()).To(BeEmpty())
+					}()
+				}
+			})
+		})
+	})
+}

@@ -38,6 +38,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/permissions"
@@ -68,9 +69,18 @@ type Tree struct {
 	options *options.Options
 
 	idCache store.Store
+
+	moveHook movetx.Hook
 }
 
 var _ node.Tree = &Tree{}
+
+var _ movetx.HookSetter = &Tree{}
+
+// SetMoveHook sets the hook that is called before each step of a move, see movetx.Hook.
+func (t *Tree) SetMoveHook(h movetx.Hook) {
+	t.moveHook = h
+}
 
 // PermissionCheckFunc defined a function used to check resource permissions
 type PermissionCheckFunc func(rp *provider.ResourcePermissions) bool
