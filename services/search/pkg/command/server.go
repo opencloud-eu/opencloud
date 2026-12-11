@@ -11,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/runner"
+	"github.com/opencloud-eu/opencloud/pkg/schemaextensions"
 	ogrpc "github.com/opencloud-eu/opencloud/pkg/service/grpc"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
@@ -63,6 +64,12 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			mtrcs := metrics.New()
 			mtrcs.BuildInfo.WithLabelValues(version.GetString()).Set(1)
+
+			schema, err := schemaextensions.Load(cfg.SchemaExtensionsFileLocation)
+			if err != nil {
+				return err
+			}
+			search.SetSchemaExtensions(schema)
 
 			// initialize search engine
 			var eng search.Engine

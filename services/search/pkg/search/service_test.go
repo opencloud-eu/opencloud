@@ -18,6 +18,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
@@ -740,13 +741,25 @@ var _ = Describe("Searchprovider", func() {
 		var info *sprovider.ResourceInfo
 
 		BeforeEach(func() {
+			schema, err := schemaextensions.NewSchema([]schemaextensions.Definition{{
+				ID:          "contoso_project",
+				TargetTypes: []string{schemaextensions.TargetDriveItem},
+				Properties:  []schemaextensions.Property{{Name: "status", Type: "String", FullText: true}},
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			search.SetSchemaExtensions(schema)
+			DeferCleanup(func() { search.SetSchemaExtensions(nil) })
+
 			info = &sprovider.ResourceInfo{
 				Id:       &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "tagged-opaqueid"},
 				ParentId: &sprovider.ResourceId{StorageId: "storageid", OpaqueId: "parentopaqueid"},
 				Path:     "./report.pdf",
 				Size:     12345,
 				ArbitraryMetadata: &sprovider.ArbitraryMetadata{
-					Metadata: map[string]string{"tags": "alpha,beta"},
+					Metadata: map[string]string{
+						"tags": "alpha,beta",
+						"http://opencloud.eu/ns/extensions/contoso_project/status": "s:reviewed",
+					},
 				},
 				Opaque: &typesv1beta1.Opaque{
 					Map: map[string]*typesv1beta1.OpaqueEntry{
@@ -766,10 +779,13 @@ var _ = Describe("Searchprovider", func() {
 			}, nil)
 		})
 
-		It("rewrites the tags and favorites without extracting the content", func() {
+		It("rewrites the tags, favorites and extension properties without extracting the content", func() {
 			indexClient.On("Update", mock.Anything, "storageid$spaceid!tagged-opaqueid", search.MetadataUpdate{
 				Tags:      []string{"alpha", "beta"},
 				Favorites: []string{"user-1"},
+				Extensions: &map[string]schemaextensions.Value{
+					"contoso_project.status": {Kind: schemaextensions.String, Text: "reviewed"},
+				},
 			}).Return(nil)
 
 			s.UpdateMetadata(&sprovider.Reference{ResourceId: info.GetId()})

@@ -35,6 +35,7 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	if err != nil {
 		return search.Resource{}, fmt.Errorf("failed to convert hit source: %w", err)
 	}
+	resource.Extensions = search.ExtensionsFromSource(resp.Hits.Hits[0].Source)
 
 	return resource, nil
 }

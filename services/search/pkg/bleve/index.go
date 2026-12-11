@@ -138,6 +138,15 @@ func classifyStoredMapping(index bleve.Index) (searchmapping.Classification, []b
 	storedProps, _ := storedDM["properties"].(map[string]any)
 	codeProps, _ := codeDM["properties"].(map[string]any)
 
+	// a schema extension property that is not defined any more keeps its
+	// field: it stays in the mapping that is persisted
+	leftover := searchmapping.KeepStoredOnly(storedProps, codeProps, search.ExtensionsField)
+	if len(leftover) > 0 {
+		if codeB, err = json.Marshal(code); err != nil {
+			return searchmapping.Classification{}, nil, err
+		}
+	}
+
 	classification := searchmapping.Classify(storedProps, codeProps, func(path string) bool {
 		if _, ok := indexedFields[path]; ok {
 			return true
@@ -157,6 +166,8 @@ func classifyStoredMapping(index bleve.Index) (searchmapping.Classification, []b
 	compareKeysExcept(stored, code, "default_mapping", "", &reasons)
 	compareKeysExcept(storedDM, codeDM, "properties", "default_mapping.", &reasons)
 	classification.AddBreaking(reasons...)
+	classification.Leftover = leftover
+	classification.ExplainBelow(search.ExtensionsField, search.ExtensionTypeChanged)
 
 	return classification, codeB, nil
 }
@@ -184,6 +195,13 @@ func NewMapping() (mapping.IndexMapping, error) {
 		return nil, err
 	}
 	addGeohashFields(docMapping, overrides)
+	if extensionsType, extensionOverrides := search.ExtensionsMapping(); extensionsType != nil {
+		extensions, err := searchmapping.BleveBuildMapping(extensionsType, extensionOverrides)
+		if err != nil {
+			return nil, err
+		}
+		docMapping.AddSubDocumentMapping(search.ExtensionsField, extensions)
+	}
 
 	indexMapping := bleve.NewIndexMapping()
 	indexMapping.DefaultAnalyzer = keyword.Name
