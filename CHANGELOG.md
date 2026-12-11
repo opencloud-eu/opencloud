@@ -6,13 +6,9 @@
 
 @IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
-### ✅ Tests
-
-- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
-
 ### 🐛 Bug Fixes
 
+- fix(proxy): send each security header once [[#4292](https://github.com/opencloud-eu/opencloud/pull/4292)]
 - fix(idp): reject a redirect_uri that isn't registered for the client [[#4297](https://github.com/opencloud-eu/opencloud/pull/4297)]
 - fix(audit): never write an empty action for share updates [[#4303](https://github.com/opencloud-eu/opencloud/pull/4303)]
 - fix(idp): replace __PATH_PREFIX__ in the sign-in page [[#4301](https://github.com/opencloud-eu/opencloud/pull/4301)]
@@ -21,6 +17,11 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### ✅ Tests
+
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 📈 Enhancement
 
