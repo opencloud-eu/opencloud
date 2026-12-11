@@ -218,6 +218,7 @@ func TestHandleCreateImpersonationExistingUser(t *testing.T) {
 	newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, "expiry=72h&userName=alice", adminRoleID))
 
 	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	var token AuthAppToken
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 	assert.Equal(t, "app-password", token.Token)
@@ -291,4 +292,23 @@ func TestHandleCreateLabel(t *testing.T) {
 			assert.Equal(t, tt.wantLabel, token.Label)
 		})
 	}
+}
+
+func TestHandleList(t *testing.T) {
+	gwc := cs3mocks.NewGatewayAPIClient(t)
+	gwc.EXPECT().ListAppPasswords(mock.Anything, mock.Anything).Return(&applications.ListAppPasswordsResponse{
+		Status:       &rpc.Status{Code: rpc.Code_CODE_OK},
+		AppPasswords: []*applications.AppPassword{{Password: "app-password", Label: "Generated via API"}},
+	}, nil).Once()
+
+	req := httptest.NewRequest(http.MethodGet, "/auth-app/tokens", nil)
+	req = req.WithContext(ctxpkg.ContextSetUser(req.Context(), &userpb.User{Id: &userpb.UserId{OpaqueId: "alice-id"}}))
+	rec := httptest.NewRecorder()
+	newTestService(t, gwc, false).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var tokens []AuthAppToken
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tokens))
+	assert.Len(t, tokens, 1)
 }
