@@ -1,5 +1,38 @@
 # Changelog
 
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-11
+
+### ❤️ Thanks to all contributors! ❤️
+
+@IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
+
+### 🐛 Bug Fixes
+
+- fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
+- fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
+- fix(proxy): send each security header once [[#4292](https://github.com/opencloud-eu/opencloud/pull/4292)]
+- fix(idp): reject a redirect_uri that isn't registered for the client [[#4297](https://github.com/opencloud-eu/opencloud/pull/4297)]
+- fix(audit): never write an empty action for share updates [[#4303](https://github.com/opencloud-eu/opencloud/pull/4303)]
+- fix(idp): replace __PATH_PREFIX__ in the sign-in page [[#4301](https://github.com/opencloud-eu/opencloud/pull/4301)]
+- fix(proxy): reject signed URLs when the user has no signing key [[#4302](https://github.com/opencloud-eu/opencloud/pull/4302)]
+- fix(proxy): mask secrets in the config dump and require the debug token [[#4274](https://github.com/opencloud-eu/opencloud/pull/4274)]
+- fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
+- fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
+- fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### 📈 Enhancement
+
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
+
+### ✅ Tests
+
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
+
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
