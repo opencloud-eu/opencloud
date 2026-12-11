@@ -6,6 +6,12 @@
 
 @NickWalters, @asaah262, @butonic, @pbleser-oc, @v-scharf
 
+### ✅ Tests
+
+- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
+
 ### 🐛 Bug Fixes
 
 - fix(appauth): skip expired app passwords [[#1094](https://github.com/opencloud-eu/reva/pull/1094)]
@@ -16,11 +22,6 @@
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
 - fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
-
-### ✅ Tests
-
-- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
-- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ### 📈 Enhancement
 
