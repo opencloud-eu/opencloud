@@ -2,8 +2,11 @@ package command
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/rs/zerolog"
@@ -41,10 +44,43 @@ func Execute() error {
 	return app.ExecuteContext(ctx)
 }
 
-func logger(name string) zerolog.Logger {
-	return oclog.NewLogger(
+// logLevelFlagName is the flag that sets the log level of a CLI command, see addLogLevelFlag.
+const logLevelFlagName = "log-level"
+
+// logLevels are the values the log level flag takes, in the order of the help text.
+var logLevels = []string{"panic", "fatal", "error", "warn", "info", "debug", "trace"}
+
+// addLogLevelFlag adds the --log-level flag to a CLI command that logs through logger.
+func addLogLevelFlag(cmd *cobra.Command) {
+	cmd.Flags().String(logLevelFlagName, "", "The log level: '"+strings.Join(logLevels, "', '")+"'. Defaults to 'info', whatever the configured log level (OC_LOG_LEVEL) is.")
+}
+
+// logger returns the logger of a CLI command, for the messages of the code it runs, e.g. the
+// storage driver of posixfs scan. Its level comes from the --log-level flag of cmd (see
+// addLogLevelFlag), else it is "info". The configured log level (OC_LOG_LEVEL) is meant for
+// the server and doesn't apply: the commands report what they do at info level, which a
+// server running at "warn" or "error" would hide. It also sets the global zerolog level to
+// it, which caps the loggers that the code creates on its own.
+func logger(cmd *cobra.Command, name string) (zerolog.Logger, error) {
+	level := "info"
+	if f := cmd.Flags().Lookup(logLevelFlagName); f != nil && f.Changed {
+		level = f.Value.String()
+	}
+	level = strings.ToLower(level)
+	if !slices.Contains(logLevels, level) {
+		return zerolog.Logger{}, fmt.Errorf("invalid log level %q, valid levels are: %s", level, strings.Join(logLevels, ", "))
+	}
+
+	l := oclog.NewLogger(
 		oclog.Name(name),
-		oclog.Level("info"),
+		oclog.Level(level),
 		oclog.Pretty(true),
 		oclog.Color(true)).Logger
+	// NewLogger resets the global level to trace, so only set it now
+	globalLevel, err := zerolog.ParseLevel(level)
+	if err != nil {
+		return zerolog.Logger{}, err
+	}
+	zerolog.SetGlobalLevel(globalLevel)
+	return l, nil
 }
