@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(appauth): skip expired app passwords [[#1094](https://github.com/opencloud-eu/reva/pull/1094)]
 - fix(utils): tell a failed permission check apart from a denial [[#1139](https://github.com/opencloud-eu/reva/pull/1139)]
 - fix(publicshare): cancel the stat budget when the deadline has passed [[#1142](https://github.com/opencloud-eu/reva/pull/1142)]
 - fix(publicshares): drop outdated in-memory attempts of unused public links [[#1152](https://github.com/opencloud-eu/reva/pull/1152)]
