@@ -393,6 +393,7 @@ var _ = Describe("the finish path", func() {
 				OpaqueId: "owner-1",
 				Idp:      "idp.example.com",
 				Type:     userpb.UserType_USER_TYPE_PRIMARY,
+				TenantId: "tenant-1",
 			}
 
 			_, err := c.finishUpload(ctx, session)
@@ -400,6 +401,7 @@ var _ = Describe("the finish path", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(session.SpaceOwner().GetOpaqueId()).To(Equal("owner-1"))
 			Expect(session.SpaceOwner().GetIdp()).To(Equal("idp.example.com"))
+			Expect(session.SpaceOwner().GetTenantId()).To(Equal("tenant-1"))
 		})
 	})
 
