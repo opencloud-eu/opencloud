@@ -246,7 +246,7 @@ func (h *tokenHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 
-	log.Info().Str("token", req.Token).Str("provider", req.ProviderDomain).Msgf("invite forwarded")
+	log.Info().Str("provider", req.ProviderDomain).Msgf("invite forwarded")
 }
 
 func getAcceptInviteRequest(r *http.Request) (*acceptInviteRequest, error) {

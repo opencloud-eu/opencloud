@@ -236,9 +236,7 @@ func (s *service) translatePublicRefToCS3Ref(ctx context.Context, ref *provider.
 	}
 
 	log.Debug().
-		Interface("sourceRef", ref).
 		Interface("cs3Ref", cs3Ref).
-		Str("tkn", token).
 		Str("originalPath", info.Path).
 		Str("relativePath", path).
 		Msg("translatePublicRefToCS3Ref")
@@ -766,7 +764,7 @@ func (s *service) augmentStatResponse(ctx context.Context, statInfo *provider.Re
 	// prevent leaking internal paths
 	if statInfo != nil {
 		if err := addShare(statInfo, share); err != nil {
-			appctx.GetLogger(ctx).Error().Err(err).Interface("share", share).Interface("info", statInfo).Msg("error when adding share")
+			appctx.GetLogger(ctx).Error().Err(err).Interface("info", statInfo).Msg("error when adding share")
 		}
 
 		var sharePath string
@@ -845,7 +843,7 @@ func (s *service) ListContainer(ctx context.Context, req *provider.ListContainer
 		// only a problem for id based access -> middleware
 		filterPermissions(listContainerR.Infos[i].PermissionSet, info.PermissionSet)
 		if err := addShare(listContainerR.Infos[i], share); err != nil {
-			appctx.GetLogger(ctx).Error().Err(err).Interface("share", share).Interface("info", listContainerR.Infos[i]).Msg("error when adding share")
+			appctx.GetLogger(ctx).Error().Err(err).Interface("info", listContainerR.Infos[i]).Msg("error when adding share")
 		}
 	}
 

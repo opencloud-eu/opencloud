@@ -5,6 +5,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 )
 
 // ContextLogger is a middleware to use a logger associated with the request's
@@ -17,8 +18,8 @@ func ContextLogger(logger log.Logger) func(http.Handler) http.Handler {
 				Str(log.RequestIDString, r.Header.Get("X-Request-ID")).
 				Str("proto", r.Proto).
 				Str("method", r.Method).
-				Str("path", r.URL.Path).
-				Str("query", r.URL.RawQuery).
+				Str("path", logsafe.Path(r.URL.Path)).
+				Str("query", logsafe.Query(r.URL.RawQuery)).
 				Str("fragment", r.URL.Fragment).
 				Logger().WithContext(r.Context())
 			next.ServeHTTP(w, r.WithContext(ctx))
