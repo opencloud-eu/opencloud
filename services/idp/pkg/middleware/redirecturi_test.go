@@ -44,6 +44,11 @@ func newTestRegistry(t *testing.T) *clients.Registry {
 		ApplicationType: "native",
 		RedirectURIs:    []string{"oc://android.example.com"},
 	})).To(gomega.Succeed())
+	g.Expect(registry.Register(&clients.ClientRegistration{
+		ID:              "cli",
+		ApplicationType: "native",
+		RedirectURIs:    []string{"http://localhost/callback"},
+	})).To(gomega.Succeed())
 	return registry
 }
 
@@ -295,6 +300,56 @@ func TestValidateRedirectURI(t *testing.T) {
 			rec := httptest.NewRecorder()
 
 			middleware.ValidateRedirectURI(registry, log.NopLogger())(next).ServeHTTP(rec, tt.request(t))
+
+			g.Expect(passed).To(gomega.Equal(tt.wantPassed))
+			if tt.wantPassed {
+				g.Expect(rec.Code).To(gomega.Equal(http.StatusFound))
+			} else {
+				g.Expect(rec.Code).To(gomega.Equal(http.StatusBadRequest))
+			}
+		})
+	}
+}
+
+// TestValidateRedirectURILoopback covers the redirect URIs of native clients
+// that listen on a loopback address: they pick a free port at runtime, so the
+// port can't be part of the registration.
+func TestValidateRedirectURILoopback(t *testing.T) {
+	tests := []struct {
+		name        string
+		clientID    string
+		redirectURI string
+		wantPassed  bool
+	}{
+		{name: "localhost without a port", clientID: "desktop", redirectURI: "http://localhost/", wantPassed: true},
+		{name: "localhost with a port", clientID: "desktop", redirectURI: "http://localhost:51515/", wantPassed: true},
+		{name: "IPv4 loopback without a port", clientID: "desktop", redirectURI: "http://127.0.0.1/", wantPassed: true},
+		{name: "IPv4 loopback with a port and no path", clientID: "desktop", redirectURI: "http://127.0.0.1:51515", wantPassed: true},
+		{name: "IPv6 loopback without a port", clientID: "desktop", redirectURI: "http://[::1]/", wantPassed: true},
+		{name: "IPv6 loopback with a port", clientID: "desktop", redirectURI: "http://[::1]:51515/", wantPassed: true},
+		{name: "loopback with a path and a query", clientID: "desktop", redirectURI: "http://127.0.0.1:51515/callback?state=abc", wantPassed: true},
+		{name: "registered path with a port", clientID: "cli", redirectURI: "http://localhost:51515/callback", wantPassed: true},
+		{name: "another path than the registered one", clientID: "cli", redirectURI: "http://localhost:51515/other"},
+		{name: "loopback address as the user info of another host", clientID: "desktop", redirectURI: "http://localhost:8080@evil.example.org/"},
+		{name: "host name that starts with localhost", clientID: "desktop", redirectURI: "http://localhost.evil.example.org:51515/"},
+		{name: "another address of the loopback network", clientID: "desktop", redirectURI: "http://127.0.0.2:51515/"},
+		{name: "https on a loopback address", clientID: "desktop", redirectURI: "https://localhost:51515/"},
+	}
+
+	registry := newTestRegistry(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := gomega.NewWithT(t)
+			passed := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				passed = true
+				w.WriteHeader(http.StatusFound)
+			})
+			query := url.Values{"client_id": {tt.clientID}, "redirect_uri": {tt.redirectURI}}
+			req := httptest.NewRequest(http.MethodGet, "/konnect/v1/authorize?"+query.Encode(), nil)
+			rec := httptest.NewRecorder()
+
+			middleware.ValidateRedirectURI(registry, log.NopLogger())(next).ServeHTTP(rec, req)
 
 			g.Expect(passed).To(gomega.Equal(tt.wantPassed))
 			if tt.wantPassed {
