@@ -435,6 +435,15 @@ var _ = Describe("user share provider service", func() {
 				rpcpb.Code_CODE_PERMISSION_DENIED,
 				0,
 			),
+			// an error would make gRPC drop the response with its status
+			Entry(
+				"the permission check of the user role fails",
+				conversions.RoleFromName("manager").CS3ResourcePermissions(),
+				conversions.RoleFromName("spaceeditor").CS3ResourcePermissions(),
+				rpcpb.Code_CODE_INTERNAL,
+				rpcpb.Code_CODE_INTERNAL,
+				0,
+			),
 		)
 		Context("guest shares (mail invites)", func() {
 			guestGrant := func() *collaborationpb.ShareGrant {
@@ -469,6 +478,22 @@ var _ = Describe("user share provider service", func() {
 
 				Expect(err).ToNot(HaveOccurred())
 				Expect(createShareResponse.Status.Code).To(Equal(rpcpb.Code_CODE_PERMISSION_DENIED))
+				manager.AssertNumberOfCalls(GinkgoT(), "Share", 0)
+			})
+
+			It("fails with an internal error when the permission check for inviting guests fails", func() {
+				guestMailWriteResponse.Status.Code = rpcpb.Code_CODE_INTERNAL
+
+				createShareResponse, err := provider.CreateShare(ctx, &collaborationpb.CreateShareRequest{
+					ResourceInfo: &providerpb.ResourceInfo{
+						PermissionSet: conversions.RoleFromName("manager").CS3ResourcePermissions(),
+					},
+					Grant: guestGrant(),
+				})
+
+				// an error would make gRPC drop the response with its status
+				Expect(err).ToNot(HaveOccurred())
+				Expect(createShareResponse.Status.Code).To(Equal(rpcpb.Code_CODE_INTERNAL))
 				manager.AssertNumberOfCalls(GinkgoT(), "Share", 0)
 			})
 
@@ -1011,6 +1036,25 @@ var _ = Describe("user share provider service", func() {
 
 				Expect(err).ToNot(HaveOccurred())
 				Expect(updateShareResponse.Status.Code).To(Equal(rpcpb.Code_CODE_PERMISSION_DENIED))
+				manager.AssertNumberOfCalls(GinkgoT(), "UpdateShare", 0)
+			})
+
+			It("fails with an internal error when the permission check for inviting guests fails", func() {
+				getShareResponse.Grantee = &providerpb.Grantee{
+					Type: providerpb.GranteeType_GRANTEE_TYPE_USER,
+					Id: &providerpb.Grantee_UserId{UserId: &userpb.UserId{
+						Type:     userpb.UserType_USER_TYPE_GUEST,
+						OpaqueId: "guest@example.com",
+						TenantId: "tenant1",
+					}},
+				}
+				guestMailWriteResponse.Status.Code = rpcpb.Code_CODE_INTERNAL
+
+				updateShareResponse, err := provider.UpdateShare(ctx, updateReq())
+
+				// an error would make gRPC drop the response with its status
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updateShareResponse.Status.Code).To(Equal(rpcpb.Code_CODE_INTERNAL))
 				manager.AssertNumberOfCalls(GinkgoT(), "UpdateShare", 0)
 			})
 
