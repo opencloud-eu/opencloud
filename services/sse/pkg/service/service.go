@@ -25,11 +25,16 @@ type SSE struct {
 
 // NewSSE returns a service implementation for Service.
 func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux) (SSE, error) {
+	server := sse.New()
+	// set once for all streams: setting it on an existing stream per connection races with the
+	// stream's own goroutine, which reads it
+	server.AutoReplay = false
+
 	s := SSE{
 		c:         c,
 		l:         l,
 		m:         mux,
-		sse:       sse.New(),
+		sse:       server,
 		evChannel: ch,
 	}
 	mux.Route("/ocs/v2.php/apps/notifications/api/v1/notifications", func(r chi.Router) {
@@ -81,8 +86,7 @@ func (s SSE) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream := s.sse.CreateStream(uid)
-	stream.AutoReplay = false
+	s.sse.CreateStream(uid)
 
 	if s.c.KeepAliveInterval != 0 {
 		ticker := time.NewTicker(s.c.KeepAliveInterval)
