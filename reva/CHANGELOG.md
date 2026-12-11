@@ -6,19 +6,20 @@
 
 @NickWalters, @asaah262, @butonic, @pbleser-oc, @v-scharf
 
-### ✅ Tests
-
-- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
-- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
-
 ### 🐛 Bug Fixes
 
+- fix(utils): tell a failed permission check apart from a denial [[#1139](https://github.com/opencloud-eu/reva/pull/1139)]
 - fix(publicshare): cancel the stat budget when the deadline has passed [[#1142](https://github.com/opencloud-eu/reva/pull/1142)]
 - fix(publicshares): drop outdated in-memory attempts of unused public links [[#1152](https://github.com/opencloud-eu/reva/pull/1152)]
 - fix(publicshares): count every wrong password of a public link [[#1150](https://github.com/opencloud-eu/reva/pull/1150)]
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
 - fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
+### ✅ Tests
+
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ### 📈 Enhancement
 
