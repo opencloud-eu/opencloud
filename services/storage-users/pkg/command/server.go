@@ -85,13 +85,13 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			{
 				stream, err := event.NewStream(cfg)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("can't connect to nats")
+					return fmt.Errorf("can't connect to nats: %w", err)
 				}
 
 				selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
@@ -99,17 +99,13 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
-				eventSVC, err := event.NewService(ctx, selector, stream, logger, *cfg)
+				eventCtx, cancelEvents := context.WithCancel(ctx)
+				eventSVC, err := event.NewService(eventCtx, selector, stream, logger, *cfg)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("can't create event handler")
+					cancelEvents()
+					return fmt.Errorf("can't create event handler: %w", err)
 				}
-				// The event service Run() function handles the stop signal itself
-				go func() {
-					err := eventSVC.Run()
-					if err != nil {
-						logger.Fatal().Err(err).Msg("can't run event server")
-					}
-				}()
+				gr.Add(runner.New(cfg.Service.Name+".event", eventSVC.Run, func() { cancelEvents() }))
 			}
 
 			grResults := gr.Run(ctx)

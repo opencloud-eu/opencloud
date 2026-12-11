@@ -51,10 +51,14 @@ func Server(opts ...Option) (ohttp.Service, error) {
 		cors.AllowedHeaders(options.Config.HTTP.CORS.AllowedHeaders),
 		cors.AllowCredentials(options.Config.HTTP.CORS.AllowCredentials),
 	))
-	mux.Use(middleware.ExtractAccountUUID(
+	accountUUID, err := middleware.ExtractAccountUUID(
 		account.Logger(options.Logger),
-		account.JWTSecret(options.Config.TokenManager.JWTSecret)),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
 	)
+	if err != nil {
+		return ohttp.Service{}, err
+	}
+	mux.Use(accountUUID)
 
 	mux.Use(middleware.Version(
 		options.Name,

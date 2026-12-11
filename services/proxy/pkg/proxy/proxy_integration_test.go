@@ -123,7 +123,10 @@ func TestProxyIntegration(t *testing.T) {
 			t.Parallel()
 			tc := tests[k]
 
-			rt := router.Middleware(sel, nil, tc.conf, func(_ *http.Request) {}, log.NewLogger())
+			rt, err := router.Middleware(sel, nil, tc.conf, func(_ *http.Request) {}, log.NewLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
 			rp := newTestProxy(testConfig(tc.conf), func(req *http.Request) *http.Response {
 				if got, want := req.URL.String(), tc.expect.String(); got != want {
 					t.Errorf("Proxied url should be %v got %v", want, got)
@@ -238,7 +241,10 @@ func TestProxyLeavesSecurityHeadersToTheSecurityMiddleware(t *testing.T) {
 		Backend:  "http://idp.example.com"},
 	})}
 	sel := selector.NewSelector(selector.Registry(registry.GetRegistry()))
-	rt := router.Middleware(sel, nil, conf, func(_ *http.Request) {}, log.NewLogger())
+	rt, err := router.Middleware(sel, nil, conf, func(_ *http.Request) {}, log.NewLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 	rp := newTestProxy(testConfig(conf), func(_ *http.Request) *http.Response {
 		// the built-in IDP sets the first four itself, with values of its own;
 		// the others complete the list of headers the Security middleware sets

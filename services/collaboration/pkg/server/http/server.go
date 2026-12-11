@@ -43,6 +43,14 @@ func Server(opts ...Option) (http.Service, error) {
 	// validated by the config parser
 	trustedProxies, _ := middleware.ParseTrustedProxies(options.Config.HTTP.TrustedProxies)
 
+	accountUUID, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return http.Service{}, err
+	}
+
 	middlewares := []func(stdhttp.Handler) stdhttp.Handler{
 		// Traefik routes to us directly, not through the proxy service
 		middleware.ClientIP(trustedProxies, options.Config.HTTP.ClientIPHeader),
@@ -54,10 +62,7 @@ func Server(opts ...Option) (http.Service, error) {
 		colabmiddleware.AccessLog(
 			options.Logger,
 		),
-		middleware.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret),
-		),
+		accountUUID,
 		/*
 			// Need CORS? not in the original server
 			// Also, CORS isn't part of the config right now
@@ -84,7 +89,9 @@ func Server(opts ...Option) (http.Service, error) {
 		),
 	)
 
-	prepareRoutes(mux, options)
+	if err := prepareRoutes(mux, options); err != nil {
+		return http.Service{}, err
+	}
 
 	// in debug mode print out the actual routes
 	_ = chi.Walk(mux, func(method string, route string, handler stdhttp.Handler, middlewares ...func(stdhttp.Handler) stdhttp.Handler) error {
@@ -100,7 +107,7 @@ func Server(opts ...Option) (http.Service, error) {
 }
 
 // prepareRoutes will prepare all the implemented routes
-func prepareRoutes(r *chi.Mux, options Options) {
+func prepareRoutes(r *chi.Mux, options Options) error {
 	fontService := options.FontService
 	adapter := options.Adapter
 	logger := options.Logger
@@ -226,11 +233,14 @@ func prepareRoutes(r *chi.Mux, options Options) {
 		})
 
 	})
+	auth, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return err
+	}
 	r.Route("/collaboration", func(r chi.Router) {
-		auth := middleware.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret),
-		)
 		r.Route("/fonts", func(r chi.Router) {
 			r.Get("/", fontService.ListFonts)
 			r.Get("/{id}", fontService.GetFont)
@@ -241,4 +251,5 @@ func prepareRoutes(r *chi.Mux, options Options) {
 			})
 		})
 	})
+	return nil
 }

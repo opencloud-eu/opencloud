@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/rpc"
@@ -366,9 +367,11 @@ func Start(ctx context.Context, o ...Option) error {
 		return err
 	}
 
-	// create a context that will be cancelled when too many backoff cycles on one of the services happens
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// create a context that will be cancelled when too many backoff cycles on one of the services happens,
+	// or with a cause when a failing service sends the supervisor into backoff
+	parent := ctx
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	// tolerance controls backoff cycles from the supervisor.
 	tolerance := 5
@@ -380,24 +383,22 @@ func Start(ctx context.Context, o ...Option) error {
 			if e.Type() == suture.EventTypeBackoff {
 				totalBackoff++
 				if totalBackoff == tolerance {
-					cancel()
+					cancel(nil)
 				}
 			}
 			switch ev := e.(type) {
 			case suture.EventServicePanic:
-				l := s.Log.Fatal()
-				if ev.Restarting {
-					l = s.Log.Error()
+				if !ev.Restarting {
+					cancel(fmt.Errorf("service %s panicked: %s", ev.ServiceName, ev.PanicMsg))
 				}
-				l.Str("event", e.String()).Str("service", ev.ServiceName).Str("supervisor", ev.SupervisorName).
+				s.Log.Error().Str("event", e.String()).Str("service", ev.ServiceName).Str("supervisor", ev.SupervisorName).
 					Bool("restarting", ev.Restarting).Float64("failures", ev.CurrentFailures).Float64("threshold", ev.FailureThreshold).
 					Str("message", ev.PanicMsg).Msg("service panic")
 			case suture.EventServiceTerminate:
-				l := s.Log.Fatal()
-				if ev.Restarting {
-					l = s.Log.Error()
+				if !ev.Restarting {
+					cancel(fmt.Errorf("service %s terminated: %v", ev.ServiceName, ev.Err))
 				}
-				l = l.Str("event", e.String()).Str("service", ev.ServiceName).Str("supervisor", ev.SupervisorName).
+				l := s.Log.Error().Str("event", e.String()).Str("service", ev.ServiceName).Str("supervisor", ev.SupervisorName).
 					Bool("restarting", ev.Restarting).Float64("failures", ev.CurrentFailures).Float64("threshold", ev.FailureThreshold)
 				// ev.Err is an interface{}: marshaling an error yields {} because
 				// its fields are unexported, so the message has to go through Err
@@ -428,15 +429,13 @@ func Start(ctx context.Context, o ...Option) error {
 	}
 
 	if err = rpc.Register(s); err != nil {
-		if s != nil {
-			s.Log.Fatal().Err(err).Msg("could not register rpc service")
-		}
+		return fmt.Errorf("could not register rpc service: %w", err)
 	}
 	rpc.HandleHTTP()
 
 	l, err := net.Listen("tcp", net.JoinHostPort(s.cfg.Runtime.Host, s.cfg.Runtime.Port))
 	if err != nil {
-		s.Log.Fatal().Err(err).Msg("could not start listener")
+		return fmt.Errorf("could not start listener: %w", err)
 	}
 	srv := new(http.Server)
 
@@ -451,7 +450,8 @@ func Start(ctx context.Context, o ...Option) error {
 		scheduleServiceTokens(s, service)
 		if _waitFuncs[i] != nil {
 			if err := _waitFuncs[i](s.cfg); err != nil {
-				s.Log.Fatal().Err(err).Msg("wait func failed")
+				cancel(fmt.Errorf("wait func failed: %w", err))
+				return errors.Join(context.Cause(ctx), trapShutdownCtx(s, srv, ctx))
 			}
 		}
 	}
@@ -460,13 +460,26 @@ func Start(ctx context.Context, o ...Option) error {
 	scheduleServiceTokens(s, s.Additional)
 
 	go func() {
-		if err = srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.Log.Fatal().Err(err).Msg("could not start rpc server")
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			cancel(fmt.Errorf("could not start rpc server: %w", err))
 		}
 	}()
 
 	// trapShutdownCtx will block on the context-done channel for interruptions.
-	return trapShutdownCtx(s, srv, ctx)
+	err = trapShutdownCtx(s, srv, ctx)
+	if cause := failure(parent, ctx); cause != nil {
+		return errors.Join(cause, err)
+	}
+	return err
+}
+
+// failure returns the cause ctx was cancelled with, unless the cancellation came from parent.
+func failure(parent, ctx context.Context) error {
+	cause := context.Cause(ctx)
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.Cause(parent)) {
+		return nil
+	}
+	return cause
 }
 
 // scheduleServiceTokens adds service tokens to the service supervisor.

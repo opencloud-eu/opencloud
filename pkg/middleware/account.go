@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
@@ -31,14 +32,14 @@ const RoleIDs string = "Role-Ids"
 
 // ExtractAccountUUID provides a middleware to extract the account uuid from the x-access-token header value
 // and write it to the context. If there is no x-access-token the middleware is omitted.
-func ExtractAccountUUID(opts ...account.Option) func(http.Handler) http.Handler {
+func ExtractAccountUUID(opts ...account.Option) (func(http.Handler) http.Handler, error) {
 	opt := newAccountOptions(opts...)
 	tokenManager, err := jwt.New(map[string]any{
 		"secret":  opt.JWTSecret,
 		"expires": int64(24 * 60 * 60),
 	})
 	if err != nil {
-		opt.Logger.Fatal().Err(err).Msgf("Could not initialize token-manager")
+		return nil, fmt.Errorf("could not initialize token-manager: %w", err)
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,5 +75,5 @@ func ExtractAccountUUID(opts ...account.Option) func(http.Handler) http.Handler 
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
-	}
+	}, nil
 }

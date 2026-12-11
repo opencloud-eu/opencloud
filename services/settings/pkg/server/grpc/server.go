@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"fmt"
 
 	permissions "github.com/cs3org/go-cs3apis/cs3/permissions/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/service/grpc"
@@ -12,7 +13,7 @@ import (
 )
 
 // Server initializes a new go-micro service ready to run
-func Server(opts ...Option) grpc.Service {
+func Server(opts ...Option) (grpc.Service, error) {
 	options := newOptions(opts...)
 
 	service, err := grpc.NewServiceWithClient(
@@ -31,28 +32,28 @@ func Server(opts ...Option) grpc.Service {
 		grpc.TraceProvider(options.TraceProvider),
 	)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("Error creating settings service")
+		return grpc.Service{}, fmt.Errorf("error creating settings service: %w", err)
 	}
 
 	handle := options.ServiceHandler
 	if err := settingssvc.RegisterBundleServiceHandler(service.Server(), handle); err != nil {
-		options.Logger.Fatal().Err(err).Msg("could not register Bundle service handler")
+		return grpc.Service{}, fmt.Errorf("could not register Bundle service handler: %w", err)
 	}
 	if err := settingssvc.RegisterValueServiceHandler(service.Server(), handle); err != nil {
-		options.Logger.Fatal().Err(err).Msg("could not register Value service handler")
+		return grpc.Service{}, fmt.Errorf("could not register Value service handler: %w", err)
 	}
 	if err := settingssvc.RegisterRoleServiceHandler(service.Server(), handle); err != nil {
-		options.Logger.Fatal().Err(err).Msg("could not register Role service handler")
+		return grpc.Service{}, fmt.Errorf("could not register Role service handler: %w", err)
 	}
 	if err := settingssvc.RegisterPermissionServiceHandler(service.Server(), handle); err != nil {
-		options.Logger.Fatal().Err(err).Msg("could not register Permission service handler")
+		return grpc.Service{}, fmt.Errorf("could not register Permission service handler: %w", err)
 	}
 
 	if err := RegisterCS3PermissionsServiceHandler(service.Server(), handle); err != nil {
-		options.Logger.Fatal().Err(err).Msg("could not register CS3 Permission service handler")
+		return grpc.Service{}, fmt.Errorf("could not register CS3 Permission service handler: %w", err)
 	}
 
-	return service
+	return service, nil
 }
 
 func RegisterCS3PermissionsServiceHandler(s server.Server, hdlr permissions.PermissionsAPIServer, opts ...server.HandlerOption) error {
