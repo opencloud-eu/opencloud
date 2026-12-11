@@ -3,9 +3,9 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
-	"testing"
 
-	"github.com/stretchr/testify/assert"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 // codesWriter records the status codes that are written to it.
@@ -20,30 +20,28 @@ func (w *codesWriter) WriteHeader(code int) {
 
 // Informational responses go out right away, the final status waits until
 // the Location could be rewritten. 101 Switching Protocols is a final status.
-func TestDataGatewayResponseWriterForwardsInformationalResponses(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		written       []int
-		informational []int
-		final         int
-	}{
-		{"100 Continue, then 201", []int{http.StatusContinue, http.StatusCreated}, []int{http.StatusContinue}, http.StatusCreated},
-		{"several informational responses", []int{http.StatusContinue, http.StatusEarlyHints, http.StatusCreated}, []int{http.StatusContinue, http.StatusEarlyHints}, http.StatusCreated},
-		{"101 Switching Protocols", []int{http.StatusSwitchingProtocols}, nil, http.StatusSwitchingProtocols},
-		{"103 Early Hints, then 101", []int{http.StatusEarlyHints, http.StatusSwitchingProtocols}, []int{http.StatusEarlyHints}, http.StatusSwitchingProtocols},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+var _ = Describe("the response writer of the data gateway", func() {
+	DescribeTable("forwards informational responses at once and keeps the final status for later",
+		func(written, informational []int, final int) {
 			codes := &codesWriter{ResponseWriter: httptest.NewRecorder()}
 			rw := &responseWriter{ResponseWriter: codes}
-			for _, code := range tc.written {
+			for _, code := range written {
 				rw.WriteHeader(code)
 			}
 
-			assert.Equal(t, tc.informational, codes.codes, "only the informational responses went out")
-			assert.Equal(t, tc.final, rw.statusCode, "the final status is kept for later")
+			Expect(codes.codes).To(Equal(informational), "only the informational responses went out")
+			Expect(rw.statusCode).To(Equal(final), "the final status is kept for later")
 
 			rw.flush()
-			assert.Equal(t, append(tc.informational, tc.final), codes.codes)
-		})
-	}
-}
+			Expect(codes.codes).To(Equal(append(append([]int{}, informational...), final)))
+		},
+		Entry("100 Continue, then 201",
+			[]int{http.StatusContinue, http.StatusCreated}, []int{http.StatusContinue}, http.StatusCreated),
+		Entry("several informational responses",
+			[]int{http.StatusContinue, http.StatusEarlyHints, http.StatusCreated}, []int{http.StatusContinue, http.StatusEarlyHints}, http.StatusCreated),
+		Entry("101 Switching Protocols",
+			[]int{http.StatusSwitchingProtocols}, nil, http.StatusSwitchingProtocols),
+		Entry("103 Early Hints, then 101",
+			[]int{http.StatusEarlyHints, http.StatusSwitchingProtocols}, []int{http.StatusEarlyHints}, http.StatusSwitchingProtocols),
+	)
+})
