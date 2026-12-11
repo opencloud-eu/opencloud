@@ -79,7 +79,12 @@ func newTestService(t *testing.T, gwc gateway.GatewayAPIClient, allowImpersonati
 
 func newCreateRequest(t *testing.T, query string, roleID string) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth-app/tokens?"+query, nil)
+	return newRequest(t, http.MethodPost, query, roleID)
+}
+
+func newRequest(t *testing.T, method, query string, roleID string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(method, "/auth-app/tokens?"+query, nil)
 	ctx := ctxpkg.ContextSetUser(req.Context(), &userpb.User{Id: &userpb.UserId{OpaqueId: "admin-id"}, Username: "admin"})
 	roleIDs, err := json.Marshal([]string{roleID})
 	require.NoError(t, err)
@@ -293,8 +298,8 @@ func TestHandleCreateLabel(t *testing.T) {
 	}
 }
 
-func TestHandleCreateRefusesAnExpiryThatIsNotPositive(t *testing.T) {
-	for _, expiry := range []string{"0s", "-1h", "-30m"} {
+func TestHandleCreateRefusesAnExpiryShorterThanASecond(t *testing.T) {
+	for _, expiry := range []string{"0s", "-1h", "-30m", "1ms", "999ms"} {
 		t.Run(expiry, func(t *testing.T) {
 			// no app password is generated: the mock fails on any call
 			gwc := cs3mocks.NewGatewayAPIClient(t)
@@ -303,6 +308,47 @@ func TestHandleCreateRefusesAnExpiryThatIsNotPositive(t *testing.T) {
 			newTestService(t, gwc, false).ServeHTTP(rec, newCreateRequest(t, "expiry="+expiry, userRoleID))
 
 			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		})
+	}
+}
+
+func TestHandleCreateRefusedByReva(t *testing.T) {
+	gwc := cs3mocks.NewGatewayAPIClient(t)
+	gwc.EXPECT().GenerateAppPassword(mock.Anything, mock.Anything).Return(&applications.GenerateAppPasswordResponse{
+		Status: &rpc.Status{Code: rpc.Code_CODE_INVALID_ARGUMENT, Message: "error: bad request: the expiration of an app password must be in the future"},
+	}, nil).Once()
+
+	rec := httptest.NewRecorder()
+	newTestService(t, gwc, false).ServeHTTP(rec, newCreateRequest(t, "expiry=1s", userRoleID))
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "error: bad request: the expiration of an app password must be in the future\n", rec.Body.String())
+}
+
+func TestHandleDelete(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     rpc.Code
+		wantCode int
+	}{
+		{name: "deleted", code: rpc.Code_CODE_OK, wantCode: http.StatusOK},
+		{name: "not found", code: rpc.Code_CODE_NOT_FOUND, wantCode: http.StatusNotFound},
+		{name: "internal error", code: rpc.Code_CODE_INTERNAL, wantCode: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gwc := cs3mocks.NewGatewayAPIClient(t)
+			gwc.EXPECT().InvalidateAppPassword(mock.Anything, mock.MatchedBy(func(req *applications.InvalidateAppPasswordRequest) bool {
+				return req.GetPassword() == "token-id"
+			})).Return(&applications.InvalidateAppPasswordResponse{
+				Status: &rpc.Status{Code: tt.code, Message: tt.code.String()},
+			}, nil).Once()
+
+			rec := httptest.NewRecorder()
+			newTestService(t, gwc, false).ServeHTTP(rec, newRequest(t, http.MethodDelete, "token=token-id", userRoleID))
+
+			assert.Equal(t, tt.wantCode, rec.Code)
 		})
 	}
 }

@@ -101,9 +101,11 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error parsing expiry. Use e.g. 30m or 72h", http.StatusBadRequest)
 		return
 	}
-	if expiry <= 0 {
-		sublog.Info().Str("duration", q.Get("expiry")).Msg("expiry is not positive")
-		http.Error(w, "expiry must be positive. Use e.g. 30m or 72h", http.StatusBadRequest)
+	// The expiration is stored in whole seconds, so a shorter expiry may
+	// already be over when reva checks it.
+	if expiry < time.Second {
+		sublog.Info().Str("duration", q.Get("expiry")).Msg("expiry is shorter than one second")
+		http.Error(w, "expiry must be at least 1s. Use e.g. 30m or 72h", http.StatusBadRequest)
 		return
 	}
 
@@ -166,7 +168,15 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK:
+	case rpc.Code_CODE_INVALID_ARGUMENT:
+		// reva answers this for any bad-request error of the app password
+		// manager, e.g. an expiration that is already over when it checks it
+		sublog.Info().Str("status", res.GetStatus().GetCode().String()).Str("message", res.GetStatus().GetMessage()).Msg("app password refused")
+		http.Error(w, res.GetStatus().GetMessage(), http.StatusBadRequest)
+		return
+	default:
 		sublog.Error().Str("status", res.GetStatus().GetCode().String()).Msg("error generating app password")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -256,7 +266,14 @@ func (a *AuthAppService) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK:
+	case rpc.Code_CODE_NOT_FOUND:
+		// e.g. an expired app token that was removed in the meantime
+		sublog.Info().Msg("app password to invalidate not found")
+		http.Error(w, "app token not found", http.StatusNotFound)
+		return
+	default:
 		sublog.Error().Str("status", res.GetStatus().GetCode().String()).Msg("error invalidating app password")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
