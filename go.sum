@@ -761,8 +761,8 @@ github.com/opencloud-eu/icap-client v0.0.0-20250930132611-28a2afe62d89 h1:W1ms+l
 github.com/opencloud-eu/icap-client v0.0.0-20250930132611-28a2afe62d89/go.mod h1:vigJkNss1N2QEceCuNw/ullDehncuJNFB6mEnzfq9UI=
 github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e h1:5sf3dNw/eYuuvDL8+3c4pbPSX+Pblw6lsylGtq+cw30=
 github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e/go.mod h1:lTM8JeGblNpoMySTW7Lui2+c5TTLI95mwxtdUIHHrhU=
-github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78 h1:0P/IxDSpE4uBMZFKKOeKjfSI6OS9r8A+ZuM+pwF4s3M=
-github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78/go.mod h1:1xBd4+jxKleTbcrNgB0d7UyCWKaXXaKV2+9nzeo2bmU=
+github.com/opencloud-eu/reva/v3 v3.1.1-0.20261211145514-d0ef03f72bc7 h1:h4chJCRlpWbGEkyKNbIBoPc2kFmmjJ46CC27VIDc+OY=
+github.com/opencloud-eu/reva/v3 v3.1.1-0.20261211145514-d0ef03f72bc7/go.mod h1:1xBd4+jxKleTbcrNgB0d7UyCWKaXXaKV2+9nzeo2bmU=
 github.com/opencloud-eu/secure v0.0.0-20260312082735-b6f5cb2244e4 h1:l2oB/RctH+t8r7QBj5p8thfEHCM/jF35aAY3WQ3hADI=
 github.com/opencloud-eu/secure v0.0.0-20260312082735-b6f5cb2244e4/go.mod h1:BmF5hyM6tXczk3MpQkFf1hpKSRqCyhqcbiQtiAF7+40=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=

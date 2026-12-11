@@ -665,8 +665,13 @@ func (m *manager) statBudgetContext(ctx context.Context) (context.Context, conte
 	}
 
 	budget := time.Until(deadline) - margin
-	if budget < 0 {
-		budget = 0
+	if budget <= 0 {
+		// Cancel explicitly: when the caller's deadline has already passed but its
+		// timer hasn't fired yet, context.WithTimeout would return a context that
+		// only gets cancelled with the caller's, so a Stat could still start.
+		budgetCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		return budgetCtx, cancel
 	}
 	return context.WithTimeout(ctx, budget)
 }
