@@ -4,6 +4,7 @@
 package tree
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/pkg/xattr"
 	"github.com/rs/zerolog"
+
+	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
 )
 
 var _ = Describe("checkACLCopy", func() {
@@ -95,5 +98,52 @@ var _ = Describe("checkACLCopy", func() {
 		}
 		Expect(t.checkACLCopy(dir, setFails)).To(Succeed())
 		Expect(leftovers()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("checkACLs", func() {
+	var (
+		dir    string
+		logs   *bytes.Buffer
+		t      *Tree
+		failed = func(path, name string, value []byte) error {
+			if strings.Contains(path, "posixfs-acl-check-dst-") {
+				return &xattr.Error{Op: "xattr.set", Path: path, Name: name, Err: syscall.EPERM}
+			}
+			// the test ACL on the source "can be set" even where the file system has none
+			if name == posixACLAccessAttr {
+				return nil
+			}
+			return xattr.Set(path, name, value)
+		}
+	)
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+		logs = &bytes.Buffer{}
+		log := zerolog.New(logs)
+		t = &Tree{log: &log, options: &options.Options{}}
+	})
+
+	It("refuses to start where the ACL check fails", func() {
+		err := t.checkACLs(dir, failed)
+		Expect(err).To(MatchError(ContainSubstring("restoring versions and rolling back uploads would fail")))
+		Expect(logs.String()).To(BeEmpty())
+	})
+
+	It("only logs a warning where the ACL check fails, with start_despite_acl_check_failure", func() {
+		t.options.StartDespiteACLCheckFailure = true
+		Expect(t.checkACLs(dir, failed)).To(Succeed())
+		Expect(logs.String()).To(ContainSubstring(`"level":"warn"`))
+		Expect(logs.String()).To(ContainSubstring("restoring versions and rolling back uploads would fail"))
+	})
+
+	It("logs nothing where the ACL check passes, with start_despite_acl_check_failure", func() {
+		t.options.StartDespiteACLCheckFailure = true
+		noACLs := func(path, name string, value []byte) error {
+			return &xattr.Error{Op: "xattr.set", Path: path, Name: name, Err: syscall.ENOTSUP}
+		}
+		Expect(t.checkACLs(dir, noACLs)).To(Succeed())
+		Expect(logs.String()).To(BeEmpty())
 	})
 })

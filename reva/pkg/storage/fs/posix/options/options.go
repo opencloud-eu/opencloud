@@ -39,6 +39,12 @@ type Options struct {
 	// a revision when the file is changed.
 	EnableFSRevisions bool `mapstructure:"enable_fs_revisions"`
 
+	// Starts the service even where the check at startup finds that the ACL of a file can't be
+	// copied to another file, and only logs the failure: restoring versions and rolling back
+	// uploads then abort for the files whose ACL can't be copied. Without it, the service
+	// refuses to start on such a storage.
+	StartDespiteACLCheckFailure bool `mapstructure:"start_despite_acl_check_failure"`
+
 	ScanFS                   bool   `mapstructure:"scan_fs"`
 	WatchFS                  bool   `mapstructure:"watch_fs"`
 	WatchType                string `mapstructure:"watch_type"`
