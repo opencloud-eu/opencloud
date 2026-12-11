@@ -1,0 +1,379 @@
+// Package queue orders the virus scans by uploader, so that a bulk upload
+// doesn't hold back the files of the other users.
+//
+// The scan requests wait in a JetStream work queue with two lanes. Every user
+// can have a few scans queued or running in the high-priority lane, further
+// scans of the user and scans that read a lot of data wait in the low-priority
+// lane. Workers take a scan from the low lane only when the high lane is
+// empty. A bulk upload therefore holds back the scans of another user by at
+// most the few scans it has in the high lane.
+//
+// The user is part of the subject of every queued scan, so the number of scans
+// a user has in the high lane is what JetStream reports for its subject. A
+// scan leaves the queue when its worker acknowledges it, so there is no counter
+// that could drift when a scan fails or a service crashes.
+package queue
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/opencloud-eu/reva/v3/pkg/events"
+
+	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/metrics"
+)
+
+// Priority is the lane a scan waits in.
+type Priority string
+
+const (
+	// PriorityHigh is the lane for the first few scans of every user.
+	PriorityHigh Priority = "high"
+	// PriorityLow is the lane of the bulk uploads.
+	PriorityLow Priority = "low"
+)
+
+const (
+	// StreamName is the name of the JetStream stream that holds the queued scans.
+	StreamName = "antivirus-queue"
+
+	subjectPrefix = "antivirus.queue"
+	// maxAge matches the main event queue: a scan request is not kept longer
+	// than the event it was created from.
+	maxAge          = 7 * 24 * time.Hour
+	duplicateWindow = 2 * time.Minute
+	defaultAckWait  = time.Minute
+	// a worker extends the lease of its scan this many times per ack wait
+	heartbeatsPerAckWait = 3
+	// idleWait is how long an idle worker waits for a high-priority scan before
+	// it looks at the low lane again.
+	idleWait        = time.Second
+	retryDelay      = time.Second
+	backlogInterval = 5 * time.Second
+)
+
+// Job is a queued scan request.
+type Job struct {
+	// ID is the ID of the event the job was created from. A job is only queued
+	// once per ID, so a redelivered event doesn't cause a second scan.
+	ID          string                         `json:"id"`
+	TraceParent string                         `json:"traceparent,omitempty"`
+	InitiatorID string                         `json:"initiatorid,omitempty"`
+	Event       events.StartPostprocessingStep `json:"event"`
+}
+
+// Handler scans a job. When it returns an error, the job is retried.
+type Handler func(ctx context.Context, job Job) error
+
+// Options configures a Queue.
+type Options struct {
+	// Prioritize enables the priority lanes. If false, every scan waits in the
+	// high-priority lane, in the order of its upload.
+	Prioritize bool
+	// MaxHighScans is the number of scans a user can have queued or running in
+	// the high-priority lane, at least 1. The further scans of the user go to
+	// the low-priority lane.
+	MaxHighScans int
+	// LargeScanSize sends the scans that read more bytes than this to the
+	// low-priority lane, 0 disables it. These scans don't count towards
+	// MaxHighScans.
+	LargeScanSize uint64
+	// Replicas of the stream in a clustered NATS, at least 1.
+	Replicas int
+	// AckWait is how long a worker can hold a scan without extending its lease
+	// before NATS hands it to another worker. Defaults to one minute.
+	AckWait time.Duration
+}
+
+// Queue is the priority queue of the virus scans.
+type Queue struct {
+	js      jetstream.JetStream
+	stream  jetstream.Stream
+	high    jetstream.Consumer
+	low     jetstream.Consumer
+	opts    Options
+	log     log.Logger
+	metrics *metrics.Metrics
+}
+
+// New creates or updates the stream and the consumers of the queue.
+func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.Logger, m *metrics.Metrics) (*Queue, error) {
+	if opts.AckWait <= 0 {
+		opts.AckWait = defaultAckWait
+	}
+	stream, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+		Name:        StreamName,
+		Description: "Virus scans waiting for the antivirus service",
+		Subjects:    []string{subjectPrefix + ".>"},
+		Retention:   jetstream.WorkQueuePolicy,
+		Storage:     jetstream.FileStorage,
+		Replicas:    max(opts.Replicas, 1),
+		MaxAge:      maxAge,
+		Duplicates:  duplicateWindow,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create the scan queue: %w", err)
+	}
+
+	high, err := newConsumer(ctx, stream, PriorityHigh, opts.AckWait)
+	if err != nil {
+		return nil, err
+	}
+	low, err := newConsumer(ctx, stream, PriorityLow, opts.AckWait)
+	if err != nil {
+		return nil, err
+	}
+	return &Queue{js: js, stream: stream, high: high, low: low, opts: opts, log: logger, metrics: m}, nil
+}
+
+// Enqueue queues a scan that reads scanSize bytes and returns its priority.
+func (q *Queue) Enqueue(ctx context.Context, job Job, scanSize uint64) (Priority, error) {
+	uploader := userToken(job.Event.ExecutingUser)
+	p, err := q.priority(ctx, uploader, scanSize)
+	if err != nil {
+		return "", err
+	}
+
+	data, err := json.Marshal(job)
+	if err != nil {
+		return "", fmt.Errorf("encode the scan job: %w", err)
+	}
+	var opts []jetstream.PublishOpt
+	if job.ID != "" {
+		opts = append(opts, jetstream.WithMsgID(job.ID))
+	}
+	ack, err := q.js.Publish(ctx, subjectPrefix+"."+uploader+"."+string(p), data, opts...)
+	if err != nil {
+		return "", fmt.Errorf("queue the scan: %w", err)
+	}
+	if !ack.Duplicate {
+		q.metrics.ScansQueued.WithLabelValues(string(p)).Inc()
+	}
+	return p, nil
+}
+
+// Run scans the queued jobs with the given number of workers until ctx is
+// done, and returns after the started scans are finished. The first reserved
+// workers only take high-priority scans, at least one worker takes
+// low-priority scans whenever the high-priority lane is empty.
+func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) {
+	reserved = min(reserved, workers-1)
+
+	var wg sync.WaitGroup
+	wg.Go(func() { q.reportBacklog(ctx) })
+	for i := range workers {
+		highOnly := i < reserved
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				msg, p, err := q.next(ctx, highOnly)
+				if err != nil {
+					if ctx.Err() == nil {
+						q.log.Error().Err(err).Msg("cannot fetch a scan from the queue")
+						sleep(ctx, retryDelay)
+					}
+					continue
+				}
+				// a started scan is finished even when the service stops, a
+				// repeated scan would be more expensive
+				q.process(context.WithoutCancel(ctx), msg, p, handle)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func (q *Queue) priority(ctx context.Context, uploader string, scanSize uint64) (Priority, error) {
+	if !q.opts.Prioritize {
+		return PriorityHigh, nil
+	}
+	if q.opts.LargeScanSize > 0 && scanSize > q.opts.LargeScanSize {
+		return PriorityLow, nil
+	}
+	high, err := q.highScans(ctx, uploader)
+	if err != nil {
+		return "", err
+	}
+	if limit := q.opts.MaxHighScans; limit < 1 || high >= uint64(limit) {
+		return PriorityLow, nil
+	}
+	return PriorityHigh, nil
+}
+
+// highScans returns the number of scans the uploader has queued or running in
+// the high-priority lane. A running scan stays in the stream until it is
+// acknowledged.
+func (q *Queue) highScans(ctx context.Context, uploader string) (uint64, error) {
+	subject := subjectPrefix + "." + uploader + "." + string(PriorityHigh)
+	info, err := q.stream.Info(ctx, jetstream.WithSubjectFilter(subject))
+	if err != nil {
+		return 0, fmt.Errorf("count the high-priority scans of the user: %w", err)
+	}
+	return info.State.Subjects[subject], nil
+}
+
+// next claims the next scan: a high-priority one if there is any, otherwise a
+// low-priority one unless highOnly is set. It blocks until there is a scan or
+// ctx is done. A scan is only claimed when the worker starts it right away, so
+// no claimed scan waits in a buffer while its lease runs out.
+func (q *Queue) next(ctx context.Context, highOnly bool) (jetstream.Msg, Priority, error) {
+	var wait time.Duration
+	if highOnly {
+		wait = idleWait
+	}
+	for {
+		msg, ok, err := claim(ctx, q.high, wait)
+		if err != nil || ok {
+			return msg, PriorityHigh, err
+		}
+		if !highOnly {
+			msg, ok, err = claim(ctx, q.low, 0)
+			if err != nil || ok {
+				return msg, PriorityLow, err
+			}
+		}
+		// both lanes are empty, wait for a high-priority scan from now on
+		wait = idleWait
+	}
+}
+
+func (q *Queue) process(ctx context.Context, msg jetstream.Msg, p Priority, handle Handler) {
+	var job Job
+	if err := json.Unmarshal(msg.Data(), &job); err != nil {
+		q.log.Error().Err(err).Str("subject", msg.Subject()).Msg("dropping a malformed scan job")
+		if err := msg.Term(); err != nil {
+			q.log.Error().Err(err).Msg("cannot drop the malformed scan job")
+		}
+		return
+	}
+	if md, err := msg.Metadata(); err == nil {
+		q.metrics.ScanWait.WithLabelValues(string(p)).Observe(time.Since(md.Timestamp).Seconds())
+	}
+
+	stop := keepAlive(msg, q.opts.AckWait/heartbeatsPerAckWait, q.log)
+	err := handle(ctx, job)
+	stop()
+
+	if err != nil {
+		q.log.Error().Err(err).Str("jobID", job.ID).Msg("the scan failed and is retried")
+		if err := msg.NakWithDelay(retryDelay); err != nil {
+			q.log.Error().Err(err).Str("jobID", job.ID).Msg("cannot release the failed scan")
+		}
+		return
+	}
+	if err := msg.Ack(); err != nil {
+		// NATS hands the scan to a worker again when the lease runs out
+		q.log.Error().Err(err).Str("jobID", job.ID).Msg("cannot acknowledge the finished scan")
+	}
+}
+
+func (q *Queue) reportBacklog(ctx context.Context) {
+	t := time.NewTicker(backlogInterval)
+	defer t.Stop()
+	for {
+		for p, c := range map[Priority]jetstream.Consumer{PriorityHigh: q.high, PriorityLow: q.low} {
+			if info, err := c.Info(ctx); err == nil {
+				q.metrics.ScansWaiting.WithLabelValues(string(p)).Set(float64(info.NumPending))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func newConsumer(ctx context.Context, stream jetstream.Stream, p Priority, ackWait time.Duration) (jetstream.Consumer, error) {
+	c, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable:       "antivirus-" + string(p),
+		Description:   "The " + string(p) + "-priority virus scans",
+		FilterSubject: subjectPrefix + ".*." + string(p),
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       ackWait,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create the %s-priority scan consumer: %w", p, err)
+	}
+	return c, nil
+}
+
+// claim fetches the next message of the consumer. With a zero wait it only
+// returns a message that is available right now.
+func claim(ctx context.Context, c jetstream.Consumer, wait time.Duration) (jetstream.Msg, bool, error) {
+	if wait <= 0 {
+		batch, err := c.FetchNoWait(1)
+		if err != nil {
+			return nil, false, err
+		}
+		msg, ok := <-batch.Messages()
+		if !ok {
+			return nil, false, batch.Error()
+		}
+		return msg, true, nil
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	msg, err := c.Next(jetstream.FetchContext(waitCtx))
+	switch {
+	case err == nil:
+		return msg, true, nil
+	case ctx.Err() == nil && (errors.Is(err, nats.ErrTimeout) || errors.Is(err, context.DeadlineExceeded)):
+		return nil, false, nil
+	default:
+		return nil, false, err
+	}
+}
+
+// keepAlive extends the lease of the message every interval until the
+// returned function is called, so that a long scan isn't handed to a second
+// worker.
+func keepAlive(msg jetstream.Msg, interval time.Duration, logger log.Logger) func() {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if err := msg.InProgress(); err != nil {
+					logger.Warn().Err(err).Msg("cannot extend the lease of the scan")
+				}
+			}
+		}
+	})
+	return func() {
+		close(done)
+		wg.Wait()
+	}
+}
+
+// userToken identifies the user in the subject of a queued scan. The hash
+// keeps the user IDs out of the subjects, which may only contain some
+// characters. Scans without a user share one token.
+func userToken(u *user.User) string {
+	sum := sha256.Sum256([]byte(u.GetId().GetIdp() + "\x00" + u.GetId().GetOpaqueId()))
+	return hex.EncodeToString(sum[:])
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
