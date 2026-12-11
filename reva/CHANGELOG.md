@@ -6,6 +6,11 @@
 
 @NickWalters, @asaah262, @butonic, @pbleser-oc, @v-scharf
 
+### ✅ Tests
+
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
+
 ### 🐛 Bug Fixes
 
 - fix(publicshare): cancel the stat budget when the deadline has passed [[#1142](https://github.com/opencloud-eu/reva/pull/1142)]
@@ -18,10 +23,6 @@
 ### 📈 Enhancement
 
 - feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
-
-### ✅ Tests
-
-- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
