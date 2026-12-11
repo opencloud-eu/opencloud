@@ -354,7 +354,7 @@ func (t *Tree) checkStorage() error {
 	if string(val) != string(attrVal) {
 		return errors.New("extended attribute mismatch")
 	}
-	return nil
+	return t.checkACLCopy(t.options.Root, xattr.Set)
 }
 
 func (t *Tree) PublishEvent(ev interface{}) {
