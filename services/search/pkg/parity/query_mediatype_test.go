@@ -24,6 +24,7 @@ func mediatypeGroup() queryGroup {
 			{id: 8, query: `NOT mediatype:file`, want: []string{"albums", "drafts"}},
 			{id: 9, query: `mediatype:file OR mediatype:image`, want: []string{"notes.md", "photo.jpg"}},
 			{id: 10, query: `NOT mediatype:(image OR folder)`, want: []string{"notes.md"}},
+			{id: 11, query: `NOT mediatype:(image OR folder) AND name:drafts`},
 		},
 	}
 }

@@ -229,6 +229,7 @@ Fixtures:
 | MEDIATYPE-08 | `NOT mediatype:file` | albums, drafts | albums, drafts | albums, drafts | ✅ |
 | MEDIATYPE-09 | `mediatype:file OR mediatype:image` | notes.md, photo.jpg | notes.md, photo.jpg | notes.md, photo.jpg | ✅ |
 | MEDIATYPE-10 | `NOT mediatype:(image OR folder)` | notes.md | notes.md | notes.md | ✅ |
+| MEDIATYPE-11 | `NOT mediatype:(image OR folder) AND name:drafts` | no match | no match | no match | ✅ |
 
 ### path
 
