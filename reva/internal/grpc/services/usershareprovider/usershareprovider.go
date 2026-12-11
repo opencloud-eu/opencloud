@@ -209,7 +209,7 @@ func (s *service) CreateShare(ctx context.Context, req *collaboration.CreateShar
 	if err != nil {
 		return &collaboration.CreateShareResponse{
 			Status: status.NewInternal(ctx, "failed check user permission to write public link"),
-		}, err
+		}, nil
 	}
 	if !ok {
 		return &collaboration.CreateShareResponse{
@@ -223,7 +223,7 @@ func (s *service) CreateShare(ctx context.Context, req *collaboration.CreateShar
 		if err != nil {
 			return &collaboration.CreateShareResponse{
 				Status: status.NewInternal(ctx, "failed check user permission to invite guests"),
-			}, err
+			}, nil
 		}
 		if !ok {
 			return &collaboration.CreateShareResponse{
@@ -601,7 +601,7 @@ func (s *service) UpdateShare(ctx context.Context, req *collaboration.UpdateShar
 		if err != nil {
 			return &collaboration.UpdateShareResponse{
 				Status: status.NewInternal(ctx, "failed check user permission to invite guests"),
-			}, err
+			}, nil
 		}
 		if !ok {
 			return &collaboration.UpdateShareResponse{
