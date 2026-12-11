@@ -245,6 +245,19 @@ Example File:
                 }
             },
             {
+                "id": "50c9120a-1d85-44bc-92bb-e0226c03384a",
+                "name": "Vaults.Create",
+                "displayName": "Create end-to-end encrypted folders and spaces",
+                "description": "This permission allows creating end-to-end encrypted folders in the own personal space (constraint own), or in all spaces and creating end-to-end encrypted spaces (constraint all).",
+                "permissionValue": {
+                    "operation": "OPERATION_WRITE",
+                    "constraint": "CONSTRAINT_ALL"
+                },
+                "resource": {
+                    "type": "TYPE_SYSTEM"
+                }
+            },
+            {
                 "id": "5de9fe0a-4bc5-4a47-b758-28f370caf169",
                 "name": "Drives.DeletePersonal",
                 "displayName": "Delete All Home Spaces",
@@ -475,3 +488,64 @@ Example File:
     }
 ]
 ```
+
+## End-to-End Encryption
+
+The clients encrypt the content of end-to-end encrypted folders and spaces before they upload it, so the server cannot read it, and server-side checks like the antivirus scan cannot inspect it. The `Vaults.Create` permission decides who gets the option to create such folders and spaces:
+
+* With the constraint `own`, a user may create end-to-end encrypted folders in their own personal space.
+* With the constraint `all`, a user may create end-to-end encrypted folders in every space they can create folders in, and create end-to-end encrypted spaces or turn existing spaces into such spaces if they may create or manage these spaces.
+
+By default, all default roles hold the permission with the constraint `all`: `admin`, `spaceadmin`, `user` and `user-light`. End-to-end encryption is available to all users then, as before the permission existed.
+
+### Turning End-to-End Encryption Off for Users
+
+To turn end-to-end encryption off for users, for example because every file has to be scanned, set `SETTINGS_E2EE_FOR_USERS=false` and restart OpenCloud. If the services run separately, restarting the settings service is enough; the proxy sees the new role within 5 minutes.
+
+* The `user` and `user-light` roles no longer hold the permission. The `admin` and `spaceadmin` roles keep it.
+* The additional default role `user-e2ee`, shown as "User (E2EE)", is the `user` role with the permission. To allow end-to-end encryption for single users, assign them that role in the admin settings, like any other role. A user has exactly one role, so it replaces `user`.
+* If the roles come from the identity provider (`PROXY_ROLE_ASSIGNMENT_DRIVER=oidc`), give these users the claim value `opencloudUserE2EE` there, in addition to `opencloudUser`. The default role mapping of the proxy maps it to `user-e2ee`, and skips it while that role does not exist, so the user gets `user` then instead of being refused. With your own `role_mapping`, add a mapping for `user-e2ee` before the one for `user`. The proxy replaces a role that was changed in the Web UI on the next request of the user, so add `user.appRoleAssignments` to `FRONTEND_READONLY_USER_ATTRIBUTES` to show the role as read-only.
+
+Users without the permission cannot create end-to-end encrypted folders or spaces, and cannot set up a folder that has none yet. They keep using the existing ones. OpenCloud Web reads the permissions of a user at login, so a change takes effect there with the next login.
+
+Setting `SETTINGS_E2EE_FOR_USERS` back to `true` gives the permission back to `user` and `user-light`. The role `user-e2ee` stays, as roles are not deleted, but it is no longer updated when a new version changes the `user` role. So assign its users the `user` role again, and with roles from the identity provider, remove the claim value `opencloudUserE2EE` there: as long as a user has it, the proxy keeps assigning `user-e2ee`.
+
+### End-to-End Encryption With Custom Roles
+
+`SETTINGS_E2EE_FOR_USERS` only changes the default roles. If `SETTINGS_BUNDLES_PATH` is set, the roles come from that file only, and only the roles in it that hold the permission allow end-to-end encryption. A role cannot take the permission away from a user who keeps another role that holds it. These commands start such a file from the current roles, with the permission removed from the `user` and `user-light` roles:
+
+```bash
+curl -X POST -u admin:<password> -H 'Content-Type: application/json' -d '{}' \
+  https://<your-host>/api/v0/settings/bundles-list | jq '.bundles' > profile.json
+curl -X POST -u admin:<password> -H 'Content-Type: application/json' -d '{}' \
+  https://<your-host>/api/v0/settings/roles-list | jq '.bundles' > roles.json
+jq -s '.[0] + [.[1][] | if .name == "user" or .name == "user-light"
+  then .settings |= map(select(.name != "Vaults.Create")) else . end]' \
+  profile.json roles.json > opencloud-roles.json
+```
+
+Basic authentication needs `PROXY_ENABLE_BASIC_AUTH=true`; otherwise send an admin's access token with `-H 'Authorization: Bearer <token>'` instead of `-u`. Then set `SETTINGS_BUNDLES_PATH` to `opencloud-roles.json` and restart OpenCloud. The roles in the file replace the stored roles with the same ID, on an existing installation as well. Keep the `profile` bundle in the file: on the first start with `SETTINGS_BUNDLES_PATH`, only the bundles in the file are created, and without it users cannot set their language and notifications.
+
+The default roles that an earlier start stored stay as they are when they are not in the file. After an upgrade from a version without the permission, no role in such a file holds it, so OpenCloud Web offers end-to-end encryption to nobody, not even to admins. To keep it available, add the permission to the roles in that file, and add the default roles with the permission to that file if it does not contain them.
+
+### Existing End-to-End Encrypted Folders and Spaces
+
+Existing end-to-end encrypted folders and spaces stay usable for everybody who has access to them. The permission controls creating new ones, which includes setting the first password of an end-to-end encrypted folder that has none yet.
+
+To find existing end-to-end encrypted spaces, list all project spaces with their members as an admin, with `GET /graph/v1beta1/drives?$filter=driveType eq project&$expand=root($expand=permissions)`. End-to-end encrypted spaces carry the content type `application/vnd.opencloud.vault` in `@libre.graph.contentType`, and `root.permissions` lists the members of each space, users and groups, with their roles.
+
+The server keeps no list of end-to-end encrypted folders, and admins cannot list the folders of spaces they are not a member of, personal spaces included. With the [audit log](../audit/README.md) enabled, its records show who created such a folder:
+
+* `opencloud.folder.create` for a folder created with a name ending in `.vault`, in `target.name` and `target.path`. Copies of folders and uploaded folder trees create their folders this way too.
+* `opencloud.folder.rename` and `opencloud.folder.move` for a folder that got such a name, in `change.after.path`; `target.name` is the name before.
+
+A folder that was restored from the trash bin under a new name, and folders created before the audit log was enabled, are not covered.
+
+### What the Server Enforces
+
+* The graph service refuses to create a space with the content type `application/vnd.opencloud.vault`, or to set that content type on a space that does not have it yet, if the user does not hold the permission with the constraint `all`.
+* Only project spaces can become end-to-end encrypted. The graph service refuses that content type for any other space, like a personal space, also for admins.
+* The graph service stores that content type in this spelling when it sets it, also when a client sent it in another case or with parameters. Values stored before are kept until the content type is set again.
+* Removing that content type from a space is not restricted, everybody who may manage the space can do it. The content stays encrypted, but the clients no longer treat the space as end-to-end encrypted.
+* An end-to-end encrypted folder is an ordinary folder for the server, so for folders the permission only decides what the clients offer.
+* The permission does not keep users from uploading content they encrypted themselves, with any tool. It is not a replacement for policies on what users may store.

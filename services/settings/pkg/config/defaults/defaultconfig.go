@@ -62,6 +62,7 @@ func DefaultConfig() *config.Config {
 			},
 		},
 		BundlesPath:       "",
+		E2EEForUsers:      true,
 		Bundles:           nil,
 		ServiceAccountIDs: []string{"service-user-id"},
 	}
@@ -126,7 +127,7 @@ func LoadBundles(cfg *config.Config) error {
 		}
 	}
 	if len(cfg.Bundles) == 0 {
-		cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles()
+		cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles(cfg.E2EEForUsers)
 	}
 	return nil
 }
