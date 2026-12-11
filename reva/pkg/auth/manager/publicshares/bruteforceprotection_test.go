@@ -174,6 +174,27 @@ func seedAttempts(s microstore.Store, token string, ages ...time.Duration) {
 	Expect(s.Write(&microstore.Record{Key: keyOf(token), Value: value})).To(Succeed())
 }
 
+// keepInMemory gives the share failed attempts that happened the given
+// durations ago and were never stored, as if the store could not be written
+// back then. Nothing uses the share afterwards.
+func keepInMemory(bfp *BruteForceProtection, token string, ages ...time.Duration) {
+	list := make([]*attemptData, 0, len(ages))
+	for i, age := range ages {
+		list = append(list, &attemptData{ID: token + strconv.Itoa(i+1), Timestamp: time.Now().Add(-age).Unix()})
+	}
+
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+	bfp.checks[keyOf(token)] = &passwordChecks{changed: make(chan struct{}), unstored: list}
+}
+
+// inMemory returns the state that is kept in memory for the share, or nil.
+func inMemory(bfp *BruteForceProtection, token string) *passwordChecks {
+	bfp.mutex.Lock()
+	defer bfp.mutex.Unlock()
+	return bfp.checks[keyOf(token)]
+}
+
 var _ = Describe("BruteForceProtection", func() {
 	const token = "sharetoken"
 
@@ -711,6 +732,84 @@ var _ = Describe("BruteForceProtection", func() {
 			Expect(store.Write(&microstore.Record{Key: keyOf(token), Value: []byte("not json")})).To(Succeed())
 
 			Expect(bfp.Verify(ctx, token)).To(BeFalse())
+		})
+	})
+
+	Describe("while the store can't be written", func() {
+		const (
+			unused = "unusedtoken"
+			other  = "othertoken"
+		)
+
+		var hooked *hookedStore
+
+		BeforeEach(func() {
+			hooked = &hookedStore{Store: store, failWrite: func(int) bool { return true }}
+		})
+
+		It("drops the outdated attempts of a share that is not used again", func() {
+			bfp := NewBruteForceProtection(hooked, time.Second, 5)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, unused)
+			Expect(err).To(MatchError(errBroken))
+			Expect(inMemory(bfp, unused)).ToNot(BeNil())
+
+			// only another share gets requests from now on
+			Eventually(func() *passwordChecks {
+				_, _ = bfp.AddAttemptAndCheckAllow(ctx, other)
+				return inMemory(bfp, unused)
+			}, "5s", "250ms").Should(BeNil())
+		})
+
+		It("keeps counting the recent attempts when it drops the outdated ones", func() {
+			bfp := NewBruteForceProtection(hooked, time.Hour, 1)
+			keepInMemory(bfp, unused, 3*time.Hour, 2*time.Hour)
+			keepInMemory(bfp, token, time.Minute, time.Minute)
+
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, other)
+			Expect(err).To(MatchError(errBroken))
+
+			Expect(inMemory(bfp, unused)).To(BeNil())
+			Expect(inMemory(bfp, token).unstored).To(HaveLen(2))
+			Expect(bfp.Verify(ctx, token)).To(BeFalse(), "the share is still blocked")
+			Expect(inMemory(bfp, other).unstored).To(HaveLen(1))
+		})
+
+		It("keeps the state of a share whose password is being checked", func() {
+			bfp := NewBruteForceProtection(hooked, time.Hour, 1)
+			first, err := bfp.Reserve(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			defer first()
+			second, err := bfp.Reserve(ctx, token)
+			Expect(err).ToNot(HaveOccurred())
+			defer second()
+			checking := inMemory(bfp, token)
+			keepInMemory(bfp, unused, 2*time.Hour)
+
+			_, err = bfp.AddAttemptAndCheckAllow(ctx, other)
+			Expect(err).To(MatchError(errBroken))
+
+			Expect(inMemory(bfp, unused)).To(BeNil())
+			Expect(inMemory(bfp, token)).To(BeIdenticalTo(checking))
+			// a third check still has to wait for the two that are running
+			waiting, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer cancel()
+			_, err = bfp.Reserve(waiting, token)
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+		})
+
+		It("does not go through all shares again within the time gap", func() {
+			bfp := NewBruteForceProtection(hooked, time.Hour, 5)
+			keepInMemory(bfp, unused, 2*time.Hour)
+			_, err := bfp.AddAttemptAndCheckAllow(ctx, other)
+			Expect(err).To(MatchError(errBroken))
+			Expect(inMemory(bfp, unused)).To(BeNil())
+
+			keepInMemory(bfp, unused, 2*time.Hour)
+			_, err = bfp.AddAttemptAndCheckAllow(ctx, other)
+			Expect(err).To(MatchError(errBroken))
+
+			Expect(inMemory(bfp, unused)).ToNot(BeNil())
 		})
 	})
 })
