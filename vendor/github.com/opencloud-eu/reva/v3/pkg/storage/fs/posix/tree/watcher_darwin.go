@@ -3,6 +3,7 @@
 package tree
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -148,7 +149,7 @@ func (w *FSnotifyWatcher) handleEvent(fsWatcher *fsnotify.Watcher, event fsnotif
 }
 
 // Watch starts watching the given path for changes.
-func (w *FSnotifyWatcher) Watch(path string) {
+func (w *FSnotifyWatcher) Watch(ctx context.Context, path string) {
 	fsWatcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		w.log.Error().Err(err).Msg("failed to create watcher")
@@ -186,7 +187,7 @@ func (w *FSnotifyWatcher) Watch(path string) {
 		w.log.Error().Err(err).Str("path", base).Msg("failed to add initial watches")
 	}
 
-	<-make(chan struct{})
+	<-ctx.Done()
 }
 
 // isSubpath checks if p is a subpath of root

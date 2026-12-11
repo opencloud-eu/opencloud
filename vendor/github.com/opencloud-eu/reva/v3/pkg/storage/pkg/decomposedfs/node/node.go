@@ -156,6 +156,11 @@ type Tree interface {
 	DownloadRevision(ctx context.Context, n *Node, revisionKey string, rp *provider.ResourcePermissions, openReaderFunc func(md *provider.ResourceInfo) bool) (*provider.ResourceInfo, io.ReadCloser, error)
 
 	Propagate(ctx context.Context, node *Node, sizeDiff int64) (err error)
+
+	// Shutdown stops the background work of the tree, e.g. a watcher of changes on disk, so that it starts no new
+	// work, waiting at most until ctx is done. Work that is already running may still finish afterwards.
+	// Decomposedfs.Shutdown calls it.
+	Shutdown(ctx context.Context) error
 }
 
 // ValidateRevisionKey makes sure that revisionKey denotes a revision of n.
@@ -415,6 +420,14 @@ func LockAndReadNode(ctx context.Context, lu PathLookup, spaceID, nodeID, intern
 	subspan.End()
 	if err != nil {
 		return nil, nil, err
+	}
+
+	// Callers lock a node to read, modify and write its metadata. Drop its cache
+	// entry, because another process (e.g. 'opencloud posixfs scan') can have
+	// changed the metadata on disk without updating our cache. A spaceRoot
+	// passed in by the caller keeps its own node-level xattrs cache.
+	if err := lu.MetadataBackend().InvalidateCache(ctx, bn); err != nil {
+		appctx.GetLogger(ctx).Warn().Err(err).Str("spaceid", spaceID).Str("nodeid", nodeID).Msg("could not invalidate the metadata cache of a locked node")
 	}
 
 	n, err := readNode(ctx, lu, spaceID, nodeID, internalPath, canListDisabledSpace, spaceRoot, skipParentCheck, true)

@@ -6,29 +6,50 @@
 package tree
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
 )
 
-// watcherPIDEnv is set to the process id of the watching process in its own environment, which every inotifywait it
-// starts inherits: inotifywaitgo starts inotifywait directly, so as long as that process runs, it is the parent of
-// its inotifywait processes. When it dies, the kernel hands them to PID 1 or a subreaper, and their parent no longer
-// matches the variable, even if the process id is reused later.
-//
-// All other programs the process starts inherit the variable too. An inotifywait that one of them starts, e.g.
-// through a shell or a wrapper script in place of inotifywait, does not have the watching process as its parent, and
-// counts as stale.
+// watcherPIDEnv is set to the process id of the watching process in the environment of the inotifywait processes it
+// starts: the watcher starts inotifywait directly, so as long as the watching process runs, it is their parent. When
+// it dies, the kernel hands them to PID 1 or a subreaper, and their parent no longer matches the variable, even if the
+// process id is reused later.
 const watcherPIDEnv = "REVA_POSIX_WATCHER_PID"
 
-// markInotifywaits makes the inotifywait processes this process starts from now on recognizable for
-// stopStaleInotifywaits, see watcherPIDEnv. It sets the variable in the environment of the whole process, which
-// all programs it starts inherit: inotifywaitgo has no way to set it for inotifywait alone.
-func markInotifywaits() error {
-	return os.Setenv(watcherPIDEnv, strconv.Itoa(os.Getpid()))
+// inotifywaitBinary is the program the inotify watcher runs, looked up in PATH.
+const inotifywaitBinary = "inotifywait"
+
+// inotifywaitCommand returns the inotifywait command that watches dir recursively for the events the watcher handles,
+// with watcherPIDEnv in its environment. It is killed when ctx is done.
+func inotifywaitCommand(ctx context.Context, dir string) (*exec.Cmd, error) {
+	args, err := inotifywaitgo.GenerateShellCommands(&inotifywaitgo.Settings{
+		Dir: dir,
+		Options: &inotifywaitgo.Options{
+			Recursive: true,
+			Events: []inotifywaitgo.EVENT{
+				inotifywaitgo.CREATE,
+				inotifywaitgo.MOVED_TO,
+				inotifywaitgo.MOVED_FROM,
+				inotifywaitgo.CLOSE_WRITE,
+				inotifywaitgo.DELETE,
+			},
+			Monitor: true,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), watcherPIDEnv+"="+strconv.Itoa(os.Getpid()))
+	return cmd, nil
 }
 
 // staleInotifywaits returns the process ids of the inotifywait processes in procDir (normally /proc) of the user uid
@@ -38,7 +59,7 @@ func markInotifywaits() error {
 // never does if its directory was removed.
 //
 // It also returns the inotifywait processes of this process that watch dir: they are left over from an earlier
-// watcher of dir in this process, e.g. of a service that was restarted, which has no way to stop its inotifywait.
+// watcher of dir in this process that was not shut down, e.g. of a service that was restarted without closing it.
 //
 // inotifywait processes without watcherPIDEnv, e.g. started by an admin, the ones of other running watchers, and the
 // ones in other PID namespaces, e.g. of watchers in containers, whose process ids can't be compared with the variable,

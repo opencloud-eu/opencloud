@@ -262,6 +262,30 @@ class PublicWebDavContext implements Context {
 	}
 
 	/**
+	 * The request has the token of the link as header as well, so the proxy
+	 * authenticates the link before the WebDAV service does.
+	 *
+	 * @param string $path
+	 * @param string $password
+	 *
+	 * @return void
+	 */
+	#[When('the public tries to download file :path from inside the last public link shared folder with password :password and the token of the link as header using the public WebDAV API')]
+	public function publicDownloadsFileFromInsideLastPublicSharedFolderWithPasswordAndTokenHeader(
+		string $path,
+		string $password = ""
+	): void {
+		$response = $this->downloadFileFromPublicFolder(
+			$path,
+			$password,
+			"",
+			$this->featureContext->isUsingSharingNG(),
+			true
+		);
+		$this->featureContext->setResponse($response);
+	}
+
+	/**
 	 * @param string $path
 	 * @param string $user
 	 *
@@ -295,6 +319,7 @@ class PublicWebDavContext implements Context {
 	 * @param string $password
 	 * @param string $range ignored when empty
 	 * @param bool $shareNg
+	 * @param bool $tokenHeader send the token of the link as header as well
 	 *
 	 * @return ResponseInterface
 	 */
@@ -302,7 +327,8 @@ class PublicWebDavContext implements Context {
 		string $path,
 		string $password,
 		string $range,
-		bool $shareNg = false
+		bool $shareNg = false,
+		bool $tokenHeader = false
 	): ResponseInterface {
 		$path = \ltrim($path, "/");
 		$password = $this->featureContext->getActualPassword($password);
@@ -324,6 +350,9 @@ class PublicWebDavContext implements Context {
 		];
 		if ($range !== "") {
 			$headers['Range'] = $range;
+		}
+		if ($tokenHeader) {
+			$headers['public-token'] = $token;
 		}
 		return HttpRequestHelper::get(
 			$fullUrl,

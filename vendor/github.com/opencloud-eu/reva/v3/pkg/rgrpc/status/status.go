@@ -179,6 +179,15 @@ func NewLocked(ctx context.Context, msg string) *rpc.Status {
 	}
 }
 
+// NewTooManyRequests returns a Status with CODE_RESOURCE_EXHAUSTED.
+func NewTooManyRequests(ctx context.Context, msg string) *rpc.Status {
+	return &rpc.Status{
+		Code:    rpc.Code_CODE_RESOURCE_EXHAUSTED,
+		Message: msg,
+		Trace:   getTrace(ctx),
+	}
+}
+
 // NewStatusFromErrType returns a status that corresponds to the given errtype
 func NewStatusFromErrType(ctx context.Context, msg string, err error) *rpc.Status {
 	switch e := err.(type) {
@@ -208,6 +217,8 @@ func NewStatusFromErrType(ctx context.Context, msg string, err error) *rpc.Statu
 		return NewUnavailable(ctx, msg+": "+e.Error())
 	case errtypes.TooEarly:
 		return NewTooEarly(ctx, msg+": "+e.Error())
+	case errtypes.IsTooManyRequests:
+		return NewTooManyRequests(ctx, msg+": "+e.Error())
 	case errtypes.ResourceProcessing:
 		return NewTooEarly(ctx, msg+": "+e.Error())
 	}

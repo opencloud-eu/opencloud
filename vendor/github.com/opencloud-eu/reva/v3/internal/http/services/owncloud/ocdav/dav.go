@@ -336,6 +336,10 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 			case res.Status.Code == rpc.Code_CODE_NOT_FOUND:
 				w.WriteHeader(http.StatusNotFound)
 				return
+			case res.Status.Code == rpc.Code_CODE_RESOURCE_EXHAUSTED:
+				// too many failed password attempts, the link is blocked for a while
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
 			case res.Status.Code != rpc.Code_CODE_OK:
 				w.WriteHeader(http.StatusInternalServerError)
 				return
