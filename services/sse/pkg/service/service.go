@@ -25,11 +25,16 @@ type SSE struct {
 
 // NewSSE returns a service implementation for Service.
 func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux) (SSE, error) {
+	server := sse.New()
+	// set once for all streams: setting it on an existing stream per connection races with the
+	// stream's own goroutine, which reads it
+	server.AutoReplay = false
+
 	s := SSE{
 		c:         c,
 		l:         l,
 		m:         mux,
-		sse:       sse.New(),
+		sse:       server,
 		evChannel: ch,
 	}
 	mux.Route("/ocs/v2.php/apps/notifications/api/v1/notifications", func(r chi.Router) {
@@ -81,17 +86,28 @@ func (s SSE) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream := s.sse.CreateStream(uid)
-	stream.AutoReplay = false
+	s.sse.CreateStream(uid)
 
 	if s.c.KeepAliveInterval != 0 {
 		ticker := time.NewTicker(s.c.KeepAliveInterval)
-		defer ticker.Stop()
+		// Stop doesn't close the ticker's channel, so the goroutine needs its own signal to end
+		done := make(chan struct{})
+		defer func() {
+			ticker.Stop()
+			close(done)
+		}()
 		go func() {
-			for range ticker.C {
-				s.sse.Publish(uid, &sse.Event{
-					Comment: []byte("keepalive"),
-				})
+			for {
+				select {
+				case <-done:
+					return
+				case <-ticker.C:
+					// a keepalive may be dropped if the stream is full; waiting would keep this
+					// goroutine alive after the connection has ended
+					s.sse.TryPublish(uid, &sse.Event{
+						Comment: []byte("keepalive"),
+					})
+				}
 			}
 		}()
 	}
