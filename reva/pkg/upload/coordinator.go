@@ -154,24 +154,24 @@ func (c *coordinator) InitiateUpload(ctx context.Context, ref *provider.Referenc
 // new session.
 func (c *coordinator) populateSession(ctx context.Context, session Session, t *uploadTarget, uploadLength int64, metadata map[string]string) error {
 	session.SetMetadata("filename", t.name)
-	session.SetStorageValue("NodeName", t.name)
+	session.SetStorageValue(StorageKeyNodeName, t.name)
 	session.SetMetadata("dir", t.dir)
-	session.SetStorageValue("Dir", t.dir)
-	session.SetStorageValue("SpaceRoot", t.spaceID)
-	session.SetStorageValue("NodeParentId", t.parentID)
+	session.SetStorageValue(StorageKeyDir, t.dir)
+	session.SetStorageValue(StorageKeySpaceRoot, t.spaceID)
+	session.SetStorageValue(StorageKeyNodeParentID, t.parentID)
 
 	if t.exists {
-		session.SetStorageValue("NodeId", t.nodeID)
-		session.SetStorageValue("NodeExists", "true")
+		session.SetStorageValue(StorageKeyNodeID, t.nodeID)
+		session.SetStorageValue(StorageKeyNodeExists, "true")
 	} else {
 		// A new file has no id yet, and an empty one would resolve to the space root
 		// (lookup.go:191), so mint a placeholder TouchFile replaces.
-		session.SetStorageValue("NodeId", uuid.New().String())
+		session.SetStorageValue(StorageKeyNodeID, uuid.New().String())
 	}
 
 	setSpaceOwner(session, t.spaceOwner)
 	if t.chunkName != "" {
-		session.SetStorageValue("Chunk", t.chunkName)
+		session.SetStorageValue(StorageKeyChunk, t.chunkName)
 	}
 
 	// The ctx is gone by the time the bytes arrive, so record the actor now.
@@ -416,8 +416,8 @@ func (c *coordinator) touchNode(ctx context.Context, session Session) error {
 // setTouchedNode records the node touchNode created, replacing the placeholder minted at
 // initiate.
 func setTouchedNode(session Session, id *provider.ResourceId, owner *user.UserId) {
-	session.SetStorageValue("NodeId", id.GetOpaqueId())
-	session.SetStorageValue("SpaceRoot", id.GetSpaceId())
+	session.SetStorageValue(StorageKeyNodeID, id.GetOpaqueId())
+	session.SetStorageValue(StorageKeySpaceRoot, id.GetSpaceId())
 	setSpaceOwner(session, owner)
 }
 
@@ -427,10 +427,10 @@ func setSpaceOwner(session Session, owner *user.UserId) {
 	if owner == nil {
 		return
 	}
-	session.SetStorageValue("SpaceOwnerOrManager", owner.GetOpaqueId())
-	session.SetStorageValue("SpaceOwnerIdp", owner.GetIdp())
-	session.SetStorageValue("SpaceOwnerType", utils.UserTypeToString(owner.GetType()))
-	session.SetStorageValue("SpaceOwnerTenantId", owner.GetTenantId())
+	session.SetStorageValue(StorageKeySpaceOwnerOrManager, owner.GetOpaqueId())
+	session.SetStorageValue(StorageKeySpaceOwnerIdp, owner.GetIdp())
+	session.SetStorageValue(StorageKeySpaceOwnerType, utils.UserTypeToString(owner.GetType()))
+	session.SetStorageValue(StorageKeySpaceOwnerTenantID, owner.GetTenantId())
 }
 
 // prepare has the driver write the node metadata, mark it as processing so clients

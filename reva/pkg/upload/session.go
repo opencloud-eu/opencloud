@@ -95,7 +95,7 @@ type Session interface {
 
 	// Typed setters used by Coordinator.InitiateUpload to populate a new session
 	// without knowing internal storage key names.
-	SetStorageValue(key, value string)
+	SetStorageValue(key StorageKey, value string)
 	SetMetadata(key, value string)
 	SetSize(size int64)
 	SetSizeIsDeferred(value bool)
@@ -182,7 +182,7 @@ func (s *FileSession) ID() string {
 
 // Filename returns the filename stored in the session.
 func (s *FileSession) Filename() string {
-	return s.info.Storage["NodeName"]
+	return s.storageValue(StorageKeyNodeName)
 }
 
 // Size returns the declared upload size.
@@ -197,7 +197,7 @@ func (s *FileSession) Offset() int64 {
 
 // Chunk returns the chunk basename stored in the session, or "" for non-chunked uploads.
 func (s *FileSession) Chunk() string {
-	return s.info.Storage["Chunk"]
+	return s.storageValue(StorageKeyChunk)
 }
 
 // BinPath returns the path to the staged binary file.
@@ -207,7 +207,7 @@ func (s *FileSession) BinPath() string {
 
 // SpaceGid returns the numeric GID of the space owner, or "" if not set.
 func (s *FileSession) SpaceGid() string {
-	return s.info.Storage["SpaceGid"]
+	return s.storageValue(StorageKeySpaceGID)
 }
 
 // ProviderID returns the storage provider ID stored in the session.
@@ -217,27 +217,27 @@ func (s *FileSession) ProviderID() string {
 
 // SpaceID returns the space (root) ID.
 func (s *FileSession) SpaceID() string {
-	return s.info.Storage["SpaceRoot"]
+	return s.storageValue(StorageKeySpaceRoot)
 }
 
 // NodeID returns the node ID for this upload.
 func (s *FileSession) NodeID() string {
-	return s.info.Storage["NodeId"]
+	return s.storageValue(StorageKeyNodeID)
 }
 
 // NodeParentID returns the parent node ID for this upload.
 func (s *FileSession) NodeParentID() string {
-	return s.info.Storage["NodeParentId"]
+	return s.storageValue(StorageKeyNodeParentID)
 }
 
 // NodeExists returns whether the target node existed when the upload was initiated.
 func (s *FileSession) NodeExists() bool {
-	return s.info.Storage["NodeExists"] == "true"
+	return s.storageValue(StorageKeyNodeExists) == "true"
 }
 
 // Dir returns the directory portion of the upload path.
 func (s *FileSession) Dir() string {
-	return s.info.Storage["Dir"]
+	return s.storageValue(StorageKeyDir)
 }
 
 // IsProcessing returns true if the upload is in the processing state, meaning that the upload has finished and postprocessing is still running.
@@ -264,20 +264,20 @@ func (s *FileSession) StatusMessage() string {
 // SpaceOwner returns the space owner user ID.
 func (s *FileSession) SpaceOwner() *userpb.UserId {
 	return &userpb.UserId{
-		OpaqueId: s.info.Storage["SpaceOwnerOrManager"],
-		Idp:      s.info.Storage["SpaceOwnerIdp"],
-		Type:     utils.UserTypeMap(s.info.Storage["SpaceOwnerType"]),
-		TenantId: s.info.Storage["SpaceOwnerTenantId"],
+		OpaqueId: s.storageValue(StorageKeySpaceOwnerOrManager),
+		Idp:      s.storageValue(StorageKeySpaceOwnerIdp),
+		Type:     utils.UserTypeMap(s.storageValue(StorageKeySpaceOwnerType)),
+		TenantId: s.storageValue(StorageKeySpaceOwnerTenantID),
 	}
 }
 
 // Executant returns the user ID of the user who initiated this upload.
 func (s *FileSession) Executant() userpb.UserId {
 	return userpb.UserId{
-		Type:     utils.UserTypeMap(s.info.Storage["UserType"]),
-		Idp:      s.info.Storage["Idp"],
-		OpaqueId: s.info.Storage["UserId"],
-		TenantId: s.info.Storage["UserTenantId"],
+		Type:     utils.UserTypeMap(s.storageValue(StorageKeyUserType)),
+		Idp:      s.storageValue(StorageKeyIdp),
+		OpaqueId: s.storageValue(StorageKeyUserID),
+		TenantId: s.storageValue(StorageKeyUserTenantID),
 	}
 }
 
@@ -295,8 +295,8 @@ func (s *FileSession) Reference() provider.Reference {
 	return provider.Reference{
 		ResourceId: &provider.ResourceId{
 			StorageId: s.info.MetaData["providerID"],
-			SpaceId:   s.info.Storage["SpaceRoot"],
-			OpaqueId:  s.info.Storage["NodeId"],
+			SpaceId:   s.storageValue(StorageKeySpaceRoot),
+			OpaqueId:  s.storageValue(StorageKeyNodeID),
 		},
 	}
 }
@@ -319,7 +319,7 @@ func (s *FileSession) Metadata() map[string]string {
 	return map[string]string{
 		"providerID":          s.info.MetaData["providerID"],
 		"mtime":               s.info.MetaData["mtime"],
-		"nodeExists":          s.info.Storage["NodeExists"],
+		"nodeExists":          s.storageValue(StorageKeyNodeExists),
 		"sessionID":           s.info.ID,
 		"if-match":            s.info.MetaData["if-match"],
 		"if-none-match":       s.info.MetaData["if-none-match"],
@@ -385,8 +385,13 @@ func (s *FileSession) SetMetadata(key, value string) {
 }
 
 // SetStorageValue sets an internal storage field on the session.
-func (s *FileSession) SetStorageValue(key, value string) {
-	s.info.Storage[key] = value
+func (s *FileSession) SetStorageValue(key StorageKey, value string) {
+	s.info.Storage[string(key)] = value
+}
+
+// storageValue returns an internal storage field of the session, or "" if it isn't set.
+func (s *FileSession) storageValue(key StorageKey) string {
+	return s.info.Storage[string(key)]
 }
 
 // SetSize updates the declared upload size.
@@ -401,16 +406,16 @@ func (s *FileSession) SetSizeIsDeferred(value bool) {
 
 // SetExecutant stores the identity of the user who initiated the upload.
 func (s *FileSession) SetExecutant(u *userpb.User) {
-	s.info.Storage["Idp"] = u.GetId().GetIdp()
-	s.info.Storage["UserId"] = u.GetId().GetOpaqueId()
-	s.info.Storage["UserTenantId"] = u.GetId().GetTenantId()
-	s.info.Storage["UserType"] = utils.UserTypeToString(u.GetId().Type)
-	s.info.Storage["UserName"] = u.GetUsername()
-	s.info.Storage["UserDisplayName"] = u.GetDisplayName()
+	s.SetStorageValue(StorageKeyIdp, u.GetId().GetIdp())
+	s.SetStorageValue(StorageKeyUserID, u.GetId().GetOpaqueId())
+	s.SetStorageValue(StorageKeyUserTenantID, u.GetId().GetTenantId())
+	s.SetStorageValue(StorageKeyUserType, utils.UserTypeToString(u.GetId().Type))
+	s.SetStorageValue(StorageKeyUserName, u.GetUsername())
+	s.SetStorageValue(StorageKeyUserDisplayName, u.GetDisplayName())
 	b, _ := json.Marshal(u.GetOpaque())
-	s.info.Storage["UserOpaque"] = string(b)
+	s.SetStorageValue(StorageKeyUserOpaque, string(b))
 	g, _ := json.Marshal(u.GetGroups())
-	s.info.Storage["UserGroups"] = string(g)
+	s.SetStorageValue(StorageKeyUserGroups, string(g))
 }
 
 // SetAuditOrigin stores the audit request context of the request that created
@@ -418,16 +423,16 @@ func (s *FileSession) SetExecutant(u *userpb.User) {
 // send the data later carry a transfer token, which tells neither.
 func (s *FileSession) SetAuditOrigin(rc audit.RequestContext, publicShareID string) {
 	if !rc.IsZero() {
-		s.info.Storage["AuditRequest"] = rc.Encode()
+		s.SetStorageValue(StorageKeyAuditRequest, rc.Encode())
 	}
 	if publicShareID != "" {
-		s.info.Storage["AuditPublicShareID"] = publicShareID
+		s.SetStorageValue(StorageKeyAuditPublicShareID, publicShareID)
 	}
 }
 
 // AuditOrigin returns what SetAuditOrigin stored.
 func (s *FileSession) AuditOrigin() (audit.RequestContext, string) {
-	return audit.ParseRequestContext(s.info.Storage["AuditRequest"]), s.info.Storage["AuditPublicShareID"]
+	return audit.ParseRequestContext(s.storageValue(StorageKeyAuditRequest)), s.storageValue(StorageKeyAuditPublicShareID)
 }
 
 // TouchBin creates the empty staging file.
@@ -530,18 +535,18 @@ func (s *FileSession) infoPath() string {
 // id-only user reaches the activity feed with a blank name.
 func (s *FileSession) ExecutantUser() *userpb.User {
 	var o *typespb.Opaque
-	_ = json.Unmarshal([]byte(s.info.Storage["UserOpaque"]), &o)
+	_ = json.Unmarshal([]byte(s.storageValue(StorageKeyUserOpaque)), &o)
 	var groups []string
-	_ = json.Unmarshal([]byte(s.info.Storage["UserGroups"]), &groups)
+	_ = json.Unmarshal([]byte(s.storageValue(StorageKeyUserGroups)), &groups)
 	return &userpb.User{
 		Id: &userpb.UserId{
-			Type:     utils.UserTypeMap(s.info.Storage["UserType"]),
-			Idp:      s.info.Storage["Idp"],
-			OpaqueId: s.info.Storage["UserId"],
-			TenantId: s.info.Storage["UserTenantId"],
+			Type:     utils.UserTypeMap(s.storageValue(StorageKeyUserType)),
+			Idp:      s.storageValue(StorageKeyIdp),
+			OpaqueId: s.storageValue(StorageKeyUserID),
+			TenantId: s.storageValue(StorageKeyUserTenantID),
 		},
-		Username:    s.info.Storage["UserName"],
-		DisplayName: s.info.Storage["UserDisplayName"],
+		Username:    s.storageValue(StorageKeyUserName),
+		DisplayName: s.storageValue(StorageKeyUserDisplayName),
 		Opaque:      o,
 		Groups:      groups,
 	}

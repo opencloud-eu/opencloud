@@ -68,7 +68,7 @@ var _ = Describe("FileStore", func() {
 			info, err := fs.New(ctx).GetInfo(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			// Deliberately OcisStore's value, for a rolling deploy to stay readable.
-			Expect(info.Storage["Type"]).To(Equal("OCISStore"))
+			Expect(info.Storage[string(StorageKeyType)]).To(Equal("OCISStore"))
 		})
 
 		It("initialises the metadata map", func() {
@@ -94,7 +94,7 @@ var _ = Describe("FileStore", func() {
 
 			info, err := got.GetInfo(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(info.Storage["Type"]).To(Equal("OCISStore"))
+			Expect(info.Storage[string(StorageKeyType)]).To(Equal("OCISStore"))
 		})
 
 		It("takes the offset from the staged binary size", func() {

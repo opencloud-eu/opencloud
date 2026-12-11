@@ -46,7 +46,7 @@ var _ = Describe("FileSession", func() {
 		})
 
 		It("stores storage values readable through the typed getter", func() {
-			sess.SetStorageValue("SpaceRoot", "space-abc")
+			sess.SetStorageValue(StorageKeySpaceRoot, "space-abc")
 			Expect(sess.SpaceID()).To(Equal("space-abc"))
 		})
 
@@ -54,7 +54,7 @@ var _ = Describe("FileSession", func() {
 		It("stores the space gid", func() {
 			Expect(sess.SpaceGid()).To(BeEmpty())
 
-			sess.SetStorageValue("SpaceGid", "1000")
+			sess.SetStorageValue(StorageKeySpaceGID, "1000")
 			Expect(sess.SpaceGid()).To(Equal("1000"))
 		})
 
@@ -123,13 +123,13 @@ var _ = Describe("FileSession", func() {
 		})
 
 		It("is true only for the literal \"true\"", func() {
-			sess.SetStorageValue("NodeExists", "true")
+			sess.SetStorageValue(StorageKeyNodeExists, "true")
 			Expect(sess.NodeExists()).To(BeTrue())
 
-			sess.SetStorageValue("NodeExists", "false")
+			sess.SetStorageValue(StorageKeyNodeExists, "false")
 			Expect(sess.NodeExists()).To(BeFalse())
 
-			sess.SetStorageValue("NodeExists", "yes")
+			sess.SetStorageValue(StorageKeyNodeExists, "yes")
 			Expect(sess.NodeExists()).To(BeFalse(), "non-'true' value should return false")
 		})
 	})
@@ -213,8 +213,8 @@ var _ = Describe("FileSession", func() {
 	Describe("Reference", func() {
 		It("assembles the resource id from the stored parts", func() {
 			sess.SetMetadata("providerID", "prov-1")
-			sess.SetStorageValue("SpaceRoot", "space-2")
-			sess.SetStorageValue("NodeId", "node-3")
+			sess.SetStorageValue(StorageKeySpaceRoot, "space-2")
+			sess.SetStorageValue(StorageKeyNodeID, "node-3")
 
 			ref := sess.Reference()
 			Expect(ref.ResourceId).ToNot(BeNil())
@@ -228,7 +228,7 @@ var _ = Describe("FileSession", func() {
 		It("carries everything the driver needs at commit time", func() {
 			sess.SetMetadata("providerID", "p1")
 			sess.SetMetadata("mtime", "12345.0")
-			sess.SetStorageValue("NodeExists", "true")
+			sess.SetStorageValue(StorageKeyNodeExists, "true")
 			sess.SetMetadata("if-match", "etag-1")
 			sess.SetMetadata("if-none-match", "*")
 			sess.SetMetadata("if-unmodified-since", "2026-07-30T10:00:00Z")
@@ -251,8 +251,8 @@ var _ = Describe("FileSession", func() {
 
 			sess.SetSize(512)
 			sess.SetMetadata("providerID", "prov-rt")
-			sess.SetStorageValue("NodeId", "nd-rt")
-			sess.SetStorageValue("NodeExists", "true")
+			sess.SetStorageValue(StorageKeyNodeID, "nd-rt")
+			sess.SetStorageValue(StorageKeyNodeExists, "true")
 
 			Expect(sess.TouchBin()).To(Succeed())
 			Expect(sess.Persist(ctx)).To(Succeed())
