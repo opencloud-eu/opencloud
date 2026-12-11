@@ -456,6 +456,17 @@ func checkPreconditions(w http.ResponseWriter, r *http.Request, log zerolog.Logg
 			return false
 		}
 	}
+
+	// If-Match needs the file to exist, If-None-Match: * needs it not to: both can never be true
+	if r.Header.Get(net.HeaderIfMatch) != "" && isCreateOnly(r) {
+		log.Debug().Msg("If-Match and If-None-Match: * can not be combined")
+		if r.ProtoMajor == 1 {
+			// drain body to avoid `connection closed` errors
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return false
+	}
 	return true
 }
 
