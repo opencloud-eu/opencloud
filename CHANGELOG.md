@@ -1,10 +1,15 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-10
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-11
 
 ### ❤️ Thanks to all contributors! ❤️
 
 @IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
+
+### ✅ Tests
+
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 🐛 Bug Fixes
 
@@ -22,10 +27,6 @@
 - feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
 - feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
 - fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
-### ✅ Tests
-
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
