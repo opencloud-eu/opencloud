@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -25,17 +24,14 @@ func tokenClient(t *testing.T, tokens map[string][2]string) *oidcmocks.OIDCClien
 	client := &oidcmocks.OIDCClient{}
 	exp := time.Now().Add(time.Hour)
 	for token, sc := range tokens {
-		claims := jwt.MapClaims{"sub": "alice", "exp": exp.Unix()}
+		claims := oidc.AccessTokenClaims{"sub": "alice", "exp": exp.Unix()}
 		if sc[0] != "" {
 			claims["sid"] = sc[0]
 		}
 		if sc[1] != "" {
 			claims["azp"] = sc[1]
 		}
-		client.On("VerifyAccessToken", mock.Anything, token).Return(oidc.RegClaimsWithSID{
-			SessionID:        sc[0],
-			RegisteredClaims: jwt.RegisteredClaims{Subject: "alice", ExpiresAt: jwt.NewNumericDate(exp)},
-		}, claims, nil)
+		client.On("VerifyAccessToken", mock.Anything, token).Return(claims, nil)
 	}
 	return client
 }
