@@ -13,7 +13,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-10 23:15+0000\n"
+"POT-Creation-Date: 2026-12-11 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Jussi Enkerro, 2026\n"
 "Language-Team: Finnish (https://app.transifex.com/opencloud-eu/teams/204053/fi/)\n"
@@ -143,7 +143,7 @@ msgstr "Open link"
 #. SharedSpace email template, label of the button in the html email
 #: pkg/email/templates.go:143
 msgid "Open space"
-msgstr "Avaa avaruus"
+msgstr "Avaa tila"
 
 #. fallbackLinkLabel introduces the plain link below the button of the html
 #. email

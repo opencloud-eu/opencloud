@@ -12,7 +12,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-03 23:15+0000\n"
+"POT-Creation-Date: 2026-12-12 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Daniel Nylander <po@danielnylander.se>, 2026\n"
 "Language-Team: Swedish (https://app.transifex.com/opencloud-eu/teams/204053/sv/)\n"
@@ -137,12 +137,12 @@ msgstr "Medlemskapet i '{SpaceName}' löpte ut {ExpiredAt}"
 #: pkg/email/templates.go:81 pkg/email/templates.go:104
 #: pkg/email/templates.go:125
 msgid "Open link"
-msgstr "Öppna länk"
+msgstr "Öppna länken"
 
 #. SharedSpace email template, label of the button in the html email
 #: pkg/email/templates.go:143
 msgid "Open space"
-msgstr "Öppna arbetsyta"
+msgstr "Öppna arbetsytan"
 
 #. fallbackLinkLabel introduces the plain link below the button of the html
 #. email
@@ -166,7 +166,7 @@ msgstr "Delning till '{ShareFolder}' löpte ut {ExpiredAt}"
 #. Mention email template, label of the button in the html email
 #: pkg/email/templates.go:244
 msgid "View mention"
-msgstr "Visa omnämnande"
+msgstr "Visa omnämnandet"
 
 #. ShareCreated email template, label of the button in the html email
 #: pkg/email/templates.go:31

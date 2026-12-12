@@ -66,7 +66,12 @@ dirs = {
     "opencloudBinPath": "opencloud/bin",
     "opencloudBin": "opencloud/bin/opencloud",
     "opencloudBinArtifact": "opencloud-binary-amd64",
+    "phpDepsTar": "php-deps.tar.gz",
 }
+
+# the PHP dependencies of the acceptance tests, see cachePhpDeps
+PHP_DEPS_LOCK_FILES = ["composer.lock", "vendor-bin/behat/composer.lock"]
+PHP_DEPS_DIRS = ["vendor-php", "vendor-bin/behat/vendor"]
 
 # OpenCloud URLs
 OC_SERVER_NAME = "opencloud-server"
@@ -594,6 +599,7 @@ def main(ctx):
         buildWebCache(ctx) + \
         cacheBrowsers(ctx) + \
         getGoBinForTesting(ctx) + \
+        cachePhpDeps(ctx) + \
         buildOpencloudBinaryForTesting(ctx) + \
         checkStarlark(ctx) + \
         build_release_helpers + \
@@ -787,6 +793,114 @@ def restoreGoBinCache():
             ],
         },
     ]
+
+def apiTestTrigger(ctx):
+    """apiTestTrigger returns the "when" of the API test pipelines and of cachePhpDeps
+
+    The API test pipelines depend on cachePhpDeps, and Woodpecker drops a pipeline whose
+    dependency was filtered out, so both must run under the same conditions.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the "when" list
+    """
+    return [
+        event["base"],
+        event["cron"],
+        {
+            "event": "pull_request",
+            "path": {
+                "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
+            },
+        },
+    ]
+
+def phpDepsHashCommand():
+    # the lock files pin every package; the PHP version of the image is part of the key too
+    return "PHP_DEPS_HASH=$(cat %s | sha256sum | cut -d ' ' -f 1)-php%s" % (" ".join(PHP_DEPS_LOCK_FILES), DEFAULT_PHP_VERSION)
+
+def cachePhpDeps(ctx):
+    """cachePhpDeps installs the PHP dependencies of the acceptance tests once and caches them in S3
+
+    The API test workflows restore them from there instead of each downloading them from GitHub,
+    which answers that many downloads with HTTP 429 now and then.
+    Every step may fail: the test workflows then install the dependencies themselves, as before.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline
+    """
+    cache_path = "s3/$CACHE_BUCKET/opencloud/php-deps/$PHP_DEPS_HASH"
+    return [{
+        "name": "cache-php-deps",
+        "steps": [
+            {
+                "name": "check-php-deps-cache",
+                "image": MINIO_MC,
+                "environment": MINIO_MC_ENV,
+                "commands": [
+                    phpDepsHashCommand(),
+                    "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                    "if mc stat %s/%s; then echo PHP_DEPS_CACHE_FOUND=true >> .env; else echo PHP_DEPS_CACHE_FOUND=false >> .env; fi" % (cache_path, dirs["phpDepsTar"]),
+                ],
+                "failure": "ignore",
+            },
+            {
+                "name": "install-php-deps",
+                "image": OC_CI_PHP % DEFAULT_PHP_VERSION,
+                "commands": [
+                    ". ./.env",
+                    "if $PHP_DEPS_CACHE_FOUND; then exit 0; fi",
+                    # if composer is slow (e.g. throttled by GitHub), give up: the test workflows wait for this pipeline
+                    "timeout 300 make vendor-bin/behat/vendor",
+                    "tar -czf %s %s" % (dirs["phpDepsTar"], " ".join(PHP_DEPS_DIRS)),
+                ],
+                "failure": "ignore",
+            },
+            {
+                "name": "upload-php-deps-cache",
+                "image": MINIO_MC,
+                "environment": MINIO_MC_ENV,
+                "commands": [
+                    ". ./.env",
+                    "if $PHP_DEPS_CACHE_FOUND; then exit 0; fi",
+                    phpDepsHashCommand(),
+                    "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                    "mc cp %s %s/" % (dirs["phpDepsTar"], cache_path),
+                ],
+                "failure": "ignore",
+            },
+        ],
+        "when": apiTestTrigger(ctx),
+    }]
+
+def restorePhpDepsCache():
+    """restorePhpDepsCache restores the PHP dependencies that cachePhpDeps cached
+
+    'make test-acceptance-api' still runs composer, which then finds everything installed
+    and downloads nothing. Without a cache, composer installs the dependencies as before.
+
+    Returns:
+      the steps
+    """
+    restore_dirs = " ".join(PHP_DEPS_DIRS)
+    return [{
+        "name": "restore-php-deps-cache",
+        "image": MINIO_MC,
+        "environment": MINIO_MC_ENV,
+        "commands": [
+            phpDepsHashCommand(),
+            "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+            "if mc cp s3/$CACHE_BUCKET/opencloud/php-deps/$PHP_DEPS_HASH/%s . && tar -xzf %s; then echo '[INFO] restored the PHP dependencies'; else echo '[WARN] no cached PHP dependencies, composer installs them'; rm -rf %s; fi" % (dirs["phpDepsTar"], dirs["phpDepsTar"], restore_dirs),
+            "rm -f %s" % dirs["phpDepsTar"],
+        ],
+        # without the cache, composer installs the dependencies as before
+        "failure": "ignore",
+    }]
 
 def testOpencloud(ctx):
     steps = evaluateWorkflowStep() + restoreGoBinCache() + makeGoGenerate("") + [
@@ -1330,23 +1444,15 @@ def localApiTestPipeline(ctx):
                                      (opencloudServer(storage, deploy_type = "federation", extra_server_environment = params["extraServerEnvironment"], watch_fs_enabled = run_with_watch_fs) if params["federationServer"] else []) +
                                      ((wopiCollaborationService("fakeoffice") + wopiCollaborationService("collabora") + wopiCollaborationService("onlyoffice")) if params["collaborationServiceNeeded"] else []) +
                                      (openCloudHealthCheck("wopi", ["wopi-collabora:9304", "wopi-onlyoffice:9304", "wopi-fakeoffice:9304"]) if params["collaborationServiceNeeded"] else []) +
+                                     restorePhpDepsCache() +
                                      localApiTest(params["suites"], storage, params["extraTestEnvironment"], run_with_remote_php) +
                                      logRequests(),
                             "services": (emailService() if params["emailNeeded"] else []) +
                                         (clamavService() if params["antivirusNeeded"] else []) +
                                         (openSearchService() if run_with_open_search else []) +
                                         ((fakeOffice() + collaboraService() + onlyofficeService()) if params["collaborationServiceNeeded"] else []),
-                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
-                            "when": [
-                                event["base"],
-                                event["cron"],
-                                {
-                                    "event": "pull_request",
-                                    "path": {
-                                        "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
-                                    },
-                                },
-                            ],
+                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
+                            "when": apiTestTrigger(ctx),
                         }
                         prefixStepCommands(pipeline, [
                             ". ./.woodpecker.env",
@@ -1447,6 +1553,7 @@ def coreApiTestPipeline(ctx):
                                          with_wrapper = True,
                                          watch_fs_enabled = run_with_watch_fs,
                                      ) +
+                                     restorePhpDepsCache() +
                                      coreApiTest(
                                          runPart,
                                          params["numberOfParts"],
@@ -1455,17 +1562,8 @@ def coreApiTestPipeline(ctx):
                                      ) +
                                      logRequests(),
                             "services": redisForOCStorage(storage),
-                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
-                            "when": [
-                                event["base"],
-                                event["cron"],
-                                {
-                                    "event": "pull_request",
-                                    "path": {
-                                        "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
-                                    },
-                                },
-                            ],
+                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
+                            "when": apiTestTrigger(ctx),
                         }
                         prefixStepCommands(pipeline, [
                             ". ./.woodpecker.env",
