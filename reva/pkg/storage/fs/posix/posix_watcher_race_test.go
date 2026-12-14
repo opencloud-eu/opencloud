@@ -31,35 +31,21 @@ var _ = Describe("new uploads with the fs watcher", Label("watcher-race"), func(
 	var env *posixhelpers.TestEnv
 
 	BeforeEach(func() {
-		var err error
-		env, err = posixhelpers.NewTestEnv(map[string]any{
-			"watch_fs":            true,
-			"scan_debounce_delay": time.Duration(0),
-		})
-		Expect(err).ToNot(HaveOccurred())
-
-		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(
-			&provider.ResourcePermissions{Stat: true, InitiateFileUpload: true}, nil)
-
-		bs, err := posixblobstore.New(env.Root)
-		Expect(err).ToNot(HaveOccurred())
-		env.Blobstore.EXPECT().Upload(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(bs.Upload).Maybe()
-		env.Blobstore.On("UploadFromReader", mock.Anything, mock.Anything, mock.Anything).Return(bs.UploadFromReader).Maybe()
-
-		// wait until the watcher is up: inotifywait only sees files created after it set up its
-		// watches, so keep creating probes until one of them is assimilated
-		var probes []string
-		Eventually(func() bool {
-			for _, p := range probes {
-				if _, err := xattr.Get(p, prefixes.IDAttr); err == nil {
-					return true
-				}
+		// NewTestEnv creates the space root right after the watcher started, maybe while
+		// inotifywait is still setting up its recursive watches. inotifywait lists a directory
+		// before it watches it, so a directory created in between is never watched, and no probe
+		// in the space root is ever seen. Set up a new environment then.
+		// https://github.com/opencloud-eu/reva/issues/1130
+		const attempts = 3
+		for attempt := 1; ; attempt++ {
+			env = newWatchedEnv()
+			if probeAssimilated(env, 10*time.Second) {
+				break
 			}
-			p := filepath.Join(env.Root, "users", env.Owner.Username, fmt.Sprintf("probe-%d.txt", len(probes)))
-			Expect(os.WriteFile(p, []byte("probe"), 0600)).To(Succeed())
-			probes = append(probes, p)
-			return false
-		}).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(BeTrue())
+			env.Cleanup()
+			Expect(attempt).To(BeNumerically("<", attempts), "no probe in the space root was assimilated in %d environments", attempts)
+			GinkgoWriter.Printf("the space root of environment %d is not watched, setting up a new one\n", attempt)
+		}
 	})
 
 	AfterEach(func() {
@@ -246,3 +232,39 @@ var _ = Describe("new uploads with the fs watcher", Label("watcher-race"), func(
 		Expect(wrongIDOnDisk + wrongReverseCache + wrongByPath).To(BeZero())
 	})
 })
+
+// newWatchedEnv sets up an environment with the fs watcher and a blobstore on disk.
+func newWatchedEnv() *posixhelpers.TestEnv {
+	env, err := posixhelpers.NewTestEnv(map[string]any{
+		"watch_fs":            true,
+		"scan_debounce_delay": time.Duration(0),
+	})
+	Expect(err).ToNot(HaveOccurred())
+
+	env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(
+		&provider.ResourcePermissions{Stat: true, InitiateFileUpload: true}, nil)
+
+	bs, err := posixblobstore.New(env.Root)
+	Expect(err).ToNot(HaveOccurred())
+	env.Blobstore.EXPECT().Upload(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(bs.Upload).Maybe()
+	env.Blobstore.On("UploadFromReader", mock.Anything, mock.Anything, mock.Anything).Return(bs.UploadFromReader).Maybe()
+	return env
+}
+
+// probeAssimilated tells whether the watcher of env is up: inotifywait only sees files created
+// after it set up its watches, so it keeps creating probes in the space root until one of them
+// is assimilated, for at most timeout.
+func probeAssimilated(env *posixhelpers.TestEnv, timeout time.Duration) bool {
+	var probes []string
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		for _, p := range probes {
+			if _, err := xattr.Get(p, prefixes.IDAttr); err == nil {
+				return true
+			}
+		}
+		p := filepath.Join(env.Root, "users", env.Owner.Username, fmt.Sprintf("probe-%d.txt", len(probes)))
+		Expect(os.WriteFile(p, []byte("probe"), 0600)).To(Succeed())
+		probes = append(probes, p)
+	}
+	return false
+}
