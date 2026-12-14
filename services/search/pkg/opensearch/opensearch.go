@@ -1,9 +1,15 @@
 package opensearch
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -39,6 +45,79 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	return resource, nil
 }
 
+// refreshWaitFor makes a write return once a search sees it
+const refreshWaitFor = "wait_for"
+
+// errTrashedStub is returned for a document that only records that its resource
+// was trashed before it was indexed
+var errTrashedStub = errors.New("the document only records that the resource was trashed")
+
+// errDocumentExists is returned by writeTrashedStub when the index holds a
+// document for the resource already
+var errDocumentExists = errors.New("the index holds a document for the resource already")
+
+// isTrashedStub tells a stub from an indexed resource: only the stub has no path
+func isTrashedStub(r search.Resource) bool {
+	return r.Path == ""
+}
+
+// writeTrashedStub records that the resource id was trashed before it was
+// indexed. A space walk that read the resource before the trash then fails to
+// create its document. The stub has no path, so no search of a path finds it.
+// It returns errDocumentExists when a document exists already.
+func writeTrashedStub(ctx context.Context, client *opensearchgoAPI.Client, index string, id string) error {
+	rid, err := storagespace.ParseID(id)
+	if err != nil {
+		return fmt.Errorf("invalid id %s: %w", id, err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"ID": id,
+		"RootID": storagespace.FormatResourceID(&provider.ResourceId{
+			StorageId: rid.GetStorageId(),
+			SpaceId:   rid.GetSpaceId(),
+			OpaqueId:  rid.GetSpaceId(),
+		}),
+		"Deleted": true,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to marshal the stub: %w", err)
+	}
+
+	resp, err := client.Index(ctx, opensearchgoAPI.IndexReq{
+		Index:      index,
+		DocumentID: id,
+		Body:       bytes.NewReader(body),
+		Params: opensearchgoAPI.IndexParams{
+			OpType:  "create",
+			Refresh: refreshWaitFor,
+		},
+	})
+	switch {
+	case err != nil && resp != nil && resp.Inspect().Response != nil && resp.Inspect().Response.StatusCode == http.StatusConflict:
+		return errDocumentExists
+	case err != nil:
+		return fmt.Errorf("failed to write the stub of the trashed resource %s: %w", id, err)
+	}
+	return nil
+}
+
+// deleteDocument deletes the document id, a missing one is no error
+func deleteDocument(ctx context.Context, client *opensearchgoAPI.Client, index string, id string) error {
+	resp, err := client.Document.Delete(ctx, opensearchgoAPI.DocumentDeleteReq{
+		Index:      index,
+		DocumentID: id,
+		Params:     opensearchgoAPI.DocumentDeleteParams{Refresh: refreshWaitFor},
+	})
+	switch {
+	case err == nil:
+		return nil
+	case resp != nil && resp.Inspect().Response != nil && resp.Inspect().Response.StatusCode == http.StatusNotFound:
+		return nil
+	default:
+		return fmt.Errorf("failed to delete the document %s: %w", id, err)
+	}
+}
+
 func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Client, index string, id string, scriptProvider func(search.Resource) *osu.BodyParamScript) error {
 	if scriptProvider == nil {
 		return fmt.Errorf("script cannot be nil")
@@ -47,6 +126,10 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 	resource, err := searchResourceByID(context.Background(), client, index, id)
 	if err != nil {
 		return fmt.Errorf("failed to get resource: %w", err)
+	}
+	// without a path, the query below would match every stub of the space
+	if isTrashedStub(resource) {
+		return fmt.Errorf("document with id %s: %w", id, errTrashedStub)
 	}
 
 	req, err := osu.BuildUpdateByQueryReq(

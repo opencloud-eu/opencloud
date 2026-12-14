@@ -86,7 +86,7 @@ func (b *Batch) Upsert(id string, r search.Resource, seen search.DocVersion) err
 func (b *Batch) Move(id, parentID, location string) error {
 	return b.withSizeLimit(func() error {
 		op := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(rootResource search.Resource) *osu.BodyParamScript {
+			err := updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(rootResource search.Resource) *osu.BodyParamScript {
 				newPath := utils.MakeRelativePath(location)
 				newName := path.Base(newPath)
 				return &osu.BodyParamScript{
@@ -126,6 +126,12 @@ func (b *Batch) Move(id, parentID, location string) error {
 					},
 				}
 			})
+			// the stub of a resource that is back: the space walk that follows
+			// the move indexes the resource
+			if errors.Is(err, errTrashedStub) {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			return err
 		}
 
 		b.mu.Lock()
@@ -138,7 +144,7 @@ func (b *Batch) Move(id, parentID, location string) error {
 
 func (b *Batch) Delete(id string) error {
 	return b.withSizeLimit(func() error {
-		op := func() error {
+		markDeleted := func() error {
 			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
 				return &osu.BodyParamScript{
 					Source: "ctx._source.Deleted = params.deleted",
@@ -148,6 +154,32 @@ func (b *Batch) Delete(id string) error {
 					},
 				}
 			})
+		}
+		op := func() error {
+			err := markDeleted()
+			switch {
+			case errors.Is(err, errTrashedStub):
+				return nil
+			case !errors.Is(err, search.ErrResourceNotFound):
+				return err
+			}
+
+			// a space walk that read the resource before the trash may still
+			// write it, possibly another instance's: the stub makes that write
+			// fail. The index still didn't have the resource, as for bleve.
+			stubErr := writeTrashedStub(context.Background(), b.client, b.index, id)
+			if !errors.Is(stubErr, errDocumentExists) {
+				return errors.Join(err, stubErr)
+			}
+			// it was indexed meanwhile, the search only finds it after a refresh
+			if _, err := b.client.Indices.Refresh(context.Background(), &opensearchgoAPI.IndicesRefreshReq{Index: []string{b.index}}); err != nil {
+				return fmt.Errorf("failed to refresh the index: %w", err)
+			}
+			// or it is a stub, written by a trash event delivered twice
+			if err := markDeleted(); !errors.Is(err, errTrashedStub) {
+				return err
+			}
+			return nil
 		}
 
 		b.mu.Lock()
@@ -161,7 +193,7 @@ func (b *Batch) Delete(id string) error {
 func (b *Batch) Restore(id string) error {
 	return b.withSizeLimit(func() error {
 		op := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
+			err := updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
 				return &osu.BodyParamScript{
 					Source: "ctx._source.Deleted = params.deleted",
 					Lang:   "painless",
@@ -170,6 +202,11 @@ func (b *Batch) Restore(id string) error {
 					},
 				}
 			})
+			// the space walk that follows the restore indexes the resource
+			if errors.Is(err, errTrashedStub) {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			return err
 		}
 
 		b.mu.Lock()
@@ -187,12 +224,29 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 			return fmt.Errorf("failed to get resource: %w", err)
 		}
 
+		if isTrashedStub(resource) {
+			op := func() error {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			b.mu.Lock()
+			b.operations = append(b.operations, op)
+			b.mu.Unlock()
+			return nil
+		}
+
 		// scope to the resource's space: the same path exists in other spaces;
 		// and to its trash state: a trashed folder keeps its path, so a live
 		// folder can take the same one (onlyDeleted takes the trashed ones only)
+		path := osu.Builder(osu.NewTermQuery[string]("Path").Value(resource.Path))
+		if onlyDeleted {
+			// the trashed stubs of the space have no path
+			path = osu.NewBoolQuery().
+				Should(path, osu.NewBoolQuery().MustNot(osu.NewExistsQuery("Path"))).
+				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1})
+		}
 		query := osu.NewBoolQuery().Must(
 			osu.NewTermQuery[string]("RootID").Value(resource.RootID),
-			osu.NewTermQuery[string]("Path").Value(resource.Path),
+			path,
 			osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted || onlyDeleted),
 		)
 
@@ -281,7 +335,7 @@ func (b *Batch) push() error {
 
 		resp, err := b.client.Bulk(context.Background(), opensearchgoAPI.BulkReq{
 			Body:   strings.NewReader(body.String()),
-			Params: opensearchgoAPI.BulkParams{Refresh: "wait_for"},
+			Params: opensearchgoAPI.BulkParams{Refresh: refreshWaitFor},
 		})
 		switch {
 		case err != nil:

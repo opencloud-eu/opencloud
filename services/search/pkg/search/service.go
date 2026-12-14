@@ -692,7 +692,12 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 
 // TrashItem marks the item as deleted.
 func (s *Service) TrashItem(resourceID *provider.ResourceId) {
-	if err := s.engine.Delete(storagespace.FormatResourceID(resourceID)); err != nil {
+	err := s.engine.Delete(storagespace.FormatResourceID(resourceID))
+	switch {
+	case errors.Is(err, ErrResourceNotFound):
+		// OpenSearch records the trash for a space walk that indexes the item later
+		s.logger.Debug().Err(err).Interface("Id", resourceID).Msg("the index doesn't hold the trashed item yet")
+	case err != nil:
 		s.logger.Info().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
 	}
 }

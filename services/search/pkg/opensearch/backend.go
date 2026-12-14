@@ -287,7 +287,7 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		DocumentID: id,
 		Body:       bytes.NewReader(body),
 		Params: opensearchgoAPI.UpdateParams{
-			Refresh:         "wait_for",
+			Refresh:         refreshWaitFor,
 			RetryOnConflict: new(updateRetries),
 		},
 	})

@@ -1,12 +1,15 @@
 package opensearch_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/internal/opensearchtest"
@@ -23,6 +26,96 @@ func changedMeanwhile(err error) []string {
 }
 
 var _ = Describe("Batch", func() {
+	Describe("trash of a resource that isn't indexed yet", func() {
+		const indexName = "opencloud-test-batch-trashed-stub"
+
+		var (
+			tc       *opensearchtest.TestClient
+			backend  *opensearch.Backend
+			physical = opensearch.VersionedIndexName(indexName)
+			document = opensearchtest.Testdata.Resources.File
+		)
+
+		BeforeEach(func() {
+			tc = opensearchtest.NewDefaultTestClient(GinkgoTB(), defaultConfig.Engine.OpenSearch.Client)
+			tc.Require.IndicesReset([]string{physical})
+			deleteIndexOnCleanup(tc, physical)
+
+			var err error
+			backend, err = opensearch.NewBackend(context.Background(), indexName, tc.Client(), log.NopLogger())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backend.Delete(document.ID)).To(MatchError(search.ErrResourceNotFound), "the index didn't have it")
+		})
+
+		It("makes a space walk that read the resource before fail to create it", func() {
+			err := backend.Upsert(document.ID, document, search.DocVersion{})
+			Expect(changedMeanwhile(err)).To(ConsistOf(document.ID))
+
+			r, _, err := backend.Get(context.Background(), document.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+			Expect(r.RootID).To(Equal(document.RootID))
+			Expect(r.Path).To(BeEmpty())
+		})
+
+		It("leaves the record of the trash alone when it is trashed again", func() {
+			Expect(backend.Delete(document.ID)).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), document.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+		})
+
+		It("is marked deleted when a space walk wrote it, before a search sees it", func() {
+			Expect(backend.Purge(document.ID, false)).To(Succeed())
+			// the walk's write is only searchable after the next refresh
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"refresh_interval":"30s"}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			body, err := json.Marshal(document)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tc.Client().Index(context.Background(), opensearchgoAPI.IndexReq{
+				Index:      physical,
+				DocumentID: document.ID,
+				Body:       bytes.NewReader(body),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(backend.Delete(document.ID)).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), document.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+			Expect(r.Path).To(Equal(document.Path))
+		})
+
+		DescribeTable("forgets the record so that the next space walk indexes the resource",
+			func(forget func() error) {
+				Expect(forget()).To(Succeed())
+
+				_, _, err := backend.Get(context.Background(), document.ID)
+				Expect(err).To(MatchError(search.ErrResourceNotFound))
+			},
+			Entry("when it is restored", func() error { return backend.Restore(document.ID) }),
+			Entry("when it is moved", func() error { return backend.Move(document.ID, document.ParentID, "./moved.jpg") }),
+			Entry("when it is purged", func() error { return backend.Purge(document.ID, false) }),
+		)
+
+		It("is purged with the trash of its space, the space stays", func() {
+			root := search.Resource{ID: document.RootID, RootID: document.RootID, Path: ".", Type: 2}
+			Expect(backend.Upsert(root.ID, root, search.AnyDocVersion)).To(Succeed())
+
+			Expect(backend.Purge(root.ID, true)).To(Succeed())
+
+			_, _, err := backend.Get(context.Background(), document.ID)
+			Expect(err).To(MatchError(search.ErrResourceNotFound))
+			_, _, err = backend.Get(context.Background(), root.ID)
+			Expect(err).ToNot(HaveOccurred())
+		})
+	})
+
 	Describe("Upsert with the version seen", func() {
 		const indexName = "opencloud-test-batch-upsert-version"
 
