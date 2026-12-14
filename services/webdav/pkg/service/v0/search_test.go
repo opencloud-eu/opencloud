@@ -88,6 +88,28 @@ var _ = Describe("multistatusResponse", func() {
 		Expect(string(res)).ToNot(ContainSubstring("oc:audio"))
 	})
 
+	It("carries the open extension properties of a hit, typed like in a PROPFIND", func() {
+		id := &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "file"}
+		res, err := multistatusResponse(context.Background(), "", "", []*searchmsg.Match{{Entity: &searchmsg.Entity{
+			Ref: &searchmsg.Reference{ResourceId: id},
+			Id:  id,
+			Extensions: map[string]string{
+				"com.example.project.status":   "s+:a < b",
+				"com.example.project.priority": "n:3",
+				"com.example.project.labels":   `S:["x","y"]`,
+				"com.example.project.future":   "x:1",
+			},
+		}}}, &userv1beta1.User{Id: &userv1beta1.UserId{}}, thumbnail.NewSourceTypes(nil))
+		Expect(err).ToNot(HaveOccurred())
+
+		const project = `xmlns="http://opencloud.eu/ns/extensions/com.example.project"`
+		const types = `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema"`
+		Expect(string(res)).To(ContainSubstring(`<status ` + project + ` xmlns:oc="http://owncloud.org/ns" oc:searchable="true">a &lt; b</status>`))
+		Expect(string(res)).To(ContainSubstring(`<priority ` + project + ` ` + types + ` xsi:type="xs:integer">3</priority>`))
+		Expect(string(res)).To(ContainSubstring(`<labels ` + project + ` ` + types + ` xmlns:oc="http://owncloud.org/ns" xsi:type="oc:list"><oc:item>x</oc:item><oc:item>y</oc:item></labels>`))
+		Expect(string(res)).ToNot(ContainSubstring("future"))
+	})
+
 	It("adds no facet props to a hit without facets", func() {
 		id := &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "file"}
 		res, err := multistatusResponse(context.Background(), "", "", []*searchmsg.Match{{Entity: &searchmsg.Entity{

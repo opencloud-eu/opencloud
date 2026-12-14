@@ -59,10 +59,11 @@ func (g Graph) SearchQuery(w http.ResponseWriter, r *http.Request) {
 	ctx = metadata.Set(ctx, revaCtx.TokenHeader, th)
 
 	expandThumbnails := driveItemRelationExpanded(r, _expandThumbnails)
+	expandExtensions := driveItemRelationExpanded(r, _expandExtensions)
 
 	responses := make([]libregraph.SearchResponse, 0, len(req.Requests))
 	for i, sr := range req.Requests {
-		sresp, err := g.runSingleSearch(ctx, sr, searches[i], expandThumbnails)
+		sresp, err := g.runSingleSearch(ctx, sr, searches[i], expandThumbnails, expandExtensions)
 		if err != nil {
 			g.renderSearchError(w, r, err)
 			return
@@ -77,8 +78,8 @@ func (g Graph) SearchQuery(w http.ResponseWriter, r *http.Request) {
 func validateSearchExpand(r *http.Request) error {
 	for _, values := range r.URL.Query()["$expand"] {
 		for _, relation := range strings.Split(values, ",") {
-			if relation != _expandThumbnails {
-				return fmt.Errorf("unsupported $expand %q; only %s is supported", relation, _expandThumbnails)
+			if relation != _expandThumbnails && relation != _expandExtensions {
+				return fmt.Errorf("unsupported $expand %q; only %s and %s are supported", relation, _expandThumbnails, _expandExtensions)
 			}
 		}
 	}
@@ -102,6 +103,7 @@ func searchRequestOf(sr libregraph.SearchRequest) (*searchsvc.SearchRequest, err
 		return nil, err
 	}
 	aggregations := libregraphAggregationsToSearch(sr.Aggregations)
+	search.ResolveExtensionAggregations(aggregations)
 	filters, err := aggregationFiltersToSearch(sr.AggregationFilters)
 	if err != nil {
 		return nil, err
@@ -141,7 +143,7 @@ func validateEntityTypes(entityTypes []string) error {
 	return nil
 }
 
-func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest, prepared *searchsvc.SearchRequest, expandThumbnails bool) (libregraph.SearchResponse, error) {
+func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest, prepared *searchsvc.SearchRequest, expandThumbnails, expandExtensions bool) (libregraph.SearchResponse, error) {
 	from, size := prepared.GetFrom(), prepared.GetPageSize()
 
 	rsp, err := g.searchService.Search(ctx, prepared)
@@ -161,6 +163,9 @@ func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest,
 		item.WebUrl = webURLForID(g.publicBaseURL, item.GetId())
 		if expandThumbnails {
 			setDriveItemThumbnailsByID(item, item.GetId(), g.config.Commons.OpenCloudURL, g.sourceTypes)
+		}
+		if expandExtensions {
+			item.Extensions = storedExtensionsJSON(match.GetEntity().GetExtensions())
 		}
 		hit := libregraph.SearchHit{HitId: item.Id, Rank: libregraph.PtrInt32(from + int32(i) + 1), Resource: item}
 		if h := match.GetEntity().GetHighlights(); h != "" {

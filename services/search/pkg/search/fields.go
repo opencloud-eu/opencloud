@@ -15,7 +15,10 @@ var fieldTypes = sync.OnceValue(func() map[string]string {
 // FieldType returns the mapping type of an index field (one of the
 // mapping.Type* constants), empty for a field the index does not know.
 func FieldType(field string) string {
-	return fieldTypes()[field]
+	if t, ok := fieldTypes()[field]; ok {
+		return t
+	}
+	return extensionFieldType(field)
 }
 
 // AggregatableFieldType is FieldType for the fields a client may name, empty
@@ -38,6 +41,8 @@ var aliases = map[string]string{
 	"tag":      "Tags",
 	"favorite": "Favorites",
 	"driveid":  "RootID",
+	// a search over the values of all extension properties
+	"extensions": ExtensionValuesField,
 }
 
 // fieldIndex maps a lowercased KQL key to its canonical field name ("" is the
@@ -55,6 +60,12 @@ var fieldIndex = sync.OnceValue(func() map[string]string {
 func ResolveField(name string) string {
 	if v, ok := fieldIndex()[strings.ToLower(name)]; ok {
 		return v
+	}
+	// the prefix is ours and matches in any case, the extension name and the
+	// property behind it have no canonical form and stay as written
+	const prefix = "extensions."
+	if len(name) > len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
+		return ExtensionsField + "." + name[len(prefix):]
 	}
 	return name
 }

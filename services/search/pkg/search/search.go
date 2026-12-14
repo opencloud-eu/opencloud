@@ -93,6 +93,8 @@ type Engine interface {
 type MetadataUpdate struct {
 	Tags      []string
 	Favorites []string
+	// Extensions replaces the extension properties, nil keeps them as they are
+	Extensions *map[string]Extension
 }
 
 type BatchOperator interface {
@@ -155,7 +157,8 @@ var resourceFieldOverrides = sync.OnceValue(func() map[string]mapping.FieldOpts 
 		"Hidden":              {Internal: true},
 		"Tags":                {NoWordBreaker: &True, IncludeInAll: &False},
 		"Favorites":           {NoWordBreaker: &True, IncludeInAll: &False, CaseInsensitive: &False, Internal: true}, // opaque user ids
-		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False},                                       // opaque pairing uuid
+		ExtensionValuesField:  {IncludeInAll: &False, Internal: true},
+		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False}, // opaque pairing uuid
 		"location":            {Type: mapping.TypeGeopoint},
 	}
 })
@@ -338,8 +341,46 @@ func ParseQuery(query string) (*ast.Ast, error) {
 	if err := validateGeoKeys(a.Nodes, ""); err != nil {
 		return nil, errtypes.BadRequest(err.Error())
 	}
+	if err := validateExtensionKeys(a.Nodes); err != nil {
+		return nil, errtypes.BadRequest(err.Error())
+	}
 
 	return a, nil
+}
+
+// validateExtensionKeys rejects a key behind the extensions prefix that names
+// no extension property: an extension name of at least two segments, then the
+// property.
+func validateExtensionKeys(nodes []ast.Node) error {
+	for _, n := range nodes {
+		var key string
+		switch node := n.(type) {
+		case *ast.GroupNode:
+			if err := validateExtensionKeys(node.Nodes); err != nil {
+				return err
+			}
+			key = node.Key
+		case *ast.StringNode:
+			key = node.Key
+		case *ast.NumberNode:
+			key = node.Key
+		case *ast.DateTimeNode:
+			key = node.Key
+		case *ast.BooleanNode:
+			key = node.Key
+		case *ast.GeoDistanceNode:
+			key = node.Key
+		case *ast.GeoBoundingBoxNode:
+			key = node.Key
+		case *ast.GeoPolygonNode:
+			key = node.Key
+		}
+		resolved := ResolveField(key)
+		if _, ok := ExtensionProperty(resolved); IsExtensionKey(resolved) && !ok {
+			return fmt.Errorf("%q names no extension property, write it as extensions.<extensionName>.<property>", key)
+		}
+	}
+	return nil
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.
@@ -370,6 +411,10 @@ func validateGeoKeys(nodes []ast.Node, groupKey string) error {
 		}
 		if key == "" {
 			key = groupKey
+		}
+		// an extension property may hold a position, the index tells per resource
+		if _, isExtension := ExtensionProperty(ResolveField(key)); isExtension {
+			continue
 		}
 		if key == "" || !FieldIsGeopoint(ResolveField(key)) {
 			return &kql.GeoFieldError{Key: key}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/index/scorch"
+	bleveSearch "github.com/blevesearch/bleve/v2/search"
 	"github.com/blevesearch/bleve/v2/search/query"
 	storageProvider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
@@ -110,8 +111,26 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	bleveReq := bleve.NewSearchRequest(q)
 	bleveReq.Highlight = bleve.NewHighlight()
 	// order_by first, then like the cross-space merge: score, ties by id
-	sortOrder := make([]string, 0, len(sir.OrderBy)+2)
+	sortOrder := make(bleveSearch.SortOrder, 0, len(sir.OrderBy)+2)
 	for _, sp := range sir.OrderBy {
+		if fields, ok := search.ExtensionSortFields(sp.GetName()); ok {
+			// a list sorts by its smallest value, by its largest when descending,
+			// as OpenSearch does without being told
+			mode := bleveSearch.SortFieldMin
+			if sp.GetIsDescending() {
+				mode = bleveSearch.SortFieldMax
+			}
+			for _, f := range fields {
+				sortOrder = append(sortOrder, &bleveSearch.SortField{
+					Field:   f.Field,
+					Desc:    sp.GetIsDescending(),
+					Type:    bleveSearch.SortFieldAuto,
+					Mode:    mode,
+					Missing: bleveSearch.SortFieldMissingLast,
+				})
+			}
+			continue
+		}
 		field, ok := search.SortIndexField(sp.GetName())
 		if !ok {
 			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
@@ -119,9 +138,10 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 		if sp.GetIsDescending() {
 			field = "-" + field
 		}
-		sortOrder = append(sortOrder, field)
+		sortOrder = append(sortOrder, bleveSearch.ParseSearchSortString(field))
 	}
-	bleveReq.SortBy(append(sortOrder, "-_score", "_id"))
+	sortOrder = append(sortOrder, bleveSearch.ParseSearchSortString("-_score"), bleveSearch.ParseSearchSortString("_id"))
+	bleveReq.SortByCustom(sortOrder)
 	bleveReq.Size = search.EnginePageSize(sir.PageSize, math.MaxInt)
 
 	collector, err := newAggCollector(sir.Aggregations)
@@ -179,6 +199,7 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 				Video:       hitToFacet[searchMessage.Video](hit.Fields, "video"),
 				MotionPhoto: hitToFacet[searchMessage.MotionPhoto](hit.Fields, "motionPhoto"),
 				LivePhoto:   hitToFacet[searchMessage.LivePhoto](hit.Fields, "livePhoto"),
+				Extensions:  search.StoredExtensions(hit.Fields[search.ExtensionStoredField()]),
 			},
 		}
 
@@ -221,13 +242,16 @@ func (b *Backend) Update(_ context.Context, id string, u search.MetadataUpdate) 
 	}
 	r.Tags = u.Tags
 	r.Favorites = u.Favorites
+	if u.Extensions != nil {
+		r.SetExtensions(*u.Extensions)
+	}
 
-	doc, err := prepareDocument(*r)
+	doc, err := newDocument(b.index.Mapping(), id, *r)
 	if err != nil {
 		return err
 	}
 	batch := b.index.NewBatch()
-	err = batch.Index(id, doc)
+	err = batch.IndexAdvanced(doc)
 	if err != nil {
 		return err
 	}

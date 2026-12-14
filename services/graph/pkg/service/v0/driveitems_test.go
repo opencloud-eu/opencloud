@@ -328,6 +328,41 @@ var _ = Describe("Driveitems", func() {
 			}, nil)
 		})
 
+		It("leaves the extensions unset without $expand", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/status": "s:reviewed",
+			}}
+			Expect(getItem(newRequest("")).Extensions).To(BeNil())
+		})
+
+		It("returns the extensions when requested via $expand, of the children too", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/status":   "s+:reviewed",
+				"http://opencloud.eu/ns/extensions/com.example.project/priority": "n:3",
+				"http://opencloud.eu/ns/extensions/org.other.app/note":           "s:hello",
+				"tags": "a,b",
+			}}
+			childInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/done": "b:true",
+			}}
+
+			item := getItem(newRequest("?$expand=children,extensions"))
+			Expect(item.Extensions).To(Equal([]map[string]any{
+				{"extensionName": "com.example.project", "status": "reviewed", "status@libre.graph.searchable": true, "priority": float64(3)},
+				{"extensionName": "org.other.app", "note": "hello"},
+			}))
+			Expect(item.Children).To(HaveLen(1))
+			Expect(item.Children[0].Extensions).To(Equal([]map[string]any{
+				{"extensionName": "com.example.project", "done": true},
+			}))
+		})
+
+		It("returns an empty list for an item without extensions", func() {
+			item := getItem(newRequest("?$expand=extensions"))
+			Expect(item.Extensions).To(BeEmpty())
+			Expect(item.Extensions).NotTo(BeNil())
+		})
+
 		It("leaves children unset without $expand", func() {
 			Expect(getItem(newRequest("")).Children).To(BeNil())
 			gatewayClient.AssertNotCalled(GinkgoT(), "ListContainer", mock.Anything, mock.Anything)

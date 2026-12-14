@@ -121,6 +121,13 @@ type Service interface { //nolint:interfacebloat
 	AssignTags(w http.ResponseWriter, r *http.Request)
 	UnassignTags(w http.ResponseWriter, r *http.Request)
 
+	ListDriveItemExtensions(w http.ResponseWriter, r *http.Request)
+	GetDriveItemExtension(w http.ResponseWriter, r *http.Request)
+	CreateDriveItemExtension(w http.ResponseWriter, r *http.Request)
+	UpsertDriveItemExtension(w http.ResponseWriter, r *http.Request)
+	UpdateDriveItemExtension(w http.ResponseWriter, r *http.Request)
+	DeleteDriveItemExtension(w http.ResponseWriter, r *http.Request)
+
 	SearchQuery(w http.ResponseWriter, r *http.Request)
 }
 
@@ -300,6 +307,16 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 						r.Delete("/", drivesDriveItemApi.DeleteDriveItem)
 						r.Post("/invite", driveItemPermissionsApi.Invite)
 						r.Post("/createLink", driveItemPermissionsApi.CreateLink)
+						r.Route("/extensions", func(r chi.Router) {
+							r.Get("/", svc.ListDriveItemExtensions)
+							r.Post("/", svc.CreateDriveItemExtension)
+							r.Route("/{extensionName}", func(r chi.Router) {
+								r.Get("/", svc.GetDriveItemExtension)
+								r.Put("/", svc.UpsertDriveItemExtension)
+								r.Patch("/", svc.UpdateDriveItemExtension)
+								r.Delete("/", svc.DeleteDriveItemExtension)
+							})
+						})
 						r.Route("/permissions", func(r chi.Router) {
 							r.Get("/", driveItemPermissionsApi.ListPermissions)
 							r.Route("/{permissionID}", func(r chi.Router) {

@@ -50,6 +50,90 @@ func aggregationGroups() []aggGroup {
 		{name: "aggregations", fixtures: aggregationFixtures(), cases: aggregationCases()},
 		{name: "cardinality", fixtures: cardinalityFixtures(), cases: cardinalityCases()},
 		{name: "geohash", fixtures: geohashFixtures(), cases: geohashCases()},
+		{name: "openextensions", fixtures: extensionAggregationFixtures(), cases: extensionAggregationCases()},
+	}
+}
+
+func extensionAggregationFixtures() []search.Resource {
+	const project = "com.example.project."
+	file := func(name string, properties map[string]search.Extension) search.Resource {
+		return fixtureDoc(name, withMime("application/pdf"), withExtensions(properties))
+	}
+	return []search.Resource{
+		file("a.pdf", map[string]search.Extension{project + "status": plain("reviewed"), project + "priority": plain(float64(1)), project + "due": plain(day(2026, time.March, 1))}),
+		file("b.pdf", map[string]search.Extension{project + "status": plain("reviewed"), project + "priority": plain(float64(4)), project + "due": plain(day(2026, time.September, 1))}),
+		file("c.pdf", map[string]search.Extension{project + "status": plain("draft"), project + "priority": plain(float64(7)), project + "due": plain(day(2027, time.March, 1))}),
+		// the same property as a string: no number, no date
+		file("d.pdf", map[string]search.Extension{project + "status": plain("draft"), project + "priority": plain("high"), project + "due": plain("soon")}),
+		file("e.pdf", map[string]search.Extension{project + "labels": plain([]string{"urgent", "customer"})}),
+		file("f.pdf", map[string]search.Extension{project + "labels": plain([]string{"urgent"})}),
+		fixtureDoc("g.pdf", withMime("application/pdf")),
+	}
+}
+
+func extensionAggregationCases() []aggCase {
+	const status = "extensions.com.example.project.status"
+	const priority = "extensions.com.example.project.priority"
+	const due = "extensions.com.example.project.due"
+	// the engines take the field an aggregation runs on, the search service
+	// resolves it from the property and the kind of the aggregation
+	resolved := func(opts ...*searchService.AggregationOption) []*searchService.AggregationOption {
+		search.ResolveExtensionAggregations(opts)
+		return opts
+	}
+	ranges := func(rs ...*searchService.BucketRange) *searchService.BucketDefinition {
+		return &searchService.BucketDefinition{Ranges: rs}
+	}
+	metric := func(field string, kind searchService.MetricKind) *searchService.AggregationOption {
+		return &searchService.AggregationOption{Field: field, MetricDefinition: &searchService.MetricDefinition{Kind: kind}}
+	}
+
+	return []aggCase{
+		{id: 60, query: "mediatype:application/pdf", reads: "term buckets on the strings of an extension property",
+			aggs: resolved(&searchService.AggregationOption{Field: status}),
+			want: []string{"Extensions.com.example.project.status_s draft=2", "Extensions.com.example.project.status_s reviewed=2"}},
+		{id: 61, query: "mediatype:application/pdf", reads: "term buckets on a list count every value",
+			aggs: resolved(&searchService.AggregationOption{Field: "extensions.com.example.project.labels"}),
+			want: []string{"Extensions.com.example.project.labels_s urgent=2", "Extensions.com.example.project.labels_s customer=1"}},
+		{id: 62, query: "mediatype:application/pdf", reads: "metrics run on the numbers of the property, the string takes no part",
+			aggs: resolved(
+				metric(priority, searchService.MetricKind_METRIC_KIND_MIN),
+				metric(priority, searchService.MetricKind_METRIC_KIND_MAX),
+				metric(priority, searchService.MetricKind_METRIC_KIND_AVG),
+			),
+			want: []string{
+				"Extensions.com.example.project.priority_n min=1", "Extensions.com.example.project.priority_n max=7",
+				"Extensions.com.example.project.priority_n avg sum=12 count=3",
+			}},
+		{id: 63, query: "mediatype:application/pdf", reads: "numeric ranges run on the numbers",
+			aggs: resolved(&searchService.AggregationOption{Field: priority, BucketDefinition: ranges(
+				&searchService.BucketRange{To: "5"},
+				&searchService.BucketRange{From: "5"},
+			)}),
+			want: []string{"Extensions.com.example.project.priority_n ..5=2", "Extensions.com.example.project.priority_n 5..=1"}},
+		{id: 64, query: "mediatype:application/pdf", reads: "date ranges run on the dates",
+			aggs: resolved(&searchService.AggregationOption{Field: due, BucketDefinition: ranges(
+				&searchService.BucketRange{From: "2026-01-01T00:00:00Z", To: "2027-01-01T00:00:00Z"},
+				&searchService.BucketRange{From: "2027-01-01T00:00:00Z"},
+			)}),
+			want: []string{
+				"Extensions.com.example.project.due_d 2026-01-01T00:00:00Z..2027-01-01T00:00:00Z=2",
+				"Extensions.com.example.project.due_d 2027-01-01T00:00:00Z..=1",
+			}},
+		{id: 65, query: "mediatype:application/pdf", reads: "metrics nested in the buckets of another extension property",
+			aggs: resolved(&searchService.AggregationOption{Field: status, SubAggregations: []*searchService.AggregationOption{
+				metric(priority, searchService.MetricKind_METRIC_KIND_MAX),
+			}}),
+			want: []string{
+				"Extensions.com.example.project.status_s draft=2", "Extensions.com.example.project.status_s draft=2 / Extensions.com.example.project.priority_n max=7",
+				"Extensions.com.example.project.status_s reviewed=2", "Extensions.com.example.project.status_s reviewed=2 / Extensions.com.example.project.priority_n max=4",
+			}},
+		{id: 66, query: "mediatype:application/pdf", reads: "a property no file has: no buckets, no value",
+			aggs: resolved(
+				&searchService.AggregationOption{Field: "extensions.com.example.project.unknown"},
+				metric("extensions.com.example.project.unknown", searchService.MetricKind_METRIC_KIND_MAX),
+			),
+			want: []string{"Extensions.com.example.project.unknown_n max none"}},
 	}
 }
 

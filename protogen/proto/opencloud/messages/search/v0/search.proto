@@ -114,6 +114,9 @@ message Entity {
 	// root permission set at query time (the same source as `permissions`), for
 	// the driveItem `@libre.graph.permissions.actions.allowedValues` facet.
 	repeated string permissionsActionsAllowedValues = 24;
+	// The open extension properties of the resource, "<extensionName>.<property>"
+	// to the value the way the storage holds it, with its type in front.
+	map<string, string> extensions = 25;
 }
 
 message Match {

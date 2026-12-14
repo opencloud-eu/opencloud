@@ -215,6 +215,13 @@ config = {
             ],
             "skip": False,
         },
+        "openExtensions": {
+            "suites": [
+                "apiOpenExtensions",
+            ],
+            "skip": False,
+            "openSearch": True,
+        },
         "search1": {
             "suites": [
                 "apiSearch1",

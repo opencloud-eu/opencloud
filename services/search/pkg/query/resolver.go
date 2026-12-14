@@ -103,6 +103,9 @@ func ParseNumber(value string) (float64, bool) {
 // GeopointField names the indexed geopoint sibling of a field, erroring when
 // the field is not a geopoint.
 func GeopointField(field string) (string, error) {
+	if stem, ok := search.ExtensionProperty(field); ok {
+		return search.ExtensionGeoField(stem), nil
+	}
 	if !search.FieldIsGeopoint(field) {
 		return "", &kql.GeoFieldError{Key: field}
 	}

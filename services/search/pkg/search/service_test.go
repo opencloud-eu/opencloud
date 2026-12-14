@@ -746,7 +746,10 @@ var _ = Describe("Searchprovider", func() {
 				Path:     "./report.pdf",
 				Size:     12345,
 				ArbitraryMetadata: &sprovider.ArbitraryMetadata{
-					Metadata: map[string]string{"tags": "alpha,beta"},
+					Metadata: map[string]string{
+						"tags": "alpha,beta",
+						"http://opencloud.eu/ns/extensions/com.example.project/status": "s+:reviewed",
+					},
 				},
 				Opaque: &typesv1beta1.Opaque{
 					Map: map[string]*typesv1beta1.OpaqueEntry{
@@ -766,10 +769,13 @@ var _ = Describe("Searchprovider", func() {
 			}, nil)
 		})
 
-		It("rewrites the tags and favorites without extracting the content", func() {
+		It("rewrites the tags, favorites and extension properties without extracting the content", func() {
 			indexClient.On("Update", mock.Anything, "storageid$spaceid!tagged-opaqueid", search.MetadataUpdate{
 				Tags:      []string{"alpha", "beta"},
 				Favorites: []string{"user-1"},
+				Extensions: &map[string]search.Extension{
+					"com.example.project.status": {Value: "reviewed", Searchable: true, Stored: "s+:reviewed"},
+				},
 			}).Return(nil)
 
 			s.UpdateMetadata(&sprovider.Reference{ResourceId: info.GetId()})

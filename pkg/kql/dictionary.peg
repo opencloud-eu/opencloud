@@ -269,10 +269,19 @@ Char <-
         return c.text, nil
     }
 
+// behind the extensions prefix a key names an extension and one of its
+// properties: an extension name takes digits and hyphens, which no other field
+// name has
 Key <-
+    "extensions"i ("." ExtensionSegment)+ {
+        return c.text, nil
+    } /
     Char+ ("." Char+)* {
         return c.text, nil
     }
+
+ExtensionSegment <-
+    [A-Za-z] [A-Za-z0-9-]*
 
 // a double quote inside the quotes is written as two double quotes, nothing
 // else is special in there (MS-KQL 2.3.1)

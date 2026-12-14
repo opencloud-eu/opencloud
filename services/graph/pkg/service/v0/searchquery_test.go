@@ -513,6 +513,76 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		ginkgo.Entry("bare location facet", "location"),
 	)
 
+	ginkgo.It("runs an aggregation on an extension property on the typed field its kind means", func() {
+		g, captured := graphWithSearchAnswer(&searchsvc.SearchResponse{})
+		rr := postSearchQuery(g, searchQueryBody(`"aggregations": [
+			{"field": "extensions.com.example.project.status"},
+			{"field": "extensions.com.example.project.priority", "@libre.graph.metricDefinition": {"kind": "max"}},
+			{"field": "extensions.com.example.project.due", "bucketDefinition": {"sortBy": "keyAsString", "ranges": [{"from": "2026-01-01T00:00:00Z"}]}}
+		], "sortProperties": [{"name": "extensions.com.example.project.priority", "isDescending": true}]`))
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+		aggs := captured().GetAggregations()
+		Expect(aggs).To(HaveLen(3))
+		Expect(aggs[0].GetField()).To(Equal("Extensions.com.example.project.status_s"))
+		Expect(aggs[1].GetField()).To(Equal("Extensions.com.example.project.priority_n"))
+		Expect(aggs[2].GetField()).To(Equal("Extensions.com.example.project.due_d"))
+		Expect(captured().GetOrderBy()[0].GetName()).To(Equal("extensions.com.example.project.priority"))
+	})
+
+	ginkgo.It("rejects an aggregation on a name that is no extension property with 400", func() {
+		rr := postSearchQuery(graphWithoutSearch(), searchQueryBody(`"aggregations": [{"field": "extensions.status"}]`))
+		Expect(rr.Code).To(Equal(http.StatusBadRequest), rr.Body.String())
+	})
+
+	ginkgo.It("returns the extensions of a hit when requested via $expand", func() {
+		entity := &searchmsg.Entity{
+			Id:   &searchmsg.ResourceID{StorageId: "s", SpaceId: "sp", OpaqueId: "o"},
+			Name: "a.txt",
+			Extensions: map[string]string{
+				"com.example.project.status":   "s+:reviewed",
+				"com.example.project.priority": "n:3.0",
+				"com.example.project.due":      "d:2026-10-01T00:00:00Z",
+				"org.other-app.x2.labels":      `S:["a","b"]`,
+				"com.example.project.future":   "x:1",
+			},
+		}
+		search := func(query string) map[string]any {
+			g, _ := graphWithSearchAnswer(oneMatch(entity))
+			req := httptest.NewRequest(http.MethodPost, "/search/query"+query, bytes.NewBufferString(searchQueryBody(`"from": 0`)))
+			rr := httptest.NewRecorder()
+			g.SearchQuery(rr, req)
+			Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+			var decoded struct {
+				Value []struct {
+					HitsContainers []struct {
+						Hits []struct {
+							Resource map[string]any `json:"resource"`
+						} `json:"hits"`
+					} `json:"hitsContainers"`
+				} `json:"value"`
+			}
+			dec := json.NewDecoder(rr.Body)
+			dec.UseNumber()
+			Expect(dec.Decode(&decoded)).To(Succeed())
+			return decoded.Value[0].HitsContainers[0].Hits[0].Resource
+		}
+
+		Expect(search("")).NotTo(HaveKey("extensions"))
+		Expect(search("?$expand=extensions")["extensions"]).To(Equal([]any{
+			map[string]any{
+				"extensionName":                 "com.example.project",
+				"status":                        "reviewed",
+				"status@libre.graph.searchable": true,
+				"priority":                      json.Number("3.0"),
+				"due":                           "2026-10-01T00:00:00Z",
+				"due@odata.type":                "#DateTimeOffset",
+			},
+			map[string]any{"extensionName": "org.other-app.x2", "labels": []any{"a", "b"}},
+		}))
+	})
+
 	ginkgo.It("rejects an $expand it does not know with 400", func() {
 		req := httptest.NewRequest(http.MethodPost, "/search/query?$expand=thumbnails,permissions", bytes.NewBufferString(searchQueryBody(`"from": 0`)))
 		rr := httptest.NewRecorder()

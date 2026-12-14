@@ -141,13 +141,19 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	// cross-space merge: score, ties by id
 	sortClause := make([]map[string]any, 0, len(sir.OrderBy)+2)
 	for _, sp := range sir.OrderBy {
-		field, ok := search.SortIndexField(sp.GetName())
-		if !ok {
-			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
-		}
 		order := "asc"
 		if sp.GetIsDescending() {
 			order = "desc"
+		}
+		if fields, ok := search.ExtensionSortFields(sp.GetName()); ok {
+			for _, f := range fields {
+				sortClause = append(sortClause, map[string]any{f.Field: map[string]any{"order": order, "missing": "_last", "unmapped_type": f.UnmappedType}})
+			}
+			continue
+		}
+		field, ok := search.SortIndexField(sp.GetName())
+		if !ok {
+			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
 		}
 		sortClause = append(sortClause, map[string]any{field: map[string]any{"order": order, "missing": "_last"}})
 	}
@@ -257,21 +263,66 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		}
 	}
 
-	body, err := json.Marshal(map[string]any{"doc": partial})
+	update := map[string]any{"doc": partial}
+	if u.Extensions != nil {
+		// a merged document would keep the field of the type a property had
+		// before, the script replaces the extensions as a whole
+		r.SetExtensions(*u.Extensions)
+		withValues, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
+		if err != nil {
+			return fmt.Errorf("failed to prepare the update: %w", err)
+		}
+		for _, field := range []string{search.ExtensionValuesField, search.ExtensionValuesField + mapping.LowercaseSuffix, search.ExtensionValuesField + mapping.WordsSuffix} {
+			partial[field] = withValues[field]
+		}
+		update = map[string]any{"script": osu.BodyParamScript{
+			Source: `
+				ctx._source.putAll(params.doc);
+				if (params.extensions.isEmpty()) {
+					ctx._source.remove(params.field);
+				} else {
+					ctx._source[params.field] = params.extensions;
+				}
+			`,
+			Lang: "painless",
+			Params: map[string]any{
+				"doc":        partial,
+				"field":      search.ExtensionsField,
+				"extensions": extensionParams(r.Extensions),
+			},
+		}}
+	}
+
+	body, err := json.Marshal(update)
 	if err != nil {
 		return fmt.Errorf("failed to marshal the update: %w", err)
 	}
 
-	_, err = b.client.Update(ctx, opensearchgoAPI.UpdateReq{
-		Index:      b.index,
-		DocumentID: id,
-		Body:       bytes.NewReader(body),
-		Params: opensearchgoAPI.UpdateParams{
-			Refresh:         "wait_for",
-			RetryOnConflict: new(updateRetries),
-		},
-	})
+	send := func(body []byte) error {
+		_, err := b.client.Update(ctx, opensearchgoAPI.UpdateReq{
+			Index:      b.index,
+			DocumentID: id,
+			Body:       bytes.NewReader(body),
+			Params: opensearchgoAPI.UpdateParams{
+				Refresh:         "wait_for",
+				RetryOnConflict: new(updateRetries),
+			},
+		})
+		return err
+	}
+	err = send(body)
 	var structErr *opensearchgo.StructError
+	if script, ok := update["script"].(osu.BodyParamScript); ok && errors.As(err, &structErr) && overFieldLimit(structErr.Err.Reason) {
+		// the index takes no further field: the stored values go in, the
+		// typed fields of the properties do not
+		extensions, _ := script.Params["extensions"].(map[string]any)
+		script.Params["extensions"] = search.StoredOnly(extensions)
+		body, err = json.Marshal(map[string]any{"script": script})
+		if err != nil {
+			return fmt.Errorf("failed to marshal the update: %w", err)
+		}
+		err = send(body)
+	}
 	switch {
 	case errors.As(err, &structErr) && structErr.Err.Type == "document_missing_exception":
 		return fmt.Errorf("document with id %s: %w", id, search.ErrResourceNotFound)
@@ -439,4 +490,13 @@ func (b *Backend) PurgeSpace(rootID string) error {
 
 func (b *Backend) NewBatch(size int) (search.BatchOperator, error) {
 	return NewBatch(b.client, b.index, size)
+}
+
+// extensionParams is the extensions object for a script, empty and not nil
+// without properties
+func extensionParams(properties map[string]search.Extension) map[string]any {
+	if extensions := search.ExtensionDocument(properties); extensions != nil {
+		return extensions
+	}
+	return map[string]any{}
 }
