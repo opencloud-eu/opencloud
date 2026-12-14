@@ -26,7 +26,7 @@ func newTestRegistry(t *testing.T) *clients.Registry {
 	logger.SetOutput(io.Discard)
 	trustedURI, err := url.Parse("https://cloud.example.com")
 	g.Expect(err).ToNot(gomega.HaveOccurred())
-	registry, err := clients.NewRegistry(context.Background(), trustedURI, "", false, 0, logger)
+	registry, err := clients.NewRegistry(context.Background(), trustedURI, "", false, 0, nil, logger)
 	g.Expect(err).ToNot(gomega.HaveOccurred())
 
 	g.Expect(registry.Register(&clients.ClientRegistration{
