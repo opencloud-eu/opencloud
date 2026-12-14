@@ -6,6 +6,14 @@
 
 @IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
+### 📈 Enhancement
+
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
+
 ### 🐛 Bug Fixes
 
 - fix(proxy): keep the final response after a 1xx of the backend [[#4285](https://github.com/opencloud-eu/opencloud/pull/4285)]
@@ -22,13 +30,6 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
-
-### 📈 Enhancement
-
-- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ### ✅ Tests
 
