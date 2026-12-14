@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-12
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-14
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(sse): stop the keepalive goroutine when the connection ends [[#4319](https://github.com/opencloud-eu/opencloud/pull/4319)]
 - fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
 - fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
 - fix(proxy): send each security header once [[#4292](https://github.com/opencloud-eu/opencloud/pull/4292)]
