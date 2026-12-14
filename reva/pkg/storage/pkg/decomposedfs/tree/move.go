@@ -12,8 +12,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
@@ -29,7 +33,11 @@ const (
 	opRemoveBlob   = "remove-blob"
 	opPropagate    = "propagate"
 	opUncache      = "uncache"
+	opSetAside     = "set-aside"
+	opTrash        = "trash"
 )
+
+const replacedPrefix = ".oc-replaced-"
 
 type movedNode struct {
 	id        string
@@ -56,6 +64,12 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	if err != nil {
 		st.Discard(ctx)
 		return err
+	}
+	if newNode.Exists {
+		if err := t.planReplacement(ctx, j, newNode); err != nil {
+			st.Discard(ctx)
+			return err
+		}
 	}
 	return t.moves.RunStaged(ctx, j, st)
 }
@@ -94,6 +108,69 @@ func (t *Tree) copyBlobOps(nodes []movedNode, src, dst string) []movetx.Op {
 		}
 	}
 	return ops
+}
+
+func (t *Tree) planReplacement(ctx context.Context, j *movetx.Journal, replaced *node.Node) error {
+	size, err := t.movedSize(ctx, replaced)
+	if err != nil {
+		return err
+	}
+	origin, err := t.lookup.Path(ctx, replaced, node.NoCheck)
+	if err != nil {
+		return err
+	}
+	if j.ID == "" {
+		j.ID = uuid.New().String()
+	}
+	entry := filepath.Join(replaced.ParentPath(), replaced.Name)
+	aside := filepath.Join(replaced.ParentPath(), replacedPrefix+j.ID)
+	j.Before = append(j.Before, movetx.Op{Kind: opSetAside, From: entry, To: aside})
+	j.After = append([]movetx.Op{
+		{Kind: opTrash, Space: replaced.SpaceID, Node: replaced.ID, From: aside, To: origin, Set: map[string][]byte{
+			"time": []byte(time.Now().UTC().Format(time.RFC3339Nano)),
+		}},
+		{Kind: opPropagate, Space: replaced.SpaceID, Node: replaced.ID, To: replaced.ParentID, Size: -size},
+		{Kind: opUncache, From: entry},
+	}, j.After...)
+	return nil
+}
+
+func (t *Tree) trashReplaced(ctx context.Context, op movetx.Op) error {
+	if _, err := os.Lstat(op.From); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	backend := t.lookup.MetadataBackend()
+	deletionTime := string(op.Set["time"])
+	n := node.NewBaseNode(op.Space, op.Node, t.lookup)
+	trashed := node.NewBaseNode(op.Space, op.Node+node.TrashIDDelimiter+deletionTime, t.lookup)
+	nodePath, trashPath := n.InternalPath(), trashed.InternalPath()
+
+	if _, err := os.Lstat(nodePath); err == nil {
+		if err := backend.Set(ctx, n, prefixes.TrashOriginAttr, []byte(op.To)); err != nil {
+			return err
+		}
+	}
+	trashLink := filepath.Join(t.options.Root, "spaces", lookup.Pathify(op.Space, 1, 2), "trash", lookup.Pathify(op.Node, 4, 2))
+	if err := os.MkdirAll(filepath.Dir(trashLink), 0700); err != nil {
+		return err
+	}
+	target := "../../../../../nodes/" + lookup.Pathify(op.Node, 4, 2) + node.TrashIDDelimiter + deletionTime
+	if err := os.Symlink(target, trashLink); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if _, err := os.Lstat(nodePath); err == nil {
+		if err := os.Rename(nodePath, trashPath); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Lstat(backend.MetadataPath(n)); err == nil {
+		if err := backend.Rename(n, trashed); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(nodePath + ".lock")
+	_ = os.Remove(backend.LockfilePath(n))
+	return ignoreNotExist(os.Remove(op.From))
 }
 
 func (t *Tree) movedSize(ctx context.Context, n *node.Node) (int64, error) {
@@ -439,6 +516,16 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 	case opUncache:
 		_ = t.idCache.Delete(op.From)
 		return nil
+
+	case opSetAside:
+		err := movetx.RenameNoReplace(op.From, op.To)
+		if errors.Is(err, fs.ErrNotExist) {
+			return errtypes.NotFound(filepath.Base(op.From))
+		}
+		return err
+
+	case opTrash:
+		return t.trashReplaced(ctx, op)
 	}
 	return fmt.Errorf("unknown move operation %q", op.Kind)
 }
@@ -473,6 +560,11 @@ func (t *Tree) Undo(ctx context.Context, op movetx.Op) error {
 	case opCopyBlob:
 		b := &node.Node{BaseNode: node.BaseNode{SpaceID: op.To}, BlobID: op.Blob}
 		return ignoreNotExist(t.blobstore.Delete(b))
+	case opSetAside:
+		if _, err := os.Lstat(op.To); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return movetx.RenameNoReplace(op.To, op.From)
 	}
 	return fmt.Errorf("cannot undo move operation %q", op.Kind)
 }

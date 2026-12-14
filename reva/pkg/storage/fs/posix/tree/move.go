@@ -13,9 +13,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/pkg/xattr"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
@@ -31,6 +33,8 @@ const (
 	opUnlink         = "unlink"
 	opForgetMetadata = "forget-metadata"
 	opPropagate      = "propagate"
+	opSetAside       = "set-aside"
+	opTrash          = "trash"
 )
 
 type movedNode struct {
@@ -74,6 +78,11 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	}, from, false)
 	if err != nil {
 		return err
+	}
+	if newNode.Exists && newNode.ID != oldNode.ID {
+		if err := t.planReplacement(ctx, j, newNode); err != nil {
+			return err
+		}
 	}
 
 	ctx = context.WithValue(ctx, renamedNodeKey{}, renamedNode{
@@ -134,6 +143,30 @@ func (t *Tree) renameNoReplace(op movetx.Op) error {
 		return errtypes.NotFound(filepath.Base(op.From))
 	}
 	return err
+}
+
+func (t *Tree) planReplacement(ctx context.Context, j *movetx.Journal, replaced *node.Node) error {
+	var size int64
+	if replaced.IsDir(ctx) {
+		treeSize, err := replaced.GetTreeSize(ctx)
+		if err != nil {
+			return err
+		}
+		size = int64(treeSize)
+	} else {
+		size = replaced.Blobsize
+	}
+	j.ID = uuid.New().String()
+	spaceRoot := t.lookup.InternalSpaceRoot(replaced.SpaceID)
+	entry := filepath.Join(replaced.ParentPath(), replaced.Name)
+	aside := filepath.Join(spaceRoot, blobstore.TMPDir, "replaced-"+j.ID)
+	origin := strings.TrimPrefix(strings.TrimPrefix(entry, spaceRoot), string(filepath.Separator))
+	j.Before = append(j.Before, movetx.Op{Kind: opSetAside, From: entry, To: aside, Set: missingDirs(aside, spaceRoot)})
+	j.After = append([]movetx.Op{
+		{Kind: opTrash, Space: replaced.SpaceID, Node: replaced.ID, From: aside, To: entry, Blob: origin},
+		{Kind: opPropagate, Space: replaced.SpaceID, Node: replaced.ID, To: replaced.ParentID, Size: -size},
+	}, j.After...)
+	return nil
 }
 
 func (t *Tree) grantsOf(ctx context.Context, spaceID, id string) (map[string][]byte, error) {
@@ -397,6 +430,25 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 	case opForgetMetadata:
 		return backend.InvalidateCache(ctx, node.NewBaseNode(op.Space, op.Node, t.lookup))
 
+	case opSetAside:
+		if err := os.MkdirAll(filepath.Dir(op.To), 0700); err != nil {
+			return err
+		}
+		err := movetx.RenameNoReplace(op.From, op.To)
+		if errors.Is(err, fs.ErrNotExist) {
+			return errtypes.NotFound(filepath.Base(op.From))
+		}
+		return err
+
+	case opTrash:
+		if err := t.lookup.IDCache.DeleteByPath(ctx, op.To); err != nil {
+			return err
+		}
+		if err := backend.InvalidateCache(ctx, node.NewBaseNode(op.Space, op.Node, t.lookup)); err != nil {
+			return err
+		}
+		return t.trashbin.MoveAsideToTrash(t.lookup.InternalSpaceRoot(op.Space), op.Node, op.Blob, op.From)
+
 	case opPropagate:
 		root, err := t.lookup.NodeFromSpaceID(ctx, op.Space)
 		if err != nil {
@@ -411,11 +463,19 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 
 // Undo reverts an operation before the commit, see movetx.Executor
 func (t *Tree) Undo(_ context.Context, op movetx.Op) error {
-	if op.Kind != opLink {
+	switch op.Kind {
+	case opLink:
+		if err := ignoreNotExist(os.Remove(op.To)); err != nil {
+			return err
+		}
+	case opSetAside:
+		if _, err := os.Lstat(op.To); err == nil {
+			if err := movetx.RenameNoReplace(op.To, op.From); err != nil {
+				return err
+			}
+		}
+	default:
 		return fmt.Errorf("cannot undo move operation %q", op.Kind)
-	}
-	if err := ignoreNotExist(os.Remove(op.To)); err != nil {
-		return err
 	}
 	dirs := make([]string, 0, len(op.Set))
 	for dir := range op.Set {

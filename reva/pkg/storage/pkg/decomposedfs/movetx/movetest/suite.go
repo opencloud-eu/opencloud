@@ -18,6 +18,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -35,12 +36,13 @@ func ownerID(s *suite) *userpb.UserId {
 }
 
 type suite struct {
-	env      Env
-	personal *provider.ResourceId
-	projectA *provider.ResourceId
-	projectB *provider.ResourceId
-	spaces   []*provider.ResourceId
-	lockID   string
+	env       Env
+	personal  *provider.ResourceId
+	projectA  *provider.ResourceId
+	projectB  *provider.ResourceId
+	spaces    []*provider.ResourceId
+	overwrite bool
+	lockID    string
 }
 
 func newSuite(env Env) *suite {
@@ -100,6 +102,9 @@ func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *prov
 	done := make(chan error, 1)
 	go func() {
 		ctx := s.env.Ctx()
+		if s.overwrite {
+			ctx = ctxpkg.ContextSetMoveOverwrite(ctx)
+		}
 		if s.lockID != "" {
 			ctx = ctxpkg.ContextSetLockID(ctx, s.lockID)
 		}
@@ -166,40 +171,93 @@ var (
 type pair struct {
 	name string
 	// dst returns the space and the path to move to; it may create folders
-	src func(s *suite) *provider.ResourceId
-	dst func(s *suite) (*provider.ResourceId, string)
+	src       func(s *suite) *provider.ResourceId
+	dst       func(s *suite) (*provider.ResourceId, string)
+	overwrite bool
 }
 
 var (
-	personalToProject = pair{"from the personal space into a project space",
-		func(s *suite) *provider.ResourceId { return s.personal },
-		func(s *suite) (*provider.ResourceId, string) { return s.projectA, "moved" }}
-	projectToPersonal = pair{"from a project space into the personal space",
-		func(s *suite) *provider.ResourceId { return s.projectA },
-		func(s *suite) (*provider.ResourceId, string) { return s.personal, "moved" }}
-	projectToProject = pair{"from a project space into a folder of another project space",
-		func(s *suite) *provider.ResourceId { return s.projectA },
-		func(s *suite) (*provider.ResourceId, string) {
+	personalToProject = pair{name: "from the personal space into a project space",
+		src: func(s *suite) *provider.ResourceId { return s.personal },
+		dst: func(s *suite) (*provider.ResourceId, string) { return s.projectA, "moved" }}
+	projectToPersonal = pair{name: "from a project space into the personal space",
+		src: func(s *suite) *provider.ResourceId { return s.projectA },
+		dst: func(s *suite) (*provider.ResourceId, string) { return s.personal, "moved" }}
+	projectToProject = pair{name: "from a project space into a folder of another project space",
+		src: func(s *suite) *provider.ResourceId { return s.projectA },
+		dst: func(s *suite) (*provider.ResourceId, string) {
 			s.mkdir(s.projectB, "target")
 			return s.projectB, "target/moved"
 		}}
-	sameSpaceFolder = pair{"into a folder of the same space",
-		func(s *suite) *provider.ResourceId { return s.projectA },
-		func(s *suite) (*provider.ResourceId, string) {
+	sameSpaceFolder = pair{name: "into a folder of the same space",
+		src: func(s *suite) *provider.ResourceId { return s.projectA },
+		dst: func(s *suite) (*provider.ResourceId, string) {
 			s.mkdir(s.projectA, "target")
 			return s.projectA, "target/moved"
 		}}
-	sameSpaceRename = pair{"to another name in the same folder",
-		func(s *suite) *provider.ResourceId { return s.projectA },
-		func(s *suite) (*provider.ResourceId, string) { return s.projectA, "renamed" }}
+	sameSpaceRename = pair{name: "to another name in the same folder",
+		src: func(s *suite) *provider.ResourceId { return s.projectA },
+		dst: func(s *suite) (*provider.ResourceId, string) { return s.projectA, "renamed" }}
 )
+
+func overwriting(pr pair) pair {
+	return pair{
+		name: pr.name + ", replacing a file there",
+		src:  pr.src,
+		dst: func(s *suite) (*provider.ResourceId, string) {
+			dst, dstPath := pr.dst(s)
+			s.upload(dst, dstPath, content(11, 3000))
+			s.upload(dst, dstPath, content(12, 2000))
+			s.share(dst, dstPath)
+			return dst, dstPath
+		},
+		overwrite: true,
+	}
+}
+
+func overwritingFolder(pr pair) pair {
+	return pair{
+		name: pr.name + ", replacing a folder there",
+		src:  pr.src,
+		dst: func(s *suite) (*provider.ResourceId, string) {
+			dst, dstPath := pr.dst(s)
+			s.mkdir(dst, dstPath)
+			s.upload(dst, dstPath+"/old.txt", content(13, 700))
+			return dst, dstPath
+		},
+		overwrite: true,
+	}
+}
 
 // prepare builds the fixture and the destination of the pair
 func (s *suite) prepare(fx fixture, pr pair) (src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string) {
 	src = pr.src(s)
 	srcPath = fx.build(s, src)
 	dst, dstPath = pr.dst(s)
+	s.overwrite = pr.overwrite
 	return
+}
+
+func (s *suite) expectReplacedTrashed(before Snapshot, dst *provider.ResourceId, dstPath string) {
+	replaced, ok := before[dst.GetSpaceId()][dstPath]
+	if !ok {
+		return
+	}
+	items, err := s.env.FS().ListRecycle(s.env.Ctx(), ref(dst, "."), "", "")
+	Expect(err).ToNot(HaveOccurred())
+	var key string
+	for _, it := range items {
+		if path.Clean(strings.TrimPrefix(it.GetRef().GetPath(), "/")) == dstPath {
+			key = it.GetKey()
+		}
+	}
+	Expect(key).ToNot(BeEmpty(), "the replaced %s is not in the trash", dstPath)
+	_, err = s.env.FS().RestoreRecycleItem(s.env.Ctx(), ref(dst, "."), key, "", ref(dst, "restored-replaced"))
+	Expect(err).ToNot(HaveOccurred())
+	restored := s.snapshotSpace(dst)["restored-replaced"]
+	Expect(restored.OpaqueID).To(Equal(replaced.OpaqueID))
+	Expect(restored.Content).To(Equal(replaced.Content))
+	Expect(restored.Revisions).To(HaveLen(len(replaced.Revisions)))
 }
 
 func (s *suite) movedIDs(snap Snapshot, space *provider.ResourceId, p string) []string {
@@ -235,6 +293,7 @@ func (s *suite) expectMovedCompletely(before Snapshot, src *provider.ResourceId,
 
 	s.env.Restart()
 	expectUnchanged(after, s.snapshot())
+	s.expectReplacedTrashed(before, dst, path.Clean(dstPath))
 }
 
 // DescribeMoves registers the conformance suite for moves, with a new Env for each test.
@@ -249,7 +308,9 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 		}
 
 		fixtures := []fixture{fileFixture, emptyFolderFixture, treeFixture, largeFileFixture, unicodeFixture}
-		pairs := []pair{personalToProject, projectToPersonal, projectToProject, sameSpaceFolder, sameSpaceRename}
+		pairs := []pair{personalToProject, projectToPersonal, projectToProject, sameSpaceFolder, sameSpaceRename,
+			overwriting(personalToProject), overwriting(projectToProject), overwriting(sameSpaceFolder), overwriting(sameSpaceRename),
+			overwritingFolder(projectToPersonal), overwritingFolder(sameSpaceFolder)}
 
 		Context("when a move succeeds", func() {
 			for _, fx := range fixtures {
@@ -505,7 +566,8 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 			}
 		}
 
-		matrixPairs := []pair{personalToProject, projectToProject, sameSpaceFolder, sameSpaceRename}
+		matrixPairs := []pair{personalToProject, projectToProject, sameSpaceFolder, sameSpaceRename,
+			overwriting(personalToProject), overwriting(sameSpaceFolder)}
 		matrixFixtures := []fixture{fileFixture, treeFixture}
 
 		Context("when a step of a move fails", func() {
@@ -555,6 +617,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 								}
 							}
 							expectMoved(before, after, src.GetSpaceId(), path.Clean(srcPath), dst.GetSpaceId(), path.Clean(dstPath))
+							s.expectReplacedTrashed(before, dst, path.Clean(dstPath))
 						})
 					})
 				}
@@ -649,6 +712,58 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
 					var exists errtypes.IsAlreadyExists
 					return errors.As(err, &exists)
+				})
+			})
+
+			It("refuses to replace a locked destination", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.upload(s.projectB, "moved", content(10, 10))
+				_, err := s.env.FS().SetLock(s.env.Ctx(), ref(s.projectB, "moved"), &provider.Lock{
+					LockId: "lock", Type: provider.LockType_LOCK_TYPE_EXCL, User: ownerID(s),
+				})
+				Expect(err).ToNot(HaveOccurred())
+				s.overwrite = true
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var locked errtypes.IsLocked
+					return errors.As(err, &locked)
+				})
+			})
+
+			It("refuses to replace a destination the user may not delete", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.upload(s.projectB, "moved", content(10, 10))
+				id := s.snapshot()[s.projectB.GetSpaceId()]["moved"].OpaqueID
+				s.env.SetPermissions(func(_, nodeID, _ string) *provider.ResourcePermissions {
+					if nodeID == id {
+						p := node.OwnerPermissions()
+						p.Delete = false
+						return p
+					}
+					return nil
+				})
+				s.overwrite = true
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var denied errtypes.IsPermissionDenied
+					return errors.As(err, &denied)
+				})
+			})
+
+			It("refuses to replace the root of a space", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.overwrite = true
+				refused(s, s.projectA, srcPath, s.projectB, ".", func(error) bool { return true })
+			})
+
+			It("refuses to replace a folder the moved node is in", func() {
+				s = setup()
+				treeFixture.build(s, s.projectA)
+				s.overwrite = true
+				refused(s, s.projectA, "src/sub/deeper", s.projectA, "src/sub", func(err error) bool {
+					var bad errtypes.IsBadRequest
+					return errors.As(err, &bad)
 				})
 			})
 

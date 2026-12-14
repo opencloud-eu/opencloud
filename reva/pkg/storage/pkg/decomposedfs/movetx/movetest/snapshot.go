@@ -188,8 +188,9 @@ func isAncestor(p, of string) bool {
 }
 
 // expectMoved checks that after is before with the node at srcPath in srcSpace moved to
-// dstPath in dstSpace, with all its content, revisions and metadata. A move into another
-// space drops the grants, as the shares of the source space do not apply there.
+// dstPath in dstSpace, with all its content, revisions and metadata, replacing what was at
+// dstPath before. A move into another space drops the grants, as the shares of the source
+// space do not apply there.
 func expectMoved(before, after Snapshot, srcSpace, srcPath, dstSpace, dstPath string) {
 	want := Snapshot{}
 	for sid, sp := range before {
@@ -201,6 +202,12 @@ func expectMoved(before, after Snapshot, srcSpace, srcPath, dstSpace, dstPath st
 	moved := before[srcSpace][srcPath]
 	Expect(moved.Path).ToNot(BeEmpty(), "the source %s is missing in the snapshot before", srcPath)
 	movedSize := int64(moved.Size)
+	replacedSize := int64(before[dstSpace][dstPath].Size)
+	for p := range before[dstSpace] {
+		if isBelow(p, dstPath) {
+			delete(want[dstSpace], p)
+		}
+	}
 	for p, e := range before[srcSpace] {
 		if !isBelow(p, srcPath) {
 			continue
@@ -233,7 +240,7 @@ func expectMoved(before, after Snapshot, srcSpace, srcPath, dstSpace, dstPath st
 						size -= movedSize
 					}
 					if sid == dstSpace {
-						size += movedSize
+						size += movedSize - replacedSize
 					}
 					if int64(g.Size) != size {
 						diffs = append(diffs, fmt.Sprintf("size of the root of %s: got %d, want %d", sid, g.Size, size))

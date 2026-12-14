@@ -315,6 +315,12 @@ func (fs *posixFS) WarmupIDCache(root string, assimilate, onlyDirty bool) error 
 	return fs.tree.WarmupIDCache(root, assimilate, onlyDirty)
 }
 
+// ReplacesOnMove reports whether the wrapped driver's Move replaces an existing destination.
+func (fs *posixFS) ReplacesOnMove() bool {
+	r, ok := fs.FS.(storage.MoveReplacer)
+	return ok && r.ReplacesOnMove()
+}
+
 // PrepareCreatesNode reports whether the wrapped driver's PrepareUpload creates a
 // new file's node.
 func (fs *posixFS) PrepareCreatesNode() bool {

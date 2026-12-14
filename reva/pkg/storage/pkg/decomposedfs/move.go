@@ -5,9 +5,11 @@ package decomposedfs
 
 import (
 	"context"
+	"path/filepath"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
@@ -19,6 +21,11 @@ import (
 // before the spaces are locked, see tree.Tree.StageMove
 type moveStager interface {
 	StageMove(ctx context.Context, oldNode, newNode *node.Node) (*movetx.Stage, error)
+}
+
+// ReplacesOnMove reports that Move replaces an existing destination when the context asks for it.
+func (fs *Decomposedfs) ReplacesOnMove() bool {
+	return true
 }
 
 func (fs *Decomposedfs) lockSpaces(refs ...*provider.Reference) (func(), error) {
@@ -48,20 +55,60 @@ func (fs *Decomposedfs) checkNotBelow(ctx context.Context, target, n *node.Node)
 	if target.ID == n.ID {
 		return errtypes.BadRequest("cannot move a node onto itself")
 	}
-	for id := target.ParentID; id != "" && id != n.SpaceID; {
-		if id == n.ID {
-			return errtypes.BadRequest("cannot move a node into itself")
+	below, err := fs.isBelow(ctx, n.SpaceID, target.ParentID, n.ID)
+	if err != nil {
+		return err
+	}
+	if below {
+		return errtypes.BadRequest("cannot move a node into itself")
+	}
+	return nil
+}
+
+func (fs *Decomposedfs) checkNotAncestor(ctx context.Context, replaced, n *node.Node) error {
+	if replaced.SpaceID != n.SpaceID {
+		return nil
+	}
+	below, err := fs.isBelow(ctx, n.SpaceID, n.ParentID, replaced.ID)
+	if err != nil {
+		return err
+	}
+	if below {
+		return errtypes.BadRequest("cannot replace a folder the moved node is in")
+	}
+	return nil
+}
+
+func (fs *Decomposedfs) isBelow(ctx context.Context, spaceID, parentID, ancestorID string) (bool, error) {
+	for id := parentID; id != "" && id != spaceID; {
+		if id == ancestorID {
+			return true, nil
 		}
-		parent, err := node.ReadNode(ctx, fs.lu, n.SpaceID, id, "", true, nil, true)
+		parent, err := node.ReadNode(ctx, fs.lu, spaceID, id, "", true, nil, true)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !parent.Exists || parent.ParentID == id {
-			return nil
+			return false, nil
 		}
 		id = parent.ParentID
 	}
-	return nil
+	return false, nil
+}
+
+func (fs *Decomposedfs) checkDestination(ctx context.Context, oldNode, newNode *node.Node, newRef *provider.Reference) error {
+	if newNode.Exists {
+		if !ctxpkg.ContextGetMoveOverwrite(ctx) {
+			return errtypes.AlreadyExists(filepath.Join(newNode.ParentID, newNode.Name))
+		}
+		if err := fs.checkReplaceable(ctx, newNode, newRef); err != nil {
+			return err
+		}
+		if err := fs.checkNotAncestor(ctx, newNode, oldNode); err != nil {
+			return err
+		}
+	}
+	return fs.checkNotBelow(ctx, newNode, oldNode)
 }
 
 func (fs *Decomposedfs) relookup(ctx context.Context, ref *provider.Reference, n *node.Node) (*node.Node, error) {
@@ -82,6 +129,30 @@ func (fs *Decomposedfs) checkSource(ctx context.Context, oldNode *node.Node, old
 	}
 	if oldNode.IsProcessing(ctx) {
 		return errtypes.ResourceProcessing(oldRef.String())
+	}
+	return nil
+}
+
+func (fs *Decomposedfs) checkReplaceable(ctx context.Context, n *node.Node, ref *provider.Reference) error {
+	if n.IsSpaceRoot(ctx) {
+		return errtypes.BadRequest("cannot replace the root of a space")
+	}
+	rp, err := fs.p.AssemblePermissions(ctx, n)
+	switch {
+	case err != nil:
+		return err
+	case !rp.Delete:
+		f, _ := storagespace.FormatReference(ref)
+		if rp.Stat {
+			return errtypes.PermissionDenied(f)
+		}
+		return errtypes.NotFound(f)
+	}
+	if err := n.CheckLock(ctx); err != nil {
+		return err
+	}
+	if n.IsProcessing(ctx) {
+		return errtypes.ResourceProcessing(n.ID)
 	}
 	return nil
 }

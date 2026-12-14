@@ -18,6 +18,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed"
 	jwt "github.com/opencloud-eu/opencloud/reva/pkg/token/manager/jwt"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/reva/tests/helpers"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/metadata"
@@ -187,6 +188,30 @@ var _ = Describe("Moves across spaces", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(byID.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK), "the moved file keeps its id in the new space")
 			Expect(byID.GetInfo().GetChecksum().GetSum()).To(Equal(before.GetInfo().GetChecksum().GetSum()))
+		})
+
+		It("replaces an existing destination when asked to, and keeps it in the trash", func() {
+			create(projectFS, project, "moved", helpers.File{Content: "the old destination"})
+
+			mv, err := gw.Move(ctx, &storagep.MoveRequest{Source: ref(home, "src"), Destination: ref(project, "moved")})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mv.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_ALREADY_EXISTS))
+			expectTree(homeFS, home, "src", crossSpaceTree)
+
+			mv, err = gw.Move(ctx, &storagep.MoveRequest{
+				Opaque:      utils.AppendPlainToOpaque(nil, ctxpkg.MoveOverwriteOpaqueKey, "true"),
+				Source:      ref(home, "src"),
+				Destination: ref(project, "moved"),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mv.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK), mv.GetStatus().GetMessage())
+			expectTree(projectFS, project, "moved", crossSpaceTree)
+
+			trash, err := gw.ListRecycle(ctx, &storagep.ListRecycleRequest{Ref: ref(project, ".")})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(trash.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK))
+			Expect(trash.GetRecycleItems()).To(HaveLen(1))
+			Expect(trash.GetRecycleItems()[0].GetRef().GetPath()).To(HaveSuffix("moved"))
 		})
 	})
 

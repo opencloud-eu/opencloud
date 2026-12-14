@@ -684,8 +684,8 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 	if newNode, err = fs.lu.NodeFromResource(ctx, newRef); err != nil {
 		return nil, err
 	}
-	if newNode.Exists {
-		return nil, errtypes.AlreadyExists(filepath.Join(newNode.ParentID, newNode.Name))
+	if err := fs.checkDestination(ctx, oldNode, newNode, newRef); err != nil {
+		return nil, err
 	}
 
 	nrp, err := fs.p.AssemblePermissions(ctx, newNode)
@@ -710,9 +710,6 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 	storagespace.ContextSetSpaceOwner(ctx, newNode.SpaceOwnerOrManager(ctx))
 
 	if err := fs.checkSource(ctx, oldNode, oldRef); err != nil {
-		return nil, err
-	}
-	if err := fs.checkNotBelow(ctx, newNode, oldNode); err != nil {
 		return nil, err
 	}
 
@@ -744,6 +741,12 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 		return nil, err
 	}
 	if err := fs.checkSource(ctx, oldNode, oldRef); err != nil {
+		return nil, err
+	}
+	if newNode, err = fs.lu.NodeFromResource(ctx, newRef); err != nil {
+		return nil, err
+	}
+	if err := fs.checkDestination(ctx, oldNode, newNode, newRef); err != nil {
 		return nil, err
 	}
 	if crossSpace {

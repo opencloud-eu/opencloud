@@ -202,6 +202,25 @@ func (tb *Trashbin) MoveToTrash(ctx context.Context, n *node.Node, path string) 
 	return tb.lu.MetadataBackend().Purge(ctx, n)
 }
 
+// MoveAsideToTrash moves the node with the given id, which was set aside at aside, into the
+// trash of the space at spaceRoot, as deleted from origin, relative to the space root. It can
+// run again after it stopped in the middle.
+func (tb *Trashbin) MoveAsideToTrash(spaceRoot, id, origin, aside string) error {
+	if _, err := os.Lstat(aside); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	trashPath := filepath.Join(spaceRoot, lookup.TrashDir)
+	for _, dir := range []string{"info", "files"} {
+		if err := os.MkdirAll(filepath.Join(trashPath, dir), 0755); err != nil {
+			return err
+		}
+	}
+	if err := tb.writeInfoFile(trashPath, id, origin); err != nil {
+		return err
+	}
+	return os.Rename(aside, filepath.Join(trashPath, "files", id+".trashitem"))
+}
+
 // ListRecycle returns the list of available recycle items
 // ref -> the space (= resourceid), key -> deleted node id, relativePath = relative to key
 func (tb *Trashbin) ListRecycle(ctx context.Context, spaceID string, key, relativePath string) ([]*provider.RecycleItem, error) {

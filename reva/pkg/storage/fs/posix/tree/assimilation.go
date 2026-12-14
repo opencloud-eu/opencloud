@@ -562,7 +562,8 @@ func (t *Tree) assimilate(item scanItem) error {
 					t.log.Error().Err(err).Str("path", previousPath).Msg("could not delete id cache entry by path")
 				}
 
-				if fi.IsDir() {
+				// a walk visits the children and calculates the sizes itself
+				if fi.IsDir() && item.reloaded == nil {
 					// if it was moved and it is a directory we need to propagate the move
 					go func() {
 						if err := t.WarmupIDCache(item.Path, false, false); err != nil {
