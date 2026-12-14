@@ -4,10 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
+@IgorPolyakov, @RyoKusnadi, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- fix(search): engine wrapper which handles panics [[#3854](https://github.com/opencloud-eu/opencloud/pull/3854)]
 - fix(sse): stop the keepalive goroutine when the connection ends [[#4319](https://github.com/opencloud-eu/opencloud/pull/4319)]
 - fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
 - fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
