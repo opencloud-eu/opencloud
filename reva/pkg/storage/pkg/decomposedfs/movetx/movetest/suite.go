@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,7 @@ type suite struct {
 	projectA *provider.ResourceId
 	projectB *provider.ResourceId
 	spaces   []*provider.ResourceId
+	lockID   string
 }
 
 func newSuite(env Env) *suite {
@@ -97,7 +99,11 @@ const moveTimeout = time.Minute
 func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *provider.ResourceId, dstPath string) error {
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.env.FS().Move(s.env.Ctx(), ref(srcRoot, srcPath), ref(dstRoot, dstPath))
+		ctx := s.env.Ctx()
+		if s.lockID != "" {
+			ctx = ctxpkg.ContextSetLockID(ctx, s.lockID)
+		}
+		_, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
 		done <- err
 	}()
 	select {
@@ -290,6 +296,28 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				}
 			})
 
+			for _, pr := range []pair{projectToProject, sameSpaceFolder} {
+				It(fmt.Sprintf("keeps the lock of the user on a file moved %s", pr.name), func() {
+					s = setup()
+					src := pr.src(s)
+					s.upload(src, "locked.txt", content(30, 100))
+					dst, dstPath := pr.dst(s)
+					_, err := s.env.FS().SetLock(s.env.Ctx(), ref(src, "locked.txt"), &provider.Lock{
+						LockId: "the-lock", Type: provider.LockType_LOCK_TYPE_EXCL, User: ownerID(s),
+					})
+					Expect(err).ToNot(HaveOccurred())
+					s.lockID = "the-lock"
+					Expect(s.move(src, "locked.txt", dst, dstPath)).To(Succeed())
+					lock, err := s.env.FS().GetLock(s.env.Ctx(), ref(dst, dstPath))
+					Expect(err).ToNot(HaveOccurred())
+					Expect(lock.GetLockId()).To(Equal("the-lock"))
+					s.env.Restart()
+					lock, err = s.env.FS().GetLock(s.env.Ctx(), ref(dst, dstPath))
+					Expect(err).ToNot(HaveOccurred())
+					Expect(lock.GetLockId()).To(Equal("the-lock"))
+				})
+			}
+
 			It("keeps trashed children of a moved folder restorable", func() {
 				s = setup()
 				src, srcPath := s.projectA, treeFixture.build(s, s.projectA)
@@ -307,6 +335,86 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				Expect(err).ToNot(HaveOccurred())
 				restored := s.snapshot()[src.GetSpaceId()]["restored.bin"]
 				Expect(restored.Content).To(Equal(deleted.Content))
+			})
+		})
+
+		Context("when a move into another space copies the blobs", func() {
+			It("lets the source space change in the meantime", func() {
+				s = setup()
+				src, srcPath, dst, dstPath := s.prepare(treeFixture, projectToProject)
+				s.upload(src, "other.txt", content(40, 10))
+				id := s.snapshot()[src.GetSpaceId()][srcPath].OpaqueID
+				staged := false
+				var changed error
+				s.env.SetMoveHook(func(_ int, step string) error {
+					if !staged && strings.HasSuffix(step, ": copy-blob") {
+						staged = true
+						_, changed = s.env.FS().SetArbitraryMetadata(s.env.Ctx(), ref(src, "other.txt"), &provider.ArbitraryMetadata{
+							Metadata: map[string]string{"custom:changed": "while moving"},
+						})
+					}
+					return nil
+				})
+				DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+				Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+				if !staged {
+					Skip("the storage copies nothing before it locks the spaces")
+				}
+				Expect(changed).ToNot(HaveOccurred())
+				after := s.snapshot()
+				Expect(after[src.GetSpaceId()]["other.txt"].Metadata).To(HaveKeyWithValue("custom:changed", "while moving"))
+				Expect(after[src.GetSpaceId()]).ToNot(HaveKey(srcPath))
+				Expect(after[dst.GetSpaceId()][dstPath].OpaqueID).To(Equal(id))
+				Expect(s.env.PendingMoves()).To(BeEmpty())
+			})
+
+			It("copies a blob added after it started", func() {
+				s = setup()
+				src, srcPath, dst, dstPath := s.prepare(treeFixture, projectToProject)
+				staged := false
+				s.env.SetMoveHook(func(_ int, step string) error {
+					if !staged && strings.HasPrefix(step, "stage: ") {
+						staged = true
+						s.upload(src, srcPath+"/sub/b.bin", content(41, 4000))
+					}
+					return nil
+				})
+				DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+				Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+				if !staged {
+					Skip("the storage copies nothing before it locks the spaces")
+				}
+				after := s.snapshot()
+				moved := after[dst.GetSpaceId()][dstPath+"/sub/b.bin"]
+				Expect(moved.Content).To(Equal(hash(bytes.NewReader(content(41, 4000)))))
+				Expect(moved.Revisions).To(HaveLen(1))
+				Expect(s.env.PendingMoves()).To(BeEmpty())
+				s.env.Restart()
+				expectUnchanged(after, s.snapshot())
+			})
+		})
+
+		Context("when a move into another space commits", func() {
+			It("never lets a grant of the source space reach into the destination", func() {
+				s = setup()
+				src, srcPath, dst, dstPath := s.prepare(treeFixture, projectToProject)
+				shared := path.Join(dstPath, "sub")
+				steps, leaks := 0, []string{}
+				s.env.SetMoveHook(func(_ int, step string) error {
+					if !strings.HasPrefix(step, movetx.FinishPrefix) {
+						return nil
+					}
+					steps++
+					grants, err := s.env.FS().ListGrants(s.env.Ctx(), ref(dst, shared))
+					if err == nil && len(grants) > 0 {
+						leaks = append(leaks, step)
+					}
+					return nil
+				})
+				DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+				Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+				Expect(steps).To(BeNumerically(">", 0))
+				Expect(leaks).To(BeEmpty(), "grants of the source space are readable in the destination")
 			})
 		})
 
@@ -337,6 +445,8 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				before := s.snapshot()
 				dm.MoveOnDisk(s.projectA, srcPath, s.projectB, "moved")
 				dm.MoveOnDisk(s.projectB, "moved", s.projectA, "back")
+				s.touchedRoot(before, s.projectB)
+				dropGrants(before, s.projectA, srcPath)
 				s.expectMovedCompletely(before, s.projectA, srcPath, s.projectA, "back")
 			})
 
@@ -350,13 +460,14 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				before := s.snapshot()
 				dm.MoveOnDisk(s.projectA, srcPath, s.personal, "moved")
 				dm.MoveOnDisk(s.personal, "moved", s.projectB, "moved again")
+				s.touchedRoot(before, s.personal)
 				s.expectMovedCompletely(before, s.projectA, srcPath, s.projectB, "moved again")
 			})
 		})
 
 		// matrix runs the move once for each of its steps, with the hook failing at that step,
 		// each time in a new storage, until the move has no more steps
-		matrix := func(fx fixture, pr pair, failure error, check func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error)) {
+		matrix := func(fx fixture, pr pair, failure error, check func(s *suite, step string, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error)) {
 			for n := 0; ; n++ {
 				Expect(n).To(BeNumerically("<", maxSteps), "the move does not end")
 				done := func() bool {
@@ -385,7 +496,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						return true
 					}
 					By(fmt.Sprintf("step %d: %s", n, stepName))
-					check(s, before, rawBefore, src, srcPath, dst, dstPath, err)
+					check(s, stepName, before, rawBefore, src, srcPath, dst, dstPath, err)
 					return false
 				}()
 				if done {
@@ -401,7 +512,13 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 			for _, fx := range matrixFixtures {
 				for _, pr := range matrixPairs {
 					It(fmt.Sprintf("leaves the storage as it was when moving %s %s", fx.name, pr.name), func() {
-						matrix(fx, pr, errInjected, func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error) {
+						matrix(fx, pr, errInjected, func(s *suite, step string, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, err error) {
+							if strings.HasPrefix(step, movetx.FinishPrefix) {
+								Expect(err).ToNot(HaveOccurred())
+								s.env.Restart()
+								s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+								return
+							}
 							Expect(err).To(MatchError(errInjected))
 							expectRawUnchanged(rawBefore, s.env.Raw())
 							expectUnchanged(before, s.snapshot())
@@ -420,13 +537,22 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 			for _, fx := range matrixFixtures {
 				for _, pr := range matrixPairs {
 					It(fmt.Sprintf("recovers to the state before or after moving %s %s", fx.name, pr.name), func() {
-						matrix(fx, pr, movetx.ErrSimulatedCrash, func(s *suite, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, _ error) {
+						matrix(fx, pr, movetx.ErrSimulatedCrash, func(s *suite, _ string, before Snapshot, rawBefore map[string]string, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string, _ error) {
 							s.env.Restart()
 							Expect(s.env.PendingMoves()).To(BeEmpty(), "recovery left moves pending")
 							after := s.snapshot()
 							if len(unchangedDiffs(before, after)) == 0 {
 								expectRawUnchanged(rawBefore, s.env.Raw())
 								return
+							}
+							if src.GetSpaceId() != dst.GetSpaceId() {
+								// the recovery need not bring back the grants of a move it undid,
+								// they may have changed since the process stopped
+								withoutGrants := before.clone()
+								dropGrants(withoutGrants, src, path.Clean(srcPath))
+								if len(unchangedDiffs(withoutGrants, after)) == 0 {
+									return
+								}
 							}
 							expectMoved(before, after, src.GetSpaceId(), path.Clean(srcPath), dst.GetSpaceId(), path.Clean(dstPath))
 						})
@@ -486,7 +612,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				s = setup()
 				srcPath := treeFixture.build(s, s.projectA)
 				id := s.snapshot()[s.projectA.GetSpaceId()][srcPath].OpaqueID
-				s.env.SetPermissions(func(_, nodeID string) *provider.ResourcePermissions {
+				s.env.SetPermissions(func(_, nodeID, _ string) *provider.ResourcePermissions {
 					if nodeID == id {
 						return &provider.ResourcePermissions{Stat: true, ListContainer: true, InitiateFileDownload: true, ListGrants: true, ListFileVersions: true}
 					}
@@ -503,8 +629,8 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				srcPath := treeFixture.build(s, s.projectA)
 				s.mkdir(s.projectB, "readonly")
 				id := s.snapshot()[s.projectB.GetSpaceId()]["readonly"].OpaqueID
-				s.env.SetPermissions(func(_, nodeID string) *provider.ResourcePermissions {
-					if nodeID == id {
+				s.env.SetPermissions(func(_, nodeID, parentID string) *provider.ResourcePermissions {
+					if nodeID == id || (nodeID == "" && parentID == id) {
 						return &provider.ResourcePermissions{Stat: true, ListContainer: true, ListGrants: true}
 					}
 					return nil

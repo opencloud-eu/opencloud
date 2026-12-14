@@ -143,6 +143,34 @@ func (s *suite) snapshotSpace(root *provider.ResourceId) Space {
 }
 
 // snapshot reads the content of all spaces of the suite through the storage.
+func (s *suite) touchedRoot(before Snapshot, space *provider.ResourceId) {
+	sid := space.GetSpaceId()
+	root := before[sid]["."]
+	root.Mtime = s.snapshotSpace(space)["."].Mtime
+	before[sid]["."] = root
+}
+
+func (snap Snapshot) clone() Snapshot {
+	c := Snapshot{}
+	for sid, sp := range snap {
+		c[sid] = Space{}
+		for p, n := range sp {
+			c[sid][p] = n
+		}
+	}
+	return c
+}
+
+func dropGrants(before Snapshot, space *provider.ResourceId, path string) {
+	sp := before[space.GetSpaceId()]
+	for p, n := range sp {
+		if p == path || strings.HasPrefix(p, path+"/") {
+			n.Grants = nil
+			sp[p] = n
+		}
+	}
+}
+
 func (s *suite) snapshot() Snapshot {
 	snap := Snapshot{}
 	for _, root := range s.spaces {

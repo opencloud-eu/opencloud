@@ -129,7 +129,7 @@ func (e *moveEnv) start() {
 	pmock := &mocks.PermissionsChecker{}
 	assemble := func(ctx context.Context, n *node.Node) (*provider.ResourcePermissions, error) {
 		if e.perms != nil {
-			if p := e.perms(n.SpaceID, n.ID); p != nil {
+			if p := e.perms(n.SpaceID, n.ID, n.ParentID); p != nil {
 				return p, nil
 			}
 		}

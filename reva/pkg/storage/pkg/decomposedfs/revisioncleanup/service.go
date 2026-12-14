@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -141,6 +142,8 @@ type Service struct {
 	// shared, see shared
 	share *share
 
+	lockSpace atomic.Pointer[SpaceLocker]
+
 	async   bool
 	policy  QueueFullPolicy
 	process func(ctx context.Context, spaceID, nodeID string)
@@ -166,6 +169,44 @@ type Service struct {
 	// were dropped or abandoned); idle is closed whenever pending is 0, see Wait
 	pending int
 	idle    chan struct{}
+}
+
+// SpaceLocker locks a space against changes that must not run at the same time as the cleanup,
+// e.g. a move out of the space, and returns a function that unlocks it.
+type SpaceLocker func(spaceID string) (func(), error)
+
+// SetSpaceLocker sets the SpaceLocker the cleanup of a file holds the space of the file with.
+func (s *Service) SetSpaceLocker(l SpaceLocker) {
+	if l == nil {
+		s.lockSpace.Store(nil)
+		return
+	}
+	s.lockSpace.Store(&l)
+}
+
+type spaceLockedKey struct{}
+
+// WithSpaceLocked marks ctx as coming from a caller that holds the lock of the space already, so
+// that a cleanup in synchronous mode does not take it once more.
+func WithSpaceLocked(ctx context.Context, spaceID string) context.Context {
+	return context.WithValue(ctx, spaceLockedKey{}, spaceID)
+}
+
+func (s *Service) lock(ctx context.Context, spaceID, nodeID string) (func(), bool) {
+	l := s.lockSpace.Load()
+	if l == nil || s.dryRun {
+		return func() {}, true
+	}
+	if locked, _ := ctx.Value(spaceLockedKey{}).(string); locked == spaceID {
+		return func() {}, true
+	}
+	unlock, err := (*l)(spaceID)
+	if err != nil {
+		appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", spaceID).Str("nodeid", nodeID).Msg("revision cleanup: could not lock the space")
+		s.reportResult(Result{SpaceID: spaceID, NodeID: nodeID, DryRun: s.dryRun, Err: fmt.Errorf("could not lock the space: %w", err)})
+		return nil, false
+	}
+	return unlock, true
 }
 
 type request struct {
@@ -325,6 +366,11 @@ func (s *Service) handle(ctx context.Context, spaceID, nodeID string, n *node.No
 			s.cleanupNode(ctx, spaceID, nodeID)
 			return
 		}
+		unlock, ok := s.lock(ctx, spaceID, nodeID)
+		if !ok {
+			return
+		}
+		defer unlock()
 		s.clean(ctx, n)
 		return
 	}
@@ -550,6 +596,12 @@ func (s *Service) cleanupNode(ctx context.Context, spaceID, nodeID string) {
 		return
 	}
 	defer func() { _ = unscope() }()
+
+	unlock, ok := s.lock(ctx, spaceID, nodeID)
+	if !ok {
+		return
+	}
+	defer unlock()
 
 	// read also in a disabled space, to tell it apart from an error
 	n, err := node.ReadNode(ctx, s.lu, spaceID, nodeID, "", true, nil, false)

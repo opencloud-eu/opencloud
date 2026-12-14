@@ -854,6 +854,9 @@ func (s *Service) Delete(ctx context.Context, req *provider.DeleteRequest) (*pro
 
 func (s *Service) Move(ctx context.Context, req *provider.MoveRequest) (*provider.MoveResponse, error) {
 	ctx = ctxpkg.ContextSetLockID(ctx, req.LockId)
+	if utils.ReadPlainFromOpaque(req.GetOpaque(), ctxpkg.MoveOverwriteOpaqueKey) == "true" {
+		ctx = ctxpkg.ContextSetMoveOverwrite(ctx)
+	}
 
 	result, err := s.Storage.Move(ctx, req.Source, req.Destination)
 	if err == nil && result != nil {

@@ -14,8 +14,8 @@ import (
 )
 
 // PermissionsFunc returns the permissions of the user on a node, or nil for the default, the
-// permissions of an owner.
-type PermissionsFunc func(spaceID, nodeID string) *provider.ResourcePermissions
+// permissions of an owner. For a node that does not exist yet, nodeID is empty.
+type PermissionsFunc func(spaceID, nodeID, parentID string) *provider.ResourcePermissions
 
 // Env is a storage of one driver, set up for the suite.
 type Env interface {

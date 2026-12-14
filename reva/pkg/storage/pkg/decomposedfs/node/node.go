@@ -99,6 +99,12 @@ type Blobstore interface {
 	Delete(node *Node) error
 }
 
+// SpaceBlobstore is a Blobstore that keeps the blobs of each space apart and can copy a blob
+// into another space, for moves across spaces. The copy must not change the original.
+type SpaceBlobstore interface {
+	CopyToSpace(n *Node, spaceID string) error
+}
+
 type TimeManager interface {
 	// OverrideMTime overrides the mtime of the node, either on the node itself or in the given attributes, depending on the implementation
 	OverrideMtime(ctx context.Context, n *Node, attrs *Attributes, mtime time.Time) error

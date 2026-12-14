@@ -445,9 +445,16 @@ func (t *Tree) assimilate(item scanItem) error {
 	t.log.Debug().Str("path", item.Path).Bool("recurse", item.Recurse).Msg("assimilate")
 	var err error
 
-	spaceID, id, _, _, err := t.lookup.MetadataBackend().IdentifyPath(context.Background(), item.Path)
+	spaceID, id, parentID, _, err := t.lookup.MetadataBackend().IdentifyPath(context.Background(), item.Path)
 	if err != nil {
 		return err
+	}
+	if repaired, err := t.repairMoveAcrossSpaces(context.Background(), item.Path, pathIdentity{spaceID, id, parentID}, "", ""); err != nil {
+		t.log.Error().Err(err).Str("path", item.Path).Msg("could not finish a move into another space")
+	} else if repaired {
+		if spaceID, id, _, _, err = t.lookup.MetadataBackend().IdentifyPath(context.Background(), item.Path); err != nil {
+			return err
+		}
 	}
 
 	if spaceID == "" {
@@ -974,6 +981,8 @@ func (t *Tree) WarmupIDCache(root string, assimilate, onlyDirty bool) error {
 		return err
 	}
 
+	folders := map[string][2]string{}
+
 	sizes := make(map[string]int64)
 	addToParents := func(path string, size int64) {
 		for dir := path; dir != root; {
@@ -1030,6 +1039,17 @@ func (t *Tree) WarmupIDCache(root string, assimilate, onlyDirty bool) error {
 		}
 
 		nodeSpaceID, id, parentID, mtime, err := t.lookup.MetadataBackend().IdentifyPath(context.Background(), path)
+		if err == nil {
+			parent := folders[filepath.Dir(path)]
+			if repaired, err := t.repairMoveAcrossSpaces(context.Background(), path, pathIdentity{nodeSpaceID, id, parentID}, parent[0], parent[1]); err != nil {
+				t.log.Error().Err(err).Str("path", path).Msg("could not finish a move into another space")
+			} else if repaired {
+				nodeSpaceID, id, parentID, mtime, err = t.lookup.MetadataBackend().IdentifyPath(context.Background(), path)
+			}
+		}
+		if err == nil && len(id) > 0 && info.IsDir() {
+			defer func() { folders[path] = [2]string{spaceID, id} }()
+		}
 		if err == nil && len(id) > 0 {
 			if len(nodeSpaceID) > 0 {
 				spaceID = nodeSpaceID
