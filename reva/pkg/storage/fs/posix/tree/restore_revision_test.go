@@ -98,6 +98,42 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(fi.Mode() & (os.ModePerm | os.ModeSetgid)).To(Equal(0640 | os.ModeSetgid))
 		})
 
+		// The id cache can still map the node to its path after a symlink was renamed over it.
+		It("refuses to restore a target that was replaced by a symlink", func() {
+			n := createFile("file.txt", []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			outside := filepath.Join(GinkgoT().TempDir(), "outside.txt")
+			Expect(os.WriteFile(outside, []byte("outside"), 0600)).To(Succeed())
+			Expect(os.Chmod(outside, 0640|os.ModeSetgid)).To(Succeed())
+			Expect(xattr.Set(outside, "user.outside", []byte("value"))).To(Succeed())
+			link := n.InternalPath() + ".link"
+			Expect(os.Symlink(outside, link)).To(Succeed())
+			Expect(os.Rename(link, n.InternalPath())).To(Succeed())
+
+			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, time.Now())).To(MatchError(ContainSubstring("symlink")))
+
+			// the symlink is left in place, nothing was written through it
+			target, err := os.Readlink(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(target).To(Equal(outside))
+			Expect(os.ReadFile(outside)).To(Equal([]byte("outside")))
+			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
+		It("refuses to restore a target that is not a regular file", func() {
+			n := createFile("file.txt", []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			Expect(os.Remove(n.InternalPath())).To(Succeed())
+			Expect(syscall.Mkfifo(n.InternalPath(), 0600)).To(Succeed())
+
+			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, time.Now())).To(MatchError(ContainSubstring("not a regular file")))
+
+			fi, err := os.Lstat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fi.Mode().Type()).To(Equal(os.ModeNamedPipe))
+			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
 		// an ACL in the format of the system.posix_acl_* xattrs (version 2, then tag, permissions
 		// and id of each entry): the owner rw, the user 12345 rwx, the owning group nothing, the
 		// mask rwx, others nothing. The group bits of the mode are then the mask, rwx.

@@ -283,6 +283,29 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	}
 	defer rf.Close()
 
+	// The owner, the mode and the xattrs to keep are read from the target through this handle,
+	// all from the same file. The target can have been replaced on disk by a symlink (renamed
+	// over it) while the id cache still maps the node to its path: following it would copy the
+	// owner, the mode (setuid and setgid bits included), the ACL and the node metadata of
+	// whatever it points to, possibly a file outside of the storage, onto the restored file.
+	// O_NOFOLLOW refuses a symlink, O_NONBLOCK keeps a FIFO in its place from blocking the open
+	// (it doesn't change anything for a regular file).
+	tf, err := os.OpenFile(target, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return errors.Wrapf(err, "the restore of %s was aborted, it is a symlink", target)
+	}
+	if err != nil {
+		return err
+	}
+	defer tf.Close()
+	fi, err := tf.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.Errorf("the restore of %s was aborted, it is not a regular file but %s", target, fi.Mode().Type())
+	}
+
 	// Write the revision to a temp file and rename it over the target, like the blobstore does for
 	// uploads. Readers then see either the old or the restored content, never a mix, and a failed
 	// copy leaves the target untouched. The restored file is a new inode: hard links to the target
@@ -321,10 +344,6 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 
 	// keep the owner and mode of the target, the in-place write did not change them. Chown first,
 	// it clears the setuid and setgid bits.
-	fi, err := os.Stat(target)
-	if err != nil {
-		return err
-	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		if err := wf.Chown(int(st.Uid), int(st.Gid)); err != nil {
 			tp.log.Warn().Err(err).Str("target", target).Msg("could not keep the owner of the restored file")
@@ -341,12 +360,12 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	// metadata lives in xattrs on the file itself, and other tools sharing the file keep theirs
 	// there too (e.g. Samba's user.DOSATTRIB, ACLs in system.posix_acl_access or system.nfs4_acl). Set after the
 	// chmod, an ACL updates the group bits of the mode the same way it did on the target.
-	names, err := xattr.List(target)
+	names, err := xattr.FList(tf)
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		value, err := xattr.Get(target, name)
+		value, err := xattr.FGet(tf, name)
 		if metadata.IsAttrUnset(err) {
 			// removed since the list was read, e.g. by a concurrent setfacl -b: nothing to keep
 			continue
