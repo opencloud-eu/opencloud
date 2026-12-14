@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(proxy): keep the final response after a 1xx of the backend [[#4285](https://github.com/opencloud-eu/opencloud/pull/4285)]
 - fix(search): engine wrapper which handles panics [[#3854](https://github.com/opencloud-eu/opencloud/pull/3854)]
 - fix(sse): stop the keepalive goroutine when the connection ends [[#4319](https://github.com/opencloud-eu/opencloud/pull/4319)]
 - fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
