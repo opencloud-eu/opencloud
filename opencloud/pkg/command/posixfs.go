@@ -86,6 +86,10 @@ the command is aborted with an error before performing any scanning.`,
 			return configlog.ReturnError(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			log, err := logger(cmd, "posixfs")
+			if err != nil {
+				return err
+			}
 			cfg := ocCfg.StorageUsers
 			if cfg.Driver != "posix" {
 				return fmt.Errorf("this command is only available when using the 'posix' driver. Current driver: '%s'", cfg.Driver)
@@ -130,8 +134,6 @@ the command is aborted with an error before performing any scanning.`,
 				if err != nil {
 					return fmt.Errorf("failed to create event stream for posix driver: %w", err)
 				}
-				log := logger("posixfs")
-
 				f, ok := registry.NewFuncs["posix"]
 				if !ok {
 					return errors.New("posix driver not found in registry")
@@ -193,6 +195,7 @@ the command is aborted with an error before performing any scanning.`,
 		},
 	}
 	scanCmd.Flags().BoolP("halt-on-error", "E", false, "Halt at once when an error occurs when processing one of the paths (default behaviour is to keep going and attempt to process all paths).")
+	addLogLevelFlag(scanCmd)
 	return scanCmd
 }
 
@@ -369,7 +372,10 @@ The provided arguments determines the scope of the check:
 			if len(args) == 0 {
 				args = []string{cfg.Drivers.Posix.Root}
 			}
-			log := logger("posixfs")
+			log, err := logger(cmd, "posixfs")
+			if err != nil {
+				return err
+			}
 			recalculateChecksums, err := cmd.Flags().GetBool("fix-checksums")
 			if err != nil {
 				return err
@@ -393,6 +399,7 @@ The provided arguments determines the scope of the check:
 		},
 	}
 	consCmd.Flags().Bool("fix-checksums", false, "Recalculate and fix the file checksums. This reads every file and can be slow on large storages.")
+	addLogLevelFlag(consCmd)
 	return consCmd
 }
 
