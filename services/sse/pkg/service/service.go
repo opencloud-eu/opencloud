@@ -21,6 +21,7 @@ type SSE struct {
 	m         *chi.Mux
 	sse       *sse.Server
 	evChannel <-chan events.Event
+	conns     *connections
 }
 
 // NewSSE returns a service implementation for Service.
@@ -36,6 +37,7 @@ func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux
 		m:         mux,
 		sse:       server,
 		evChannel: ch,
+		conns:     newConnections(),
 	}
 	mux.Route("/ocs/v2.php/apps/notifications/api/v1/notifications", func(r chi.Router) {
 		r.Get("/sse", s.HandleSSE)
@@ -44,6 +46,11 @@ func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux
 	go s.ListenForEvents()
 
 	return s, nil
+}
+
+// ConnectionCount returns the number of open sse connections of this replica.
+func (s SSE) ConnectionCount() int {
+	return s.conns.total()
 }
 
 // ServeHTTP fulfills Handler interface
@@ -65,6 +72,16 @@ func (s SSE) ListenForEvents() {
 						Data:  ev.Message,
 					})
 				}
+			case events.BroadcastSSE:
+				event := &sse.Event{Event: []byte(ev.Type), Data: ev.Message}
+				// TryPublish: a connection that doesn't read anymore must not stop the event for
+				// all other users. A client that misses a broadcast catches up on its own.
+				dropped := broadcast(s.conns.userIDs(), func(uid string) bool {
+					return s.sse.TryPublish(uid, event)
+				})
+				if dropped > 0 {
+					s.l.Debug().Str("type", ev.Type).Int("dropped", dropped).Msg("broadcast not delivered to some users, their streams are full or gone")
+				}
 			}
 		}()
 	}
@@ -85,6 +102,9 @@ func (s SSE) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+
+	s.conns.add(uid)
+	defer s.conns.remove(uid)
 
 	s.sse.CreateStream(uid)
 
