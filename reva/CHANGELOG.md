@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-11
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-14
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(decomposedfs): leave out pseudo space types in a revision cleanup of all spaces [[#1160](https://github.com/opencloud-eu/reva/pull/1160)]
 - fix(upload): keep the tenant of the uploading user in the session [[#1141](https://github.com/opencloud-eu/reva/pull/1141)]
 - fix(appauth): skip expired app passwords [[#1094](https://github.com/opencloud-eu/reva/pull/1094)]
 - fix(utils): tell a failed permission check apart from a denial [[#1139](https://github.com/opencloud-eu/reva/pull/1139)]
