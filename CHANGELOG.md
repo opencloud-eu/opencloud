@@ -36,6 +36,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/libregraph/lico from 0.67.0 to 0.69.0 [[#3849](https://github.com/opencloud-eu/opencloud/pull/3849)]
 - chore(deps): bump github.com/nats-io/nats-server/v2 from 2.15.0 to 2.15.3 [[#4180](https://github.com/opencloud-eu/opencloud/pull/4180)]
 - chore(deps): bump golang.org/x/image from 0.47.0 to 0.48.0 [[#4179](https://github.com/opencloud-eu/opencloud/pull/4179)]
 - build(deps-dev): bump postcss-preset-env from 11.2.0 to 11.6.3 in /services/idp [[#4220](https://github.com/opencloud-eu/opencloud/pull/4220)]
