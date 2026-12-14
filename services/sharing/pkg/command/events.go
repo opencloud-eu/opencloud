@@ -83,6 +83,7 @@ func ListenForEvents(ctx context.Context, cfg *config.Config, l log.Logger) erro
 		append(
 			grpc.GetClientOptions(&cfg.Reva.TLS),
 			grpc.WithTraceProvider(traceProvider),
+			grpc.WithLogger(l),
 		)...,
 	)
 	if err != nil {
