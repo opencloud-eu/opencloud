@@ -2,6 +2,7 @@ package theme_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"mime/multipart"
@@ -10,7 +11,9 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -39,6 +42,12 @@ type themesOnDisk struct {
 
 func newThemesOnDisk(t *testing.T) themesOnDisk {
 	t.Helper()
+	return newThemesOnDiskWith(t, func(o theme.ServiceOptions) theme.ServiceOptions { return o })
+}
+
+// newThemesOnDiskWith lets a test add options to the theme service.
+func newThemesOnDiskWith(t *testing.T, extra func(theme.ServiceOptions) theme.ServiceOptions) themesOnDisk {
+	t.Helper()
 	// resolve the temp dir itself: on macOS, it is behind a symlink (/var -> /private/var)
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -59,11 +68,11 @@ func newThemesOnDisk(t *testing.T) themesOnDisk {
 
 	rootFS, err := fsx.NewRootFs(d.root, log.NopLogger())
 	require.NoError(t, err)
-	d.service, err = theme.NewService(
+	d.service, err = theme.NewService(extra(
 		theme.ServiceOptions{}.
 			WithThemeFS(fsx.NewFallbackFS(rootFS, fsx.NewMemMapFs())).
 			WithGatewaySelector(gatewaySelector),
-	)
+	))
 	require.NoError(t, err)
 	return d
 }
@@ -214,5 +223,38 @@ func TestService_OnDisk_Get(t *testing.T) {
 		d.link(t, "../../outside/theme.json", "_branding/theme.json")
 
 		require.NotContains(t, d.get(t, "custom"), "outside theme")
+	})
+}
+
+func TestService_OnChange(t *testing.T) {
+	newCounted := func(t *testing.T) (themesOnDisk, *atomic.Int32) {
+		var calls atomic.Int32
+		d := newThemesOnDiskWith(t, func(o theme.ServiceOptions) theme.ServiceOptions {
+			return o.WithOnChange(func(ctx context.Context) {
+				// the request is done already, the context must still be usable
+				if ctx.Err() == nil {
+					calls.Add(1)
+				}
+			})
+		})
+		return d, &calls
+	}
+
+	t.Run("is called after a logo upload", func(t *testing.T) {
+		d, calls := newCounted(t)
+		require.Equal(t, http.StatusOK, d.upload(t, "logo.png", "new logo"))
+		require.Eventually(t, func() bool { return calls.Load() == 1 }, time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("is called after a logo reset", func(t *testing.T) {
+		d, calls := newCounted(t)
+		require.Equal(t, http.StatusOK, d.reset(t))
+		require.Eventually(t, func() bool { return calls.Load() == 1 }, time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("is not called for a rejected upload", func(t *testing.T) {
+		d, calls := newCounted(t)
+		require.Equal(t, http.StatusBadRequest, d.upload(t, "logo.exe", "not an image"))
+		require.Never(t, func() bool { return calls.Load() > 0 }, 100*time.Millisecond, 10*time.Millisecond)
 	})
 }

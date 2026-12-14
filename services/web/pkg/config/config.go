@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 )
@@ -26,7 +27,34 @@ type Config struct {
 
 	GatewayAddress string          `yaml:"gateway_addr" env:"WEB_GATEWAY_GRPC_ADDR" desc:"The bind address of the GRPC service." introductionVersion:"1.0.0"`
 	Store          Store           `yaml:"store"`
+	Events         Events          `yaml:"events"`
+	ClientReload   ClientReload    `yaml:"client_reload"`
 	Context        context.Context `yaml:"-"`
+}
+
+// Events combines the configuration options for the event bus. The web service uses it to tell
+// the web clients about configuration changes.
+type Events struct {
+	Endpoint             string `yaml:"endpoint" env:"OC_EVENTS_ENDPOINT;WEB_EVENTS_ENDPOINT" desc:"The address of the event system. The event system is the message queuing service. It is used as message broker for the microservice architecture." introductionVersion:"%%NEXT%%"`
+	Cluster              string `yaml:"cluster" env:"OC_EVENTS_CLUSTER;WEB_EVENTS_CLUSTER" desc:"The clusterID of the event system. The event system is the message queuing service. It is used as message broker for the microservice architecture. Mandatory when using NATS as event system." introductionVersion:"%%NEXT%%"`
+	TLSInsecure          bool   `yaml:"tls_insecure" env:"OC_INSECURE;OC_EVENTS_TLS_INSECURE;WEB_EVENTS_TLS_INSECURE" desc:"Whether to verify the server TLS certificates." introductionVersion:"%%NEXT%%"`
+	TLSRootCACertificate string `yaml:"tls_root_ca_certificate" env:"OC_EVENTS_TLS_ROOT_CA_CERTIFICATE;WEB_EVENTS_TLS_ROOT_CA_CERTIFICATE" desc:"The root CA certificate used to validate the server's TLS certificate. If provided WEB_EVENTS_TLS_INSECURE will be seen as false." introductionVersion:"%%NEXT%%"`
+	EnableTLS            bool   `yaml:"enable_tls" env:"OC_EVENTS_ENABLE_TLS;WEB_EVENTS_ENABLE_TLS" desc:"Enable TLS for the connection to the events broker. The events broker is the OpenCloud service which receives and delivers events between the services." introductionVersion:"%%NEXT%%"`
+	AuthUsername         string `yaml:"username" env:"OC_EVENTS_AUTH_USERNAME;WEB_EVENTS_AUTH_USERNAME" desc:"The username to authenticate with the events broker. The events broker is the OpenCloud service which receives and delivers events between the services." introductionVersion:"%%NEXT%%"`
+	AuthPassword         string `yaml:"password" env:"OC_EVENTS_AUTH_PASSWORD;WEB_EVENTS_AUTH_PASSWORD" desc:"The password to authenticate with the events broker. The events broker is the OpenCloud service which receives and delivers events between the services." introductionVersion:"%%NEXT%%"`
+}
+
+// ClientReload configures how the web service tells the web clients about a changed
+// configuration when it starts.
+type ClientReload struct {
+	OnChange      bool          `yaml:"on_change" env:"WEB_CLIENT_RELOAD_ON_CHANGE" desc:"Tell the web clients to load the configuration again, or to reload the page, when the web service starts with a configuration or a version that differs from the one before. Set to false to only do this with the 'opencloud web reload-clients' command." introductionVersion:"%%NEXT%%"`
+	Delay         time.Duration `yaml:"delay" env:"WEB_CLIENT_RELOAD_DELAY" desc:"How long the web service waits after its start before it tells the web clients about a changed configuration. The waiting time gives the clients time to reconnect after a restart. With several replicas, the clients are only told once all running replicas use the same configuration, e.g. after a rolling update. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
+	ConfigSpread  time.Duration `yaml:"config_spread" env:"WEB_CLIENT_RELOAD_CONFIG_SPREAD" desc:"The longest random time a web client waits before it loads the configuration again after a change. The random waiting time spreads the requests for config.json, so that not all clients send them at once. As a rule of thumb, use the number of web clients divided by the number of config.json requests per second the installation can handle, e.g. 10000 clients at 300 requests per second need about 35s. 0s makes the clients load it at once. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
+	PageSpread    time.Duration `yaml:"page_spread" env:"WEB_CLIENT_RELOAD_PAGE_SPREAD" desc:"The longest random time a web client waits before it asks the user to reload the page, e.g. after a new version or changed apps. A reload loads the web client and several API endpoints again, so it costs much more than loading config.json. As a rule of thumb, use the number of web clients divided by the number of page loads per second the installation can handle, e.g. 10000 clients at 50 page loads per second need about 200s. After a new version, also consider the bandwidth: every client downloads the web client again, about 2.5 MB. 0s makes the clients ask at once. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
+	DynamicSpread bool          `yaml:"dynamic_spread" env:"WEB_CLIENT_RELOAD_DYNAMIC_SPREAD" desc:"Compute the spread from the number of web clients instead of using WEB_CLIENT_RELOAD_CONFIG_SPREAD and WEB_CLIENT_RELOAD_PAGE_SPREAD only. The web service asks the sse service how many sse connections are open and divides that number by WEB_CLIENT_RELOAD_CONFIG_RATE or WEB_CLIENT_RELOAD_PAGE_RATE. The fixed spread stays the minimum, WEB_CLIENT_RELOAD_MAX_SPREAD the maximum. If the sse service doesn't answer, the fixed spread applies." introductionVersion:"%%NEXT%%"`
+	ConfigRate    int           `yaml:"config_rate" env:"WEB_CLIENT_RELOAD_CONFIG_RATE" desc:"With WEB_CLIENT_RELOAD_DYNAMIC_SPREAD, the number of config.json requests per second the installation can handle. E.g. 10000 web clients at a rate of 300 get a spread of about 35s." introductionVersion:"%%NEXT%%"`
+	PageRate      int           `yaml:"page_rate" env:"WEB_CLIENT_RELOAD_PAGE_RATE" desc:"With WEB_CLIENT_RELOAD_DYNAMIC_SPREAD, the number of page loads per second the installation can handle. A page load loads the web client and several API endpoints. E.g. 10000 web clients at a rate of 50 get a spread of 200s." introductionVersion:"%%NEXT%%"`
+	MaxSpread     time.Duration `yaml:"max_spread" env:"WEB_CLIENT_RELOAD_MAX_SPREAD" desc:"With WEB_CLIENT_RELOAD_DYNAMIC_SPREAD, the longest spread the web service computes, so that clients still get a change in reasonable time. 0 or a value above 24h means 30m. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
 }
 
 // Store configures the NATS JetStream key-value store used to keep runtime managed web settings,

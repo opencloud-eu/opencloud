@@ -11,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/x/io/fsx"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/announcement"
+	"github.com/opencloud-eu/opencloud/services/web/pkg/clientreload"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/config"
 )
 
@@ -29,6 +30,8 @@ type Options struct {
 	AppFS             fs.FS
 	ThemeFS           *fsx.FallbackFS
 	AnnouncementStore *announcement.Store
+	Publisher         clientreload.Publisher
+	SpreadPolicy      clientreload.SpreadPolicy
 }
 
 // newOptions initializes the available default options.
@@ -109,5 +112,19 @@ func AppsHTTPEndpoint(val string) Option {
 func CoreFS(val fs.FS) Option {
 	return func(o *Options) {
 		o.CoreFS = val
+	}
+}
+
+// Publisher provides a function to set the publisher that tells the web clients about changes.
+func Publisher(val clientreload.Publisher) Option {
+	return func(o *Options) {
+		o.Publisher = val
+	}
+}
+
+// SpreadPolicy provides a function to set the policy for the spread of the events to the web clients.
+func SpreadPolicy(val clientreload.SpreadPolicy) Option {
+	return func(o *Options) {
+		o.SpreadPolicy = val
 	}
 }
