@@ -62,6 +62,26 @@ var _ = Describe("Restoring revisions", func() {
 		return entries
 	}
 
+	// https://github.com/opencloud-eu/reva/issues/1154
+	Describe("CreateRevision", func() {
+		It("leaves no revision behind when it fails, also when retried", func() {
+			n := createFile("file.txt", []byte("content"))
+			// reading the content fails with a directory in place of the file
+			Expect(os.Remove(n.InternalPath())).To(Succeed())
+			Expect(os.Mkdir(n.InternalPath(), 0700)).To(Succeed())
+			version := "2020-01-01T00:00:00Z"
+			rev := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+version, renv.Lookup)
+
+			for range 2 {
+				_, err := renv.Tree.CreateRevision(renv.Ctx, n, version)
+				Expect(err).To(HaveOccurred())
+
+				Expect(rev.InternalPath()).ToNot(BeAnExistingFile())
+				Expect(renv.Tree.ListRevisions(renv.Ctx, n)).To(BeEmpty())
+			}
+		})
+	})
+
 	Describe("RestoreRevision", func() {
 		It("restores the content and the blob metadata of the revision", func() {
 			n := createFile("file.txt", []byte("old content"))

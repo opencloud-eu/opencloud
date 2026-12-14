@@ -122,6 +122,23 @@ var _ = Describe("Revisions", func() {
 			return n.ID + node.RevisionIDDelimiter + version
 		}
 
+		// https://github.com/opencloud-eu/reva/issues/1154
+		It("is not left behind when CreateRevision fails, also when retried", func() {
+			version := "2001-01-01T00:00:00Z"
+			rev := revisionNode(n.ID + node.RevisionIDDelimiter + version)
+			before := listKeys()
+			for range 2 {
+				// the metadata of the revision can't be written with a directory in its place
+				Expect(os.MkdirAll(env.Lookup.MetadataBackend().MetadataPath(rev), 0700)).To(Succeed())
+
+				_, err := env.Tree.CreateRevision(env.Ctx, n, version)
+				Expect(err).To(HaveOccurred())
+
+				Expect(rev.InternalPath()).ToNot(BeAnExistingFile())
+				Expect(listKeys()).To(ConsistOf(before))
+			}
+		})
+
 		It("is recorded by CreateRevision, whatever the name of the revision", func() {
 			before := time.Now()
 			key := createRevision("2001-01-01T00:00:00Z")

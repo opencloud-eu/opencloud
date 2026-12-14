@@ -18,16 +18,24 @@
 package decomposedfs_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
 	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/testhelpers"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -294,4 +302,237 @@ var _ = Describe("RestoreRevision", func() {
 
 		Expect(env.Lookup.MetadataBackend().LockfilePath(n)).To(BeAnExistingFile())
 	})
+
+	// https://github.com/opencloud-eu/reva/issues/1154
+	It("leaves no revision of the current content behind when the size of the revision can't be read", func() {
+		fileRef := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/file1"}
+		n, err := env.Lookup.NodeFromResource(env.Ctx, fileRef)
+		Expect(err).ToNot(HaveOccurred())
+		const rev = "2024-01-01T00:00:00Z"
+		_, err = env.Tree.CreateRevision(env.Ctx, n, rev)
+		Expect(err).ToNot(HaveOccurred())
+		revNode := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+rev, env.Lookup)
+		Expect(env.Lookup.MetadataBackend().Remove(env.Ctx, revNode, prefixes.BlobsizeAttr)).To(Succeed())
+
+		_, err = env.Fs.RestoreRevision(env.Ctx, fileRef, revNode.ID)
+		Expect(err).To(HaveOccurred())
+
+		paths, err := filepath.Glob(env.Lookup.VersionPath(n.SpaceID, n.ID, "*"))
+		Expect(err).ToNot(HaveOccurred())
+		var revisions []string
+		for _, p := range paths {
+			if !strings.HasSuffix(p, ".mpk") && !strings.HasSuffix(p, ".mlock") {
+				revisions = append(revisions, filepath.Base(p))
+			}
+		}
+		Expect(revisions).To(ConsistOf(filepath.Base(revNode.InternalPath())))
+	})
+
+	Context("when the tree fails to restore the revision", func() {
+		const rev = "2024-01-01T00:00:00Z"
+		var (
+			fileRef *provider.Reference
+			n       *node.Node
+			revNode *node.BaseNode
+			logs    *bytes.Buffer
+			ctx     context.Context
+		)
+
+		BeforeEach(func() {
+			fileRef = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/file1"}
+			var err error
+			n, err = env.Lookup.NodeFromResource(env.Ctx, fileRef)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = env.Tree.CreateRevision(env.Ctx, n, rev)
+			Expect(err).ToNot(HaveOccurred())
+			revNode = node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+rev, env.Lookup)
+			// the content the restore brings back
+			Expect(env.Lookup.MetadataBackend().Set(env.Ctx, revNode, prefixes.BlobIDAttr, []byte("restored-blobid"))).To(Succeed())
+
+			logs = &bytes.Buffer{}
+			logger := zerolog.New(logs)
+			ctx = appctx.WithLogger(env.Ctx, &logger)
+		})
+
+		// the revision of the current content, named after the mtime of the content
+		newRevision := func() *node.BaseNode {
+			mtime, err := n.GetMTime(env.Ctx)
+			Expect(err).ToNot(HaveOccurred())
+			return node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+mtime.UTC().Format(time.RFC3339Nano), env.Lookup)
+		}
+
+		It("removes the revision of the current content when the content wasn't replaced", func() {
+			DeferCleanup(env.Fs.SetTreeForTest(&failingRestoreTree{Tree: env.Tree}))
+			created := newRevision()
+
+			_, err := env.Fs.RestoreRevision(ctx, fileRef, revNode.ID)
+			Expect(err).To(MatchError(errRestoreFailed))
+
+			Expect(created.InternalPath()).ToNot(BeAnExistingFile())
+			Expect(env.Lookup.MetadataBackend().MetadataPath(created)).ToNot(BeAnExistingFile())
+			Expect(revNode.InternalPath()).To(BeAnExistingFile())
+			Expect(logs.String()).ToNot(ContainSubstring(`"level":"error"`))
+		})
+
+		It("gives a revision with the name of the one of the current content its name back", func() {
+			DeferCleanup(env.Fs.SetTreeForTest(&failingRestoreTree{Tree: env.Tree}))
+			created := newRevision()
+			// e.g. from an upload with the same mtime as the content before it
+			mtime, err := n.GetMTime(env.Ctx)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = env.Tree.CreateRevision(env.Ctx, n, mtime.UTC().Format(time.RFC3339Nano))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(env.Lookup.MetadataBackend().Set(env.Ctx, created, prefixes.BlobIDAttr, []byte("same-mtime-blobid"))).To(Succeed())
+
+			_, err = env.Fs.RestoreRevision(ctx, fileRef, revNode.ID)
+			Expect(err).To(MatchError(errRestoreFailed))
+
+			blobID, err := env.Lookup.MetadataBackend().Get(env.Ctx, created, prefixes.BlobIDAttr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(blobID)).To(Equal("same-mtime-blobid"))
+			renamed := node.NewBaseNode(n.SpaceID, created.ID+".1", env.Lookup)
+			Expect(renamed.InternalPath()).ToNot(BeAnExistingFile())
+			Expect(env.Lookup.MetadataBackend().MetadataPath(renamed)).ToNot(BeAnExistingFile())
+			Expect(logs.String()).ToNot(ContainSubstring(`"level":"error"`))
+		})
+
+		It("keeps the revision of the replaced content, marked for the revision cleanup, when the content was replaced", func() {
+			DeferCleanup(env.Fs.SetTreeForTest(&failingRestoreTree{Tree: env.Tree, afterRestore: true}))
+			created := newRevision()
+
+			_, err := env.Fs.RestoreRevision(ctx, fileRef, revNode.ID)
+			Expect(err).To(MatchError(errRestoreFailed))
+
+			Expect(created.InternalPath()).To(BeAnExistingFile())
+			keep, err := env.Lookup.MetadataBackend().Get(env.Ctx, created, node.KeepAfterRestoreAttr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(keep)).To(Equal("restored-blobid"))
+			Expect(logs.String()).ToNot(ContainSubstring(`"level":"error"`))
+		})
+	})
+
+	// e.g. after an upload with the same mtime as the content before it
+	Describe("a revision named after the mtime of the current content", func() {
+		var (
+			fileRef *provider.Reference
+			n       *node.Node
+			revNode *node.BaseNode
+		)
+		// a revision CreateRevision renamed to make room for one with the name of revNode
+		numbered := func(i int) *node.BaseNode {
+			return node.NewBaseNode(n.SpaceID, revNode.ID+"."+strconv.Itoa(i), env.Lookup)
+		}
+		setBlobID := func(rn *node.BaseNode, id string) {
+			Expect(env.Lookup.MetadataBackend().Set(env.Ctx, rn, prefixes.BlobIDAttr, []byte(id))).To(Succeed())
+		}
+		blobID := func(rn *node.BaseNode) string {
+			id, err := env.Lookup.MetadataBackend().Get(env.Ctx, rn, prefixes.BlobIDAttr)
+			Expect(err).ToNot(HaveOccurred())
+			return string(id)
+		}
+		// the names of the files of the revisions of n, including their metadata
+		revisionFiles := func() []string {
+			paths, err := filepath.Glob(env.Lookup.VersionPath(n.SpaceID, n.ID, "*"))
+			Expect(err).ToNot(HaveOccurred())
+			var names []string
+			for _, p := range paths {
+				if !strings.HasSuffix(p, ".mlock") {
+					names = append(names, filepath.Base(p))
+				}
+			}
+			return names
+		}
+		filesOf := func(rns ...*node.BaseNode) []string {
+			var names []string
+			for _, rn := range rns {
+				names = append(names, filepath.Base(rn.InternalPath()), filepath.Base(env.Lookup.MetadataBackend().MetadataPath(rn)))
+			}
+			return names
+		}
+
+		// earlier is the number of revisions with the same name before it, which CreateRevision
+		// renamed to make room
+		setUp := func(earlier int) {
+			fileRef = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/file1"}
+			var err error
+			n, err = env.Lookup.NodeFromResource(env.Ctx, fileRef)
+			Expect(err).ToNot(HaveOccurred())
+			mtime, err := n.GetMTime(env.Ctx)
+			Expect(err).ToNot(HaveOccurred())
+			rev := mtime.UTC().Format(time.RFC3339Nano)
+			revNode = node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+rev, env.Lookup)
+			for i := 0; i <= earlier; i++ {
+				_, err = env.Tree.CreateRevision(env.Ctx, n, rev)
+				Expect(err).ToNot(HaveOccurred())
+			}
+			for i := 1; i <= earlier; i++ {
+				setBlobID(numbered(i), "earlier-blob-"+strconv.Itoa(i))
+			}
+			// other content with the same mtime
+			setBlobID(revNode, "chosen-blob")
+			Expect(env.Lookup.MetadataBackend().Set(env.Ctx, revNode, prefixes.BlobsizeAttr, []byte(strconv.FormatInt(n.Blobsize+100000, 10)))).To(Succeed())
+		}
+
+		DescribeTable("is restored",
+			func(earlier int) {
+				setUp(earlier)
+				currentBlobID := n.BlobID
+				parent, err := n.Parent(env.Ctx)
+				Expect(err).ToNot(HaveOccurred())
+				treeSize, err := parent.GetTreeSize(env.Ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = env.Fs.RestoreRevision(env.Ctx, fileRef, revNode.ID)
+				Expect(err).ToNot(HaveOccurred())
+
+				n, err = env.Lookup.NodeFromResource(env.Ctx, fileRef)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(n.BlobID).To(Equal("chosen-blob"))
+				// the revision of the replaced content has the name of the restored one, the
+				// earlier ones keep theirs
+				Expect(blobID(revNode)).To(Equal(currentBlobID))
+				kept := []*node.BaseNode{revNode}
+				for i := 1; i <= earlier; i++ {
+					Expect(blobID(numbered(i))).To(Equal("earlier-blob-" + strconv.Itoa(i)))
+					kept = append(kept, numbered(i))
+				}
+				Expect(revisionFiles()).To(ConsistOf(filesOf(kept...)))
+				parent, err = n.Parent(env.Ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(parent.GetTreeSize(env.Ctx)).To(Equal(treeSize + 100000))
+			},
+			Entry("as the only one with that name", 0),
+			Entry("after earlier ones with that name", 2),
+		)
+
+		It("keeps its name when the restore fails", func() {
+			setUp(1)
+			DeferCleanup(env.Fs.SetTreeForTest(&failingRestoreTree{Tree: env.Tree}))
+
+			_, err := env.Fs.RestoreRevision(env.Ctx, fileRef, revNode.ID)
+			Expect(err).To(MatchError(errRestoreFailed))
+
+			Expect(blobID(revNode)).To(Equal("chosen-blob"))
+			Expect(blobID(numbered(1))).To(Equal("earlier-blob-1"))
+			Expect(revisionFiles()).To(ConsistOf(filesOf(revNode, numbered(1))))
+		})
+	})
 })
+
+var errRestoreFailed = errors.New("the restore failed")
+
+// failingRestoreTree fails to restore a revision, before it replaced the content of the node, or
+// after it, with afterRestore.
+type failingRestoreTree struct {
+	*tree.Tree
+	afterRestore bool
+}
+
+func (t *failingRestoreTree) RestoreRevision(ctx context.Context, source, target metadata.MetadataNode, mtime time.Time) error {
+	if t.afterRestore {
+		if err := t.Tree.RestoreRevision(ctx, source, target, mtime); err != nil {
+			return err
+		}
+	}
+	return errRestoreFailed
+}

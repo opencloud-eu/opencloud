@@ -50,11 +50,11 @@ import (
 // CreateRevision creates a new version of the node. The caller MUST already hold the
 // metadata lock of n, as the node's metadata is read (without re-locking) to copy the
 // blob metadata onto the new revision.
-func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string) (string, error) {
+func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string) (_ string, err error) {
 	versionNode := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+version, tp.lookup)
 	versionPath := versionNode.InternalPath()
 
-	err := os.MkdirAll(filepath.Dir(versionPath), 0700)
+	err = os.MkdirAll(filepath.Dir(versionPath), 0700)
 	if err != nil {
 		return "", err
 	}
@@ -113,6 +113,16 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 			return "", err
 		}
 	}
+
+	// A revision that couldn't be completed holds part of the content, or none of its metadata:
+	// remove it, or every failed attempt would leave one behind, and the next one would rename it to
+	// make room (https://github.com/opencloud-eu/reva/issues/1154). A revision that was renamed above
+	// to make room keeps its new name.
+	defer func() {
+		if err != nil {
+			tp.removeIncompleteRevision(ctx, versionNode)
+		}
+	}()
 	defer vf.Close()
 
 	// copy blob metadata to version node
@@ -132,6 +142,24 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 	}
 
 	return versionPath, nil
+}
+
+// removeIncompleteRevision removes the files of a revision CreateRevision couldn't complete. It
+// only logs what it can't remove: the error of CreateRevision is the one to return.
+func (tp *Tree) removeIncompleteRevision(ctx context.Context, revisionNode *node.BaseNode) {
+	log := appctx.GetLogger(ctx)
+	for _, path := range []string{
+		revisionNode.InternalPath(),
+		tp.lookup.MetadataBackend().MetadataPath(revisionNode),
+		tp.lookup.MetadataBackend().LockfilePath(revisionNode),
+	} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Error().Err(err).Str("path", path).Msg("could not remove an incomplete revision")
+		}
+	}
+	if err := tp.lookup.MetadataBackend().Purge(ctx, revisionNode); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Error().Err(err).Str("revision", revisionNode.ID).Msg("could not remove the metadata of an incomplete revision")
+	}
 }
 
 // ListRevisions lists all revisions of n. It checks no permissions, see node.Tree.
