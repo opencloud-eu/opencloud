@@ -96,13 +96,13 @@ func TestUnauthenticatedRequestChallenges(t *testing.T) {
 			cfg.EnableBasicAuth = tt.enableBasicAuth
 			cfg.AuthMiddleware.AllowAppAuth = tt.allowAppAuth
 			cfg.OIDC.JWKS = config.JWKS{} // No background refresh goroutines in tests.
-			cfg.Commons = &shared.Commons{URLSigningSecret: "test-url-secret"}
+			cfg.Commons = &shared.Commons{}
 
 			chain, err := loadMiddlewares(
 				log.NopLogger(), cfg,
 				microstore.NewMemoryStore(), nil, microstore.NewMemoryStore(),
 				noop.NewTracerProvider(), newTestMetrics(t),
-				nil, nil, audit.Discard{}, nil, selector.NewSelector(),
+				nil, nil, audit.Discard{}, nil, selector.NewSelector(), nil,
 			)
 			require.NoError(t, err)
 

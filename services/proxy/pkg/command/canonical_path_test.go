@@ -22,8 +22,7 @@ import (
 func TestProxyRejectsNonCanonicalPaths(t *testing.T) {
 	cfg := defaults.FullDefaultConfig()
 	cfg.Commons = &shared.Commons{
-		OpenCloudURL:     "https://cloud.example.test",
-		URLSigningSecret: "test-url-signing-secret",
+		OpenCloudURL: "https://cloud.example.test",
 	}
 	cfg.TransferSecret = "test-transfer-secret"
 	cfg.Policies = defaults.DefaultPolicies()
@@ -53,7 +52,7 @@ func TestProxyRejectsNonCanonicalPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain, err := loadMiddlewares(logger, cfg, nil, nil, nil, trace.NewNoopTracerProvider(), *m, nil, nil, nil, nil, nil)
+	chain, err := loadMiddlewares(logger, cfg, nil, nil, nil, trace.NewNoopTracerProvider(), *m, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
