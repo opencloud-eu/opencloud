@@ -33,6 +33,9 @@ type Batch struct {
 	// changedMeanwhile collects the documents the index refused to write since the
 	// last Push, also in the pushes a full batch makes on its own
 	changedMeanwhile []string
+
+	// parentIDs holds the parent of each document queued for creation
+	parentIDs map[string]string
 }
 
 func NewBatch(client *opensearchgoAPI.Client, index string, size int) (*Batch, error) {
@@ -57,12 +60,12 @@ func (b *Batch) Upsert(id string, r search.Resource, seen search.DocVersion) err
 
 		// the index refuses the write with a version conflict when the document
 		// changed after seen was read, or was created when there was none
-		action := "index"
+		action := opIndex
 		meta := map[string]any{"_index": b.index, "_id": id}
 		switch {
 		case seen.IsAny():
 		case seen.PrimaryTerm == 0:
-			action = "create"
+			action = opCreate
 		default:
 			meta["if_seq_no"] = seen.SeqNo
 			meta["if_primary_term"] = seen.PrimaryTerm
@@ -77,6 +80,12 @@ func (b *Batch) Upsert(id string, r search.Resource, seen search.DocVersion) err
 
 		b.mu.Lock()
 		b.operations = append(b.operations, op)
+		if action == opCreate {
+			if b.parentIDs == nil {
+				b.parentIDs = map[string]string{}
+			}
+			b.parentIDs[id] = r.ParentID
+		}
 		b.mu.Unlock()
 
 		return nil
@@ -115,7 +124,7 @@ func (b *Batch) Move(id, parentID, location string) error {
 						}
 						ctx._source.Hidden = hidden;
 					`, mapping.LowercaseSuffix, mapping.WordsSuffix),
-					Lang: "painless",
+					Lang: scriptLang,
 					Params: map[string]any{
 						"id":           id,
 						"parentID":     parentID,
@@ -144,19 +153,8 @@ func (b *Batch) Move(id, parentID, location string) error {
 
 func (b *Batch) Delete(id string) error {
 	return b.withSizeLimit(func() error {
-		markDeleted := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
-				return &osu.BodyParamScript{
-					Source: "ctx._source.Deleted = params.deleted",
-					Lang:   "painless",
-					Params: map[string]any{
-						"deleted": true,
-					},
-				}
-			})
-		}
 		op := func() error {
-			err := markDeleted()
+			err := markDeleted(context.Background(), b.client, b.index, id)
 			switch {
 			case errors.Is(err, errTrashedStub):
 				return nil
@@ -176,7 +174,7 @@ func (b *Batch) Delete(id string) error {
 				return fmt.Errorf("failed to refresh the index: %w", err)
 			}
 			// or it is a stub, written by a trash event delivered twice
-			if err := markDeleted(); !errors.Is(err, errTrashedStub) {
+			if err := markDeleted(context.Background(), b.client, b.index, id); !errors.Is(err, errTrashedStub) {
 				return err
 			}
 			return nil
@@ -196,7 +194,7 @@ func (b *Batch) Restore(id string) error {
 			err := updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
 				return &osu.BodyParamScript{
 					Source: "ctx._source.Deleted = params.deleted",
-					Lang:   "painless",
+					Lang:   scriptLang,
 					Params: map[string]any{
 						"deleted": false,
 					},
@@ -314,6 +312,7 @@ func (b *Batch) push() error {
 	defer b.mu.Unlock()
 	defer func() { // cleanup
 		b.operations = nil
+		b.parentIDs = nil
 	}()
 
 	var bulkOperations []map[string]any
@@ -337,35 +336,37 @@ func (b *Batch) push() error {
 			Body:   strings.NewReader(body.String()),
 			Params: opensearchgoAPI.BulkParams{Refresh: refreshWaitFor},
 		})
-		switch {
-		case err != nil:
+		if err != nil {
 			return fmt.Errorf("failed to execute bulk operations: %w", err)
-		case resp.Errors:
-			var failed []opensearchgoAPI.BulkRespItem
-			for _, item := range resp.Items {
-				for _, result := range item {
-					switch {
-					case result.Error == nil:
-					case result.Status == http.StatusConflict:
-						b.changedMeanwhile = append(b.changedMeanwhile, result.ID)
-					default:
-						failed = append(failed, result)
-					}
+		}
+
+		var (
+			created []string
+			failed  []opensearchgoAPI.BulkRespItem
+		)
+		for _, item := range resp.Items {
+			for action, result := range item {
+				switch {
+				case result.Error == nil && action == opCreate:
+					created = append(created, result.ID)
+				case result.Error == nil:
+				case result.Status == http.StatusConflict:
+					b.changedMeanwhile = append(b.changedMeanwhile, result.ID)
+				default:
+					failed = append(failed, result)
 				}
 			}
-			if len(failed) == 0 {
-				return nil
-			}
+		}
 
+		errs := []error{b.markChildrenOfTrashed(created)}
+		if len(failed) > 0 {
 			failures, err := json.Marshal(failed)
 			if err != nil {
 				return fmt.Errorf("failed to marshal bulk failures: %w", err)
 			}
-
-			return fmt.Errorf("failed to execute bulk operations, failures: %s", failures)
+			errs = append(errs, fmt.Errorf("failed to execute bulk operations, failures: %s", failures))
 		}
-
-		return nil
+		return errors.Join(errs...)
 	}
 
 	// keep the order of operations in the batch intact,
@@ -403,4 +404,36 @@ func (b *Batch) withSizeLimit(f func() error) error {
 	}
 
 	return nil
+}
+
+// markChildrenOfTrashed marks the documents a push created deleted whose parent
+// is trashed: a space walk reads a folder's children before it writes them, and
+// a trash of the folder meanwhile only marks the documents the index had then.
+// Their own descendants are marked with them, by path.
+func (b *Batch) markChildrenOfTrashed(created []string) error {
+	parents := make([]string, 0, len(created))
+	for _, id := range created {
+		if parentID := b.parentIDs[id]; parentID != "" {
+			parents = append(parents, parentID)
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+
+	trashed, err := trashedDocuments(context.Background(), b.client, b.index, parents)
+	if err != nil {
+		return fmt.Errorf("failed to look up the parents of the created documents: %w", err)
+	}
+
+	var errs []error
+	for _, id := range created {
+		if !trashed[b.parentIDs[id]] {
+			continue
+		}
+		if err := markDeleted(context.Background(), b.client, b.index, id); err != nil {
+			errs = append(errs, fmt.Errorf("failed to mark the child %s of a trashed folder deleted: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }

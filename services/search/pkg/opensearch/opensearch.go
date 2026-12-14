@@ -45,6 +45,16 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	return resource, nil
 }
 
+// the bulk actions of a write: index replaces a document, create only writes
+// one where there is none
+const (
+	opIndex  = "index"
+	opCreate = "create"
+)
+
+// scriptLang is the language of the scripts that update documents in place
+const scriptLang = "painless"
+
 // refreshWaitFor makes a write return once a search sees it
 const refreshWaitFor = "wait_for"
 
@@ -88,7 +98,7 @@ func writeTrashedStub(ctx context.Context, client *opensearchgoAPI.Client, index
 		DocumentID: id,
 		Body:       bytes.NewReader(body),
 		Params: opensearchgoAPI.IndexParams{
-			OpType:  "create",
+			OpType:  opCreate,
 			Refresh: refreshWaitFor,
 		},
 	})
@@ -99,6 +109,38 @@ func writeTrashedStub(ctx context.Context, client *opensearchgoAPI.Client, index
 		return fmt.Errorf("failed to write the stub of the trashed resource %s: %w", id, err)
 	}
 	return nil
+}
+
+// trashedDocuments returns which of the documents ids are marked deleted, stubs
+// included. It reads through the document API, which sees every write at once.
+func trashedDocuments(ctx context.Context, client *opensearchgoAPI.Client, index string, ids []string) (map[string]bool, error) {
+	body, err := json.Marshal(map[string]any{"ids": ids})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal the ids: %w", err)
+	}
+	resp, err := client.MGet(ctx, opensearchgoAPI.MGetReq{
+		Index:  index,
+		Body:   bytes.NewReader(body),
+		Params: opensearchgoAPI.MGetParams{SourceIncludes: []string{"Deleted"}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the documents: %w", err)
+	}
+
+	trashed := make(map[string]bool, len(resp.Docs))
+	for _, doc := range resp.Docs {
+		if !doc.Found {
+			continue
+		}
+		var source struct {
+			Deleted bool `json:"Deleted"`
+		}
+		if err := json.Unmarshal(doc.Source, &source); err != nil {
+			return nil, fmt.Errorf("failed to read the document %s: %w", doc.ID, err)
+		}
+		trashed[doc.ID] = source.Deleted
+	}
+	return trashed, nil
 }
 
 // deleteDocument deletes the document id, a missing one is no error
@@ -116,6 +158,19 @@ func deleteDocument(ctx context.Context, client *opensearchgoAPI.Client, index s
 	default:
 		return fmt.Errorf("failed to delete the document %s: %w", id, err)
 	}
+}
+
+// markDeleted marks the document id deleted, and the documents below its path
+func markDeleted(ctx context.Context, client *opensearchgoAPI.Client, index string, id string) error {
+	return updateSelfAndDescendants(ctx, client, index, id, func(_ search.Resource) *osu.BodyParamScript {
+		return &osu.BodyParamScript{
+			Source: "ctx._source.Deleted = params.deleted",
+			Lang:   scriptLang,
+			Params: map[string]any{
+				"deleted": true,
+			},
+		}
+	})
 }
 
 func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Client, index string, id string, scriptProvider func(search.Resource) *osu.BodyParamScript) error {

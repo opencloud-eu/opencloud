@@ -116,6 +116,64 @@ var _ = Describe("Batch", func() {
 		})
 	})
 
+	Describe("a child a space walk creates in a folder trashed meanwhile", func() {
+		const indexName = "opencloud-test-batch-trashed-parent"
+
+		var (
+			backend *opensearch.Backend
+			folder  = search.Resource{ID: "1$2!folder", RootID: "1$2!2", ParentID: "1$2!2", Path: "./folder", Type: 2}
+			child   = search.Resource{ID: "1$2!child", RootID: "1$2!2", ParentID: folder.ID, Path: "./folder/child.txt", Type: 1}
+			walk    search.BatchOperator
+		)
+
+		BeforeEach(func() {
+			physical := opensearch.VersionedIndexName(indexName)
+			tc := opensearchtest.NewDefaultTestClient(GinkgoTB(), defaultConfig.Engine.OpenSearch.Client)
+			tc.Require.IndicesReset([]string{physical})
+			deleteIndexOnCleanup(tc, physical)
+
+			var err error
+			backend, err = opensearch.NewBackend(context.Background(), indexName, tc.Client(), log.NopLogger())
+			Expect(err).ToNot(HaveOccurred())
+			walk, err = backend.NewBatch(10)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("is marked deleted when the folder was indexed", func() {
+			Expect(backend.Upsert(folder.ID, folder, search.AnyDocVersion)).To(Succeed())
+			Expect(walk.Upsert(child.ID, child, search.DocVersion{})).To(Succeed())
+
+			Expect(backend.Delete(folder.ID)).To(Succeed())
+			Expect(walk.Push()).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+		})
+
+		It("is marked deleted when the folder is new too", func() {
+			Expect(walk.Upsert(folder.ID, folder, search.DocVersion{})).To(Succeed())
+			Expect(walk.Upsert(child.ID, child, search.DocVersion{})).To(Succeed())
+
+			Expect(backend.Delete(folder.ID)).To(MatchError(search.ErrResourceNotFound))
+			Expect(changedMeanwhile(walk.Push())).To(ConsistOf(folder.ID))
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+		})
+
+		It("stays live in a live folder", func() {
+			Expect(walk.Upsert(folder.ID, folder, search.DocVersion{})).To(Succeed())
+			Expect(walk.Upsert(child.ID, child, search.DocVersion{})).To(Succeed())
+			Expect(walk.Push()).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeFalse())
+		})
+	})
+
 	Describe("Upsert with the version seen", func() {
 		const indexName = "opencloud-test-batch-upsert-version"
 
