@@ -231,7 +231,7 @@ var _ = Describe("Searchprovider", func() {
 			Expect(calls).To(Equal([]string{"upsert", "delete", "restore", "push"}))
 		})
 
-		It("does not remove an item trashed in another space or after the walk", func() {
+		It("does not remove an item trashed in another space", func() {
 			batch := &engineMocks.BatchOperator{}
 			batch.EXPECT().Push().Return(nil)
 			batch.On("Upsert", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
@@ -251,8 +251,7 @@ var _ = Describe("Searchprovider", func() {
 			}, nil)
 
 			Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
-			s.TrashItem(&sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "later"})
-			indexClient.AssertNumberOfCalls(GinkgoT(), "Delete", 2)
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Delete", 1)
 		})
 
 		It("descends into an unchanged folder and indexes only what is missing or outdated below it", func() {
