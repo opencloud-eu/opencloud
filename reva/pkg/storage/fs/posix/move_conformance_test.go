@@ -68,16 +68,21 @@ type moveEnv struct {
 	idCache      *idcache.IDCache
 	historyCache *idcache.IDCache
 	stopNATS     func()
+	spaceGroups  bool
 }
 
 func newMoveEnv() movetest.Env {
+	return startMoveEnv(false)
+}
+
+func startMoveEnv(spaceGroups bool) *moveEnv {
 	root, err := helpers.TempDir("reva-unit-tests-*-root")
 	Expect(err).ToNot(HaveOccurred())
 	owner := &userpb.User{
 		Id:       &userpb.UserId{Idp: "idp", OpaqueId: "25b69780-5f39-43be-a7ac-a9b9e9fe4230", Type: userpb.UserType_USER_TYPE_PRIMARY},
 		Username: "owner",
 	}
-	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner)}
+	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner), spaceGroups: spaceGroups}
 
 	_, js, stop, err := posixhelpers.NewInProcessNATSServer()
 	Expect(err).ToNot(HaveOccurred())
@@ -104,6 +109,7 @@ func (e *moveEnv) start() {
 		"generalspacepath_template":  "projects/{{.SpaceId}}",
 		"watch_fs":                   false,
 		"scan_fs":                    false,
+		"use_space_groups":           e.spaceGroups,
 		"idcache": map[string]any{
 			"cache_store":    "nats-js-kv",
 			"cache_database": "ids",
@@ -112,7 +118,11 @@ func (e *moveEnv) start() {
 	Expect(err).ToNot(HaveOccurred())
 	e.o = o
 	logger := zerolog.Nop()
-	um := &usermapper.NullMapper{}
+	var um usermapper.Mapper = &usermapper.NullMapper{}
+	if e.spaceGroups {
+		um, err = usermapper.NewUnixMapper()
+		Expect(err).ToNot(HaveOccurred())
+	}
 	var lu *lookup.Lookup
 	lu, err = lookup.New(metadata.NewHybridBackend(1024,
 		func(n metadata.MetadataNode) string {

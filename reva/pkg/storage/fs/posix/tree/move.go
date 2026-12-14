@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/pkg/xattr"
@@ -35,6 +36,7 @@ const (
 	opPropagate      = "propagate"
 	opSetAside       = "set-aside"
 	opTrash          = "trash"
+	opSetGroup       = "set-group"
 )
 
 type movedNode struct {
@@ -224,6 +226,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 		}
 		srcMeta := filepath.Join(t.lookup.InternalSpaceRoot(m.srcSpace), lookup.MetadataDir)
 		dstMeta := filepath.Join(t.lookup.InternalSpaceRoot(m.dstSpace), lookup.MetadataDir)
+		setGroup := movetx.Op{Kind: opSetGroup, Space: m.dstSpace, From: m.to, Set: map[string][]byte{}}
 		for _, mn := range nodes {
 			if committed {
 				j.After = append(j.After, movetx.Op{Kind: opStripGrants, Space: m.dstSpace, Node: mn.id})
@@ -244,6 +247,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 				rel, _ := filepath.Rel(srcMeta, f)
 				target := filepath.Join(dstMeta, rel)
 				link := movetx.Op{Kind: opLink, From: f, To: target, Set: missingDirs(target, dstMeta)}
+				setGroup.Set[target] = nil
 				if committed {
 					j.After = append(j.After, link)
 				} else {
@@ -256,6 +260,9 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 			}
 			j.After = append(j.After, movetx.Op{Kind: opForgetMetadata, Space: m.srcSpace, Node: mn.id})
 		}
+		if t.options.UseSpaceGroups {
+			j.After = append(j.After, setGroup)
+		}
 	}
 
 	if m.oldParentID == m.newParentID && !crossSpace {
@@ -267,6 +274,43 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 		)
 	}
 	return j, nil
+}
+
+func (t *Tree) setGroup(op movetx.Op) error {
+	fi, err := os.Stat(t.lookup.InternalSpaceRoot(op.Space))
+	if err != nil {
+		return err
+	}
+	gid := int(fi.Sys().(*syscall.Stat_t).Gid)
+	unscope, err := t.userMapper.ScopeUserByIds(-1, gid)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unscope() }()
+
+	chgrp := func(p string) error {
+		err := ignoreNotExist(os.Lchown(p, -1, gid))
+		if errors.Is(err, fs.ErrPermission) {
+			t.log.Warn().Err(err).Str("path", p).Int("gid", gid).Msg("could not give a moved file the group of its space")
+			return nil
+		}
+		return err
+	}
+	err = filepath.WalkDir(op.From, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return ignoreNotExist(err)
+		}
+		return chgrp(p)
+	})
+	if err != nil {
+		return err
+	}
+	for f := range op.Set {
+		if err := chgrp(f); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sameFile(a, b string) (bool, error) {
@@ -455,6 +499,9 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 			return err
 		}
 		return t.trashbin.MoveAsideToTrash(t.lookup.InternalSpaceRoot(op.Space), op.Node, op.Blob, op.From)
+
+	case opSetGroup:
+		return t.setGroup(op)
 
 	case opPropagate:
 		root, err := t.lookup.NodeFromSpaceID(ctx, op.Space)
