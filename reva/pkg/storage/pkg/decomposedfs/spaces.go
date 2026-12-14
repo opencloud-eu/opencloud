@@ -881,6 +881,21 @@ func (fs *Decomposedfs) DeleteStorageSpace(ctx context.Context, req *provider.De
 		// grant removal: log and continue.
 		// https://github.com/opencloud-eu/opencloud/issues/2985
 		sublog := appctx.GetLogger(ctx).With().Str("spaceid", spaceID).Logger()
+
+		// A grant stored without the type of its space in the context puts the space into the
+		// by-type index of the pseudo type "share" (a share of a file or folder below the root) or
+		// "" (a grant on the root whose request had no space type). Removing the share doesn't
+		// take it out again (see the FIXME in updateIndexes), so take it out here, or the index
+		// keeps pointing at the purged space.
+		// https://github.com/opencloud-eu/reva/issues/1159
+		for _, pseudoType := range []string{spaceTypeShare, ""} {
+			if pseudoType == spaceType {
+				continue
+			}
+			if err := fs.spaceTypeIndex.Remove(pseudoType, spaceID); err != nil {
+				sublog.Error().Err(err).Str("spacetype", pseudoType).Msg("could not remove the space from the by-type index")
+			}
+		}
 		if ownerID, err := n.XattrString(ctx, prefixes.OwnerIDAttr); err != nil {
 			sublog.Error().Err(err).Msg("could not read space owner")
 		} else if ownerID != "" {

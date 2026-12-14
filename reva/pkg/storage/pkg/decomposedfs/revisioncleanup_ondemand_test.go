@@ -19,7 +19,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/opencloud-eu/reva/v3/internal/grpc/services/storageprovider"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/cache"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup"
@@ -259,34 +258,16 @@ var _ = Describe("On-demand revision cleanup", func() {
 			Expect(err).To(MatchError(ContainSubstring("disabled")))
 		})
 
-		// a grant stored without the type of its space in the context adds the space to the
-		// index of the type "share" (on a file or folder below the root) or "" (on the root, e.g.
-		// an updated share whose request has no space type), and purging the space leaves it
-		// there: https://github.com/opencloud-eu/reva/issues/1159
-		DescribeTable("leave out the spaces of the indexes that keep the spaces that were purged",
-			func(indexType string, onRoot bool) {
+		// a grant stored without the type of its space in the context adds the space to the index
+		// of the type "share" (on a file or folder below the root) or "" (on the root, e.g. an
+		// updated share whose request has no space type), and spaces purged before
+		// https://github.com/opencloud-eu/reva/issues/1159 was fixed are still in these indexes
+		DescribeTable("leave out the spaces purged before that are still in the indexes of the pseudo types",
+			func(indexType string) {
 				id, err := env.CreateTestStorageSpace(storagespace.TypeProject, nil)
 				Expect(err).ToNot(HaveOccurred())
 				purgedID := id.SpaceId
-				// the grant the test helper adds to the root puts the space into the "share" index,
-				// take it out, so that only the grant below puts it into an index other than its own
-				index := spaceidindex.New(filepath.Join(env.Root, lookup.IndexesDir), "by-type")
-				Expect(index.Remove("share", purgedID)).To(Succeed())
 				spaceRef := &provider.StorageSpaceId{OpaqueId: storagespace.FormatResourceID(id)}
-				ctx, granted := env.Ctx, &provider.Reference{ResourceId: id}
-				if onRoot {
-					ctx = storageprovider.WithSpaceType(env.Ctx, indexType)
-				} else {
-					f, err := env.CreateTestFile("shared", "shared-blobid", purgedID, purgedID, 10)
-					Expect(err).ToNot(HaveOccurred())
-					granted = &provider.Reference{ResourceId: &provider.ResourceId{SpaceId: purgedID, OpaqueId: f.ID}}
-				}
-				Expect(env.Fs.AddGrant(ctx, granted, &provider.Grant{
-					Grantee:     &provider.Grantee{Type: provider.GranteeType_GRANTEE_TYPE_USER, Id: &provider.Grantee_UserId{UserId: env.Users[1].GetId()}},
-					Permissions: &provider.ResourcePermissions{Stat: true},
-				})).To(Succeed())
-				Expect(index.Load(indexType)).To(HaveKey(purgedID))
-
 				Expect(env.Fs.DeleteStorageSpace(env.Ctx, &provider.DeleteStorageSpaceRequest{Id: spaceRef})).Error().ToNot(HaveOccurred())
 				// the user who purges has the permission to delete all spaces
 				env.PermissionsClient.On("CheckPermission", mock.Anything, mock.Anything, mock.Anything).Return(
@@ -295,6 +276,9 @@ var _ = Describe("On-demand revision cleanup", func() {
 					Id:     spaceRef,
 					Opaque: &typesv1beta1.Opaque{Map: map[string]*typesv1beta1.OpaqueEntry{"purge": {Decoder: "plain", Value: []byte("true")}}},
 				})).Error().ToNot(HaveOccurred())
+				// the entry an installation still has when the space was purged before the fix
+				index := spaceidindex.New(filepath.Join(env.Root, lookup.IndexesDir), "by-type")
+				Expect(index.Add(indexType, purgedID, "../../../spaces/"+purgedID)).To(Succeed())
 
 				Expect(env.Fs.CleanupRevisionsUnchecked(toolCtx, revisioncleanup.Request{All: true, Strategy: "0"}, collect)).To(Succeed())
 
@@ -304,8 +288,8 @@ var _ = Describe("On-demand revision cleanup", func() {
 				}
 				Expect(revisionCount(file1)).To(BeZero())
 			},
-			Entry("share, for a grant on a file below the root", "share", false),
-			Entry("the empty type, for a grant on the root", "", true),
+			Entry("share", "share"),
+			Entry("the empty type", ""),
 		)
 
 		It("report a space that can't be found, and clean up the others", func() {
