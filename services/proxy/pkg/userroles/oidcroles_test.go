@@ -178,6 +178,10 @@ func TestExtractRolesTenantPlaceholder(t *testing.T) {
 		"organization": {
 			"school-a": {"resource_access": {"opencloud": {"roles": ["admin"]}}},
 			"school-b": {"resource_access": {"opencloud": {"roles": ["superadmin"]}}}
+		},
+		"literal": {
+			"roles.{tenant}": ["user"],
+			"org-{tenant}": {"roles": ["user"]}
 		}
 	}`), &claims); err != nil {
 		t.Fatal(err)
@@ -194,6 +198,8 @@ func TestExtractRolesTenantPlaceholder(t *testing.T) {
 		{name: "tenant claim is a path", rolesClaim: "organization.{tenant}.resource_access.opencloud.roles", tenantClaim: "org.tenant", want: []string{"admin"}},
 		{name: "no placeholder ignores the tenant claim", rolesClaim: "organization.school-b.resource_access.opencloud.roles", tenantClaim: "tenant", want: []string{"superadmin"}},
 		{name: "no tenant claim configured", rolesClaim: "organization.{tenant}.resource_access.opencloud.roles", wantErr: true},
+		{name: "escaped placeholder stays literal", rolesClaim: "literal.roles\\.{tenant}", tenantClaim: "tenant", want: []string{"user"}},
+		{name: "placeholder inside a segment stays literal", rolesClaim: "literal.org-{tenant}.roles", tenantClaim: "tenant", want: []string{"user"}},
 		{name: "tenant claim missing in token", rolesClaim: "organization.{tenant}.resource_access.opencloud.roles", tenantClaim: "missing", wantErr: true},
 	}
 	for _, tc := range tests {

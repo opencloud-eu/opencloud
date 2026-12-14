@@ -34,8 +34,9 @@ func NewOIDCRoleAssigner(opts ...Option) UserRoleAssigner {
 
 // extractRoles reads the roles from the claims. A path segment that equals
 // config.RoleClaimTenantPlaceholder is replaced with the value of the tenant
-// claim before the path is walked. The account resolver has verified that
-// value against the tenant of the user before roles are assigned.
+// claim before the path is walked. The account resolver verifies the tenant
+// claim against the tenant of the user before roles are assigned; reading it
+// here fails, and no roles are assigned, if it cannot be read.
 func extractRoles(rolesClaim, tenantClaim string, claims map[string]any) (map[string]struct{}, error) {
 
 	claimRoles := map[string]struct{}{}
@@ -55,7 +56,10 @@ func extractRoles(rolesClaim, tenantClaim string, claims map[string]any) (map[st
 			return nil, fmt.Errorf("the roles claim contains %s, but no tenant claim is configured", config.RoleClaimTenantPlaceholder)
 		}
 		tenant, err := oidc.ReadStringClaim(tenantClaim, claims)
-		if err != nil || tenant == "" {
+		if err != nil {
+			return nil, fmt.Errorf("no tenant in user claims: %w", err)
+		}
+		if tenant == "" {
 			return nil, errors.New("no tenant in user claims")
 		}
 		segments[i] = tenant

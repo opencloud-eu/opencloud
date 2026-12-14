@@ -293,6 +293,27 @@ The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The
   claim_value: opencloudcloudGuest
 ```
 
+### Roles per Tenant
+
+In a multi-tenant instance, the roles of a user can depend on the tenant the user signed in with.
+Some identity providers nest them under the tenant, Keycloak for example puts the roles of
+organization groups under the organization alias. For such a claim, the path in
+`PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM` can contain the segment `{tenant}`, which is replaced with the
+value of the tenant claim configured in `PROXY_TENANT_OIDC_CLAIM`:
+
+```yaml
+role_assignment:
+    driver: oidc
+    oidc_role_mapper:
+        role_claim: organization.{tenant}.resource_access.opencloud.roles
+```
+
+With a tenant claim value of `school-a`, the roles are read from
+`organization.school-a.resource_access.opencloud.roles`. Only a whole path segment is replaced:
+`org-{tenant}` or an escaped `\.{tenant}` is read literally. The proxy refuses to start if the roles
+claim contains `{tenant}` but `PROXY_TENANT_OIDC_CLAIM` is not set. If the tenant claim is missing in
+the token of a user, no roles are assigned to that user.
+
 ## Recommendations for Production Deployments
 
 In a production deployment, you want to have basic authentication (`PROXY_ENABLE_BASIC_AUTH`) disabled which is the default state. You also want to setup a firewall to only allow requests to the proxy service or the reverse proxy if you have one. Requests to the other services should be blocked by the firewall.

@@ -148,6 +148,8 @@ func TestValidateRoleClaimTenantPlaceholder(t *testing.T) {
 		{name: "placeholder with tenant claim", driver: "oidc", roleClaim: "organization.{tenant}.roles", tenantClaim: "tenant"},
 		{name: "placeholder without tenant claim", driver: "oidc", roleClaim: "organization.{tenant}.roles", wantErr: true},
 		{name: "no placeholder", driver: "oidc", roleClaim: "roles"},
+		{name: "escaped placeholder", driver: "oidc", roleClaim: "organization\\.{tenant}.roles"},
+		{name: "placeholder inside a segment", driver: "oidc", roleClaim: "organization.org-{tenant}.roles"},
 		{name: "default driver", driver: "default", roleClaim: "organization.{tenant}.roles"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
