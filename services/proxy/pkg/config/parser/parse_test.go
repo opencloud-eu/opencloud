@@ -137,6 +137,34 @@ func TestValidateOIDCAudiences(t *testing.T) {
 	}
 }
 
+func TestValidateRoleClaimTenantPlaceholder(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		driver      string
+		roleClaim   string
+		tenantClaim string
+		wantErr     bool
+	}{
+		{name: "placeholder with tenant claim", driver: "oidc", roleClaim: "organization.{tenant}.roles", tenantClaim: "tenant"},
+		{name: "placeholder without tenant claim", driver: "oidc", roleClaim: "organization.{tenant}.roles", wantErr: true},
+		{name: "no placeholder", driver: "oidc", roleClaim: "roles"},
+		{name: "default driver", driver: "default", roleClaim: "organization.{tenant}.roles"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validProxyConfig()
+			cfg.RoleAssignment.Driver = tt.driver
+			cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = tt.roleClaim
+			cfg.TenantOIDCClaim = tt.tenantClaim
+			err := parser.Validate(cfg)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "PROXY_TENANT_OIDC_CLAIM")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func validProxyConfig() *config.Config {
 	cfg := defaults.FullDefaultConfig()
 	cfg.MachineAuthAPIKey = "test-machine-key"
