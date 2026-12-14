@@ -34,6 +34,12 @@
 - test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
 - test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
+### 📦️ Dependencies
+
+- chore(deps): bump golang.org/x/image from 0.47.0 to 0.48.0 [[#4179](https://github.com/opencloud-eu/opencloud/pull/4179)]
+- build(deps-dev): bump postcss-preset-env from 11.2.0 to 11.6.3 in /services/idp [[#4220](https://github.com/opencloud-eu/opencloud/pull/4220)]
+- chore(deps): bump splitbrain/php-archive from 1.6.0 to 1.6.1 in /vendor-bin/behat [[#4320](https://github.com/opencloud-eu/opencloud/pull/4320)]
+
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
