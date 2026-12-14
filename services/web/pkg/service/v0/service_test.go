@@ -2,6 +2,9 @@ package svc
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -55,4 +58,68 @@ func TestCurrentAnnouncement(t *testing.T) {
 		s := storeReturning(t, `{"enabled":true,"bannerText":"hi","infoText":"info"}`)
 		require.Equal(t, &config.Announcement{BannerText: "hi", InfoText: "info"}, newWeb(s).currentAnnouncement(context.Background()))
 	})
+}
+
+func TestConfigETag(t *testing.T) {
+	web := Web{
+		logger: log.NopLogger(),
+		config: &config.Config{Web: config.Web{
+			ThemeServer: "https://localhost:9200",
+			ThemePath:   "/themes/opencloud/theme.json",
+			Config:      config.WebConfig{Server: "https://localhost:9200"},
+		}},
+	}
+	get := func(ifNoneMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/config.json", nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		resp := httptest.NewRecorder()
+		web.Config(resp, req)
+		return resp
+	}
+
+	first := get("")
+	require.Equal(t, http.StatusOK, first.Code)
+	etag := first.Header().Get("ETag")
+	require.True(t, strings.HasPrefix(etag, `W/"`), etag)
+	require.NotEmpty(t, first.Body.Bytes())
+
+	t.Run("answers an unchanged config with 304", func(t *testing.T) {
+		resp := get(etag)
+		require.Equal(t, http.StatusNotModified, resp.Code)
+		require.Empty(t, resp.Body.Bytes())
+		require.Equal(t, etag, resp.Header().Get("ETag"))
+	})
+
+	t.Run("sends the config for another ETag", func(t *testing.T) {
+		resp := get(`W/"something-else"`)
+		require.Equal(t, http.StatusOK, resp.Code)
+		require.Equal(t, first.Body.Bytes(), resp.Body.Bytes())
+	})
+
+	t.Run("changes the ETag with the config", func(t *testing.T) {
+		web.config.Web.Config.Options.DisableFeedbackLink = true
+		defer func() { web.config.Web.Config.Options.DisableFeedbackLink = false }()
+		resp := get(etag)
+		require.Equal(t, http.StatusOK, resp.Code)
+		require.NotEqual(t, etag, resp.Header().Get("ETag"))
+	})
+}
+
+func TestETagMatches(t *testing.T) {
+	const etag = `W/"abc"`
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"", false},
+		{`W/"abc"`, true},
+		{`"abc"`, true},
+		{`"other", W/"abc"`, true},
+		{"*", true},
+		{`W/"abcd"`, false},
+	} {
+		require.Equal(t, tc.want, etagMatches(tc.header, etag), tc.header)
+	}
 }
