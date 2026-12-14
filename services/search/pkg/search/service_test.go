@@ -184,6 +184,53 @@ var _ = Describe("Searchprovider", func() {
 			Expect(calls).To(Equal([]string{"upsert", "delete", "push", "delete"}))
 		})
 
+		It("does not remove an item again that was restored during the walk", func() {
+			trashed := &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "trashed"}
+			var calls []string
+			batch := &engineMocks.BatchOperator{}
+			batch.EXPECT().Push().RunAndReturn(func() error {
+				calls = append(calls, "push")
+				return nil
+			})
+			batch.On("Upsert", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+				calls = append(calls, "upsert")
+				s.TrashItem(trashed)
+				s.RestoreItem(&sprovider.Reference{ResourceId: trashed})
+			}).Return(nil)
+			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+			indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+			indexClient.On("Delete", "storageid$spaceid!trashed").Run(func(mock.Arguments) {
+				calls = append(calls, "delete")
+			}).Return(search.ErrResourceNotFound)
+			indexClient.On("Restore", "storageid$spaceid!trashed").Run(func(mock.Arguments) {
+				calls = append(calls, "restore")
+			}).Return(search.ErrResourceNotFound)
+			gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+				Status: status.NewOK(context.Background()),
+				User:   user,
+			}, nil)
+			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+				return req.GetRef().GetResourceId().GetOpaqueId() == trashed.GetOpaqueId()
+			})).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   &sprovider.ResourceInfo{Id: trashed, Path: "trashed", Mtime: ri.Mtime},
+			}, nil)
+			gatewayClient.On("GetPath", mock.Anything, mock.MatchedBy(func(req *sprovider.GetPathRequest) bool {
+				return req.GetResourceId().GetOpaqueId() == trashed.GetOpaqueId()
+			})).Return(&sprovider.GetPathResponse{
+				Status: status.NewOK(context.Background()),
+				Path:   "trashed",
+			}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   ri,
+			}, nil)
+
+			Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+			Expect(calls).To(Equal([]string{"upsert", "delete", "restore", "push"}))
+		})
+
 		It("does not remove an item trashed in another space or after the walk", func() {
 			batch := &engineMocks.BatchOperator{}
 			batch.EXPECT().Push().Return(nil)
