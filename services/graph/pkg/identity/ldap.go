@@ -26,11 +26,13 @@ import (
 )
 
 const (
-	givenNameAttribute  = "givenname"
-	surNameAttribute    = "sn"
-	identitiesAttribute = "openCloudExternalIdentity"
-	lastSignAttribute   = "openCloudLastSignInTimestamp"
-	ldapDateFormat      = "20060102150405Z0700"
+	givenNameAttribute   = "givenname"
+	surNameAttribute     = "sn"
+	identitiesAttribute  = "openCloudExternalIdentity"
+	lastSignAttribute    = "openCloudLastSignInTimestamp"
+	objectClassAttribute = "objectClass"
+	topObjectClass       = "top"
+	ldapDateFormat       = "20060102150405Z0700"
 )
 
 // DisableUserMechanismType is used instead of directly using the string values from the configuration.
@@ -1310,8 +1312,8 @@ func (i *LDAP) CreateLDAPGroupByDN(dn string) error {
 	ar := ldap.NewAddRequest(dn, nil)
 
 	attrs := map[string][]string{
-		"objectClass": {"groupOfNames", "top"},
-		"member":      {""},
+		objectClassAttribute: {i.groupObjectClass, topObjectClass},
+		"member":             {""},
 	}
 
 	for attrType, values := range attrs {
