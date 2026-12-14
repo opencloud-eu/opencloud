@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -173,5 +175,61 @@ func (p *MultiHostReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 			p.logger.Warn().Err(err).Msg("could not enable full duplex for proxied requests")
 		})
 	}
-	p.ReverseProxy.ServeHTTP(w, r)
+	p.ReverseProxy.ServeHTTP(&keepHeadersWriter{ResponseWriter: w, before: w.Header().Clone()}, r)
+}
+
+// keepHeadersWriter puts the headers that were set before the reverse proxy,
+// e.g. by the Security middleware, back on the final response after an
+// informational (1xx) response of the backend, such as 100 Continue:
+// httputil.ReverseProxy forwards it and then clears all headers of the
+// ResponseWriter. See https://github.com/opencloud-eu/opencloud/issues/4284
+type keepHeadersWriter struct {
+	http.ResponseWriter
+
+	before        http.Header
+	informational bool
+}
+
+func (w *keepHeadersWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		w.informational = true
+	} else {
+		w.restore()
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Hijack puts the headers back before the connection is taken over: for 101
+// Switching Protocols, httputil.ReverseProxy writes the headers itself on the
+// hijacked connection, without calling WriteHeader.
+func (w *keepHeadersWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.restore()
+	return http.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+// Unwrap lets http.ResponseController reach the ResponseWriter, e.g. to flush
+// or to hijack the connection for 101 Switching Protocols.
+func (w *keepHeadersWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// restore puts the headers set before the reverse proxy back after an
+// informational response, in the same order as without it: first the headers
+// set before the reverse proxy, then the backend's.
+func (w *keepHeadersWriter) restore() {
+	if !w.informational {
+		return
+	}
+	h := w.Header()
+	for name, values := range w.before {
+		h[name] = append(slices.Clone(values), h[name]...)
+	}
+	w.informational = false
+}
+
+// isInformational tells whether code is the status of an informational
+// response, one that is followed by the final response. 101 Switching
+// Protocols is the final response of its request.
+func isInformational(code int) bool {
+	return code >= 100 && code < 200 && code != http.StatusSwitchingProtocols
 }
