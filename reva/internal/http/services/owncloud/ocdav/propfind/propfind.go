@@ -1444,7 +1444,7 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 							appendToOK(prop.Escaped("oc:public-link-share-owner", u.Username))
 						} else {
 							u, _ := ctxpkg.ContextGetUser(ctx)
-							sublog.Error().Interface("share", ls).Interface("user", u).Msg("the current user in the context should be the owner of a public link share")
+							sublog.Error().Str("share_id", ls.GetId().GetOpaqueId()).Interface("user", u).Msg("the current user in the context should be the owner of a public link share")
 							appendToNotFound(prop.NotFound("oc:public-link-share-owner"))
 						}
 					} else {
