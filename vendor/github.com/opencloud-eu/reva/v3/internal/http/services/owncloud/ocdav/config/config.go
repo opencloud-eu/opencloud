@@ -33,7 +33,12 @@ type Config struct {
 
 	NameValidation NameValidation `mapstructure:"validation"`
 
-	// SharedSecret used to sign the 'oc:download' URLs
+	// JWTSecret is the master secret the rotating keys that sign the 'oc:downloadURL' URLs are derived from.
+	// Defaults to the shared jwt_secret.
+	JWTSecret string `mapstructure:"jwt_secret"`
+
+	// URLSigningSharedSecret is a static secret to sign the 'oc:downloadURL' URLs.
+	// Only used when no JWTSecret is available. Superseded by the keys derived from the JWTSecret.
 	URLSigningSharedSecret string `mapstructure:"url_signing_shared_secret"`
 
 	MachineAuthAPIKey string `mapstructure:"machine_auth_apikey"`
@@ -51,6 +56,7 @@ type NameValidation struct {
 func (c *Config) Init() {
 	// note: default c.Prefix is an empty string
 	c.GatewaySvc = sharedconf.GetGatewaySVC(c.GatewaySvc)
+	c.JWTSecret = sharedconf.GetJWTSecret(c.JWTSecret)
 
 	if c.Version == "" {
 		c.Version = "10.0.11.5"

@@ -208,7 +208,12 @@ func GetResource(ctx context.Context, ref *storageprovider.Reference, gwc gatewa
 	return res.GetInfo(), nil
 }
 
-// CheckPermission checks if the user role contains the given permission
+// CheckPermission checks whether the user in the context has the given
+// permission. It returns true if the permission is granted, and false if it
+// is denied. If the permission service can't give an answer, because it can't
+// be reached or answers with another status than OK or PERMISSION_DENIED, it
+// returns an error: the caller can't tell whether the user has the
+// permission, and must not act as if it was denied.
 func CheckPermission(ctx context.Context, perm string, gwc gateway.GatewayAPIClient) (bool, error) {
 	user := ctxpkg.ContextMustGetUser(ctx)
 	resp, err := gwc.CheckPermission(ctx, &permissions.CheckPermissionRequest{
@@ -219,7 +224,17 @@ func CheckPermission(ctx context.Context, perm string, gwc gateway.GatewayAPICli
 		},
 		Permission: perm,
 	})
-	return resp.GetStatus().GetCode() == rpc.Code_CODE_OK, err
+	if err != nil {
+		return false, err
+	}
+	switch code := resp.GetStatus().GetCode(); code {
+	case rpc.Code_CODE_OK:
+		return true, nil
+	case rpc.Code_CODE_PERMISSION_DENIED:
+		return false, nil
+	default:
+		return false, fmt.Errorf("permission check for %q failed with status %s: %s", perm, code, resp.GetStatus().GetMessage())
+	}
 }
 
 // IsStatusCodeError returns true if `err` was caused because of status code `code`
