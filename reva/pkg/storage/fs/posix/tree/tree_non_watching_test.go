@@ -355,4 +355,51 @@ var _ = Describe("Non-watching tree", func() {
 			Expect(string(treeSize)).To(Equal("1010"))
 		})
 	})
+
+	// The watcher assimilates a moved item under the item's metadata lock. Without that lock,
+	// it could see the item at its new path before the id cache and the attributes know it, and
+	// publish events for a change outside of OpenCloud: https://github.com/opencloud-eu/reva/issues/1161
+	Describe("Move", func() {
+		lookupNode := func(path string) *node.Node {
+			n, err := non_watching_env.Lookup.NodeFromResource(non_watching_env.Ctx, &provider.Reference{
+				ResourceId: non_watching_env.SpaceRootRes,
+				Path:       subtree + path,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			return n
+		}
+
+		It("renames only while it holds the metadata lock of the node", func() {
+			Expect(non_watching_env.Tree.TouchFile(non_watching_env.Ctx, lookupNode("/file"), false, "")).To(Succeed())
+			oldNode, newNode := lookupNode("/file"), lookupNode("/renamed")
+
+			// hold the lock like a running assimilation of the node
+			unlock, err := non_watching_env.Lookup.MetadataBackend().Lock(lookupNode("/file"))
+			Expect(err).ToNot(HaveOccurred())
+			moved := make(chan error, 1)
+			go func() {
+				moved <- non_watching_env.Tree.Move(non_watching_env.Ctx, oldNode, newNode)
+			}()
+
+			Consistently(func() error {
+				_, err := os.Stat(filepath.Join(root, "file"))
+				return err
+			}, 500*time.Millisecond).Should(Succeed())
+			Expect(filepath.Join(root, "renamed")).ToNot(BeAnExistingFile())
+
+			Expect(unlock()).To(Succeed())
+			Eventually(moved).Should(Receive(Not(HaveOccurred())))
+
+			// the next holder of the lock finds the move done
+			renamed := lookupNode("/renamed")
+			Expect(renamed.Exists).To(BeTrue())
+			Expect(renamed.ID).To(Equal(oldNode.ID))
+			name, err := xattr.Get(filepath.Join(root, "renamed"), prefixes.NameAttr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(name)).To(Equal("renamed"))
+			cached, err := non_watching_env.Lookup.GetCachedID(non_watching_env.Ctx, oldNode.SpaceID, oldNode.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cached).To(Equal(filepath.Join(root, "renamed")))
+		})
+	})
 })

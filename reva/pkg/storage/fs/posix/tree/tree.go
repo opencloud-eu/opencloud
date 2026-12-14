@@ -518,6 +518,20 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		newNode.ID = oldNode.ID
 	}
 
+	// The watcher assimilates the moved item under its metadata lock. Hold the lock until the id
+	// cache and the attributes know the new path: the assimilation then finds the move done,
+	// instead of taking it for a change outside of OpenCloud and publishing events of its own.
+	unlock, err := t.lookup.MetadataBackend().Lock(newNode)
+	if err != nil {
+		return errors.Wrap(err, "posixfs: could not lock the node to move")
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_ = unlock()
+		}
+	}()
+
 	_, subspan := tracer.Start(ctx, "os.Rename")
 	// rename node
 	err = os.Rename(
@@ -546,6 +560,10 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	attribs.SetString(prefixes.NameAttr, newNode.Name)
 	if err := newNode.SetXattrsWithContext(ctx, attribs); err != nil {
 		return errors.Wrap(err, "posixfs: could not update node attributes")
+	}
+	locked = false
+	if err := unlock(); err != nil {
+		return errors.Wrap(err, "posixfs: could not unlock the moved node")
 	}
 
 	subspan.End()
