@@ -393,7 +393,11 @@ func changesOnDisk(async bool) func() {
 				})
 				g.Expect(err).ToNot(HaveOccurred())
 				g.Expect(n.Exists).To(BeTrue())
-				g.Expect(fsEnv.Lookup.CurrentPath(n.SpaceID, n.ID)).To(BeAnExistingFile())
+				// wait for the content, not only the file: '.CURRENT' is created before the
+				// content is copied into it, and nextRevisionKey goes by its mtime
+				b, err := os.ReadFile(fsEnv.Lookup.CurrentPath(n.SpaceID, n.ID))
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(string(b)).To(Equal("v1"))
 			}).WithTimeout(15 * time.Second).ProbeEvery(100 * time.Millisecond).Should(Succeed())
 		})
 
