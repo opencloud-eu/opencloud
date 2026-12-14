@@ -30,7 +30,7 @@ func TestInitMuxValidatesRedirectURI(t *testing.T) {
 
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
-	registry, err := clients.NewRegistry(context.Background(), nil, "", false, 0, logger)
+	registry, err := clients.NewRegistry(context.Background(), nil, "", false, 0, nil, logger)
 	g.Expect(err).ToNot(gomega.HaveOccurred())
 	g.Expect(registry.Register(&clients.ClientRegistration{
 		ID:           "web",
