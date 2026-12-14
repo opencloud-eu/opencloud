@@ -49,7 +49,7 @@ var _ = Describe("Location geohash sibling", func() {
 			ID:       "x",
 			Document: content.Document{Name: "team.jpg", Location: &libregraph.GeoCoordinates{Longitude: &lon, Latitude: &lat}},
 		}
-		Expect(eng.Upsert(r.ID, r)).To(Succeed())
+		Expect(eng.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 	})
 
 	It("indexes one depth-tagged term per precision", func() {

@@ -82,10 +82,10 @@ func (e *RecoveringEngine) Optimize(ctx context.Context) (err error) {
 
 // Upsert guards the engine level mutations as well: the backend builds its own
 // batch internally, which is not wrapped by recoveringBatch
-func (e *RecoveringEngine) Upsert(id string, r Resource) (err error) {
+func (e *RecoveringEngine) Upsert(id string, r Resource, seen DocVersion) (err error) {
 	defer recoverPanic(e.log, e.panics, "Upsert", &err)
 
-	return e.next.Upsert(id, r)
+	return e.next.Upsert(id, r, seen)
 }
 
 // Move delegates to the wrapped Engine and converts a panic into an error.
@@ -124,7 +124,7 @@ func (e *RecoveringEngine) PurgeSpace(rootID string) (err error) {
 }
 
 // Get delegates to the wrapped Engine and converts a panic into an error.
-func (e *RecoveringEngine) Get(ctx context.Context, id string) (r *Resource, err error) {
+func (e *RecoveringEngine) Get(ctx context.Context, id string) (r *Resource, v DocVersion, err error) {
 	defer recoverPanic(e.log, e.panics, "Get", &err)
 
 	return e.next.Get(ctx, id)
@@ -171,10 +171,10 @@ type recoveringBatch struct {
 	panics *prometheus.CounterVec
 }
 
-func (b *recoveringBatch) Upsert(id string, r Resource) (err error) {
+func (b *recoveringBatch) Upsert(id string, r Resource, seen DocVersion) (err error) {
 	defer recoverPanic(b.log, b.panics, "Batch.Upsert", &err)
 
-	return b.next.Upsert(id, r)
+	return b.next.Upsert(id, r, seen)
 }
 
 func (b *recoveringBatch) Move(id string, parentID string, targetPath string) (err error) {

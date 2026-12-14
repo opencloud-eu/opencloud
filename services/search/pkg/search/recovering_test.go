@@ -134,11 +134,11 @@ func TestRecoveringEngineSearchReloadFailure(t *testing.T) {
 
 func TestRecoveringEngineUpsertRecoversPanic(t *testing.T) {
 	engine := mocks.NewEngine(t)
-	engine.EXPECT().Upsert(mock.Anything, mock.Anything).Run(func(string, search.Resource) {
+	engine.EXPECT().Upsert(mock.Anything, mock.Anything, mock.Anything).Run(func(string, search.Resource, search.DocVersion) {
 		panic("assignment to entry in nil map")
 	})
 
-	err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).Upsert("id", search.Resource{})
+	err := search.NewRecoveringEngine(engine, log.NopLogger(), newTestMetrics()).Upsert("id", search.Resource{}, search.AnyDocVersion)
 	if err == nil {
 		t.Fatal("expected an error, got nil")
 	}
@@ -149,7 +149,7 @@ func TestRecoveringEngineUpsertRecoversPanic(t *testing.T) {
 
 func TestRecoveringEngineUpsertPanicIsCounted(t *testing.T) {
 	engine := mocks.NewEngine(t)
-	engine.EXPECT().Upsert(mock.Anything, mock.Anything).Run(func(string, search.Resource) {
+	engine.EXPECT().Upsert(mock.Anything, mock.Anything, mock.Anything).Run(func(string, search.Resource, search.DocVersion) {
 		panic("assignment to entry in nil map")
 	})
 
@@ -160,7 +160,7 @@ func TestRecoveringEngineUpsertPanicIsCounted(t *testing.T) {
 		t.Errorf("expected no counted panic before a panic, got %v", got)
 	}
 
-	if err := recovering.Upsert("id", search.Resource{}); err == nil {
+	if err := recovering.Upsert("id", search.Resource{}, search.AnyDocVersion); err == nil {
 		t.Fatal("expected an error, got nil")
 	}
 	if got := panicCount(t, m, "Upsert"); got != 1 {
@@ -289,7 +289,7 @@ func TestRecoveringBatchPushPassThrough(t *testing.T) {
 
 func TestRecoveringBatchUpsertRecoversPanic(t *testing.T) {
 	batch := mocks.NewBatchOperator(t)
-	batch.EXPECT().Upsert(mock.Anything, mock.Anything).Run(func(string, search.Resource) {
+	batch.EXPECT().Upsert(mock.Anything, mock.Anything, mock.Anything).Run(func(string, search.Resource, search.DocVersion) {
 		panic("assignment to entry in nil map")
 	})
 
@@ -303,7 +303,7 @@ func TestRecoveringBatchUpsertRecoversPanic(t *testing.T) {
 		t.Fatalf("expected no error, got %v", err)
 	}
 
-	err = got.Upsert("id", search.Resource{})
+	err = got.Upsert("id", search.Resource{}, search.AnyDocVersion)
 	if err == nil {
 		t.Fatal("expected an error, got nil")
 	}
@@ -317,7 +317,7 @@ func TestRecoveringBatchUpsertRecoversPanic(t *testing.T) {
 
 func TestRecoveringBatchUpsertPassThrough(t *testing.T) {
 	batch := mocks.NewBatchOperator(t)
-	batch.EXPECT().Upsert(mock.Anything, mock.Anything).Return(nil)
+	batch.EXPECT().Upsert(mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	engine := mocks.NewEngine(t)
 	engine.EXPECT().NewBatch(mock.Anything).Return(batch, nil)
@@ -327,7 +327,7 @@ func TestRecoveringBatchUpsertPassThrough(t *testing.T) {
 		t.Fatalf("expected no error, got %v", err)
 	}
 
-	if err := got.Upsert("id", search.Resource{}); err != nil {
+	if err := got.Upsert("id", search.Resource{}, search.AnyDocVersion); err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
 }

@@ -81,7 +81,7 @@ var _ = Describe("Backend", func() {
 				keep("1$2!5", "./.space/readme.md", "readme.md"),
 				keep("1$2!6", "./child.pdf", "child.pdf"),
 			} {
-				Expect(backend.Upsert(r.ID, r)).To(Succeed())
+				Expect(backend.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			}
 			template, err := search.ParseQueryTemplate(defaults.DefaultConfig().QueryTemplate)
 			Expect(err).ToNot(HaveOccurred())
@@ -119,7 +119,7 @@ var _ = Describe("Backend", func() {
 
 		It("upserts a full document", func() {
 			document := opensearchtest.Testdata.Resources.File
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
 			tc.Require.IndicesCount([]string{opensearch.VersionedIndexName(indexName)}, nil, 1)
 		})
@@ -129,7 +129,7 @@ var _ = Describe("Backend", func() {
 			document := opensearchtest.Testdata.Resources.File
 			document.ID = "1$1!4"
 			document.Mtime = nil
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
 			tc.Require.IndicesCount([]string{opensearch.VersionedIndexName(indexName)}, nil, 1)
 		})
@@ -156,9 +156,9 @@ var _ = Describe("Backend", func() {
 			mtime := time.Unix(1700000000, 123456789).UTC()
 			document := opensearchtest.Testdata.Resources.File
 			document.Mtime = &mtime
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
-			r, err := backend.Get(context.Background(), document.ID)
+			r, _, err := backend.Get(context.Background(), document.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.ID).To(Equal(document.ID))
 			Expect(r.Mtime).ToNot(BeNil())
@@ -168,16 +168,44 @@ var _ = Describe("Backend", func() {
 		It("returns a trashed resource", func() {
 			document := opensearchtest.Testdata.Resources.File
 			document.Deleted = true
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
-			r, err := backend.Get(context.Background(), document.ID)
+			r, _, err := backend.Get(context.Background(), document.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Deleted).To(BeTrue())
 		})
 
 		It("fails with ErrResourceNotFound for an unknown id", func() {
-			_, err := backend.Get(context.Background(), "1$2!unknown")
+			_, _, err := backend.Get(context.Background(), "1$2!unknown")
 			Expect(err).To(MatchError(search.ErrResourceNotFound))
+		})
+
+		It("returns a write no refresh has made searchable yet, with its version", func() {
+			physical := opensearch.VersionedIndexName(indexName)
+			tc := opensearchtest.NewDefaultTestClient(GinkgoTB(), defaultConfig.Engine.OpenSearch.Client)
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"refresh_interval":"-1"}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			write := func(name string) {
+				_, err := tc.Client().Index(context.Background(), opensearchgoAPI.IndexReq{
+					Index:      physical,
+					DocumentID: "1$2!3",
+					Body:       strings.NewReader(`{"ID":"1$2!3","RootID":"1$2!2","Path":"./` + name + `","Name":"` + name + `"}`),
+				})
+				Expect(err).ToNot(HaveOccurred())
+			}
+			write("first")
+			_, first, err := backend.Get(context.Background(), "1$2!3")
+			Expect(err).ToNot(HaveOccurred())
+
+			write("second")
+			r, second, err := backend.Get(context.Background(), "1$2!3")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Name).To(Equal("second"))
+			Expect(second.SeqNo).To(BeNumerically(">", first.SeqNo))
 		})
 	})
 
@@ -210,14 +238,14 @@ var _ = Describe("Backend", func() {
 			document := opensearchtest.Testdata.Resources.File
 			document.Content = "quarterly report"
 			document.Tags = []string{"alpha"}
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
 			Expect(backend.Update(context.Background(), document.ID, search.MetadataUpdate{
 				Tags:      []string{"Beta"},
 				Favorites: []string{"user-1"},
 			})).To(Succeed())
 
-			r, err := backend.Get(context.Background(), document.ID)
+			r, _, err := backend.Get(context.Background(), document.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Tags).To(Equal([]string{"Beta"}))
 			Expect(r.Favorites).To(Equal([]string{"user-1"}))
@@ -230,11 +258,11 @@ var _ = Describe("Backend", func() {
 		It("clears the tags and their lowercase sibling", func() {
 			document := opensearchtest.Testdata.Resources.File
 			document.Tags = []string{"alpha"}
-			Expect(backend.Upsert(document.ID, document)).To(Succeed())
+			Expect(backend.Upsert(document.ID, document, search.AnyDocVersion)).To(Succeed())
 
 			Expect(backend.Update(context.Background(), document.ID, search.MetadataUpdate{})).To(Succeed())
 
-			r, err := backend.Get(context.Background(), document.ID)
+			r, _, err := backend.Get(context.Background(), document.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Tags).To(BeEmpty())
 			Expect(tagHits("ALPHA")).To(BeZero())

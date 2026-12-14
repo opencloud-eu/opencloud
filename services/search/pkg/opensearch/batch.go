@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 	"sync"
@@ -28,6 +29,10 @@ type Batch struct {
 	log        log.Logger
 	operations []any
 	mu         sync.Mutex
+
+	// changedMeanwhile collects the documents the index refused to write since the
+	// last Push, also in the pushes a full batch makes on its own
+	changedMeanwhile []string
 }
 
 func NewBatch(client *opensearchgoAPI.Client, index string, size int) (*Batch, error) {
@@ -42,16 +47,30 @@ func NewBatch(client *opensearchgoAPI.Client, index string, size int) (*Batch, e
 	}, nil
 }
 
-func (b *Batch) Upsert(id string, r search.Resource) error {
+// Upsert queues writing r as long as the document is still at the version seen
+func (b *Batch) Upsert(id string, r search.Resource, seen search.DocVersion) error {
 	return b.withSizeLimit(func() error {
 		body, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
 		if err != nil {
 			return fmt.Errorf("failed to marshal resource: %w", err)
 		}
 
+		// the index refuses the write with a version conflict when the document
+		// changed after seen was read, or was created when there was none
+		action := "index"
+		meta := map[string]any{"_index": b.index, "_id": id}
+		switch {
+		case seen.IsAny():
+		case seen.PrimaryTerm == 0:
+			action = "create"
+		default:
+			meta["if_seq_no"] = seen.SeqNo
+			meta["if_primary_term"] = seen.PrimaryTerm
+		}
+
 		op := func() []map[string]any {
 			return []map[string]any{
-				{"index": map[string]any{"_index": b.index, "_id": id}},
+				{action: meta},
 				body,
 			}
 		}
@@ -216,7 +235,27 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 	})
 }
 
+// Push writes the queued operations, a *ChangedMeanwhileError in the error
+// lists the documents the index refused to write since the last Push
 func (b *Batch) Push() error {
+	err := b.push()
+
+	b.mu.Lock()
+	changed := b.changedMeanwhile
+	b.changedMeanwhile = nil
+	b.mu.Unlock()
+
+	switch {
+	case len(changed) == 0:
+		return err
+	case err == nil:
+		return &search.ChangedMeanwhileError{IDs: changed}
+	default:
+		return errors.Join(err, &search.ChangedMeanwhileError{IDs: changed})
+	}
+}
+
+func (b *Batch) push() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	defer func() { // cleanup
@@ -251,10 +290,17 @@ func (b *Batch) Push() error {
 			var failed []opensearchgoAPI.BulkRespItem
 			for _, item := range resp.Items {
 				for _, result := range item {
-					if result.Error != nil {
+					switch {
+					case result.Error == nil:
+					case result.Status == http.StatusConflict:
+						b.changedMeanwhile = append(b.changedMeanwhile, result.ID)
+					default:
 						failed = append(failed, result)
 					}
 				}
+			}
+			if len(failed) == 0 {
+				return nil
 			}
 
 			failures, err := json.Marshal(failed)
@@ -299,7 +345,7 @@ func (b *Batch) withSizeLimit(f func() error) error {
 	}
 
 	if len(b.operations) >= b.size {
-		return b.Push()
+		return b.push()
 	}
 
 	return nil

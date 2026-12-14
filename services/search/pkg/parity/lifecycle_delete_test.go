@@ -31,7 +31,7 @@ func deleteLifecycle() lifecycleGroup {
 				id: 4, title: "takes a resource out that was just written",
 				do: func(e search.Engine) error {
 					fresh := fixtureDoc("fresh.txt", withID("1$1!8"))
-					if err := e.Upsert(fresh.ID, fresh); err != nil {
+					if err := e.Upsert(fresh.ID, fresh, search.AnyDocVersion); err != nil {
 						return err
 					}
 

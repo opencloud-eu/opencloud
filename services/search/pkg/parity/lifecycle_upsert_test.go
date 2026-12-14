@@ -18,7 +18,7 @@ func upsertLifecycle() lifecycleGroup {
 		cases: []lifecycleCase{
 			{
 				id: 1, title: "replaces the resource it already knows",
-				do:           func(e search.Engine) error { return e.Upsert(renamed.ID, renamed) },
+				do:           func(e search.Engine) error { return e.Upsert(renamed.ID, renamed, search.AnyDocVersion) },
 				expect:       append(treeIsLeft("parent"), expectation{`name:"*renamed*"`, []string{"renamed.pdf"}}),
 				wantDocCount: conversions.ToPointer(uint64(2)),
 			},

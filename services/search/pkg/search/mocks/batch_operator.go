@@ -303,16 +303,16 @@ func (_c *BatchOperator_Restore_Call) RunAndReturn(run func(id string) error) *B
 }
 
 // Upsert provides a mock function for the type BatchOperator
-func (_mock *BatchOperator) Upsert(id string, r search.Resource) error {
-	ret := _mock.Called(id, r)
+func (_mock *BatchOperator) Upsert(id string, r search.Resource, seen search.DocVersion) error {
+	ret := _mock.Called(id, r, seen)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Upsert")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(string, search.Resource) error); ok {
-		r0 = returnFunc(id, r)
+	if returnFunc, ok := ret.Get(0).(func(string, search.Resource, search.DocVersion) error); ok {
+		r0 = returnFunc(id, r, seen)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -327,11 +327,12 @@ type BatchOperator_Upsert_Call struct {
 // Upsert is a helper method to define mock.On call
 //   - id string
 //   - r search.Resource
-func (_e *BatchOperator_Expecter) Upsert(id any, r any) *BatchOperator_Upsert_Call {
-	return &BatchOperator_Upsert_Call{Call: _e.mock.On("Upsert", id, r)}
+//   - seen search.DocVersion
+func (_e *BatchOperator_Expecter) Upsert(id any, r any, seen any) *BatchOperator_Upsert_Call {
+	return &BatchOperator_Upsert_Call{Call: _e.mock.On("Upsert", id, r, seen)}
 }
 
-func (_c *BatchOperator_Upsert_Call) Run(run func(id string, r search.Resource)) *BatchOperator_Upsert_Call {
+func (_c *BatchOperator_Upsert_Call) Run(run func(id string, r search.Resource, seen search.DocVersion)) *BatchOperator_Upsert_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -341,9 +342,14 @@ func (_c *BatchOperator_Upsert_Call) Run(run func(id string, r search.Resource))
 		if args[1] != nil {
 			arg1 = args[1].(search.Resource)
 		}
+		var arg2 search.DocVersion
+		if args[2] != nil {
+			arg2 = args[2].(search.DocVersion)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -354,7 +360,7 @@ func (_c *BatchOperator_Upsert_Call) Return(err error) *BatchOperator_Upsert_Cal
 	return _c
 }
 
-func (_c *BatchOperator_Upsert_Call) RunAndReturn(run func(id string, r search.Resource) error) *BatchOperator_Upsert_Call {
+func (_c *BatchOperator_Upsert_Call) RunAndReturn(run func(id string, r search.Resource, seen search.DocVersion) error) *BatchOperator_Upsert_Call {
 	_c.Call.Return(run)
 	return _c
 }

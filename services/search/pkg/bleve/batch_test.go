@@ -79,11 +79,11 @@ var _ = Describe("Batch", func() {
 			text := strings.Repeat("lorem ipsum ", 40*1024/12)
 
 			first := file(1, text)
-			Expect(batch.Upsert(first.ID, first)).To(Succeed())
+			Expect(batch.Upsert(first.ID, first, search.AnyDocVersion)).To(Succeed())
 			Expect(idx.DocCount()).To(BeZero())
 
 			second := file(2, text)
-			Expect(batch.Upsert(second.ID, second)).To(Succeed())
+			Expect(batch.Upsert(second.ID, second, search.AnyDocVersion)).To(Succeed())
 			Expect(idx.DocCount()).To(Equal(uint64(1)))
 
 			Expect(batch.Push()).To(Succeed())
@@ -98,7 +98,7 @@ var _ = Describe("Batch", func() {
 
 			for i, text := range []string{"lorem ipsum", strings.Repeat("lorem ipsum ", 100*1024/12), "lorem ipsum"} {
 				r := file(i, text)
-				Expect(batch.Upsert(r.ID, r)).To(Succeed())
+				Expect(batch.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			}
 			Expect(batch.Push()).To(Succeed())
 
@@ -112,12 +112,12 @@ var _ = Describe("Batch", func() {
 
 			for i := range 2 {
 				r := file(i, "lorem ipsum")
-				Expect(batch.Upsert(r.ID, r)).To(Succeed())
+				Expect(batch.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			}
 			Expect(idx.DocCount()).To(BeZero())
 
 			r := file(2, "lorem ipsum")
-			Expect(batch.Upsert(r.ID, r)).To(Succeed())
+			Expect(batch.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			Expect(idx.DocCount()).To(Equal(uint64(3)))
 		})
 	})
@@ -132,7 +132,7 @@ var _ = Describe("Batch", func() {
 				wg.Go(func() {
 					defer GinkgoRecover()
 					r := file(i, "lorem ipsum")
-					Expect(eng.Upsert(r.ID, r)).To(Succeed())
+					Expect(eng.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 				})
 			}
 			wg.Wait()

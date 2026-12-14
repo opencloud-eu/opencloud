@@ -143,7 +143,7 @@ func (_c *Engine_DocCount_Call) RunAndReturn(run func() (uint64, error)) *Engine
 }
 
 // Get provides a mock function for the type Engine
-func (_mock *Engine) Get(ctx context.Context, id string) (*search.Resource, error) {
+func (_mock *Engine) Get(ctx context.Context, id string) (*search.Resource, search.DocVersion, error) {
 	ret := _mock.Called(ctx, id)
 
 	if len(ret) == 0 {
@@ -151,8 +151,9 @@ func (_mock *Engine) Get(ctx context.Context, id string) (*search.Resource, erro
 	}
 
 	var r0 *search.Resource
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*search.Resource, error)); ok {
+	var r1 search.DocVersion
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*search.Resource, search.DocVersion, error)); ok {
 		return returnFunc(ctx, id)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *search.Resource); ok {
@@ -162,12 +163,17 @@ func (_mock *Engine) Get(ctx context.Context, id string) (*search.Resource, erro
 			r0 = ret.Get(0).(*search.Resource)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) search.DocVersion); ok {
 		r1 = returnFunc(ctx, id)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(search.DocVersion)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(context.Context, string) error); ok {
+		r2 = returnFunc(ctx, id)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // Engine_Get_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Get'
@@ -200,12 +206,12 @@ func (_c *Engine_Get_Call) Run(run func(ctx context.Context, id string)) *Engine
 	return _c
 }
 
-func (_c *Engine_Get_Call) Return(resource *search.Resource, err error) *Engine_Get_Call {
-	_c.Call.Return(resource, err)
+func (_c *Engine_Get_Call) Return(resource *search.Resource, docVersion search.DocVersion, err error) *Engine_Get_Call {
+	_c.Call.Return(resource, docVersion, err)
 	return _c
 }
 
-func (_c *Engine_Get_Call) RunAndReturn(run func(ctx context.Context, id string) (*search.Resource, error)) *Engine_Get_Call {
+func (_c *Engine_Get_Call) RunAndReturn(run func(ctx context.Context, id string) (*search.Resource, search.DocVersion, error)) *Engine_Get_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -721,16 +727,16 @@ func (_c *Engine_Update_Call) RunAndReturn(run func(ctx context.Context, id stri
 }
 
 // Upsert provides a mock function for the type Engine
-func (_mock *Engine) Upsert(id string, r search.Resource) error {
-	ret := _mock.Called(id, r)
+func (_mock *Engine) Upsert(id string, r search.Resource, seen search.DocVersion) error {
+	ret := _mock.Called(id, r, seen)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Upsert")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(string, search.Resource) error); ok {
-		r0 = returnFunc(id, r)
+	if returnFunc, ok := ret.Get(0).(func(string, search.Resource, search.DocVersion) error); ok {
+		r0 = returnFunc(id, r, seen)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -745,11 +751,12 @@ type Engine_Upsert_Call struct {
 // Upsert is a helper method to define mock.On call
 //   - id string
 //   - r search.Resource
-func (_e *Engine_Expecter) Upsert(id any, r any) *Engine_Upsert_Call {
-	return &Engine_Upsert_Call{Call: _e.mock.On("Upsert", id, r)}
+//   - seen search.DocVersion
+func (_e *Engine_Expecter) Upsert(id any, r any, seen any) *Engine_Upsert_Call {
+	return &Engine_Upsert_Call{Call: _e.mock.On("Upsert", id, r, seen)}
 }
 
-func (_c *Engine_Upsert_Call) Run(run func(id string, r search.Resource)) *Engine_Upsert_Call {
+func (_c *Engine_Upsert_Call) Run(run func(id string, r search.Resource, seen search.DocVersion)) *Engine_Upsert_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -759,9 +766,14 @@ func (_c *Engine_Upsert_Call) Run(run func(id string, r search.Resource)) *Engin
 		if args[1] != nil {
 			arg1 = args[1].(search.Resource)
 		}
+		var arg2 search.DocVersion
+		if args[2] != nil {
+			arg2 = args[2].(search.DocVersion)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -772,7 +784,7 @@ func (_c *Engine_Upsert_Call) Return(err error) *Engine_Upsert_Call {
 	return _c
 }
 
-func (_c *Engine_Upsert_Call) RunAndReturn(run func(id string, r search.Resource) error) *Engine_Upsert_Call {
+func (_c *Engine_Upsert_Call) RunAndReturn(run func(id string, r search.Resource, seen search.DocVersion) error) *Engine_Upsert_Call {
 	_c.Call.Return(run)
 	return _c
 }
