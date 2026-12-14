@@ -254,6 +254,89 @@ var _ = Describe("Searchprovider", func() {
 			indexClient.AssertNumberOfCalls(GinkgoT(), "Delete", 1)
 		})
 
+		It("updates the tags and favorites of an item changed during the walk again after the push", func() {
+			// the tag comes in between the walk's reads and its push: a file the walk read
+			// before the tag would be written without it
+			tagged := &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "tagged"}
+			var calls []string
+			batch := &engineMocks.BatchOperator{}
+			batch.EXPECT().Push().RunAndReturn(func() error {
+				calls = append(calls, "push")
+				return nil
+			})
+			batch.On("Upsert", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+				calls = append(calls, "upsert")
+				s.UpdateMetadata(&sprovider.Reference{ResourceId: tagged})
+			}).Return(nil)
+			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+			indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+			indexClient.On("Update", mock.Anything, "storageid$spaceid!tagged", search.MetadataUpdate{Tags: []string{"alpha"}}).Run(func(mock.Arguments) {
+				calls = append(calls, "update")
+			}).Return(nil)
+			gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+				Status: status.NewOK(context.Background()),
+				User:   user,
+			}, nil)
+			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+				return req.GetRef().GetResourceId().GetOpaqueId() == tagged.GetOpaqueId()
+			})).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info: &sprovider.ResourceInfo{
+					Id:                tagged,
+					Path:              "tagged",
+					Mtime:             ri.Mtime,
+					ArbitraryMetadata: &sprovider.ArbitraryMetadata{Metadata: map[string]string{"tags": "alpha"}},
+				},
+			}, nil)
+			gatewayClient.On("GetPath", mock.Anything, mock.MatchedBy(func(req *sprovider.GetPathRequest) bool {
+				return req.GetResourceId().GetOpaqueId() == tagged.GetOpaqueId()
+			})).Return(&sprovider.GetPathResponse{
+				Status: status.NewOK(context.Background()),
+				Path:   "tagged",
+			}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   ri,
+			}, nil)
+
+			Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+			Expect(calls).To(Equal([]string{"upsert", "update", "push", "update"}))
+		})
+
+		It("does not update the metadata of an item changed in another space again", func() {
+			info := func(id *sprovider.ResourceId) *sprovider.ResourceInfo {
+				return &sprovider.ResourceInfo{Id: id, Path: id.GetOpaqueId(), Mtime: ri.Mtime}
+			}
+			elsewhere := &sprovider.ResourceId{StorageId: "storageid", SpaceId: "otherspace", OpaqueId: "elsewhere"}
+			batch := &engineMocks.BatchOperator{}
+			batch.EXPECT().Push().Return(nil)
+			batch.On("Upsert", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+				s.UpdateMetadata(&sprovider.Reference{ResourceId: elsewhere})
+			}).Return(nil)
+			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+			indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+			indexClient.On("Update", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+				Status: status.NewOK(context.Background()),
+				User:   user,
+			}, nil)
+			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+				return req.GetRef().GetResourceId().GetOpaqueId() == elsewhere.GetOpaqueId()
+			})).Return(&sprovider.StatResponse{Status: status.NewOK(context.Background()), Info: info(elsewhere)}, nil)
+			gatewayClient.On("GetPath", mock.Anything, mock.MatchedBy(func(req *sprovider.GetPathRequest) bool {
+				return req.GetResourceId().GetOpaqueId() == elsewhere.GetOpaqueId()
+			})).Return(&sprovider.GetPathResponse{Status: status.NewOK(context.Background()), Path: elsewhere.GetOpaqueId()}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   ri,
+			}, nil)
+
+			Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Update", 1)
+		})
+
 		It("descends into an unchanged folder and indexes only what is missing or outdated below it", func() {
 			indexedAt := time.Unix(4000, 0)
 			info := func(id string, t sprovider.ResourceType, seconds uint64) *sprovider.ResourceInfo {

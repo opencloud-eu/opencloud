@@ -1,6 +1,7 @@
 package search
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -10,6 +11,7 @@ func TestRunningWalks(t *testing.T) {
 	if r.trashed("space", "a") {
 		t.Fatal("no walk runs, but trashed reports one")
 	}
+	r.changedMetadata("space", "m")
 
 	first := r.start("space")
 	second := r.start("space")
@@ -18,18 +20,20 @@ func TestRunningWalks(t *testing.T) {
 		t.Fatal("walks run, but trashed reports none")
 	}
 	r.restored("space", "b")
+	r.changedMetadata("space", "x")
 
-	if got := r.end("space", first); len(got) != 1 || got[0] != "a" {
-		t.Fatalf("first walk: got %v, want [a]", got)
+	if got := r.end("space", first); !slices.Equal(got.trashed, []string{"a"}) || !slices.Equal(got.metadataChanged, []string{"x"}) {
+		t.Fatalf("first walk: got %+v, want trashed [a], metadata changed [x]", got)
 	}
 	if !r.trashed("space", "c") {
 		t.Fatal("the second walk still runs, but trashed reports none")
 	}
-	if got := r.end("space", second); len(got) != 2 || got[0] != "a" || got[1] != "c" {
-		t.Fatalf("second walk: got %v, want [a c]", got)
+	r.changedMetadata("space", "y")
+	if got := r.end("space", second); !slices.Equal(got.trashed, []string{"a", "c"}) || !slices.Equal(got.metadataChanged, []string{"x", "y"}) {
+		t.Fatalf("second walk: got %+v, want trashed [a c], metadata changed [x y]", got)
 	}
-	if got := r.end("other", other); len(got) != 0 {
-		t.Fatalf("walk of another space: got %v, want none", got)
+	if got := r.end("other", other); len(got.trashed) != 0 || len(got.metadataChanged) != 0 {
+		t.Fatalf("walk of another space: got %+v, want nothing", got)
 	}
 	if r.trashed("space", "d") {
 		t.Fatal("all walks ended, but trashed reports one")

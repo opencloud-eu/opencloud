@@ -639,12 +639,22 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 		if err := batch.Push(); err != nil {
 			s.logger.Error().Err(err).Msg("failed to end batch")
 		}
+		changes := s.walks.end(space, walk)
 		// the push may have indexed items as live that were trashed during the walk
-		for _, id := range s.walks.end(space, walk) {
+		for _, id := range changes.trashed {
 			// not found: the push did not index it either, e.g. a file uploaded and trashed during the walk
 			if err := s.engine.Delete(id); err != nil && !errors.Is(err, ErrResourceNotFound) {
 				s.logger.Info().Err(err).Str("id", id).Msg("failed to remove item trashed during the space walk from index")
 			}
+		}
+		// and written the tags and favorites it read before they changed
+		for _, id := range changes.metadataChanged {
+			rid, err := storagespace.ParseID(id)
+			if err != nil {
+				s.logger.Error().Err(err).Str("id", id).Msg("invalid id of an item changed during the space walk")
+				continue
+			}
+			s.UpdateMetadata(&provider.Reference{ResourceId: &rid})
 		}
 		logDocCount(s.engine, s.logger)
 	}()
@@ -806,7 +816,12 @@ func (s *Service) UpdateMetadata(ref *provider.Reference) {
 		return
 	}
 
-	err = s.engine.Update(ctx, storagespace.FormatResourceID(stat.GetInfo().GetId()), MetadataUpdate{
+	// recorded before the write: a walk of the space that pushes its older copy
+	// after the write applies the metadata again after its push
+	id := stat.GetInfo().GetId()
+	s.walks.changedMetadata(storagespace.FormatStorageID(id.GetStorageId(), id.GetSpaceId()), storagespace.FormatResourceID(id))
+
+	err = s.engine.Update(ctx, storagespace.FormatResourceID(id), MetadataUpdate{
 		Tags:      doc.Tags,
 		Favorites: doc.Favorites,
 	})
