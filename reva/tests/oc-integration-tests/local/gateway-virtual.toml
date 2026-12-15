@@ -25,7 +25,6 @@ enabled = true
 authregistrysvc = "localhost:19000"
 storageregistrysvc = "localhost:19000"
 # user metadata
-preferencessvc = "localhost:18000"
 userprovidersvc = "localhost:18000"
 groupprovidersvc = "localhost:18000"
 # an approvider lives on "localhost:18000" as well, see users.toml
@@ -39,7 +38,6 @@ ocminvitemanagersvc = "localhost:14000"
 ocmproviderauthorizersvc = "localhost:14000"
 # other
 commit_share_to_storage_grant = true
-share_folder = "Shares"
 datagateway = "http://localhost:19001/data"
 transfer_shared_secret = "replace-me-with-a-transfer-secret" # for direct uploads
 transfer_expires = 6 # give it a moment

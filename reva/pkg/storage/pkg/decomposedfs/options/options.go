@@ -59,9 +59,6 @@ type Options struct {
 	// UserLayout describes the relative path from the storage's root node to the users home node.
 	UserLayout string `mapstructure:"user_layout"`
 
-	// ProjectLayout describes the relative path from the storage's root node to the project spaces root directory.
-	ProjectLayout string `mapstructure:"project_layout"`
-
 	// propagate mtime changes as tmtime (tree modification time) to the parent directory when user.oc.propagation=1 is set on a node
 	TreeTimeAccounting bool `mapstructure:"treetime_accounting"`
 
@@ -82,9 +79,6 @@ type Options struct {
 
 	Events EventOptions `mapstructure:"events"`
 
-	Tokens TokenOptions `mapstructure:"tokens"`
-
-	StatCache         cache.Config `mapstructure:"statcache"`
 	FileMetadataCache cache.Config `mapstructure:"filemetadatacache"`
 	IDCache           cache.Config `mapstructure:"idcache"`
 
@@ -177,14 +171,6 @@ type AsyncPropagatorOptions struct {
 // EventOptions are the configurable options for events
 type EventOptions struct {
 	NumConsumers int `mapstructure:"numconsumers"`
-}
-
-// TokenOptions are the configurable option for tokens
-type TokenOptions struct {
-	DownloadEndpoint     string `mapstructure:"download_endpoint"`
-	DataGatewayEndpoint  string `mapstructure:"datagateway_endpoint"`
-	TransferSharedSecret string `mapstructure:"transfer_shared_secret"`
-	TransferExpires      int64  `mapstructure:"transfer_expires"`
 }
 
 // New returns a new Options instance for the given configuration

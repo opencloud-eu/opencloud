@@ -57,8 +57,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/publicshare"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/share"
-	sharecache "github.com/opencloud-eu/reva/v3/pkg/share/cache"
-	warmupreg "github.com/opencloud-eu/reva/v3/pkg/share/cache/warmup/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/cache"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -114,13 +112,6 @@ type passwordEnforced struct {
 	EnforcedForUploadOnly      bool
 }
 
-func getCacheWarmupManager(c *config.Config) (sharecache.Warmup, error) {
-	if f, ok := warmupreg.NewFuncs[c.CacheWarmupDriver]; ok {
-		return f(c.CacheWarmupDrivers[c.CacheWarmupDriver])
-	}
-	return nil, fmt.Errorf("driver not found: %s", c.CacheWarmupDriver)
-}
-
 // GatewayClientGetter is the function being used to retrieve a gateway client instance
 type GatewayClientGetter func() (gateway.GatewayAPIClient, error)
 
@@ -144,13 +135,6 @@ func (h *Handler) Init(c *config.Config) error {
 	h.passwordValidator = passwordPolicies(c)
 
 	h.statCache = cache.GetStatCache(c.StatCacheConfig)
-	if c.CacheWarmupDriver != "" {
-		cwm, err := getCacheWarmupManager(c)
-		if err != nil {
-			return err
-		}
-		go h.startCacheWarmup(cwm)
-	}
 	h.getClient = h.getPoolClient
 	return nil
 }
@@ -162,18 +146,6 @@ func (h *Handler) InitWithGetter(c *config.Config, clientGetter GatewayClientGet
 		log.Fatal(err)
 	}
 	h.getClient = clientGetter
-}
-
-func (h *Handler) startCacheWarmup(c sharecache.Warmup) {
-	time.Sleep(2 * time.Second)
-	infos, err := c.GetResourceInfos()
-	if err != nil {
-		return
-	}
-	for _, r := range infos {
-		key := h.statCache.GetKey(r.Owner, &provider.Reference{ResourceId: r.Id}, []string{}, []string{})
-		_ = h.statCache.PushToCache(key, r)
-	}
 }
 
 func (h *Handler) extractReference(r *http.Request) (*provider.Reference, error) {

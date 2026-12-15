@@ -50,23 +50,12 @@ import (
 // UnaryInterceptors is a map of registered unary grpc interceptors.
 var UnaryInterceptors = map[string]NewUnaryInterceptor{}
 
-// StreamInterceptors is a map of registered streaming grpc interceptor
-var StreamInterceptors = map[string]NewStreamInterceptor{}
-
 // NewUnaryInterceptor is the type that unary interceptors need to register.
 type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error)
-
-// NewStreamInterceptor is the type that stream interceptors need to register.
-type NewStreamInterceptor func(m map[string]interface{}) (grpc.StreamServerInterceptor, int, error)
 
 // RegisterUnaryInterceptor registers a new unary interceptor.
 func RegisterUnaryInterceptor(name string, newFunc NewUnaryInterceptor) {
 	UnaryInterceptors[name] = newFunc
-}
-
-// RegisterStreamInterceptor registers a new stream interceptor.
-func RegisterStreamInterceptor(name string, newFunc NewStreamInterceptor) {
-	StreamInterceptors[name] = newFunc
 }
 
 // Services is a map of service name and its new function.
@@ -94,12 +83,6 @@ type unaryInterceptorTriple struct {
 	Interceptor grpc.UnaryServerInterceptor
 }
 
-type streamInterceptorTriple struct {
-	Name        string
-	Priority    int
-	Interceptor grpc.StreamServerInterceptor
-}
-
 type tlsSettings struct {
 	Enabled         bool   `mapstructure:"enabled"`
 	CertificateFile string `mapstructure:"certificate"`
@@ -111,7 +94,6 @@ type config struct {
 	Network          string                            `mapstructure:"network"`
 	Address          string                            `mapstructure:"address"`
 	TLSSettings      tlsSettings                       `mapstructure:"tls_settings"`
-	ShutdownDeadline int                               `mapstructure:"shutdown_deadline"`
 	Services         map[string]map[string]interface{} `mapstructure:"services"`
 	Interceptors     map[string]map[string]interface{} `mapstructure:"interceptors"`
 	EnableReflection bool                              `mapstructure:"enable_reflection"`
@@ -347,27 +329,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 
 	unaryChain := grpc_middleware.ChainUnaryServer(unaryInterceptors...)
 
-	streamTriples := []*streamInterceptorTriple{}
-	for name, newFunc := range StreamInterceptors {
-		if s.isInterceptorEnabled(name) {
-			inter, prio, err := newFunc(s.conf.Interceptors[name])
-			if err != nil {
-				err = errors.Wrapf(err, "rgrpc: error creating streaming interceptor: %s,", name)
-				return nil, err
-			}
-			triple := &streamInterceptorTriple{
-				Name:        name,
-				Priority:    prio,
-				Interceptor: inter,
-			}
-			streamTriples = append(streamTriples, triple)
-		}
-	}
-	// sort stream triples
-	sort.SliceStable(streamTriples, func(i, j int) bool {
-		return streamTriples[i].Priority < streamTriples[j].Priority
-	})
-
 	authStream, err := auth.NewStream(s.conf.Interceptors["auth"], unprotected, s.tracerProvider)
 	if err != nil {
 		return nil, errors.Wrap(err, "rgrpc: error creating stream auth interceptor")
@@ -383,10 +344,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 		authStream,
 	}
 
-	for _, t := range streamTriples {
-		streamInterceptors = append(streamInterceptors, t.Interceptor)
-		s.log.Info().Msgf("rgrpc: chaining grpc streaming interceptor %s with priority %d", t.Name, t.Priority)
-	}
 	streamChain := grpc_middleware.ChainStreamServer(streamInterceptors...)
 
 	opts := []grpc.ServerOption{

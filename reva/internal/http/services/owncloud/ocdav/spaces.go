@@ -97,7 +97,7 @@ func (h *SpacesHandler) Handler(s *svc, trashbinHandler *TrashbinHandler) http.H
 		case MethodCopy:
 			s.handleSpacesCopy(w, r, spaceID)
 		case MethodReport:
-			s.handleReport(w, r, spaceID)
+			w.WriteHeader(http.StatusNotImplemented)
 		case http.MethodGet:
 			s.handleSpacesGet(w, r, spaceID)
 		case http.MethodPut:

@@ -144,7 +144,6 @@ var _ = Describe("PublicShareProvider", func() {
 				},
 			},
 			"gateway_addr":                       "https://localhost:9200",
-			"allowed_paths_for_shares":           []string{"/NewFolder"},
 			"writeable_share_must_have_password": false,
 			"public_share_must_have_password":    true,
 			"password_policy": map[string]interface{}{
@@ -348,26 +347,6 @@ var _ = Describe("PublicShareProvider", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_INVALID_ARGUMENT))
 			Expect(res.GetStatus().GetMessage()).To(Equal("insufficient permissions to create that kind of share"))
-		})
-		It("tries to share inside a path which is not allowed", func() {
-			req := &link.CreatePublicShareRequest{
-				ResourceInfo: &providerpb.ResourceInfo{
-					Owner: &userpb.UserId{
-						OpaqueId: "alice",
-					},
-					Path: "./file.txt",
-				},
-				Grant: &link.Grant{
-					Permissions: &link.PublicSharePermissions{
-						Permissions: linkPermissions,
-					},
-				},
-			}
-
-			res, err := provider.CreatePublicShare(ctx, req)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_FAILED_PRECONDITION))
-			Expect(res.GetStatus().GetMessage()).To(Equal("share creation is not allowed for the specified path"))
 		})
 		It("tries to share personal space root", func() {
 			req := &link.CreatePublicShareRequest{

@@ -45,17 +45,6 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 	return interceptor, defaultPriority, nil
 }
 
-// NewStream returns a new server stream interceptor
-// that counts grpc calls.
-func NewStream() grpc.StreamServerInterceptor {
-	interceptor := func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		err := handler(srv, ss)
-		// TODO count res codes & errors
-		return err
-	}
-	return interceptor
-}
-
 func interceptorFromConfig(m map[string]interface{}) (grpc.UnaryServerInterceptor, error) {
 	namespace := m["namespace"].(string)
 	if namespace == "" {
