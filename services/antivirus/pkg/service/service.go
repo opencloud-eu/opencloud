@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -110,18 +112,26 @@ type Antivirus struct {
 }
 
 const (
-	// consumerGroup is the consumer of the main event queue.
-	consumerGroup = "antivirus-pull"
-	// legacyConsumerGroup is the push consumer of earlier versions, which
+	// consumerName is the consumer of the scan requests in the main event
+	// queue.
+	consumerName = "antivirus-pull"
+	// legacyConsumerName is the push consumer of earlier versions, which
 	// can't be turned into a pull consumer.
-	legacyConsumerGroup = "antivirus"
+	legacyConsumerName = "antivirus"
 	// retryDelay is the delay before an event that could not be queued is
 	// retried.
 	retryDelay = time.Second
 	// publishAttempts is how often the outcome of a scan is published before
 	// the scan is given up and repeated later.
 	publishAttempts = 3
+	// deleteAttempts is how often the consumer of earlier versions is deleted
+	// before the service gives up starting.
+	deleteAttempts = 5
 )
+
+// scanRequestType is the type of the events that start a postprocessing
+// step, as stated in their metadata.
+var scanRequestType = reflect.TypeFor[events.StartPostprocessingStep]().String()
 
 // Run runs the service
 func (av Antivirus) Run() error {
@@ -141,7 +151,7 @@ func (av Antivirus) Run() error {
 		return err
 	}
 
-	rawConfig := raw.Config{
+	js, err := raw.JetStream(ctx, connName, raw.Config{
 		Endpoint:             av.config.Events.Endpoint,
 		Cluster:              av.config.Events.Cluster,
 		TLSInsecure:          av.config.Events.TLSInsecure,
@@ -149,8 +159,7 @@ func (av Antivirus) Run() error {
 		EnableTLS:            av.config.Events.EnableTLS,
 		AuthUsername:         av.config.Events.AuthUsername,
 		AuthPassword:         av.config.Events.AuthPassword,
-	}
-	js, err := raw.JetStream(ctx, connName, rawConfig)
+	})
 	if err != nil {
 		return err
 	}
@@ -165,34 +174,32 @@ func (av Antivirus) Run() error {
 		return err
 	}
 
-	bus, err := raw.FromConfig(ctx, connName, rawConfig)
+	mainQueue, err := js.Stream(ctx, events.MainQueueName)
 	if err != nil {
 		return err
 	}
-	evs, err := bus.Consume(consumerGroup, events.StartPostprocessingStep{})
+	consumer, err := scanRequestConsumer(ctx, mainQueue)
+	if err != nil {
+		return fmt.Errorf("create the consumer of the scan requests: %w", err)
+	}
+	// Instances of an earlier version would still receive every scan request
+	// with the consumer of earlier versions and scan the files a second time.
+	if err := deleteLegacyConsumer(ctx, mainQueue, retryDelay); err != nil {
+		return err
+	}
+	requests, err := consumer.Messages()
 	if err != nil {
 		return err
 	}
-	// The consumer of earlier versions would still receive every scan request:
-	// an instance of an earlier version would scan the files a second time, and
-	// one started again after a downgrade would scan all files since the
-	// upgrade.
-	if err := js.DeleteConsumer(ctx, events.MainQueueName, legacyConsumerGroup); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
-		av.log.Error().Err(err).Msg("cannot delete the consumer of earlier versions, delete it with 'nats consumer rm main-queue antivirus'")
-	}
+	defer requests.Stop()
 
 	// a single goroutine queues the scan requests, so that a user can't get
 	// more scans into the high-priority lane than allowed
 	var wg sync.WaitGroup
+	var consumeErr error
 	wg.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case e := <-evs:
-				av.enqueue(ctx, scans, e)
-			}
-		}
+		consumeErr = av.consume(ctx, scans, requests)
+		cancel()
 	})
 
 	scans.Run(ctx, av.config.Workers, av.config.HighPriorityReservedWorkers, func(ctx context.Context, job queue.Job) error {
@@ -200,7 +207,65 @@ func (av Antivirus) Run() error {
 	})
 	wg.Wait()
 
-	return nil
+	return consumeErr
+}
+
+// scanRequestConsumer returns the consumer of the scan requests in the main
+// event queue. A new one starts where the consumer of earlier versions stopped
+// handing requests to its workers, so that the requests waiting for an earlier
+// version are scanned too.
+func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetstream.Consumer, error) {
+	c, err := mainQueue.Consumer(ctx, consumerName)
+	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return c, err
+	}
+
+	cfg := jetstream.ConsumerConfig{
+		Durable:       consumerName,
+		Description:   "Virus scan requests for the antivirus service",
+		DeliverPolicy: jetstream.DeliverNewPolicy,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+	}
+	legacy, err := mainQueue.Consumer(ctx, legacyConsumerName)
+	switch {
+	case err == nil:
+		// Earlier versions acknowledged a request when a worker took it, so
+		// every request up to the ack floor was handed to a worker. Requests
+		// acknowledged after the ack floor by another instance are scanned a
+		// second time.
+		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
+		cfg.OptStartSeq = legacy.CachedInfo().AckFloor.Stream + 1
+	case !errors.Is(err, jetstream.ErrConsumerNotFound):
+		return nil, err
+	}
+
+	c, err = mainQueue.CreateConsumer(ctx, cfg)
+	if errors.Is(err, jetstream.ErrConsumerExists) {
+		// another instance created it in the meantime
+		return mainQueue.Consumer(ctx, consumerName)
+	}
+	return c, err
+}
+
+// deleteLegacyConsumer deletes the consumer of earlier versions. The consumer
+// of the scan requests must exist already, so that it receives the requests
+// the deleted consumer didn't hand to a worker.
+func deleteLegacyConsumer(ctx context.Context, mainQueue jetstream.Stream, delay time.Duration) error {
+	var err error
+	for attempt := range deleteAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * delay):
+			}
+		}
+		err = mainQueue.DeleteConsumer(ctx, legacyConsumerName)
+		if err == nil || errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return nil
+		}
+	}
+	return fmt.Errorf("cannot delete the consumer of earlier versions, delete it with 'nats consumer rm %s %s': %w", events.MainQueueName, legacyConsumerName, err)
 }
 
 // Close stops the service. Run returns once the started scans are finished.
@@ -210,35 +275,86 @@ func (av Antivirus) Close() {
 	}
 }
 
+// consume queues the scan requests until ctx is done. It returns an error when
+// the requests can't be read anymore, e.g. because the consumer was deleted.
+func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, requests jetstream.MessagesContext) error {
+	for {
+		msg, err := requests.Next(jetstream.NextContext(ctx))
+		select {
+		case <-ctx.Done():
+			return nil
+		default:
+		}
+		switch {
+		case errors.Is(err, jetstream.ErrMsgIteratorClosed):
+			return fmt.Errorf("cannot read the scan requests: %w", err)
+		case err != nil:
+			// a terminal error closes the iterator, the next call reports it
+			av.log.Error().Err(err).Msg("cannot read the scan requests")
+			continue
+		}
+		av.enqueue(ctx, scans, msg)
+	}
+}
+
 // enqueue moves a virus scan request from the main event queue into the scan
 // queue. The event is only acknowledged once the scan is queued, and queuing
 // a redelivered event again has no effect.
-func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, e raw.Event) {
-	ev, ok := e.Event.Event.(events.StartPostprocessingStep)
-	if !ok || ev.StepToStart != events.PPStepAntivirus {
-		if err := e.Ack(); err != nil {
+func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstream.Msg) {
+	job, ok, err := scanJob(msg.Data())
+	switch {
+	case err != nil:
+		// a redelivery would fail the same way
+		av.log.Error().Err(err).Msg("dropping a virus scan request that cannot be decoded")
+		if err := msg.Term(); err != nil {
+			av.log.Error().Err(err).Msg("cannot drop the virus scan request")
+		}
+		return
+	case !ok:
+		if err := msg.Ack(); err != nil {
 			av.log.Error().Err(err).Msg("cannot acknowledge event")
 		}
 		return
 	}
 
-	priority, err := scans.Enqueue(ctx, queue.Job{
-		ID:          e.ID,
-		TraceParent: e.TraceParent,
-		InitiatorID: e.InitiatorID,
-		Event:       ev,
-	}, av.scanSize(ev.Filesize))
+	ev := job.Event
+	priority, err := scans.Enqueue(ctx, job, av.scanSize(ev.Filesize))
 	if err != nil {
 		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot queue virus scan, retrying")
-		if err := e.NakWithDelay(retryDelay); err != nil {
+		if err := msg.NakWithDelay(retryDelay); err != nil {
 			av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot release event")
 		}
 		return
 	}
-	if err := e.Ack(); err != nil {
+	if err := msg.Ack(); err != nil {
 		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot acknowledge queued virus scan")
 	}
 	av.log.Debug().Str("uploadid", ev.UploadID).Str("priority", string(priority)).Msg("Queued virus scan.")
+}
+
+// scanJob decodes an event of the main event queue into a scan job. It returns
+// false for the events that don't request a virus scan.
+func scanJob(data []byte) (queue.Job, bool, error) {
+	var e raw.RawEvent
+	if err := json.Unmarshal(data, &e); err != nil {
+		return queue.Job{}, false, fmt.Errorf("decode the event: %w", err)
+	}
+	if e.Metadata[events.MetadatakeyEventType] != scanRequestType {
+		return queue.Job{}, false, nil
+	}
+	var ev events.StartPostprocessingStep
+	if err := json.Unmarshal(e.Payload, &ev); err != nil {
+		return queue.Job{}, false, fmt.Errorf("decode the %s event: %w", scanRequestType, err)
+	}
+	if ev.StepToStart != events.PPStepAntivirus {
+		return queue.Job{}, false, nil
+	}
+	return queue.Job{
+		ID:          e.Metadata[events.MetadatakeyEventID],
+		TraceParent: e.Metadata[events.MetadatakeyTraceParent],
+		InitiatorID: e.Metadata[events.MetadatakeyInitiatorID],
+		Event:       ev,
+	}, true, nil
 }
 
 // processJob scans the file of a queued job and publishes the outcome. An error

@@ -98,12 +98,17 @@ more scans into the high-priority lane than configured. Set
 and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
 
 Earlier versions read the scan requests with the `antivirus` consumer, the new
-version uses the `antivirus-pull` consumer and deletes the old one when it
-starts. Instances of an earlier version that still run during an upgrade stop
-receiving scan requests then. Scan requests that were waiting for an earlier
-version stay in postprocessing, resume them with
-`opencloud postprocessing resume -s virusscan`. The same applies to the scans
-still waiting in the queue after a downgrade.
+version uses the `antivirus-pull` consumer. When it creates it, it starts where
+the `antivirus` consumer stopped handing scan requests to its workers, so the
+scan requests that were waiting for an earlier version are scanned too. Then it
+deletes the `antivirus` consumer, and instances of an earlier version that
+still run during an upgrade stop receiving scan requests. A few files these
+instances took during the upgrade can be scanned a second time. If the consumer
+can't be deleted, e.g. because the NATS user may not delete consumers, the
+service doesn't start, delete it with `nats consumer rm main-queue antivirus`.
+
+After a downgrade, the scans still waiting in the queue stay in postprocessing,
+resume them with `opencloud postprocessing resume -s virusscan`.
 
 ### Infected File Handling
 

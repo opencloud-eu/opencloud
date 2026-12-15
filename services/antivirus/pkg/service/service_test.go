@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -59,33 +62,34 @@ func startNATS(t *testing.T) string {
 	return srv.Addr().String()
 }
 
-func TestRunScansTheQueuedFiles(t *testing.T) {
-	endpoint := startNATS(t)
-	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "file content")
+// fileServer serves the path of a request as the content of the file.
+func fileServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.URL.Path)
 	}))
 	t.Cleanup(files.Close)
+	return files
+}
 
-	// the consumer of earlier versions
-	nc, err := nats.Connect(endpoint)
-	require.NoError(t, err)
-	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
-	require.NoError(t, err)
-	mainQueue, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: events.MainQueueName})
-	require.NoError(t, err)
-	_, err = mainQueue.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: legacyConsumerGroup})
-	require.NoError(t, err)
-
+func newTestService(t *testing.T, endpoint string) (Antivirus, fakeScanner) {
+	t.Helper()
 	cfg := defaults.FullDefaultConfig()
 	cfg.Events.Endpoint = endpoint
 	cfg.Workers = 2
 	cfg.Scanner.Type = config.ScannerTypeICap
 	av, err := NewAntivirus(cfg, log.NopLogger(), noop.NewTracerProvider())
 	require.NoError(t, err)
-	scanner := fakeScanner{scanned: make(chan string, 1)}
+	scanner := fakeScanner{scanned: make(chan string, 10)}
 	av.scanner = scanner
+	return av, scanner
+}
 
+// startService runs the service until the test ends, and checks that it stops
+// without an error.
+func startService(t *testing.T, endpoint string) fakeScanner {
+	t.Helper()
+	av, scanner := newTestService(t, endpoint)
 	done := make(chan error, 1)
 	go func() { done <- av.Run() }()
 	t.Cleanup(func() {
@@ -97,53 +101,241 @@ func TestRunScansTheQueuedFiles(t *testing.T) {
 			t.Error("the service did not stop")
 		}
 	})
+	return scanner
+}
 
-	// the service only receives the events published after it subscribed
+func jetStream(t *testing.T, endpoint string) jetstream.JetStream {
+	t.Helper()
+	nc, err := nats.Connect(endpoint)
+	require.NoError(t, err)
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	require.NoError(t, err)
+	return js
+}
+
+func waitForConsumer(t *testing.T, js jetstream.JetStream, name string) {
+	t.Helper()
 	require.Eventually(t, func() bool {
-		_, err := js.Consumer(t.Context(), events.MainQueueName, consumerGroup)
+		_, err := js.Consumer(t.Context(), events.MainQueueName, name)
 		return err == nil
 	}, 10*time.Second, 50*time.Millisecond)
+}
+
+func waitForLegacyConsumerDeleted(t *testing.T, js jetstream.JetStream) {
+	t.Helper()
 	require.Eventually(t, func() bool {
-		_, err := js.Consumer(t.Context(), events.MainQueueName, legacyConsumerGroup)
+		_, err := js.Consumer(t.Context(), events.MainQueueName, legacyConsumerName)
 		return errors.Is(err, jetstream.ErrConsumerNotFound)
 	}, 10*time.Second, 50*time.Millisecond, "the consumer of earlier versions is deleted")
+}
+
+// scanRequest requests the scan of a file served by fileServer, its content
+// is "/" and the upload ID.
+func scanRequest(uploadID, filesURL string) events.StartPostprocessingStep {
+	return events.StartPostprocessingStep{
+		UploadID:      uploadID,
+		URL:           filesURL + "/" + uploadID,
+		ExecutingUser: &user.User{Id: &user.UserId{Idp: "https://idp.example.org", OpaqueId: "alice"}},
+		Filename:      uploadID + ".docx",
+		Filesize:      uint64(len("/" + uploadID)),
+		StepToStart:   events.PPStepAntivirus,
+	}
+}
+
+func waitScanned(t *testing.T, scanner fakeScanner) string {
+	t.Helper()
+	select {
+	case body := <-scanner.scanned:
+		return body
+	case <-time.After(10 * time.Second):
+		t.Fatal("no file was scanned")
+		return ""
+	}
+}
+
+func waitFinished(t *testing.T, finished <-chan events.Event) events.PostprocessingStepFinished {
+	t.Helper()
+	select {
+	case e := <-finished:
+		ev, ok := e.Event.(events.PostprocessingStepFinished)
+		require.True(t, ok)
+		return ev
+	case <-time.After(10 * time.Second):
+		t.Fatal("the outcome of the scan was not published")
+		return events.PostprocessingStepFinished{}
+	}
+}
+
+func TestRunScansTheQueuedFiles(t *testing.T) {
+	endpoint := startNATS(t)
+	files := fileServer(t)
+	js := jetStream(t, endpoint)
+
+	// the consumer of earlier versions
+	mainQueue, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: events.MainQueueName})
+	require.NoError(t, err)
+	_, err = mainQueue.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: legacyConsumerName})
+	require.NoError(t, err)
+
+	scanner := startService(t, endpoint)
+
+	waitForConsumer(t, js, consumerName)
+	waitForLegacyConsumerDeleted(t, js)
 
 	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
 	require.NoError(t, err)
 	finished, err := events.Consume(bus, "antivirus-test", events.PostprocessingStepFinished{})
 	require.NoError(t, err)
 
-	executingUser := &user.User{Id: &user.UserId{Idp: "https://idp.example.org", OpaqueId: "alice"}}
-	require.NoError(t, events.Publish(t.Context(), bus, events.StartPostprocessingStep{
-		UploadID:      "other-step",
-		ExecutingUser: executingUser,
-		StepToStart:   events.PPStepPolicies,
-	}))
-	require.NoError(t, events.Publish(t.Context(), bus, events.StartPostprocessingStep{
-		UploadID:      "upload",
-		URL:           files.URL,
-		ExecutingUser: executingUser,
-		Filename:      "report.docx",
-		Filesize:      uint64(len("file content")),
-		StepToStart:   events.PPStepAntivirus,
-	}))
+	otherStep := scanRequest("other-step", files.URL)
+	otherStep.StepToStart = events.PPStepPolicies
+	require.NoError(t, events.Publish(t.Context(), bus, otherStep))
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("upload", files.URL)))
 
+	assert.Equal(t, "/upload", waitScanned(t, scanner))
+	ev := waitFinished(t, finished)
+	assert.Equal(t, "upload", ev.UploadID)
+	assert.Equal(t, events.PPStepAntivirus, ev.FinishedStep)
+	assert.Equal(t, events.PPOutcomeContinue, ev.Outcome)
+}
+
+func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
+	endpoint := startNATS(t)
+	files := fileServer(t)
+	js := jetStream(t, endpoint)
+	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
+	require.NoError(t, err)
+
+	// an earlier version handed the first request to a worker, the others
+	// still wait when it is stopped
+	legacy, err := js.CreateConsumer(t.Context(), events.MainQueueName, jetstream.ConsumerConfig{
+		Durable:   legacyConsumerName,
+		AckPolicy: jetstream.AckExplicitPolicy,
+	})
+	require.NoError(t, err)
+	for _, id := range []string{"taken", "waiting-1", "waiting-2"} {
+		require.NoError(t, events.Publish(t.Context(), bus, scanRequest(id, files.URL)))
+	}
+	taken, err := legacy.Next()
+	require.NoError(t, err)
+	require.NoError(t, taken.DoubleAck(t.Context()))
+
+	finished, err := events.Consume(bus, "antivirus-test", events.PostprocessingStepFinished{})
+	require.NoError(t, err)
+	scanner := startService(t, endpoint)
+
+	assert.ElementsMatch(t, []string{"/waiting-1", "/waiting-2"}, []string{waitScanned(t, scanner), waitScanned(t, scanner)})
+	assert.ElementsMatch(t, []string{"waiting-1", "waiting-2"}, []string{waitFinished(t, finished).UploadID, waitFinished(t, finished).UploadID})
+	waitForLegacyConsumerDeleted(t, js)
 	select {
 	case body := <-scanner.scanned:
-		assert.Equal(t, "file content", body)
-	case <-time.After(10 * time.Second):
-		t.Fatal("the file was not scanned")
+		t.Fatalf("%s was scanned, although an earlier version took it", body)
+	case <-time.After(time.Second):
 	}
+}
+
+func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
+	endpoint := startNATS(t)
+	js := jetStream(t, endpoint)
+	av, _ := newTestService(t, endpoint)
+	done := make(chan error, 1)
+	go func() { done <- av.Run() }()
+	t.Cleanup(av.Close)
+	waitForConsumer(t, js, consumerName)
+
+	require.NoError(t, js.DeleteConsumer(t.Context(), events.MainQueueName, consumerName))
 	select {
-	case e := <-finished:
-		ev, ok := e.Event.(events.PostprocessingStepFinished)
-		require.True(t, ok)
-		assert.Equal(t, "upload", ev.UploadID)
-		assert.Equal(t, events.PPStepAntivirus, ev.FinishedStep)
-		assert.Equal(t, events.PPOutcomeContinue, ev.Outcome)
+	case err := <-done:
+		assert.Error(t, err, "the service is restarted and creates the consumer again")
 	case <-time.After(10 * time.Second):
-		t.Fatal("the outcome of the scan was not published")
+		t.Fatal("the service did not notice the deleted consumer")
 	}
+}
+
+// consumerDeleter fails to delete a consumer a number of times.
+type consumerDeleter struct {
+	jetstream.Stream
+	failures int
+	err      error
+	calls    int
+}
+
+func (s *consumerDeleter) DeleteConsumer(context.Context, string) error {
+	s.calls++
+	if s.calls <= s.failures {
+		return errors.New("nats: timeout")
+	}
+	return s.err
+}
+
+func TestDeleteLegacyConsumer(t *testing.T) {
+	tests := []struct {
+		name      string
+		stream    consumerDeleter
+		wantErr   bool
+		wantCalls int
+	}{
+		{name: "deleted", stream: consumerDeleter{}, wantCalls: 1},
+		{name: "deleted already", stream: consumerDeleter{err: jetstream.ErrConsumerNotFound}, wantCalls: 1},
+		{name: "deleted after a failure", stream: consumerDeleter{failures: 1}, wantCalls: 2},
+		{name: "cannot be deleted", stream: consumerDeleter{failures: deleteAttempts}, wantErr: true, wantCalls: deleteAttempts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := deleteLegacyConsumer(t.Context(), &tt.stream, time.Millisecond)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "nats consumer rm main-queue antivirus", "the error says how to fix it")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantCalls, tt.stream.calls)
+		})
+	}
+}
+
+func encodedEvent(t *testing.T, ev any) []byte {
+	t.Helper()
+	payload, err := json.Marshal(ev)
+	require.NoError(t, err)
+	data, err := json.Marshal(microevents.Event{
+		Metadata: map[string]string{
+			events.MetadatakeyEventType:   reflect.TypeOf(ev).String(),
+			events.MetadatakeyEventID:     "event-id",
+			events.MetadatakeyTraceParent: "trace-parent",
+			events.MetadatakeyInitiatorID: "initiator",
+		},
+		Payload: payload,
+	})
+	require.NoError(t, err)
+	return data
+}
+
+func TestScanJob(t *testing.T) {
+	request := scanRequest("upload", "https://example.org")
+	job, ok, err := scanJob(encodedEvent(t, request))
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "event-id", job.ID)
+	assert.Equal(t, "trace-parent", job.TraceParent)
+	assert.Equal(t, "initiator", job.InitiatorID)
+	assert.Equal(t, "upload", job.Event.UploadID)
+	assert.Equal(t, "https://example.org/upload", job.Event.URL)
+	assert.Equal(t, "alice", job.Event.ExecutingUser.GetId().GetOpaqueId())
+
+	otherStep := request
+	otherStep.StepToStart = events.PPStepPolicies
+	_, ok, err = scanJob(encodedEvent(t, otherStep))
+	require.NoError(t, err)
+	assert.False(t, ok, "another postprocessing step is not scanned")
+
+	_, ok, err = scanJob(encodedEvent(t, events.UploadReady{UploadID: "upload"}))
+	require.NoError(t, err)
+	assert.False(t, ok, "another event is not scanned")
+
+	_, _, err = scanJob([]byte("not an event"))
+	assert.Error(t, err)
 }
 
 // flakyPublisher fails the first publish and remembers the published events.
