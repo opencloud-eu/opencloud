@@ -472,15 +472,18 @@ func TestCreateGroupUsesConfiguredObjectClass(t *testing.T) {
 func TestCreateLDAPGroupByDNUsesConfiguredObjectClass(t *testing.T) {
 	ldapConfig := lconfig
 	ldapConfig.GroupObjectClass = "groupOfUniqueNames"
+	ldapConfig.GroupMemberAttribute = "uniqueMember"
 
 	lm := &mocks.Client{}
 	lm.On("Add", mock.MatchedBy(func(ar *ldap.AddRequest) bool {
+		attrs := map[string][]string{}
 		for _, attr := range ar.Attributes {
-			if attr.Type == "objectClass" {
-				return assert.ObjectsAreEqual([]string{"groupOfUniqueNames", "top"}, attr.Vals)
-			}
+			attrs[attr.Type] = attr.Vals
 		}
-		return false
+		return assert.ObjectsAreEqual(map[string][]string{
+			"objectClass":  {"groupOfUniqueNames", "top"},
+			"uniqueMember": {""},
+		}, attrs)
 	})).Return(nil)
 
 	i, err := getMockedBackend(lm, ldapConfig, &logger)

@@ -1312,8 +1312,8 @@ func (i *LDAP) CreateLDAPGroupByDN(dn string) error {
 	ar := ldap.NewAddRequest(dn, nil)
 
 	attrs := map[string][]string{
-		objectClassAttribute: {i.groupObjectClass, topObjectClass},
-		"member":             {""},
+		objectClassAttribute:       {i.groupObjectClass, topObjectClass},
+		i.groupAttributeMap.member: {""},
 	}
 
 	for attrType, values := range attrs {
