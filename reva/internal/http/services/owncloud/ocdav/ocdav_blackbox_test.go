@@ -1432,6 +1432,13 @@ var _ = Describe("ocdav", func() {
 				Expect(rr).To(HaveHTTPStatus(http.StatusOK))
 				Expect(rr.Body.String()).To(Equal("earlier version"))
 			})
+
+			It("is not served below the version while the current version is in processing", func() {
+				req.URL.Path += "/sub"
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				client.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+			})
 		})
 	})
 	Context("at the /dav/trash-bin endpoint", func() {

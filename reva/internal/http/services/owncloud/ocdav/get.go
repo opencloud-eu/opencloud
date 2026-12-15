@@ -65,10 +65,11 @@ func (s *svc) handleGet(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	s.get(ctx, w, r, ref, dlProtocol, false, log)
 }
 
-// handleVersionGet serves an earlier version of a file. An earlier version is complete and
-// finished processing, so it is served while the current version is in processing too.
+// handleVersionGet serves an earlier version of a file, also while the current version is in
+// processing. The storage refuses a version that is in processing itself. A path below the
+// version is checked like any other file.
 func (s *svc) handleVersionGet(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, log zerolog.Logger) {
-	s.get(ctx, w, r, ref, "spaces", true, log)
+	s.get(ctx, w, r, ref, "spaces", ref.GetPath() == ".", log)
 }
 
 // get serves the content of ref. Unless earlierVersion is set, a file in processing is not
