@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(search): log bleve's background errors [[#3782](https://github.com/opencloud-eu/opencloud/pull/3782)]
 - fix(Dockerfile): run node-generate-prod from the repo root [[#3175](https://github.com/opencloud-eu/opencloud/pull/3175)]
 - fix(posixfs): find spaces by their space ID, not in users/ and projects/ [[#3717](https://github.com/opencloud-eu/opencloud/pull/3717)]
 - Allow configuring the service registry in opencloud.yaml [[#3875](https://github.com/opencloud-eu/opencloud/pull/3875)]
