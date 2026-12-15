@@ -462,10 +462,15 @@ func (i *LDAP) getGroupCreateLDAPDN(group libregraph.Group) string {
 	return fmt.Sprintf("%s,%s", attributeTypeAndValue.String(), i.groupCreateBaseDN)
 }
 
+// groupObjectClasses returns the object classes set on newly created groups
+func (i *LDAP) groupObjectClasses() []string {
+	return slices.Concat([]string{i.groupObjectClass, topObjectClass}, i.groupAdditionalObjectClasses)
+}
+
 func (i *LDAP) groupToLDAPAttrValues(group libregraph.Group) (map[string][]string, error) {
 	attrs := map[string][]string{
 		i.groupAttributeMap.name: {group.GetDisplayName()},
-		objectClassAttribute:     {i.groupObjectClass, topObjectClass},
+		objectClassAttribute:     i.groupObjectClasses(),
 		// This is a crutch to allow groups without members for LDAP servers
 		// that apply strict Schema checking. The RFCs define "member/uniqueMember"
 		// as required attribute for groupOfNames/groupOfUniqueNames. So we

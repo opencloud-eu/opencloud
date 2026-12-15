@@ -68,13 +68,14 @@ type LDAP struct {
 	disableUserMechanism    DisableUserMechanismType
 	localUserDisableGroupDN string
 
-	groupBaseDN          string
-	groupCreateBaseDN    string
-	groupFilter          string
-	groupObjectClass     string
-	groupIDisOctetString bool
-	groupScope           int
-	groupAttributeMap    groupAttributeMap
+	groupBaseDN                  string
+	groupCreateBaseDN            string
+	groupFilter                  string
+	groupObjectClass             string
+	groupAdditionalObjectClasses []string
+	groupIDisOctetString         bool
+	groupScope                   int
+	groupAttributeMap            groupAttributeMap
 
 	educationConfig educationConfig
 
@@ -244,28 +245,29 @@ func NewLDAPBackend(lc ldap.Client, config config.LDAP, logger *log.Logger, name
 	}
 
 	return &LDAP{
-		useServerUUID:           config.UseServerUUID,
-		usePwModifyExOp:         config.UsePasswordModExOp,
-		userBaseDN:              config.UserBaseDN,
-		userFilter:              config.UserFilter,
-		userObjectClass:         config.UserObjectClass,
-		userIDisOctetString:     config.UserIDIsOctetString,
-		userScope:               userScope,
-		userAttributeMap:        uam,
-		groupBaseDN:             config.GroupBaseDN,
-		groupCreateBaseDN:       config.GroupCreateBaseDN,
-		groupFilter:             config.GroupFilter,
-		groupObjectClass:        config.GroupObjectClass,
-		groupIDisOctetString:    config.GroupIDIsOctetString,
-		groupScope:              groupScope,
-		groupAttributeMap:       gam,
-		educationConfig:         educationConfig,
-		disableUserMechanism:    disableMechanismType,
-		localUserDisableGroupDN: config.LdapDisabledUsersGroupDN,
-		logger:                  logger,
-		conn:                    client,
-		writeEnabled:            config.WriteEnabled,
-		refintEnabled:           config.RefintEnabled,
+		useServerUUID:                config.UseServerUUID,
+		usePwModifyExOp:              config.UsePasswordModExOp,
+		userBaseDN:                   config.UserBaseDN,
+		userFilter:                   config.UserFilter,
+		userObjectClass:              config.UserObjectClass,
+		userIDisOctetString:          config.UserIDIsOctetString,
+		userScope:                    userScope,
+		userAttributeMap:             uam,
+		groupBaseDN:                  config.GroupBaseDN,
+		groupCreateBaseDN:            config.GroupCreateBaseDN,
+		groupFilter:                  config.GroupFilter,
+		groupObjectClass:             config.GroupObjectClass,
+		groupAdditionalObjectClasses: config.GroupAdditionalObjectClasses,
+		groupIDisOctetString:         config.GroupIDIsOctetString,
+		groupScope:                   groupScope,
+		groupAttributeMap:            gam,
+		educationConfig:              educationConfig,
+		disableUserMechanism:         disableMechanismType,
+		localUserDisableGroupDN:      config.LdapDisabledUsersGroupDN,
+		logger:                       logger,
+		conn:                         client,
+		writeEnabled:                 config.WriteEnabled,
+		refintEnabled:                config.RefintEnabled,
 	}, nil
 }
 
@@ -1312,7 +1314,7 @@ func (i *LDAP) CreateLDAPGroupByDN(dn string) error {
 	ar := ldap.NewAddRequest(dn, nil)
 
 	attrs := map[string][]string{
-		objectClassAttribute:       {i.groupObjectClass, topObjectClass},
+		objectClassAttribute:       i.groupObjectClasses(),
 		i.groupAttributeMap.member: {""},
 	}
 

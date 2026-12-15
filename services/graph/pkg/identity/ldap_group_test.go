@@ -491,3 +491,34 @@ func TestCreateLDAPGroupByDNUsesConfiguredObjectClass(t *testing.T) {
 	require.NoError(t, i.CreateLDAPGroupByDN(disableUsersGroup))
 	lm.AssertExpectations(t)
 }
+
+func TestCreateGroupAddsAdditionalObjectClasses(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupAdditionalObjectClasses = []string{"posixGroup", "extensibleObject"}
+	i, err := getMockedBackend(&mocks.Client{}, ldapConfig, &logger)
+	require.NoError(t, err)
+
+	attrs, err := i.groupToLDAPAttrValues(*libregraph.NewGroup())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"groupOfNames", "top", "posixGroup", "extensibleObject", "openCloudObject"}, attrs["objectClass"])
+}
+
+func TestCreateLDAPGroupByDNAddsAdditionalObjectClasses(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupAdditionalObjectClasses = []string{"posixGroup"}
+
+	lm := &mocks.Client{}
+	lm.On("Add", mock.MatchedBy(func(ar *ldap.AddRequest) bool {
+		for _, attr := range ar.Attributes {
+			if attr.Type == "objectClass" {
+				return assert.ObjectsAreEqual([]string{"groupOfNames", "top", "posixGroup"}, attr.Vals)
+			}
+		}
+		return false
+	})).Return(nil)
+
+	i, err := getMockedBackend(lm, ldapConfig, &logger)
+	require.NoError(t, err)
+	require.NoError(t, i.CreateLDAPGroupByDN(disableUsersGroup))
+	lm.AssertExpectations(t)
+}
