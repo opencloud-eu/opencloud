@@ -679,6 +679,49 @@ var _ = Describe("Spaces", func() {
 		})
 	})
 
+	Describe("List Spaces", func() {
+		var (
+			env *helpers.DecomposedTestEnv
+		)
+		BeforeEach(func() {
+			var err error
+			// the messagepack backend keeps the metadata next to the node directory
+			env, err = helpers.NewTestEnv(nil)
+			Expect(err).ToNot(HaveOccurred())
+			env.PermissionsClient.On("CheckPermission", mock.Anything, mock.Anything, mock.Anything).Return(
+				&cs3permissions.CheckPermissionResponse{Status: &rpcv1beta1.Status{Code: rpcv1beta1.Code_CODE_PERMISSION_DENIED}}, nil)
+			env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(node.OwnerPermissions(), nil)
+		})
+
+		AfterEach(func() {
+			if env != nil {
+				env.Cleanup()
+			}
+		})
+
+		It("reports the space root as a container", func() {
+			spaces, err := env.Fs.ListStorageSpaces(env.Ctx, nil, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(spaces).To(HaveLen(1))
+			Expect(spaces[0].GetRootInfo().GetType()).To(Equal(provider.ResourceType_RESOURCE_TYPE_CONTAINER))
+		})
+
+		It("does not look up the type of the space root on disk", func() {
+			root, err := env.Lookup.NodeFromSpaceID(env.Ctx, env.SpaceRootRes.SpaceId)
+			Expect(err).ToNot(HaveOccurred())
+			// Space roots carry no type attribute. Removing the root directory (the
+			// metadata stays in place with messagepack) makes any lookup of the type
+			// on disk visible: it would no longer find a directory. This only detects
+			// a disk lookup, it does not define how broken storage should be reported.
+			Expect(os.RemoveAll(root.InternalPath())).To(Succeed())
+
+			spaces, err := env.Fs.ListStorageSpaces(env.Ctx, nil, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(spaces).To(HaveLen(1))
+			Expect(spaces[0].GetRootInfo().GetType()).To(Equal(provider.ResourceType_RESOURCE_TYPE_CONTAINER))
+		})
+	})
+
 	Describe("Update Space", func() {
 		var (
 			env     *helpers.DecomposedTestEnv
