@@ -19,6 +19,11 @@ import (
 // EventType is the type of the sse event the web clients listen to.
 const EventType = "client-reload"
 
+// FingerprintHeader is the header of config.json with the Page part of the fingerprint the web
+// service runs with. A web client keeps the value it got while loading the page and ignores page
+// events with the same value: it already has that state.
+const FingerprintHeader = "X-Web-Fingerprint"
+
 // Mode says what a web client does when it gets the event.
 type Mode string
 
@@ -57,6 +62,10 @@ type Event struct {
 	// config.json or reloads the page, so that not all clients do it at the same moment.
 	// nil means the client's default, 0 means at once.
 	Spread *int `json:"spread,omitempty"`
+	// Fingerprint is the Page part of the fingerprint a page event of the startup check announces.
+	// Clients that already loaded that state ignore the event. Events from the command have none:
+	// all clients act on them.
+	Fingerprint string `json:"fingerprint,omitempty"`
 	// Announcement is the current announcement for ModeAnnouncement. nil removes the banner.
 	Announcement *config.Announcement `json:"announcement"`
 }

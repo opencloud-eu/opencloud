@@ -60,6 +60,7 @@ func NewService(opts ...Option) (Service, error) {
 		mux:               m,
 		gatewaySelector:   options.GatewaySelector,
 		announcementStore: options.AnnouncementStore,
+		fingerprint:       options.Fingerprint,
 	}
 
 	themeOptions := theme.ServiceOptions{}.
@@ -144,6 +145,8 @@ type Web struct {
 	mux               *chi.Mux
 	gatewaySelector   pool.Selectable[gateway.GatewayAPIClient]
 	announcementStore *announcement.Store
+	// fingerprint is the Page part of the fingerprint of the running configuration and version
+	fingerprint string
 }
 
 // ServeHTTP implements the Service interface.
@@ -207,6 +210,9 @@ func (p Web) Config(w http.ResponseWriter, r *http.Request) {
 	// the web clients check the configuration regularly, an unchanged one is answered without a body
 	etag := configETag(payload)
 	w.Header().Set("ETag", etag)
+	if p.fingerprint != "" {
+		w.Header().Set(clientreload.FingerprintHeader, p.fingerprint)
+	}
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return

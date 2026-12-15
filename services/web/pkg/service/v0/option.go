@@ -32,6 +32,7 @@ type Options struct {
 	AnnouncementStore *announcement.Store
 	Publisher         clientreload.Publisher
 	SpreadPolicy      clientreload.SpreadPolicy
+	Fingerprint       string
 }
 
 // newOptions initializes the available default options.
@@ -126,5 +127,12 @@ func Publisher(val clientreload.Publisher) Option {
 func SpreadPolicy(val clientreload.SpreadPolicy) Option {
 	return func(o *Options) {
 		o.SpreadPolicy = val
+	}
+}
+
+// Fingerprint provides a function to set the fingerprint sent with config.json.
+func Fingerprint(val string) Option {
+	return func(o *Options) {
+		o.Fingerprint = val
 	}
 }

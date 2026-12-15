@@ -323,6 +323,8 @@ var _ = Describe("Coordinator", func() {
 			Consistently(pub.modes, 100*time.Millisecond).Should(HaveLen(1))
 			pub.mu.Lock()
 			Expect(pub.events[0].Spread).To(HaveValue(Equal(120)))
+			// clients that already loaded this state ignore the event
+			Expect(pub.events[0].Fingerprint).To(Equal(v2.Page))
 			pub.mu.Unlock()
 
 			cancel()
