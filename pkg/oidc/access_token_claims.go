@@ -70,25 +70,12 @@ func (c AccessTokenClaims) GetSubject() (string, error) {
 
 // GetAudience implements the jwt.Claims interface.
 func (c AccessTokenClaims) GetAudience() (jwt.ClaimStrings, error) {
-	switch v := c["aud"].(type) {
-	case nil:
-		return nil, nil
-	case string:
-		return jwt.ClaimStrings{v}, nil
-	case []string:
-		return v, nil
-	case []any:
-		audiences := make(jwt.ClaimStrings, 0, len(v))
-		for _, entry := range v {
-			audience, ok := entry.(string)
-			if !ok {
-				return nil, invalidClaimType("aud")
-			}
-			audiences = append(audiences, audience)
-		}
-		return audiences, nil
+	switch c["aud"].(type) {
+	case nil, string, []string, []any:
+		return jwt.MapClaims(c).GetAudience()
+	default:
+		return nil, invalidClaimType("aud")
 	}
-	return nil, invalidClaimType("aud")
 }
 
 // SessionID returns the sid claim, it is empty for a token without a session.
@@ -117,17 +104,6 @@ func (c AccessTokenClaims) numericDateClaim(key string) (*jwt.NumericDate, error
 		return nil, nil
 	case float64:
 		seconds = v
-	case int64:
-		// claims that were built in code and not decoded from a token
-		seconds = float64(v)
-	case int:
-		seconds = float64(v)
-	case json.Number:
-		f, err := v.Float64()
-		if err != nil {
-			return nil, invalidClaimType(key)
-		}
-		seconds = f
 	case string:
 		// jwt.NumericDate accepts a number in quotes, keep doing so
 		f, err := strconv.ParseFloat(v, 64)

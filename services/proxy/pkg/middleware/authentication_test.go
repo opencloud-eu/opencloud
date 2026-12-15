@@ -51,12 +51,14 @@ var _ = Describe("Authenticating requests", Label("Authentication"), func() {
 		authenticators []Authenticator
 	)
 	oc := oidcmocks.OIDCClient{}
+	// a new map for every call, like the client returns it: the proxy changes the claims it gets
 	oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-		oidc.AccessTokenClaims{
-			"sid": "a-session-id",
-			"exp": 1147483647,
+		func(context.Context, string) (oidc.AccessTokenClaims, error) {
+			return oidc.AccessTokenClaims{
+				"sid": "a-session-id",
+				"exp": float64(1147483647),
+			}, nil
 		},
-		nil,
 	)
 
 	ub := mocks.UserBackend{}

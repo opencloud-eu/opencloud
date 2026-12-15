@@ -24,7 +24,7 @@ func tokenClient(t *testing.T, tokens map[string][2]string) *oidcmocks.OIDCClien
 	client := &oidcmocks.OIDCClient{}
 	exp := time.Now().Add(time.Hour)
 	for token, sc := range tokens {
-		claims := oidc.AccessTokenClaims{"sub": "alice", "exp": exp.Unix()}
+		claims := oidc.AccessTokenClaims{"sub": "alice", "exp": float64(exp.Unix())}
 		if sc[0] != "" {
 			claims["sid"] = sc[0]
 		}
