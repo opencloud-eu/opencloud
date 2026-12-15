@@ -166,8 +166,12 @@ func (b *Batch) Delete(id string) error {
 			// write it, possibly another instance's: the stub makes that write
 			// fail. The index still didn't have the resource, as for bleve.
 			stubErr := writeTrashedStub(context.Background(), b.client, b.index, id)
-			if !errors.Is(stubErr, errDocumentExists) {
-				return errors.Join(err, stubErr)
+			switch {
+			case stubErr == nil:
+				return err
+			case !errors.Is(stubErr, errDocumentExists):
+				// not ErrResourceNotFound: the trash isn't recorded, which is a failure
+				return stubErr
 			}
 			// it was indexed meanwhile, the search only finds it after a refresh
 			if _, err := b.client.Indices.Refresh(context.Background(), &opensearchgoAPI.IndicesRefreshReq{Index: []string{b.index}}); err != nil {

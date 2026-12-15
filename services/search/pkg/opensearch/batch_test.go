@@ -58,6 +58,25 @@ var _ = Describe("Batch", func() {
 			Expect(r.Path).To(BeEmpty())
 		})
 
+		It("reports a failed record of the trash as a failure, not as a resource the index doesn't have", func() {
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"blocks":{"write":true}}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func() {
+				_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+					Indices: []string{physical},
+					Body:    strings.NewReader(`{"index":{"blocks":{"write":false}}}`),
+				})
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			err = backend.Delete("1$2!other")
+			Expect(err).To(HaveOccurred())
+			Expect(err).ToNot(MatchError(search.ErrResourceNotFound))
+		})
+
 		It("leaves the record of the trash alone when it is trashed again", func() {
 			Expect(backend.Delete(document.ID)).To(Succeed())
 
