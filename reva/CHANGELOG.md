@@ -6,13 +6,9 @@
 
 @MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
 
-### 📈 Enhancement
-
-- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
-- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
-
 ### 🐛 Bug Fixes
 
+- Hold the node lock while moving a posix node [[#1172](https://github.com/opencloud-eu/reva/pull/1172)]
 - fix(ace): return an error for unreadable ACEs instead of panicking [[#1184](https://github.com/opencloud-eu/reva/pull/1184)]
 - fix(posix): find space roots with the whole space path template [[#879](https://github.com/opencloud-eu/reva/pull/879)]
 - fix(ocdav): check If-Match on missing files and accept If-Match: * [[#1088](https://github.com/opencloud-eu/reva/pull/1088)]
@@ -30,6 +26,11 @@
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
 - fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
+### 📈 Enhancement
+
+- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ### ✅ Tests
 
