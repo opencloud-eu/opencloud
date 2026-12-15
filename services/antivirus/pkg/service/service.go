@@ -362,7 +362,7 @@ func scanJob(data []byte) (queue.Job, bool, error) {
 func (av Antivirus) processJob(ctx context.Context, job queue.Job, s events.Publisher) error {
 	e := events.Event{TraceParent: job.TraceParent}
 	ctx = ctxpkg.ContextSetInitiator(e.GetTraceContext(ctx), job.InitiatorID)
-	ctx, span := av.tracerProvider.Tracer("antivirus").Start(ctx, "processEvent")
+	ctx, span := av.tracerProvider.Tracer("antivirus").Start(ctx, "processJob")
 	defer span.End()
 	av.log.Info().Str("traceID", span.SpanContext().TraceID().String()).Msg("TraceID")
 
