@@ -1347,7 +1347,7 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 	}
 
 	// The new version of a file in processing is not available yet. The app shows the document
-	// read-only, Web opens it again for editing once processing finished.
+	// read-only, a client can open it for editing again once processing finished.
 	processing := isProcessing(statRes.GetInfo())
 	viewMode := wopiContext.ViewMode
 	if processing && viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
