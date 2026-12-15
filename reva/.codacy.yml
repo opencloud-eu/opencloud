@@ -6,8 +6,6 @@ exclude_paths:
   - 'release-config.ts'
   - 'changelog/**'
   - 'vendor/**'
-  - 'examples/**'
-  - 'tools/**'
   - 'tests/acceptance/**'
   - 'tests/oc-integration-tests/**'
   - 'tests/cs3mocks/**'

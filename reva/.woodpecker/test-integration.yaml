@@ -48,8 +48,8 @@ steps:
       - export GOCOVERDIR=$CI_WORKSPACE/covdata && mkdir -p $GOCOVERDIR
       - cd tests/integration && go test -race ./... -timeout 15m
       - cd $CI_WORKSPACE && go tool covdata textfmt -i=covdata -o integration.coverage.out
-      # mocks, generated and example code are not part of the coverage
-      - grep -v -E '/mocks/|/cs3mocks/|\.pb\.go:|/examples/|/tools/' integration.coverage.out > integration.codacy.out
+      # mocks and generated code are not part of the coverage
+      - grep -v -E '/mocks/|/cs3mocks/|\.pb\.go:' integration.coverage.out > integration.codacy.out
 
   - name: codacy-coverage
     image: *codacy_image
