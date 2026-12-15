@@ -47,12 +47,14 @@ func NewGpfsWatchFolderWatcher(tree *Tree, kafkaBrokers []string, log *zerolog.L
 }
 
 // Watch consumes the events of topic and scans the changes, until ctx is done.
-func (w *GpfsWatchFolderWatcher) Watch(ctx context.Context, topic string) {
+func (w *GpfsWatchFolderWatcher) Watch(ctx context.Context, topic string, watching func()) {
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: w.brokers,
 		GroupID: "opencloud-posixfs",
 		Topic:   topic,
 	})
+	// the consumer group goes on from its last committed offset, so no change is missed from now on
+	watching()
 
 	for {
 		m, err := r.ReadMessage(ctx)

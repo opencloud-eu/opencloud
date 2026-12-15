@@ -63,9 +63,9 @@ func NewGpfsFileAuditLoggingWatcher(tree *Tree, auditLogFile string, log *zerolo
 const maxPartialLine = 64 << 10
 
 // Watch follows the audit log at path and scans the changes it logs, until ctx is done.
-func (w *GpfsFileAuditLoggingWatcher) Watch(ctx context.Context, path string) {
+func (w *GpfsFileAuditLoggingWatcher) Watch(ctx context.Context, path string, watching func()) {
 	for {
-		w.follow(ctx, path)
+		w.follow(ctx, path, watching)
 		// the audit log can't be read (anymore), try again later
 		if !sleepCtx(ctx, 5*time.Second) {
 			return
@@ -73,9 +73,10 @@ func (w *GpfsFileAuditLoggingWatcher) Watch(ctx context.Context, path string) {
 	}
 }
 
-// follow reads the lines appended to the audit log at path from now on, and scans the changes they log. It returns when
-// ctx is done, or when the audit log can't be opened or read.
-func (w *GpfsFileAuditLoggingWatcher) follow(ctx context.Context, path string) {
+// follow reads the lines appended to the audit log at path from now on, and scans the changes they log. It calls
+// watching once it reads from the end of the audit log. It returns when ctx is done, or when the audit log can't be
+// opened or read.
+func (w *GpfsFileAuditLoggingWatcher) follow(ctx context.Context, path string, watching func()) {
 	file, err := os.Open(path)
 	if err != nil {
 		return
@@ -86,6 +87,7 @@ func (w *GpfsFileAuditLoggingWatcher) follow(ctx context.Context, path string) {
 	if _, err := file.Seek(0, io.SeekEnd); err != nil {
 		return
 	}
+	watching()
 
 	reader := bufio.NewReader(file)
 	// the start of a line that wasn't written completely yet

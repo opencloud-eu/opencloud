@@ -11,5 +11,5 @@ var ErrUnsupportedWatcher = errtypes.NotSupported("watching the filesystem is no
 // NoopWatcher is a watcher that does nothing
 type NoopWatcher struct{}
 
-// Watch does nothing
-func (*NoopWatcher) Watch(_ context.Context, _ string) {}
+// Watch does nothing but call watching
+func (*NoopWatcher) Watch(_ context.Context, _ string, watching func()) { watching() }

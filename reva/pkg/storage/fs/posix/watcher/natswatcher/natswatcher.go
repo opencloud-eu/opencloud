@@ -50,7 +50,7 @@ func New(tree Scannable, cfg options.NatsWatcherConfig, watchRoot string, log *z
 }
 
 // Watch consumes events from a NATS JetStream subject until ctx is done.
-func (w *NatsWatcher) Watch(ctx context.Context, path string) {
+func (w *NatsWatcher) Watch(ctx context.Context, path string, watching func()) {
 	w.log.Info().Str("stream", w.config.Stream).Msg("starting NATS watcher with auto-reconnect")
 
 	for {
@@ -75,7 +75,7 @@ func (w *NatsWatcher) Watch(ctx context.Context, path string) {
 			continue
 		}
 
-		err = w.consume(ctx, js)
+		err = w.consume(ctx, js, watching)
 		_ = nc.Drain()
 		nc.Close()
 		if ctx.Err() != nil {
@@ -142,8 +142,8 @@ func (w *NatsWatcher) connectWithBackoff(ctx context.Context) (*nats.Conn, jetst
 	return nc, js, nil
 }
 
-// consume subscribes to JetStream and handles messages.
-func (w *NatsWatcher) consume(ctx context.Context, js jetstream.JetStream) error {
+// consume subscribes to JetStream and handles messages. It calls watching once it is subscribed.
+func (w *NatsWatcher) consume(ctx context.Context, js jetstream.JetStream, watching func()) error {
 	stream, err := js.Stream(ctx, w.config.Stream)
 	if err != nil {
 		return fmt.Errorf("failed to get stream: %w", err)
@@ -181,6 +181,9 @@ func (w *NatsWatcher) consume(ctx context.Context, js jetstream.JetStream) error
 	if err != nil {
 		return fmt.Errorf("consumer error: %w", err)
 	}
+	// a durable consumer goes on from its last acknowledged message, an ephemeral one gets the whole stream, so no
+	// change is missed from now on
+	watching()
 
 	<-ctx.Done()
 	return ctx.Err()
