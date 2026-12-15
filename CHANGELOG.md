@@ -42,6 +42,8 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/prometheus/common from 0.72.0 to 0.74.0 [[#4337](https://github.com/opencloud-eu/opencloud/pull/4337)]
+- build(deps): bump golang.org/x/image from 0.48.0 to 0.49.0 [[#4336](https://github.com/opencloud-eu/opencloud/pull/4336)]
 - chore(deps-dev): bump @babel/core from 8.0.7 to 8.1.7 in /services/idp [[#4221](https://github.com/opencloud-eu/opencloud/pull/4221)]
 - build(deps): bump github.com/go-chi/chi/v5 from 5.4.0 to 5.5.0 [[#3916](https://github.com/opencloud-eu/opencloud/pull/3916)]
 - build(deps-dev): bump mini-css-extract-plugin from 2.9.2 to 2.10.2 in /services/idp [[#3304](https://github.com/opencloud-eu/opencloud/pull/3304)]
