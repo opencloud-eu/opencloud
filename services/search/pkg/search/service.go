@@ -698,7 +698,7 @@ func (s *Service) TrashItem(resourceID *provider.ResourceId) {
 		// OpenSearch records the trash for a space walk that indexes the item later
 		s.logger.Debug().Err(err).Interface("Id", resourceID).Msg("the index doesn't hold the trashed item yet")
 	case err != nil:
-		s.logger.Info().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
+		s.logger.Error().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
 	}
 }
 

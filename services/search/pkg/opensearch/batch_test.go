@@ -193,6 +193,109 @@ var _ = Describe("Batch", func() {
 		})
 	})
 
+	Describe("trash of a folder", func() {
+		const indexName = "opencloud-test-batch-trash-folder"
+
+		var (
+			tc       *opensearchtest.TestClient
+			backend  *opensearch.Backend
+			physical = opensearch.VersionedIndexName(indexName)
+			folder   = search.Resource{ID: "1$2!folder", RootID: "1$2!2", ParentID: "1$2!2", Path: "./folder", Type: 2}
+			child    = search.Resource{ID: "1$2!child", RootID: "1$2!2", ParentID: folder.ID, Path: "./folder/child.txt", Type: 1}
+		)
+
+		BeforeEach(func() {
+			tc = opensearchtest.NewDefaultTestClient(GinkgoTB(), defaultConfig.Engine.OpenSearch.Client)
+			tc.Require.IndicesReset([]string{physical})
+			deleteIndexOnCleanup(tc, physical)
+
+			var err error
+			backend, err = opensearch.NewBackend(context.Background(), indexName, tc.Client(), log.NopLogger())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backend.Upsert(folder.ID, folder, search.AnyDocVersion)).To(Succeed())
+			Expect(backend.Upsert(child.ID, child, search.AnyDocVersion)).To(Succeed())
+		})
+
+		It("marks a descendant deleted that was written while the trash ran", func() {
+			// the trash reads the documents through a search, which sees the
+			// child only as it was at the last refresh: its write fails with a
+			// version conflict, as one of a space walk during the trash does
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"refresh_interval":"-1"}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tc.Client().Update(context.Background(), opensearchgoAPI.UpdateReq{
+				Index:      physical,
+				DocumentID: child.ID,
+				Body:       strings.NewReader(`{"doc":{"Tags":["alpha"]}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(backend.Delete(folder.ID)).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+			Expect(r.Tags).To(ConsistOf("alpha"))
+		})
+
+		It("restores a descendant that was written while the restore ran", func() {
+			Expect(backend.Delete(folder.ID)).To(Succeed())
+
+			// the restore reads the documents through a search, which sees the
+			// child only as it was at the last refresh: its write fails with a
+			// version conflict, as one of a space walk during the restore does
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"refresh_interval":"-1"}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			_, err = tc.Client().Update(context.Background(), opensearchgoAPI.UpdateReq{
+				Index:      physical,
+				DocumentID: child.ID,
+				Body:       strings.NewReader(`{"doc":{"Tags":["alpha"]}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(backend.Restore(folder.ID)).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeFalse())
+			Expect(r.Tags).To(ConsistOf("alpha"))
+		})
+
+		It("restores a folder and a descendant that were both written while the restore ran", func() {
+			Expect(backend.Delete(folder.ID)).To(Succeed())
+
+			// every document the restore matches is a version conflict, so a run
+			// writes nothing and OpenSearch doesn't refresh the index on its own
+			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
+				Indices: []string{physical},
+				Body:    strings.NewReader(`{"index":{"refresh_interval":"-1"}}`),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			for _, id := range []string{folder.ID, child.ID} {
+				_, err = tc.Client().Update(context.Background(), opensearchgoAPI.UpdateReq{
+					Index:      physical,
+					DocumentID: id,
+					Body:       strings.NewReader(`{"doc":{"Tags":["alpha"]}}`),
+				})
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			Expect(backend.Restore(folder.ID)).To(Succeed())
+
+			for _, id := range []string{folder.ID, child.ID} {
+				r, _, err := backend.Get(context.Background(), id)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(r.Deleted).To(BeFalse(), id)
+				Expect(r.Tags).To(ConsistOf("alpha"), id)
+			}
+		})
+	})
+
 	Describe("Upsert with the version seen", func() {
 		const indexName = "opencloud-test-batch-upsert-version"
 

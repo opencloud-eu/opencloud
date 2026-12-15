@@ -55,6 +55,10 @@ const (
 // scriptLang is the language of the scripts that update documents in place
 const scriptLang = "painless"
 
+// maxUpdateByQueryRuns limits how often an update by query runs again for the
+// documents that changed while it ran
+const maxUpdateByQueryRuns = 5
+
 // refreshWaitFor makes a write return once a search sees it
 const refreshWaitFor = "wait_for"
 
@@ -187,35 +191,53 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 		return fmt.Errorf("document with id %s: %w", id, errTrashedStub)
 	}
 
-	req, err := osu.BuildUpdateByQueryReq(
-		opensearchgoAPI.UpdateByQueryReq{
-			Indices: []string{index},
-			Params: opensearchgoAPI.UpdateByQueryParams{
-				WaitForCompletion: conversions.ToPointer(true),
-				Refresh:           conversions.ToPointer(true),
+	// A document written after the update read it, e.g. by a space walk, is a
+	// version conflict. The update goes on with the others and runs again for
+	// the documents it couldn't write, at most maxUpdateByQueryRuns times in
+	// all. An update usually takes a document out of what the query matches (out
+	// of the trash state, or out of the old path), so a run mostly finds the ones
+	// not updated yet; one already in the target state, or written into the
+	// matched state meanwhile, is matched again.
+	for run := 1; ; run++ {
+		req, err := osu.BuildUpdateByQueryReq(
+			opensearchgoAPI.UpdateByQueryReq{
+				Indices: []string{index},
+				Params: opensearchgoAPI.UpdateByQueryParams{
+					Conflicts:         "proceed",
+					WaitForCompletion: conversions.ToPointer(true),
+					Refresh:           conversions.ToPointer(true),
+				},
 			},
-		},
-		// a trashed folder keeps its path, so a live folder can take the same one:
-		// the descendants are the ones in the resource's trash state
-		osu.NewBoolQuery().
-			Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
-			Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
-			Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted)),
-		osu.UpdateByQueryBodyParams{
-			Script: scriptProvider(resource),
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("failed to build update by query request: %w", err)
-	}
+			// a trashed folder keeps its path, so a live folder can take the same one:
+			// the descendants are the ones in the resource's trash state
+			osu.NewBoolQuery().
+				Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
+				Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
+				Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted)),
+			osu.UpdateByQueryBodyParams{
+				Script: scriptProvider(resource),
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to build update by query request: %w", err)
+		}
 
-	resp, err := client.UpdateByQuery(ctx, req)
-	switch {
-	case err != nil:
-		return fmt.Errorf("failed to update by query: %w", err)
-	case len(resp.Failures) != 0:
-		return fmt.Errorf("failed to update by query, failures: %v", resp.Failures)
-	}
+		resp, err := client.UpdateByQuery(ctx, req)
+		switch {
+		case err != nil:
+			return fmt.Errorf("failed to update by query: %w", err)
+		case len(resp.Failures) != 0:
+			return fmt.Errorf("failed to update by query, failures: %v", resp.Failures)
+		case resp.VersionConflicts == 0:
+			return nil
+		case run == maxUpdateByQueryRuns:
+			return fmt.Errorf("failed to update by query: %d documents changed meanwhile in the last of %d runs", resp.VersionConflicts, run)
+		}
 
-	return nil
+		// the update only refreshes the index when it wrote a document: without
+		// a refresh, the next run would read the changed documents as they were
+		if _, err := client.Indices.Refresh(ctx, &opensearchgoAPI.IndicesRefreshReq{Index: []string{index}}); err != nil {
+			return fmt.Errorf("failed to refresh the index: %w", err)
+		}
+	}
 }
