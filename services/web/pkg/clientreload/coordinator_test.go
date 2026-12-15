@@ -5,6 +5,7 @@ package clientreload_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -294,6 +295,44 @@ var _ = Describe("Coordinator", func() {
 		Expect(c.Start(watchCtx)).To(Succeed())
 
 		Consistently(messages, 200*time.Millisecond).Should(Equal(uint64(1)))
+	})
+
+	Describe("the entry of a replica", func() {
+		named := func(host string) *clientreload.Coordinator {
+			return clientreload.NewCoordinator(clientreload.CoordinatorOptions{
+				KV:          kv,
+				Publisher:   &recordingPublisher{},
+				Logger:      log.NopLogger(),
+				Fingerprint: v1,
+				Host:        host,
+			})
+		}
+
+		It("is named after the host, with a random suffix", func() {
+			c := named("opencloud-api-7f9c6d-x2kqp.web.svc.cluster.local")
+			// dots become hyphens, so that the key stays one token for the watch
+			Expect(c.Key()).To(MatchRegexp(`^client-reload\.replicas\.opencloud-api-7f9c6d-x2kqp-web-svc-cluster-local-[0-9a-f]{8}$`))
+		})
+
+		It("differs for two replicas on the same host", func() {
+			Expect(named("host").Key()).ToNot(Equal(named("host").Key()))
+		})
+
+		It("holds the fingerprint, the host and the start time", func() {
+			before := time.Now()
+			c := named("opencloud-api-1")
+			_, err := c.Register(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			entry, err := kv.Get(ctx, c.Key())
+			Expect(err).ToNot(HaveOccurred())
+			var info clientreload.ReplicaInfo
+			Expect(json.Unmarshal(entry.Value(), &info)).To(Succeed())
+			Expect(info.Fingerprint).To(Equal(v1))
+			Expect(info.Host).To(Equal("opencloud-api-1"))
+			Expect(info.Started).To(BeTemporally(">=", before.Add(-time.Second)))
+			Expect(info.Started).To(BeTemporally("<=", time.Now()))
+		})
 	})
 
 	Describe("Run", func() {

@@ -214,7 +214,7 @@ The first start with the feature only stores the fingerprint.
 
 #### Several Replicas
 
-Every replica keeps its own fingerprint under `client-reload.replicas.<id>`, with an `<id>` that is new for every start of the process. A watch on these keys keeps the entries of all replicas in memory. After `WEB_CLIENT_RELOAD_DELAY`, each replica checks every 10 seconds:
+Every replica keeps its own entry under `client-reload.replicas.<id>`. The `<id>` is the host name of the replica, in Kubernetes the name of the pod, with characters other than letters, digits, `-` and `_` replaced by `-`, plus a random suffix that is new for every start of the process, e.g. `opencloud-api-7f9c6d-x2kqp-4b3e8f02`. The entry holds the fingerprint, the host name and the start time, e.g. `{"fingerprint": {"page": "…", "config": "…"}, "host": "opencloud-api-7f9c6d-x2kqp", "started": "2026-12-15T09:30:00Z"}`; the replicas only compare the fingerprint. At its start, a replica logs its key and fingerprint with the message "registered the web configuration of this replica". A watch on these keys keeps the entries of all replicas in memory. After `WEB_CLIENT_RELOAD_DELAY`, each replica checks every 10 seconds:
 
 1. Do all replicas with a fresh entry use its fingerprint? If not, it does nothing.
 2. Does its fingerprint differ from `client-reload.announced`? Then it updates `client-reload.announced` with a revision check. Only the replica whose update succeeds sends the event, so it is sent once.
