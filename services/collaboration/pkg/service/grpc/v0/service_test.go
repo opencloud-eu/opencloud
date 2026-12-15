@@ -321,6 +321,62 @@ var _ = Describe("Discovery", func() {
 			Entry("view only uses the view action", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, "/path/to/file.docx", "/hosting/wopi/word/view"),
 			Entry("read/write uses the view action when there is no edit action", appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE, "/path/to/file.pdf", "/hosting/wopi/word/view"),
 		)
+		DescribeTable(
+			"File in processing",
+			func(product string, viewMode appproviderv1beta1.ViewMode, expectedCode rpcv1beta1.Code) {
+				ctx := context.Background()
+				nowTime := time.Now()
+
+				cfg.Wopi.WopiSrc = "https://wopi.opencloud.test"
+				cfg.Wopi.Secret = "my_supa_secret"
+				cfg.App.Name = product
+				cfg.App.Product = product
+
+				myself := &userv1beta1.User{
+					Id: &userv1beta1.UserId{
+						Idp:      "myIdp",
+						OpaqueId: "opaque001",
+						Type:     userv1beta1.UserType_USER_TYPE_PRIMARY,
+					},
+					Username: "username",
+				}
+
+				req := &appproviderv1beta1.OpenInAppRequest{
+					ResourceInfo: &providerv1beta1.ResourceInfo{
+						Id: &providerv1beta1.ResourceId{
+							StorageId: "myStorage",
+							OpaqueId:  "storageOpaque001",
+							SpaceId:   "SpaceA",
+						},
+						Path:   "/path/to/file.docx",
+						Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+					},
+					ViewMode:    viewMode,
+					AccessToken: MintToken(myself, cfg.TokenManager.JWTSecret, nowTime),
+				}
+
+				gatewayClient.On("WhoAmI", mock.Anything, mock.Anything).Times(1).Return(&gatewayv1beta1.WhoAmIResponse{
+					Status: status.NewOK(ctx),
+					User:   myself,
+				}, nil)
+
+				resp, err := srv.OpenInApp(ctx, req)
+				Expect(err).To(Succeed())
+				Expect(resp.GetStatus().GetCode()).To(Equal(expectedCode))
+				if expectedCode == rpcv1beta1.Code_CODE_OK {
+					Expect(resp.GetAppUrl().GetAppUrl()).ToNot(BeEmpty())
+				} else {
+					Expect(resp.GetStatus().GetMessage()).To(ContainSubstring("still being processed"))
+					Expect(resp.GetAppUrl()).To(BeNil())
+				}
+			},
+			Entry("Collabora shows it read-only", "Collabora", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("the product is matched case-insensitively", "collabora", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("OnlyOffice refuses it", "OnlyOffice", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("OnlyOffice refuses it in the secure view", "OnlyOffice", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Microsoft refuses it", "Microsoft", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("an unknown product refuses it like Microsoft", "FakeOffice", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+		)
 
 		It("Success with Wopi Proxy", func() {
 			ctx := context.Background()

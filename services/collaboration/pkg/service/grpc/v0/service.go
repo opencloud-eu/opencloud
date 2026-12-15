@@ -102,6 +102,20 @@ func (s *Service) OpenInApp(
 		Str("Requester", user.GetId().String()).
 		Logger()
 
+	// The new version of a file in processing isn't available before processing finished. Only
+	// Collabora lets a user join the document that is open already, in the session of the user
+	// who saved it. The other products load a separate document, which fails until then.
+	if utils.ReadPlainFromOpaque(req.GetResourceInfo().GetOpaque(), "status") == "processing" &&
+		strings.ToLower(s.config.App.Product) != "collabora" {
+		logger.Debug().Msg("OpenInApp: the file is still being processed")
+		return &appproviderv1beta1.OpenInAppResponse{
+			Status: &rpcv1beta1.Status{
+				Code:    rpcv1beta1.Code_CODE_TOO_EARLY,
+				Message: "OpenInApp: the file is still being processed, please try again later",
+			},
+		}, nil
+	}
+
 	// get the file extension to use the right wopi app url
 	fileExt := path.Ext(req.GetResourceInfo().GetPath())
 
