@@ -46,19 +46,6 @@ func NoPermissions() *provider.ResourcePermissions {
 	return &provider.ResourcePermissions{}
 }
 
-// ShareFolderPermissions defines permissions for the shared jail
-func ShareFolderPermissions() *provider.ResourcePermissions {
-	return &provider.ResourcePermissions{
-		// read permissions
-		ListContainer:        true,
-		Stat:                 true,
-		InitiateFileDownload: true,
-		GetPath:              true,
-		GetQuota:             true,
-		ListFileVersions:     true,
-	}
-}
-
 // OwnerPermissions defines permissions for nodes owned by the user
 func OwnerPermissions() *provider.ResourcePermissions {
 	return &provider.ResourcePermissions{

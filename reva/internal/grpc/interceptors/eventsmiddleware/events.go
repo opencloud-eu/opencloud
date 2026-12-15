@@ -266,16 +266,6 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 	return interceptor, defaultPriority, nil
 }
 
-// NewStream returns a new server stream interceptor
-// that creates the application context.
-func NewStream() grpc.StreamServerInterceptor {
-	interceptor := func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		// TODO: Use ss.RecvMsg() and ss.SendMsg() to send events from a stream
-		return handler(srv, ss)
-	}
-	return interceptor
-}
-
 // common interface to all responses
 type su interface {
 	GetStatus() *rpc.Status

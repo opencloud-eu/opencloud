@@ -8,11 +8,6 @@ GO_VERSION ?= `go version | awk '{print $$3}'`
 MINIMUM_GO_VERSION=1.16.2
 BUILD_FLAGS="-X main.gitCommit=${GIT_COMMIT} -X main.version=${VERSION} -X main.goVersion=${GO_VERSION} -X main.buildDate=${BUILD_DATE}"
 CI_BUILD_FLAGS="-w -extldflags "-static" -X main.gitCommit=${GIT_COMMIT} -X main.version=${VERSION} -X main.goVersion=${GO_VERSION} -X main.buildDate=${BUILD_DATE}"
-LITMUS_URL_OLD="http://localhost:20080/remote.php/webdav"
-LITMUS_URL_NEW="http://localhost:20080/remote.php/dav/files/4c510ada-c86b-4815-8820-42cdf82c3d51"
-LITMUS_USERNAME="einstein"
-LITMUS_PASSWORD="relativity"
-TESTS="basic http copymove props"
 
 TOOLCHAIN		?= $(CURDIR)/toolchain
 GOLANGCI_LINT	?= $(TOOLCHAIN)/golangci-lint
@@ -49,13 +44,13 @@ off:
 
 .PHONY: imports
 imports: off
-	go tool goimports -w tools pkg internal cmd
+	go tool goimports -w pkg internal cmd
 
 .PHONY: build
-build: build-revad build-reva test-go-version
+build: build-revad test-go-version
 
 .PHONY: build-debug
-build-debug: build-revad-debug build-reva-debug test-go-version
+build-debug: build-revad-debug test-go-version
 
 .PHONY: tidy
 tidy:
@@ -69,22 +64,10 @@ build-revad: imports
 build-revad-debug: imports
 	go build -gcflags="all=-N -l" -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
 
-.PHONY: build-reva
-build-reva: imports
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
-
-.PHONY: build-reva-debug
-build-reva-debug: imports
-	go build -gcflags="all=-N -l" -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
-
 # to be run in Docker build
 .PHONY: build-revad-docker
 build-revad-docker: off
 	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
-
-.PHONY: build-reva-docker
-build-reva-docker: off
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
 
 .PHONY: test
 test: off
@@ -100,26 +83,6 @@ test-integration: build-ci
 test-benchmark:
 	cd tests/benchmark && go test -timeout 30m
 
-.PHONY: litmus-test-old
-litmus-test-old: build
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c frontend.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c gateway.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c storage-home.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c storage-users.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c users.toml &
-	docker run --rm --network=host -e LITMUS_URL=$(LITMUS_URL_OLD) -e LITMUS_USERNAME=$(LITMUS_USERNAME) -e LITMUS_PASSWORD=$(LITMUS_PASSWORD) -e TESTS=$(TESTS) owncloud/litmus:latest
-	pkill revad
-
-.PHONY: litmus-test-new
-litmus-test-new: build
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c frontend.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c gateway.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c storage-home.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c storage-users.toml &
-	cd tests/oc-integration-tests/local && ../../../cmd/revad/revad -c users.toml &
-	docker run --rm --network=host -e LITMUS_URL=$(LITMUS_URL_NEW) -e LITMUS_USERNAME=$(LITMUS_USERNAME) -e LITMUS_PASSWORD=$(LITMUS_PASSWORD) -e TESTS=$(TESTS) owncloud/litmus:latest
-	pkill revad
-
 .PHONY: contrib
 contrib:
 	git shortlog -se | cut -c8- | sort -u | awk '{print "-", $$0}' | grep -v 'users.noreply.github.com' > CONTRIBUTORS.md
@@ -131,22 +94,12 @@ test-go-version:
 .PHONY: build-ci
 build-ci: off
 	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
-	go build -ldflags ${BUILD_FLAGS} -o ./cmd/reva/reva ./cmd/reva
-
-.PHONY: gen-doc
-gen-doc:
-	go run tools/generate-documentation/main.go
 
 .PHONY: clean
 clean: toolchain-clean
-	rm -rf dist
 
 .PHONY: all
-all: build test lint gen-doc
-
-# create local build versions
-dist: gen-doc
-	go run tools/create-artifacts/main.go -version ${VERSION} -commit ${GIT_COMMIT} -goversion ${GO_VERSION}
+all: build test lint
 
 .PHONY: mockery
 mockery:

@@ -21,7 +21,6 @@ package usershareprovider
 import (
 	"context"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,11 +67,10 @@ func init() {
 }
 
 type config struct {
-	Driver                string                            `mapstructure:"driver"`
-	Drivers               map[string]map[string]interface{} `mapstructure:"drivers"`
-	GatewayAddr           string                            `mapstructure:"gateway_addr"`
-	AllowedPathsForShares []string                          `mapstructure:"allowed_paths_for_shares"`
-	DisableNewUserShares  bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new user and group shares. Existing shares and space memberships are not affected."`
+	Driver               string                            `mapstructure:"driver"`
+	Drivers              map[string]map[string]interface{} `mapstructure:"drivers"`
+	GatewayAddr          string                            `mapstructure:"gateway_addr"`
+	DisableNewUserShares bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new user and group shares. Existing shares and space memberships are not affected."`
 }
 
 func (c *config) init() {
@@ -82,10 +80,9 @@ func (c *config) init() {
 }
 
 type service struct {
-	sm                    share.Manager
-	gatewaySelector       pool.Selectable[gateway.GatewayAPIClient]
-	allowedPathsForShares []*regexp.Regexp
-	disableNewUserShares  bool
+	sm                   share.Manager
+	gatewaySelector      pool.Selectable[gateway.GatewayAPIClient]
+	disableNewUserShares bool
 }
 
 func getShareManager(c *config, logger *zerolog.Logger) (share.Manager, error) {
@@ -132,45 +129,23 @@ func NewDefault(m map[string]any, ss *grpc.Server, logger *zerolog.Logger) (rgrp
 		return nil, err
 	}
 
-	allowedPathsForShares := make([]*regexp.Regexp, 0, len(c.AllowedPathsForShares))
-	for _, s := range c.AllowedPathsForShares {
-		regex, err := regexp.Compile(s)
-		if err != nil {
-			return nil, err
-		}
-		allowedPathsForShares = append(allowedPathsForShares, regex)
-	}
-
 	gatewaySelector, err := pool.GatewaySelector(sharedconf.GetGatewaySVC(c.GatewayAddr))
 	if err != nil {
 		return nil, err
 	}
 
-	return New(gatewaySelector, sm, allowedPathsForShares, c.DisableNewUserShares), nil
+	return New(gatewaySelector, sm, c.DisableNewUserShares), nil
 }
 
 // New creates a new user share provider svc
-func New(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], sm share.Manager, allowedPathsForShares []*regexp.Regexp, disableNewUserShares bool) rgrpc.Service {
+func New(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], sm share.Manager, disableNewUserShares bool) rgrpc.Service {
 	service := &service{
-		sm:                    sm,
-		gatewaySelector:       gatewaySelector,
-		allowedPathsForShares: allowedPathsForShares,
-		disableNewUserShares:  disableNewUserShares,
+		sm:                   sm,
+		gatewaySelector:      gatewaySelector,
+		disableNewUserShares: disableNewUserShares,
 	}
 
 	return service
-}
-
-func (s *service) isPathAllowed(path string) bool {
-	if len(s.allowedPathsForShares) == 0 {
-		return true
-	}
-	for _, reg := range s.allowedPathsForShares {
-		if reg.MatchString(path) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *service) CreateShare(ctx context.Context, req *collaboration.CreateShareRequest) (*collaboration.CreateShareResponse, error) {
@@ -340,12 +315,6 @@ func (s *service) CreateShare(ctx context.Context, req *collaboration.CreateShar
 				Status: status.NewInvalid(ctx, "cannot set the requested permissions on that type of resource"),
 			}, nil
 		}
-	}
-
-	if !s.isPathAllowed(req.GetResourceInfo().GetPath()) {
-		return &collaboration.CreateShareResponse{
-			Status: status.NewFailedPrecondition(ctx, nil, "share creation is not allowed for the specified path"),
-		}, nil
 	}
 
 	createdShare, err := s.sm.Share(ctx, req.GetResourceInfo(), req.GetGrant())

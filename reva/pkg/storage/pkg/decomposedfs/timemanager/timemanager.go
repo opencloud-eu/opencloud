@@ -80,34 +80,6 @@ func (dtm *Manager) SetTMTime(ctx context.Context, n *node.Node, tmtime *time.Ti
 	return n.SetXattrString(ctx, prefixes.TreeMTimeAttr, tmtime.UTC().Format(time.RFC3339Nano))
 }
 
-// CTime retrieves the creation time (ctime) attribute of a node.
-// Since decomposedfs does not differentiate between ctime and mtime, it falls back to the node's modification time (mtime).
-func (dtm *Manager) CTime(ctx context.Context, n *node.Node) (time.Time, error) {
-	// decomposedfs does not differentiate between ctime and mtime
-	return dtm.MTime(ctx, n)
-}
-
-// SetCTime sets the creation time (ctime) attribute of a node to the given time.
-// Since decomposedfs does not differentiate between ctime and mtime, it sets the modification time (mtime) instead.
-func (dtm *Manager) SetCTime(ctx context.Context, n *node.Node, mtime *time.Time) error {
-	// decomposedfs does not differentiate between ctime and mtime
-	return dtm.SetMTime(ctx, n, mtime)
-}
-
-// TCTime retrieves the tree creation time (tctime) attribute of a node.
-// Since decomposedfs does not differentiate between ctime and mtime, it falls back to the tree modification time (tmtime).
-func (dtm *Manager) TCTime(ctx context.Context, n *node.Node) (time.Time, error) {
-	// decomposedfs does not differentiate between ctime and mtime
-	return dtm.TMTime(ctx, n)
-}
-
-// SetTCTime sets the tree creation time (tctime) attribute of a node to the given time.
-// Since decomposedfs does not differentiate between ctime and mtime, it sets the tree modification time (tmtime) instead.
-func (dtm *Manager) SetTCTime(ctx context.Context, n *node.Node, tmtime *time.Time) error {
-	// decomposedfs does not differentiate between ctime and mtime
-	return dtm.SetTMTime(ctx, n, tmtime)
-}
-
 // DTime retrieves the deletion time (dtime) attribute of a node.
 func (dtm *Manager) DTime(ctx context.Context, n *node.Node) (tmTime time.Time, err error) {
 	b, err := n.XattrString(ctx, prefixes.DTimeAttr)

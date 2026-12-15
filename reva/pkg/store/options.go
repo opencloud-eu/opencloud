@@ -30,7 +30,6 @@ type typeContextKey struct{}
 // Store determines the implementation:
 //   - "memory", for a in-memory implementation, which is also the default if noone matches
 //   - "noop", for a noop store (it does nothing)
-//   - "etcd", for etcd
 //   - "nats-js" for nats-js, needs to have TTL configured at creation
 //   - "redis", for redis
 //   - "redis-sentinel", for redis-sentinel

@@ -21,7 +21,6 @@ package loader
 import (
 	// Load core share manager drivers.
 	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/json"
-	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/mentix"
 	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/open"
 	// Add your own here.
 )

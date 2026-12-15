@@ -21,7 +21,6 @@ package usershareprovider_test
 import (
 	"context"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -149,7 +148,7 @@ var _ = Describe("user share provider service", func() {
 		}
 		manager.On("GetShare", mock.Anything, mock.Anything).Return(getShareResponse, nil)
 
-		rgrpcService := usershareprovider.New(gatewaySelector, manager, []*regexp.Regexp{}, false)
+		rgrpcService := usershareprovider.New(gatewaySelector, manager, false)
 
 		provider = rgrpcService.(collaborationpb.CollaborationAPIServer)
 		Expect(provider).ToNot(BeNil())
@@ -512,7 +511,7 @@ var _ = Describe("user share provider service", func() {
 		})
 		Context("resharing is not allowed", func() {
 			JustBeforeEach(func() {
-				rgrpcService := usershareprovider.New(gatewaySelector, manager, []*regexp.Regexp{}, false)
+				rgrpcService := usershareprovider.New(gatewaySelector, manager, false)
 
 				provider = rgrpcService.(collaborationpb.CollaborationAPIServer)
 				Expect(provider).ToNot(BeNil())
@@ -589,7 +588,7 @@ var _ = Describe("user share provider service", func() {
 
 		Context("new user shares disabled", func() {
 			BeforeEach(func() {
-				rgrpcService := usershareprovider.New(gatewaySelector, manager, []*regexp.Regexp{}, true)
+				rgrpcService := usershareprovider.New(gatewaySelector, manager, true)
 				provider = rgrpcService.(collaborationpb.CollaborationAPIServer)
 			})
 
@@ -631,7 +630,7 @@ var _ = Describe("user share provider service", func() {
 
 		Context("create share with tenant awareness", func() {
 			JustBeforeEach(func() {
-				rgrpcService := usershareprovider.New(gatewaySelector, manager, []*regexp.Regexp{}, false)
+				rgrpcService := usershareprovider.New(gatewaySelector, manager, false)
 
 				provider = rgrpcService.(collaborationpb.CollaborationAPIServer)
 				Expect(provider).ToNot(BeNil())

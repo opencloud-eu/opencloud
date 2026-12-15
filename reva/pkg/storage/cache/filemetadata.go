@@ -38,7 +38,7 @@ func NewFileMetadataCache(cfg Config) FileMetadataCache {
 
 func isSharedMetadataStore(storeType string) bool {
 	switch storeType {
-	case store.TypeEtcd, store.TypeRedis, store.TypeRedisSentinel, store.TypeNatsJS, store.TypeNatsJSKV:
+	case store.TypeRedis, store.TypeRedisSentinel, store.TypeNatsJS, store.TypeNatsJSKV:
 		// all processes share these stores, so their entries do not go stale
 		return true
 	default:

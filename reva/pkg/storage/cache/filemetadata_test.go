@@ -8,7 +8,7 @@ import (
 )
 
 func TestIsSharedMetadataStore(t *testing.T) {
-	for _, storeType := range []string{store.TypeEtcd, store.TypeRedis, store.TypeRedisSentinel, store.TypeNatsJS, store.TypeNatsJSKV} {
+	for _, storeType := range []string{store.TypeRedis, store.TypeRedisSentinel, store.TypeNatsJS, store.TypeNatsJSKV} {
 		if !isSharedMetadataStore(storeType) {
 			t.Errorf("store %q classified as process-local", storeType)
 		}

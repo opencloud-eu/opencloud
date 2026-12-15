@@ -24,12 +24,10 @@ tls_mode = "insecure"
 enabled = true
 
 [grpc.services.gateway]
-#preferencessvc = "localhost:18000"
 #userprovidersvc = "localhost:18000"
 #groupprovidersvc = "localhost:18000"
 # other
 commit_share_to_storage_grant = true
-#share_folder = "Shares"
 transfer_expires = 6 # give it a moment
 #disable_home_creation_on_login = true
 
