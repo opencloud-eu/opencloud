@@ -123,3 +123,41 @@ func TestETagMatches(t *testing.T) {
 		require.Equal(t, tc.want, etagMatches(tc.header, etag), tc.header)
 	}
 }
+
+func TestConfigFingerprintHeader(t *testing.T) {
+	newWeb := func(fingerprint string) Web {
+		return Web{
+			logger:      log.NopLogger(),
+			fingerprint: fingerprint,
+			config: &config.Config{Web: config.Web{
+				ThemeServer: "https://localhost:9200",
+				ThemePath:   "/themes/opencloud/theme.json",
+				Config:      config.WebConfig{Server: "https://localhost:9200"},
+			}},
+		}
+	}
+	get := func(web Web, ifNoneMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/config.json", nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		resp := httptest.NewRecorder()
+		web.Config(resp, req)
+		return resp
+	}
+
+	web := newWeb("page-fingerprint")
+	first := get(web, "")
+	require.Equal(t, "page-fingerprint", first.Header().Get("X-Web-Fingerprint"))
+
+	t.Run("also on 304", func(t *testing.T) {
+		resp := get(web, first.Header().Get("ETag"))
+		require.Equal(t, http.StatusNotModified, resp.Code)
+		require.Equal(t, "page-fingerprint", resp.Header().Get("X-Web-Fingerprint"))
+	})
+
+	t.Run("not without a fingerprint", func(t *testing.T) {
+		resp := get(newWeb(""), "")
+		require.Empty(t, resp.Header().Values("X-Web-Fingerprint"))
+	})
+}

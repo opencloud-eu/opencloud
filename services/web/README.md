@@ -201,7 +201,10 @@ The web client loads `config.json` and its theme once, when the page loads. The 
 | `config` | The service starts with changed options | Loads `config.json` again and applies it. |
 | `page` | The service starts with changed apps, theme, OIDC settings, scripts, styles, translations or a new web client build | Asks the user to reload. With `force`, it reloads after `countdown` seconds, but waits for running uploads. |
 
-`spread` is the longest time in seconds a client waits at random before it acts, so that not all clients do it at once. The clients also load `config.json` again after their SSE connection was lost and is back. Clients without an SSE connection check `config.json` on focus (at most once a minute) and every five minutes. `config.json` has a weak `ETag`, so these checks usually get a `304` without a body.
+`spread` is the longest time in seconds a client waits at random before it acts, so that not all clients do it at once.
+
+`page` events of the check at startup also carry `fingerprint`: the `Page` part of the fingerprint they announce (see below). Every `config.json` has the same value of the running web service in the header `X-Web-Fingerprint`. A web client keeps the value of the first `config.json` it loads with the page and ignores `page` events with that value: it was loaded after the change and already has that state. Events from `opencloud web reload-clients` have no fingerprint, so every client acts on them.
+ The clients also load `config.json` again after their SSE connection was lost and is back. Clients without an SSE connection check `config.json` on focus (at most once a minute) and every five minutes. `config.json` has a weak `ETag`, so these checks usually get a `304` without a body.
 
 ### Changes at Startup
 
@@ -262,7 +265,7 @@ The events carry no user data, and a disabled announcement is never sent. Anyone
 opencloud web reload-clients --mode=config|theme|page [--force] [--countdown 60s] [--spread 2m]
 ```
 
-Without `--spread`, the configured spread applies, computed dynamically if enabled, and the command prints it.
+Without `--spread`, the configured spread applies, computed dynamically if enabled, and the command prints it. Its `page` events reach every client, also those that loaded the page a moment ago.
 
 ## Miscellaneous
 

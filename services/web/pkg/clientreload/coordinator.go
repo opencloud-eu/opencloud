@@ -333,7 +333,12 @@ func (c *Coordinator) Run(ctx context.Context) {
 		}
 
 		logger.Info().Str("mode", string(mode)).Msg("the web configuration has changed, telling the web clients")
-		if err := c.opts.Publisher.Publish(ctx, c.opts.Spread.Event(ctx, mode)); err != nil {
+		ev := c.opts.Spread.Event(ctx, mode)
+		if mode == ModePage {
+			// clients that loaded the page after the change already have this state
+			ev.Fingerprint = c.opts.Fingerprint.Page
+		}
+		if err := c.opts.Publisher.Publish(ctx, ev); err != nil {
 			logger.Error().Err(err).Str("mode", string(mode)).Msg("could not tell the web clients about the changed configuration")
 		}
 	}

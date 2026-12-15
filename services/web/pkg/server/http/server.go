@@ -125,17 +125,20 @@ func Server(opts ...Option) (http.Service, error) {
 		closeSpreadPolicy()
 	}()
 
+	// the fingerprint goes with every config.json, so that a web client knows which state it
+	// loaded, and into the events of the startup check
+	coreIndex, err := fs.ReadFile(coreFS.IOFS(), "index.html")
+	if err != nil {
+		// without the index the fingerprint misses new web builds, but config changes still count
+		options.Logger.Warn().Err(err).Msg("could not read the index.html of the web core assets")
+	}
+	fingerprint, err := clientreload.NewFingerprint(options.Config, version.GetString(), coreIndex)
+	if err != nil {
+		return http.Service{}, fmt.Errorf("could not compute the fingerprint of the web configuration: %w", err)
+	}
+
 	var coordinator *clientreload.Coordinator
 	if options.Config.ClientReload.OnChange {
-		coreIndex, err := fs.ReadFile(coreFS.IOFS(), "index.html")
-		if err != nil {
-			// without the index the fingerprint misses new web builds, but config changes still count
-			options.Logger.Warn().Err(err).Msg("could not read the index.html of the web core assets")
-		}
-		fingerprint, err := clientreload.NewFingerprint(options.Config, version.GetString(), coreIndex)
-		if err != nil {
-			return http.Service{}, fmt.Errorf("could not compute the fingerprint of the web configuration: %w", err)
-		}
 		coordinator = clientreload.NewCoordinator(clientreload.CoordinatorOptions{
 			KV:          kv,
 			Publisher:   publisher,
@@ -171,6 +174,7 @@ func Server(opts ...Option) (http.Service, error) {
 		svc.AnnouncementStore(announcementStore),
 		svc.Publisher(publisher),
 		svc.SpreadPolicy(spreadPolicy),
+		svc.Fingerprint(fingerprint.Page),
 		svc.AppsHTTPEndpoint(_customAppsEndpoint),
 		svc.Config(options.Config),
 		svc.GatewaySelector(gatewaySelector),
