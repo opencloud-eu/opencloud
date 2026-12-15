@@ -365,6 +365,23 @@ func TestRunFailsWhenTheScanQueueIsDeleted(t *testing.T) {
 	}
 }
 
+func TestScanRequestsAreRedeliveredWithinTheDuplicateWindow(t *testing.T) {
+	endpoint := startNATS(t)
+	js := jetStream(t, endpoint)
+	startService(t, endpoint)
+	waitForConsumer(t, js, consumerName)
+
+	requests, err := js.Consumer(t.Context(), events.MainQueueName, consumerName)
+	require.NoError(t, err)
+	scans, err := js.Stream(t.Context(), queue.StreamName)
+	require.NoError(t, err)
+	ackWait := requests.CachedInfo().Config.AckWait
+	assert.Equal(t, requestAckWait, ackWait, "the ack wait doesn't depend on the default of the server")
+	// a request that isn't acknowledged in time is redelivered, the queue
+	// only drops the second copy within its duplicate window
+	assert.GreaterOrEqual(t, scans.CachedInfo().Config.Duplicates, 10*ackWait)
+}
+
 func TestRunStopsWithoutAnErrorWhenClosedWhileStarting(t *testing.T) {
 	endpoint := startNATS(t)
 	av, _ := newTestService(t, endpoint)

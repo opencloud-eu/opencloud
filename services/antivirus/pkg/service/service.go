@@ -119,6 +119,13 @@ const (
 	// legacyConsumerName is the push consumer of earlier versions, which
 	// can't be turned into a pull consumer.
 	legacyConsumerName = "antivirus"
+	// requestAckWait is how long an instance can hold a scan request before
+	// NATS hands it out again. The queue drops a redelivered request only
+	// within its duplicate window, which is much longer.
+	requestAckWait = time.Minute
+	// bufferedRequests is how many scan requests an instance fetches ahead.
+	// Few, so that they are queued long before their ack wait runs out.
+	bufferedRequests = 10
 	// retryDelay is the delay before an event that could not be queued is
 	// retried.
 	retryDelay = time.Second
@@ -197,7 +204,7 @@ func (av Antivirus) Run() error {
 	if err := deleteLegacyConsumer(ctx, mainQueue, retryDelay); err != nil {
 		return startErr(err)
 	}
-	requests, err := consumer.Messages()
+	requests, err := consumer.Messages(jetstream.PullMaxMessages(bufferedRequests))
 	if err != nil {
 		return startErr(err)
 	}
@@ -231,6 +238,7 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		Description:   "Virus scan requests for the antivirus service",
 		DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       requestAckWait,
 	}
 	var legacyFloor uint64
 	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)

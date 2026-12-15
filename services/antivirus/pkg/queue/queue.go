@@ -50,8 +50,12 @@ const (
 	// StreamName is the name of the JetStream stream that holds the queued scans.
 	StreamName = "antivirus-queue"
 
-	subjectPrefix   = "antivirus.queue"
-	duplicateWindow = 2 * time.Minute
+	subjectPrefix = "antivirus.queue"
+	// duplicateWindow is how long the queue remembers the ID of a queued scan
+	// request and drops a redelivery of it. It is much longer than the ack
+	// wait of the scan requests, as a redelivered request can wait behind
+	// other requests before it is queued.
+	duplicateWindow = 30 * time.Minute
 	defaultAckWait  = time.Minute
 	// a worker extends the lease of its scan this many times per ack wait
 	heartbeatsPerAckWait = 3
