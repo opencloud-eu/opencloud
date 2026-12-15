@@ -6,8 +6,14 @@
 
 @MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
 
+### 📈 Enhancement
+
+- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
+
 ### 🐛 Bug Fixes
 
+- fix(ace): return an error for unreadable ACEs instead of panicking [[#1184](https://github.com/opencloud-eu/reva/pull/1184)]
 - fix(posix): find space roots with the whole space path template [[#879](https://github.com/opencloud-eu/reva/pull/879)]
 - fix(ocdav): check If-Match on missing files and accept If-Match: * [[#1088](https://github.com/opencloud-eu/reva/pull/1088)]
 - fix(ocdav): honor If-None-Match: * on PUT and TUS create [[#1087](https://github.com/opencloud-eu/reva/pull/1087)]
@@ -31,10 +37,6 @@
 - test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
 - test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
 - tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
-
-### 📈 Enhancement
-
-- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
