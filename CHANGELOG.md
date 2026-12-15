@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- [full-ci] fix(auth-app): skip expired app tokens [[#4322](https://github.com/opencloud-eu/opencloud/pull/4322)]
 - fix(search): log bleve's background errors [[#3782](https://github.com/opencloud-eu/opencloud/pull/3782)]
 - fix(Dockerfile): run node-generate-prod from the repo root [[#3175](https://github.com/opencloud-eu/opencloud/pull/3175)]
 - fix(posixfs): find spaces by their space ID, not in users/ and projects/ [[#3717](https://github.com/opencloud-eu/opencloud/pull/3717)]
