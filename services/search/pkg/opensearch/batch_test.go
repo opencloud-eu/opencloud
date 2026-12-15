@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	opensearchgo "github.com/opensearch-project/opensearch-go/v4"
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -23,6 +26,21 @@ func changedMeanwhile(err error) []string {
 		return changed.IDs
 	}
 	return nil
+}
+
+// failingUpdateByQuery fails every update by query with 503
+type failingUpdateByQuery struct{}
+
+func (failingUpdateByQuery) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/_update_by_query") {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":"unavailable","status":503}`)),
+			Request:    req,
+		}, nil
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 var _ = Describe("Batch", func() {
@@ -217,9 +235,8 @@ var _ = Describe("Batch", func() {
 		})
 
 		It("marks a descendant deleted that was written while the trash ran", func() {
-			// the trash reads the documents through a search, which sees the
-			// child only as it was at the last refresh: its write fails with a
-			// version conflict, as one of a space walk during the trash does
+			// the child's write isn't refreshed when the trash starts, the trash
+			// keeps it (a version conflict is covered by the restore below)
 			_, err := tc.Client().Indices.Settings.Put(context.Background(), opensearchgoAPI.SettingsPutReq{
 				Indices: []string{physical},
 				Body:    strings.NewReader(`{"index":{"refresh_interval":"-1"}}`),
@@ -238,6 +255,22 @@ var _ = Describe("Batch", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Deleted).To(BeTrue())
 			Expect(r.Tags).To(ConsistOf("alpha"))
+		})
+
+		It("marks a file deleted without an update by query", func() {
+			cfg := defaultConfig.Engine.OpenSearch.Client
+			client, err := opensearchgoAPI.NewClient(opensearchgoAPI.Config{Client: opensearchgo.Config{
+				Addresses: cfg.Addresses, Username: cfg.Username, Password: cfg.Password, Transport: failingUpdateByQuery{},
+			}})
+			Expect(err).ToNot(HaveOccurred())
+			trash, err := opensearch.NewBatch(client, physical, 10)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(trash.Delete(child.ID)).To(Succeed())
+			Expect(trash.Push()).To(Succeed())
+
+			r, _, err := backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
 		})
 
 		It("restores a descendant that was written while the restore ran", func() {
@@ -293,6 +326,29 @@ var _ = Describe("Batch", func() {
 				Expect(r.Deleted).To(BeFalse(), id)
 				Expect(r.Tags).To(ConsistOf("alpha"), id)
 			}
+		})
+
+		It("marks the folder deleted before its descendants", func() {
+			// a space walk looks up the parents of the documents it created and
+			// sees the trash of the folder at once, even if the update of the
+			// descendants is still running, or fails as here
+			cfg := defaultConfig.Engine.OpenSearch.Client
+			client, err := opensearchgoAPI.NewClient(opensearchgoAPI.Config{Client: opensearchgo.Config{
+				Addresses: cfg.Addresses, Username: cfg.Username, Password: cfg.Password, Transport: failingUpdateByQuery{},
+			}})
+			Expect(err).ToNot(HaveOccurred())
+			trash, err := opensearch.NewBatch(client, physical, 10)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(trash.Delete(folder.ID)).To(Succeed())
+
+			Expect(trash.Push()).ToNot(Succeed())
+
+			r, _, err := backend.Get(context.Background(), folder.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeTrue())
+			r, _, err = backend.Get(context.Background(), child.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Deleted).To(BeFalse())
 		})
 	})
 

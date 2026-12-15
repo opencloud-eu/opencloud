@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -54,6 +55,10 @@ const (
 
 // scriptLang is the language of the scripts that update documents in place
 const scriptLang = "painless"
+
+// retriesOnConflict is how often a partial update of a document is retried when
+// the document changes while it is updated
+const retriesOnConflict = 3
 
 // maxUpdateByQueryRuns limits how often an update by query runs again for the
 // documents that changed while it ran
@@ -164,16 +169,43 @@ func deleteDocument(ctx context.Context, client *opensearchgoAPI.Client, index s
 	}
 }
 
-// markDeleted marks the document id deleted, and the documents below its path
+// markDeleted marks the document id deleted, and the documents below its path.
+//
+// It marks the document itself first, on its own: a space walk looks up the
+// parents of the documents it created through the document API, which sees
+// that write at once, and marks the children of a trashed folder. An update of
+// the descendants together with the document would reach the document only in
+// its turn, possibly last.
 func markDeleted(ctx context.Context, client *opensearchgoAPI.Client, index string, id string) error {
-	return updateSelfAndDescendants(ctx, client, index, id, func(_ search.Resource) *osu.BodyParamScript {
-		return &osu.BodyParamScript{
-			Source: "ctx._source.Deleted = params.deleted",
-			Lang:   scriptLang,
-			Params: map[string]any{
-				"deleted": true,
-			},
-		}
+	resource, err := resourceToUpdate(ctx, client, index, id)
+	if err != nil {
+		return err
+	}
+
+	resp, err := client.Update(ctx, opensearchgoAPI.UpdateReq{
+		Index:      index,
+		DocumentID: id,
+		Body:       strings.NewReader(`{"doc":{"Deleted":true}}`),
+		// a space walk may write the document at the same time; refreshed, as a
+		// restore right after the trash reads the document through a search
+		Params: opensearchgoAPI.UpdateParams{Refresh: "true", RetryOnConflict: conversions.ToPointer(retriesOnConflict)},
+	})
+	switch {
+	case resp != nil && resp.Inspect().Response != nil && resp.Inspect().Response.StatusCode == http.StatusNotFound:
+		// purged since the search found it
+		return nil
+	case err != nil:
+		return fmt.Errorf("failed to mark the document %s deleted: %w", id, err)
+	case resource.Type != uint64(provider.ResourceType_RESOURCE_TYPE_CONTAINER):
+		return nil
+	}
+
+	return updateByPath(ctx, client, index, resource, true, &osu.BodyParamScript{
+		Source: "ctx._source.Deleted = params.deleted",
+		Lang:   scriptLang,
+		Params: map[string]any{
+			"deleted": true,
+		},
 	})
 }
 
@@ -182,13 +214,39 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 		return fmt.Errorf("script cannot be nil")
 	}
 
-	resource, err := searchResourceByID(context.Background(), client, index, id)
+	resource, err := resourceToUpdate(ctx, client, index, id)
 	if err != nil {
-		return fmt.Errorf("failed to get resource: %w", err)
+		return err
 	}
-	// without a path, the query below would match every stub of the space
+	return updateByPath(ctx, client, index, resource, false, scriptProvider(resource))
+}
+
+// resourceToUpdate returns the resource id for an update of it and its
+// descendants, errTrashedStub for a stub
+func resourceToUpdate(ctx context.Context, client *opensearchgoAPI.Client, index string, id string) (search.Resource, error) {
+	resource, err := searchResourceByID(ctx, client, index, id)
+	if err != nil {
+		return search.Resource{}, fmt.Errorf("failed to get resource: %w", err)
+	}
+	// without a path, the query of the update would match every stub of the space
 	if isTrashedStub(resource) {
-		return fmt.Errorf("document with id %s: %w", id, errTrashedStub)
+		return search.Resource{}, fmt.Errorf("document with id %s: %w", id, errTrashedStub)
+	}
+	return resource, nil
+}
+
+// updateByPath runs script on resource and the documents below its path, the
+// ones in the resource's trash state, only on the documents below it with
+// descendantsOnly
+func updateByPath(ctx context.Context, client *opensearchgoAPI.Client, index string, resource search.Resource, descendantsOnly bool, script *osu.BodyParamScript) error {
+	// a trashed folder keeps its path, so a live folder can take the same one:
+	// the descendants are the ones in the resource's trash state
+	query := osu.NewBoolQuery().
+		Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
+		Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
+		Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted))
+	if descendantsOnly {
+		query = query.MustNot(osu.NewIDsQuery(resource.ID))
 	}
 
 	// A document written after the update read it, e.g. by a space walk, is a
@@ -208,14 +266,9 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 					Refresh:           conversions.ToPointer(true),
 				},
 			},
-			// a trashed folder keeps its path, so a live folder can take the same one:
-			// the descendants are the ones in the resource's trash state
-			osu.NewBoolQuery().
-				Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
-				Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
-				Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted)),
+			query,
 			osu.UpdateByQueryBodyParams{
-				Script: scriptProvider(resource),
+				Script: script,
 			},
 		)
 		if err != nil {
