@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
@@ -536,3 +538,66 @@ func (t *failingRestoreTree) RestoreRevision(ctx context.Context, source, target
 	}
 	return errRestoreFailed
 }
+
+var _ = Describe("DownloadRevision of an upload that is still processing", func() {
+	var (
+		env *helpers.DecomposedTestEnv
+		ref *provider.Reference
+		key string
+	)
+
+	BeforeEach(func() {
+		var err error
+		env, err = helpers.NewTestEnv(nil)
+		Expect(err).ToNot(HaveOccurred())
+		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Unset()
+		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+			Stat:                 true,
+			InitiateFileUpload:   true,
+			InitiateFileDownload: true,
+			ListFileVersions:     true,
+		}, nil)
+
+		ref = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/processing-file"}
+		_, err = env.Fs.TouchFile(env.Ctx, ref, false, "")
+		Expect(err).ToNot(HaveOccurred())
+
+		// upload-2 overwrites the file while upload-1 is still processing: the revision
+		// it keeps of upload-1 points to the blob upload-1 writes once it finished
+		_, err = env.Fs.PrepareUpload(env.Ctx, ref, "upload-1", storage.UploadInfo{NodeExisted: false, Size: 10})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = env.Fs.PrepareUpload(env.Ctx, ref, "upload-2", storage.UploadInfo{NodeExisted: true, Size: 20})
+		Expect(err).ToNot(HaveOccurred())
+
+		n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		revisions, err := env.Tree.ListRevisions(env.Ctx, n)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(revisions).To(HaveLen(1))
+		key = revisions[0].Key
+	})
+
+	AfterEach(func() {
+		if env != nil {
+			env.Cleanup()
+		}
+	})
+
+	It("is not downloaded before the upload finished processing", func() {
+		_, _, err := env.Fs.DownloadRevision(env.Ctx, ref, key, func(*provider.ResourceInfo) bool { return true })
+		Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+		env.Blobstore.AssertNotCalled(GinkgoT(), "Download", mock.Anything)
+	})
+
+	It("is downloaded once the upload finished processing", func() {
+		env.Blobstore.On("Upload", mock.Anything, "/staged/upload-1", "").Return(nil)
+		Expect(env.Fs.CommitUpload(env.Ctx, ref, "upload-1", storage.UploadSource{Path: "/staged/upload-1"})).To(Succeed())
+		env.Blobstore.On("Download", mock.MatchedBy(func(n *node.Node) bool { return n.BlobID == "upload-1" })).
+			Return(io.NopCloser(strings.NewReader("content of upload-1")), nil)
+
+		_, reader, err := env.Fs.DownloadRevision(env.Ctx, ref, key, func(*provider.ResourceInfo) bool { return true })
+		Expect(err).ToNot(HaveOccurred())
+		defer reader.Close()
+		Expect(io.ReadAll(reader)).To(Equal([]byte("content of upload-1")))
+	})
+})

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	posixblobstore "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
 	posixhelpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
@@ -48,6 +49,7 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 		bs, err := posixblobstore.New(env.Root)
 		Expect(err).ToNot(HaveOccurred())
 		env.Blobstore.On("UploadFromReader", mock.Anything, mock.Anything, mock.Anything).Return(bs.UploadFromReader).Maybe()
+		env.Blobstore.On("Download", mock.Anything).Return(bs.Download).Maybe()
 		env.Blobstore.On("Delete", mock.Anything).Return(nil).Maybe()
 
 		ref = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "./target.txt"}
@@ -200,6 +202,39 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			n := current()
 			Expect(os.ReadFile(n.InternalPath())).To(Equal(contentB))
 			Expect(revisionContents()).To(ConsistOf(oldContent, contentA))
+		})
+
+		It("serves the revision B kept of A only once A finished", func() {
+			env.Permissions.ExpectedCalls = nil
+			env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+				Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true,
+			}, nil)
+			n := current()
+			revisions, err := env.Tree.ListRevisions(env.Ctx, n)
+			Expect(err).ToNot(HaveOccurred())
+			var key string
+			for _, r := range revisions {
+				v, err := env.Lookup.MetadataBackend().Get(env.Ctx, node.NewBaseNode(n.SpaceID, r.Key, env.Lookup), prefixes.BlobIDAttr)
+				if err == nil && string(v) == "session-a" {
+					key = r.Key
+				}
+			}
+			Expect(key).ToNot(BeEmpty())
+			download := func() ([]byte, error) {
+				_, reader, err := env.Fs.DownloadRevision(env.Ctx, ref, key, func(*provider.ResourceInfo) bool { return true })
+				if err != nil {
+					return nil, err
+				}
+				defer reader.Close()
+				return io.ReadAll(reader)
+			}
+
+			// the revision still holds the old content, under the time of A
+			_, err = download()
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+
+			commit("session-a", contentA)
+			Expect(download()).To(Equal(contentA))
 		})
 
 		It("restores A and keeps the old content as a revision when B is rolled back", func() {

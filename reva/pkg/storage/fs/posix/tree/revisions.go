@@ -259,6 +259,16 @@ func (tp *Tree) DownloadRevision(ctx context.Context, n *node.Node, revisionKey 
 		}
 		return nil, nil, err
 	}
+	// a revision PrepareUpload kept of an upload that is still processing holds the content
+	// from before that upload: the upload writes its own only once it finished processing,
+	// see CommitUpload
+	status, err := tp.lookup.MetadataBackend().Get(ctx, revNode, prefixes.StatusPrefix)
+	switch {
+	case err == nil && strings.HasPrefix(string(status), node.ProcessingStatus):
+		return nil, nil, errtypes.TooEarly(revisionKey)
+	case err != nil && !metadata.IsAttrUnset(err):
+		return nil, nil, errors.Wrapf(err, "Decomposedfs: could not read the status of revision '%s' of node '%s'", kp[1], n.ID)
+	}
 	_, blobsize, err := tp.lookup.ReadBlobIDAndSizeAttr(ctx, revNode, nil)
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, "Decomposedfs: could not read blob id and size for revision '%s' of node '%s'", kp[1], n.ID)
