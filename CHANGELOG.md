@@ -42,6 +42,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/gabriel-vasile/mimetype from 1.4.15 to 1.4.16 [[#4359](https://github.com/opencloud-eu/opencloud/pull/4359)]
 - build(deps): bump google.golang.org/grpc from 1.85.0 to 1.86.0 [[#4360](https://github.com/opencloud-eu/opencloud/pull/4360)]
 - build(deps): bump github.com/prometheus/common from 0.72.0 to 0.74.0 [[#4337](https://github.com/opencloud-eu/opencloud/pull/4337)]
 - build(deps): bump golang.org/x/image from 0.48.0 to 0.49.0 [[#4336](https://github.com/opencloud-eu/opencloud/pull/4336)]
