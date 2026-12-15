@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(posix): find space roots with the whole space path template [[#879](https://github.com/opencloud-eu/reva/pull/879)]
 - fix(ocdav): check If-Match on missing files and accept If-Match: * [[#1088](https://github.com/opencloud-eu/reva/pull/1088)]
 - fix(ocdav): honor If-None-Match: * on PUT and TUS create [[#1087](https://github.com/opencloud-eu/reva/pull/1087)]
 - fix: don't log public link tokens and other tokens that give access [[#1136](https://github.com/opencloud-eu/reva/pull/1136)]
