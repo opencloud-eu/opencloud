@@ -144,7 +144,9 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 			"cache_tls_root_ca_certificate": cfg.FilemetadataCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -252,7 +254,9 @@ func Decomposed(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -395,7 +399,9 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,

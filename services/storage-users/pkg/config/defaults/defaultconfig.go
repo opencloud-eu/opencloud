@@ -161,9 +161,11 @@ func DefaultConfig() *config.Config {
 			Mode: "best_effort",
 		},
 		Events: config.Events{
-			Addr:      "127.0.0.1:9233",
-			ClusterID: "opencloud-cluster",
-			EnableTLS: false,
+			Addr:               "127.0.0.1:9233",
+			ClusterID:          "opencloud-cluster",
+			EnableTLS:          false,
+			CommitMaxRetries:   3,
+			CommitRetryBackoff: 5 * time.Second,
 		},
 		FilemetadataCache: config.FilemetadataCache{
 			Store:    "memory",
