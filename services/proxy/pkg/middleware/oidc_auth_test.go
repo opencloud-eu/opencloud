@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -21,12 +22,14 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 	var authenticator Authenticator
 
 	oc := oidcmocks.OIDCClient{}
+	// a new map for every call, like the client returns it: the proxy changes the claims it gets
 	oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-		oidc.AccessTokenClaims{
-			"sid": "a-session-id",
-			"exp": 1147483647,
+		func(context.Context, string) (oidc.AccessTokenClaims, error) {
+			return oidc.AccessTokenClaims{
+				"sid": "a-session-id",
+				"exp": float64(1147483647),
+			}, nil
 		},
-		nil,
 	)
 	/*
 		// to test with skipUserInfo:  true, we need to also use an interface so we can mock the UserInfo.Claim call

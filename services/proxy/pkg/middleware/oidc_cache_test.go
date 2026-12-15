@@ -25,7 +25,7 @@ func TestOIDCCacheTokenVerification(t *testing.T) {
 		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
 			client := &oidcmocks.OIDCClient{}
 			expiresAt := time.Now().Add(time.Hour)
-			claims := oidc.AccessTokenClaims{"sub": "alice", "sid": "session", "exp": expiresAt.Unix()}
+			claims := oidc.AccessTokenClaims{"sub": "alice", "sid": "session", "exp": float64(expiresAt.Unix())}
 			if !cached {
 				client.On("VerifyAccessToken", mock.Anything, "token").Return(claims, nil).Once()
 			}
@@ -33,7 +33,9 @@ func TestOIDCCacheTokenVerification(t *testing.T) {
 			if cached {
 				hash := make([]byte, 64)
 				sha3.ShakeSum256(hash, []byte("token"))
-				data, err := msgpack.Marshal(bcl.TokenRecord{Claims: claims, Subject: "alice", SessionID: "session"})
+				// the proxy always caches exp as int64
+				cachedClaims := map[string]any{"sub": "alice", "sid": "session", "exp": expiresAt.Unix()}
+				data, err := msgpack.Marshal(bcl.TokenRecord{Claims: cachedClaims, Subject: "alice", SessionID: "session"})
 				require.NoError(t, err)
 				require.NoError(t, cache.Write(&store.Record{
 					Key: base64.URLEncoding.EncodeToString(hash), Value: data,

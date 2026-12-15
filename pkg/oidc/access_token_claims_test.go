@@ -157,7 +157,7 @@ func TestAccessTokenClaimsAccessors(t *testing.T) {
 	t.Run("claims built in code", func(t *testing.T) {
 		claims := oidc.AccessTokenClaims{
 			"sub": "alice", "sid": "session", "iss": "https://issuer.example",
-			"aud": []string{"opencloud"}, "exp": int64(4102444800), "iat": 1700000000, "nbf": json.Number("1700000000"),
+			"aud": []string{"opencloud"}, "exp": float64(4102444800), "iat": float64(1700000000), "nbf": "1700000000",
 		}
 		subject, err := claims.GetSubject()
 		require.NoError(t, err)
