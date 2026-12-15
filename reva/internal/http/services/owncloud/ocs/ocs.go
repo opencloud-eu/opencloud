@@ -33,6 +33,7 @@ import (
 	configHandler "github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/config"
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/response"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/rs/zerolog"
 )
@@ -173,7 +174,7 @@ func (s *svc) routerInit(log *zerolog.Logger) error {
 func (s *svc) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log := appctx.GetLogger(r.Context())
-		log.Debug().Str("path", r.URL.Path).Msg("ocs routing")
+		log.Debug().Str("uri", logsafe.URL(r.RequestURI)).Msg("ocs routing")
 
 		// Warmup the share cache for the user
 		go s.cacheWarmup(w, r)

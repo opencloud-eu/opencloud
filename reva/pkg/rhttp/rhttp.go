@@ -32,6 +32,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth"
 	"github.com/opencloud-eu/reva/v3/internal/http/interceptors/log"
 	"github.com/opencloud-eu/reva/v3/internal/http/interceptors/providerauthorizer"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
 	rtrace "github.com/opencloud-eu/reva/v3/pkg/trace"
@@ -245,7 +246,7 @@ func (s *Server) getHandler() (http.Handler, error) {
 		head, tail := router.ShiftPath(r.URL.Path)
 		if h, ok := s.handlers[head]; ok {
 			r.URL.Path = tail
-			s.log.Debug().Msgf("http routing: head=%s tail=%s svc=%s", head, r.URL.Path, head)
+			s.log.Debug().Str("uri", logsafe.URL(r.RequestURI)).Str("svc", head).Msg("http routing")
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -253,7 +254,7 @@ func (s *Server) getHandler() (http.Handler, error) {
 		// when a service is exposed at the root.
 		if h, ok := s.handlers[""]; ok {
 			r.URL.Path = "/" + head + tail
-			s.log.Debug().Msgf("http routing: head= tail=%s svc=root", r.URL.Path)
+			s.log.Debug().Str("uri", logsafe.URL(r.RequestURI)).Str("svc", "root").Msg("http routing")
 			h.ServeHTTP(w, r)
 			return
 		}

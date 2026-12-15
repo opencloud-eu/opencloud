@@ -56,6 +56,9 @@ type service struct {
 	authmgr auth.Manager
 	conf    *config
 	plugin  *plugin.RevaPlugin
+	// logClientID is false for the auth managers whose client ID gives
+	// access on its own, see clientIDGivesAccess.
+	logClientID bool
 }
 
 func parseConfig(m map[string]interface{}) (*config, error) {
@@ -108,9 +111,10 @@ func New(m map[string]interface{}, ss *grpc.Server, logger *zerolog.Logger) (rgr
 	}
 
 	svc := &service{
-		conf:    c,
-		authmgr: authManager,
-		plugin:  plug,
+		conf:        c,
+		authmgr:     authManager,
+		plugin:      plug,
+		logClientID: !clientIDGivesAccess(c.AuthManager),
 	}
 
 	return svc, nil
@@ -131,6 +135,18 @@ func (s *service) Register(ss *grpc.Server) {
 	provider.RegisterProviderAPIServer(ss, s)
 }
 
+// clientIDGivesAccess tells whether the client ID of the auth manager is a
+// secret that gives access on its own, so that it must not be logged: the
+// token of a public link, or the shared secret of an OCM 1.0 share.
+func clientIDGivesAccess(manager string) bool {
+	switch manager {
+	case "publicshares", "ocmshares":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *service) Authenticate(ctx context.Context, req *provider.AuthenticateRequest) (*provider.AuthenticateResponse, error) {
 	log := appctx.GetLogger(ctx)
 	username := req.ClientId
@@ -138,7 +154,11 @@ func (s *service) Authenticate(ctx context.Context, req *provider.AuthenticateRe
 
 	u, scope, err := s.authmgr.Authenticate(ctx, username, password)
 	if err != nil {
-		log.Debug().Str("client_id", username).Err(err).Msg("authsvc: error in Authenticate")
+		ev := log.Debug().Err(err)
+		if s.logClientID {
+			ev = ev.Str("client_id", username)
+		}
+		ev.Msg("authsvc: error in Authenticate")
 		st := status.NewStatusFromErrType(ctx, "authsvc: error in Authenticate", err)
 		if entry := status.InnerErrorFromErr(err); entry != nil {
 			st.InnerError = entry

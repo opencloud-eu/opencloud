@@ -1143,7 +1143,7 @@ func (h *Handler) listSharesWithMe(w http.ResponseWriter, r *http.Request) {
 		}
 
 		shares = append(shares, data)
-		sublog.Debug().Msgf("share: %+v", *data)
+		sublog.Debug().Str("share_id", data.ID).Msg("share")
 	}
 
 	if h.listOCMShares {
