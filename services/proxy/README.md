@@ -194,6 +194,9 @@ somewhat costly operation, especially if the user is a member of a large number 
 groups. If the group memberships of a user are changed in the IDP after the
 first login, it can take up to 5 minutes until the changes are reflected in OpenCloud.
 
+When `PROXY_AUTOPROVISION_CLAIM_GROUPS` is set to an empty string, group
+memberships are not synced at all.
+
 ### Claim Updates
 
 OpenID Connect (OIDC) scopes are used by an application during authentication to authorize access to a user's detail, like name, email or picture information. A scope can also contain among other things groups, roles, and permissions data. Each scope returns a set of attributes, which are called claims. The scopes an application requests, depends on which  attributes the application needs. Once the user authorizes the requested scopes, the claims are returned in a token.
