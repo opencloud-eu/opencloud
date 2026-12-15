@@ -124,8 +124,9 @@ const (
 //	/dir1/subdir1/
 //
 // The default config can be overridden by providing the strings to override
-// via map as a parameter
-func NewTestEnv(config map[string]interface{}) (*DecomposedTestEnv, error) {
+// via map as a parameter. The aspects can be adjusted with aspectOpts before
+// the filesystem is created.
+func NewTestEnv(config map[string]interface{}, aspectOpts ...func(*aspects.Aspects)) (*DecomposedTestEnv, error) {
 	tmpRoot, err := helpers.TempDir("reva-unit-tests-*-root")
 	if err != nil {
 		return nil, err
@@ -232,6 +233,9 @@ func NewTestEnv(config map[string]interface{}) (*DecomposedTestEnv, error) {
 		Permissions:      permissions.NewPermissions(pmock, permissionsSelector),
 		Trashbin:         &decomposedfs.DecomposedfsTrashbin{},
 		RevisionsCleanup: revisionsCleanup,
+	}
+	for _, opt := range aspectOpts {
+		opt(&aspects)
 	}
 	fs, err := decomposedfs.New(o, aspects, log)
 	if err != nil {
