@@ -378,7 +378,8 @@ var _ = Describe("Non-watching tree", func() {
 			Expect(err).ToNot(HaveOccurred())
 			moved := make(chan error, 1)
 			go func() {
-				moved <- non_watching_env.Tree.Move(non_watching_env.Ctx, oldNode, newNode)
+				_, err := non_watching_env.Tree.Move(non_watching_env.Ctx, oldNode, newNode)
+				moved <- err
 			}()
 
 			Consistently(func() error {

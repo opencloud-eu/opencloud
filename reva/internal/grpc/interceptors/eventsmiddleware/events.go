@@ -20,9 +20,11 @@ package eventsmiddleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
@@ -103,12 +105,16 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 
 		executant, _ := revactx.ContextGetUser(ctx)
 
-		var ev interface{}
+		var (
+			ev       interface{}
+			unshared []events.ResourcesUnshared
+		)
 		switch v := res.(type) {
 		case *provider.MoveResponse:
 			if isSuccess(v) {
 				if result := storagespace.ContextGetMoveResult(ctx); result != nil {
 					ev = ItemMoved(v, req.(*provider.MoveRequest), result, executant)
+					unshared = ResourcesUnshared(result, executant)
 				}
 			}
 		case *collaboration.CreateShareResponse:
@@ -260,10 +266,42 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 				appctx.GetLogger(ctx).Error().Err(err).Interface("event", ev).Msg("publishing event failed")
 			}
 		}
+		if len(unshared) > 0 {
+			go publishUnshared(context.WithoutCancel(ctx), publisher, unshared)
+		}
 
 		return res, nil
 	}
 	return interceptor, defaultPriority, nil
+}
+
+var unsharedPublishDelays = []time.Duration{
+	100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second, 5 * time.Second, 15 * time.Second,
+	30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 5 * time.Minute,
+}
+
+func publishUnshared(ctx context.Context, publisher events.Publisher, evs []events.ResourcesUnshared) {
+	for _, ev := range evs {
+		if err := publishWithRetries(ctx, publisher, ev); err != nil {
+			appctx.GetLogger(ctx).Error().Err(err).Interface("event", ev).Msg("publishing event failed, the shares of the resources are left behind")
+		}
+	}
+}
+
+func publishWithRetries(ctx context.Context, publisher events.Publisher, ev interface{}) error {
+	err := events.Publish(ctx, publisher, ev)
+	for _, delay := range unsharedPublishDelays {
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		}
+		err = events.Publish(ctx, publisher, ev)
+	}
+	return err
 }
 
 // common interface to all responses

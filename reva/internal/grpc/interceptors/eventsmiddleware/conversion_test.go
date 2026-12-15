@@ -20,7 +20,9 @@ package eventsmiddleware
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
+	"time"
 
 	group "github.com/cs3org/go-cs3apis/cs3/identity/group/v1beta1"
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -166,6 +168,39 @@ func TestItemMoved(t *testing.T) {
 	require.Equal(t, newRef, ev.Ref)
 	require.Equal(t, oldRef, ev.OldReference)
 	require.NotNil(t, ev.Timestamp)
+}
+
+func TestResourcesUnshared(t *testing.T) {
+	ids := make([]*provider.ResourceId, 2500)
+	for i := range ids {
+		ids[i] = &provider.ResourceId{StorageId: "storage-1", SpaceId: "space-1", OpaqueId: fmt.Sprintf("node-%d", i)}
+	}
+
+	evs := ResourcesUnshared(&storage.MoveResult{UnsharedIDs: ids}, testExecutant)
+
+	require.Len(t, evs, 3)
+	var got []*provider.ResourceId
+	for i, ev := range evs {
+		require.Equal(t, testExecutant.GetId(), ev.Executant)
+		require.NotNil(t, ev.Timestamp)
+		require.LessOrEqual(t, len(ev.IDs), 1000, "batch %d", i)
+		got = append(got, ev.IDs...)
+	}
+	require.Equal(t, ids, got)
+}
+
+func TestResourcesUnsharedAtTheCommit(t *testing.T) {
+	committed := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	ids := []*provider.ResourceId{{StorageId: "storage-1", SpaceId: "space-1", OpaqueId: "node-1"}}
+
+	evs := ResourcesUnshared(&storage.MoveResult{UnsharedIDs: ids, UnsharedAt: committed}, testExecutant)
+
+	require.Len(t, evs, 1)
+	require.True(t, utils.TSToTime(evs[0].Timestamp).Equal(committed))
+}
+
+func TestResourcesUnsharedWithoutIDs(t *testing.T) {
+	require.Empty(t, ResourcesUnshared(&storage.MoveResult{}, testExecutant))
 }
 
 func TestShareRemoved(t *testing.T) {

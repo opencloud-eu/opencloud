@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strconv"
 
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/pkg/xattr"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/spaceidindex"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 type pathIdentity struct {
@@ -78,7 +81,7 @@ func (t *Tree) repairMoveAcrossSpaces(ctx context.Context, path string, ident pa
 	}
 
 	t.log.Info().Str("path", path).Str("from", oldSpace).Str("to", newSpace).Msg("finishing a move into another space on disk")
-	j, err := t.moveJournal(ctx, movedItem{
+	j, moved, err := t.moveJournal(ctx, movedItem{
 		from: oldPath, to: path,
 		srcSpace: oldSpace, dstSpace: newSpace,
 		id:          id,
@@ -90,6 +93,13 @@ func (t *Tree) repairMoveAcrossSpaces(ctx context.Context, path string, ident pa
 	}
 	if err := t.moves.Finish(ctx, j); err != nil {
 		return false, err
+	}
+	unshared := make([]*provider.ResourceId, 0, len(moved))
+	for _, mn := range moved {
+		unshared = append(unshared, &provider.ResourceId{StorageId: t.options.MountID, SpaceId: oldSpace, OpaqueId: mn.id})
+	}
+	for _, ev := range events.NewResourcesUnshared(nil, unshared, utils.TSNow()) {
+		t.PublishEvent(ev)
 	}
 	return true, nil
 }

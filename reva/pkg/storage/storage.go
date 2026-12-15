@@ -34,6 +34,10 @@ type MoveResult struct {
 	SpaceOwner   *userpb.UserId
 	OldReference *provider.Reference
 	NewReference *provider.Reference
+	// UnsharedIDs are the nodes that lost their shares with the move, under their ids from before
+	UnsharedIDs []*provider.ResourceId
+	// UnsharedAt is when the move committed, the shares of UnsharedIDs created later are kept
+	UnsharedAt time.Time
 }
 
 // MoveReplacer defines the interface for FS implementations whose Move replaces an existing

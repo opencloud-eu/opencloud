@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -22,6 +23,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/nats-io/nats.go/jetstream"
 	ruser "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/cache"
@@ -47,6 +49,7 @@ import (
 	"github.com/pkg/xattr"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
+	microevents "go-micro.dev/v4/events"
 	"google.golang.org/grpc"
 
 	. "github.com/onsi/gomega"
@@ -69,7 +72,34 @@ type moveEnv struct {
 	historyCache *idcache.IDCache
 	stopNATS     func()
 	spaceGroups  bool
+	events       *recordingStream
 }
+
+type recordingStream struct {
+	mu       sync.Mutex
+	unshared []*provider.ResourceId
+}
+
+func (r *recordingStream) Publish(_ string, ev interface{}, _ ...microevents.PublishOption) error {
+	if u, ok := ev.(events.ResourcesUnshared); ok {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.unshared = append(r.unshared, u.IDs...)
+	}
+	return nil
+}
+
+func (r *recordingStream) Consume(string, ...microevents.ConsumeOption) (<-chan microevents.Event, error) {
+	return make(chan microevents.Event), nil
+}
+
+func (e *moveEnv) Unshared() []*provider.ResourceId {
+	e.events.mu.Lock()
+	defer e.events.mu.Unlock()
+	return append([]*provider.ResourceId{}, e.events.unshared...)
+}
+
+var _ movetest.UnshareRecorder = (*moveEnv)(nil)
 
 func newMoveEnv() movetest.Env {
 	return startMoveEnv(false)
@@ -82,7 +112,7 @@ func startMoveEnv(spaceGroups bool) *moveEnv {
 		Id:       &userpb.UserId{Idp: "idp", OpaqueId: "25b69780-5f39-43be-a7ac-a9b9e9fe4230", Type: userpb.UserType_USER_TYPE_PRIMARY},
 		Username: "owner",
 	}
-	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner), spaceGroups: spaceGroups}
+	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner), spaceGroups: spaceGroups, events: &recordingStream{}}
 
 	_, js, stop, err := posixhelpers.NewInProcessNATSServer()
 	Expect(err).ToNot(HaveOccurred())
@@ -165,7 +195,7 @@ func (e *moveEnv) start() {
 	Expect(err).ToNot(HaveOccurred())
 	bs, err := blobstore.New(e.root)
 	Expect(err).ToNot(HaveOccurred())
-	e.tree, err = tree.New(lu, bs, um, tb, permissions.Permissions{}, o, nil, e.idCache, &logger)
+	e.tree, err = tree.New(lu, bs, um, tb, permissions.Permissions{}, o, e.events, e.idCache, &logger)
 	Expect(err).ToNot(HaveOccurred())
 	e.tree.SetMoveHook(e.hook)
 	e.fs, err = decomposedfs.New(&o.Options, aspects.Aspects{

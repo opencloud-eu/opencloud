@@ -17,6 +17,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 
@@ -43,6 +44,8 @@ type suite struct {
 	spaces    []*provider.ResourceId
 	overwrite bool
 	lockID    string
+	resultMu  sync.Mutex
+	result    *storage.MoveResult
 }
 
 func newSuite(env Env) *suite {
@@ -99,7 +102,11 @@ func (s *suite) share(root *provider.ResourceId, p string) {
 const moveTimeout = time.Minute
 
 func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *provider.ResourceId, dstPath string) error {
-	done := make(chan error, 1)
+	type outcome struct {
+		result *storage.MoveResult
+		err    error
+	}
+	done := make(chan outcome, 1)
 	go func() {
 		ctx := s.env.Ctx()
 		if s.overwrite {
@@ -108,12 +115,15 @@ func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *prov
 		if s.lockID != "" {
 			ctx = ctxpkg.ContextSetLockID(ctx, s.lockID)
 		}
-		_, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
-		done <- err
+		result, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
+		done <- outcome{result, err}
 	}()
 	select {
-	case err := <-done:
-		return err
+	case o := <-done:
+		s.resultMu.Lock()
+		s.result = o.result
+		s.resultMu.Unlock()
+		return o.err
 	case <-time.After(moveTimeout):
 		Fail(fmt.Sprintf("moving %s to %s did not end within %s", srcPath, dstPath, moveTimeout))
 		return nil
@@ -223,6 +233,7 @@ func overwritingFolder(pr pair) pair {
 			dst, dstPath := pr.dst(s)
 			s.mkdir(dst, dstPath)
 			s.upload(dst, dstPath+"/old.txt", content(13, 700))
+			s.share(dst, dstPath+"/old.txt")
 			return dst, dstPath
 		},
 		overwrite: true,
@@ -254,10 +265,36 @@ func (s *suite) expectReplacedTrashed(before Snapshot, dst *provider.ResourceId,
 	Expect(key).ToNot(BeEmpty(), "the replaced %s is not in the trash", dstPath)
 	_, err = s.env.FS().RestoreRecycleItem(s.env.Ctx(), ref(dst, "."), key, "", ref(dst, "restored-replaced"))
 	Expect(err).ToNot(HaveOccurred())
-	restored := s.snapshotSpace(dst)["restored-replaced"]
+	restoredSpace := s.snapshotSpace(dst)
+	restored := restoredSpace["restored-replaced"]
 	Expect(restored.OpaqueID).To(Equal(replaced.OpaqueID))
 	Expect(restored.Content).To(Equal(replaced.Content))
 	Expect(restored.Revisions).To(HaveLen(len(replaced.Revisions)))
+	for p, n := range restoredSpace {
+		if !isBelow(p, "restored-replaced") {
+			continue
+		}
+		orig := before[dst.GetSpaceId()][dstPath+strings.TrimPrefix(p, "restored-replaced")]
+		Expect(n.Grants).To(Equal(orig.Grants), "the replaced %s lost its grants", p)
+	}
+}
+
+func (s *suite) expectUnshared(before Snapshot, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string) {
+	s.resultMu.Lock()
+	defer s.resultMu.Unlock()
+	Expect(s.result).ToNot(BeNil())
+	want := []string{}
+	if src.GetSpaceId() != dst.GetSpaceId() {
+		for _, id := range s.movedIDs(before, src, srcPath) {
+			want = append(want, src.GetSpaceId()+"!"+id)
+		}
+	}
+	got := []string{}
+	for _, id := range s.result.UnsharedIDs {
+		Expect(id.GetStorageId()).To(Equal(dst.GetStorageId()))
+		got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
+	}
+	Expect(got).To(ConsistOf(want))
 }
 
 func (s *suite) movedIDs(snap Snapshot, space *provider.ResourceId, p string) []string {
@@ -320,6 +357,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						src, srcPath, dst, dstPath := s.prepare(fx, pr)
 						before := s.snapshot()
 						Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+						s.expectUnshared(before, src, path.Clean(srcPath), dst, path.Clean(dstPath))
 						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
 					})
 				}
@@ -561,6 +599,19 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						src, srcPath, dst, dstPath := s.prepare(fx, pr)
 						before := s.snapshot()
 						dm.MoveOnDisk(src, srcPath, dst, dstPath)
+						if ur, ok := s.env.(UnshareRecorder); ok {
+							want := []string{}
+							if src.GetSpaceId() != dst.GetSpaceId() {
+								for _, id := range s.movedIDs(before, src, path.Clean(srcPath)) {
+									want = append(want, src.GetSpaceId()+"!"+id)
+								}
+							}
+							got := []string{}
+							for _, id := range ur.Unshared() {
+								got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
+							}
+							Expect(got).To(ConsistOf(want))
+						}
 						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
 					})
 				}

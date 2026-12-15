@@ -317,6 +317,15 @@ func ItemMoved(r *provider.MoveResponse, req *provider.MoveRequest, result *stor
 	}
 }
 
+// ResourcesUnshared converts the resources that lost their shares with a move to events
+func ResourcesUnshared(result *storage.MoveResult, executant *user.User) []events.ResourcesUnshared {
+	ts := utils.TSNow()
+	if !result.UnsharedAt.IsZero() {
+		ts = utils.TimeToTS(result.UnsharedAt)
+	}
+	return events.NewResourcesUnshared(executant.GetId(), result.UnsharedIDs, ts)
+}
+
 // TrashbinPurged converts the response to an event
 func TrashbinPurged(r *provider.PurgeRecycleResponse, req *provider.PurgeRecycleRequest, executant *user.User) events.TrashbinPurged {
 	return events.TrashbinPurged{

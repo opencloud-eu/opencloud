@@ -33,6 +33,7 @@ import (
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	providerv1beta1 "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence/cs3"
@@ -113,6 +114,60 @@ var _ = Describe("Json", func() {
 
 		AfterEach(func() {
 			os.Remove(tmpFile.Name())
+		})
+
+		Describe("RemoveLinksOf", func() {
+			It("removes the links of the resources and keeps the others", func() {
+				grant := &link.Grant{Permissions: &link.PublicSharePermissions{Permissions: &providerv1beta1.ResourcePermissions{Stat: true}}}
+				resource := func(space, id string) *providerv1beta1.ResourceInfo {
+					return &providerv1beta1.ResourceInfo{
+						Id:                &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: space, OpaqueId: id},
+						ArbitraryMetadata: &providerv1beta1.ArbitraryMetadata{Metadata: map[string]string{"name": id}},
+					}
+				}
+				moved, err := m.CreatePublicShare(ctx, user1, resource("space", "moved"), grant)
+				Expect(err).ToNot(HaveOccurred())
+				child, err := m.CreatePublicShare(ctx, user1, resource("space", "child"), grant)
+				Expect(err).ToNot(HaveOccurred())
+				other, err := m.CreatePublicShare(ctx, user1, resource("space", "other"), grant)
+				Expect(err).ToNot(HaveOccurred())
+				otherSpace, err := m.CreatePublicShare(ctx, user1, resource("space2", "moved"), grant)
+				Expect(err).ToNot(HaveOccurred())
+
+				json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{IDs: []*providerv1beta1.ResourceId{
+					resource("space", "moved").GetId(), resource("space", "child").GetId(), resource("space", "unknown").GetId(),
+				}})
+
+				byID := func(ps *link.PublicShare) *link.PublicShareReference {
+					return &link.PublicShareReference{Spec: &link.PublicShareReference_Id{Id: ps.GetId()}}
+				}
+				for _, gone := range []*link.PublicShare{moved, child} {
+					_, err := m.GetPublicShare(ctx, user1, byID(gone), false)
+					Expect(err).To(HaveOccurred())
+				}
+				for _, kept := range []*link.PublicShare{other, otherSpace} {
+					_, err := m.GetPublicShare(ctx, user1, byID(kept), false)
+					Expect(err).ToNot(HaveOccurred())
+				}
+			})
+
+			It("keeps the links created after the event", func() {
+				grant := &link.Grant{Permissions: &link.PublicSharePermissions{Permissions: &providerv1beta1.ResourcePermissions{Stat: true}}}
+				info := &providerv1beta1.ResourceInfo{
+					Id:                &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: "space", OpaqueId: "moved"},
+					ArbitraryMetadata: &providerv1beta1.ArbitraryMetadata{Metadata: map[string]string{"name": "moved"}},
+				}
+				created, err := m.CreatePublicShare(ctx, user1, info, grant)
+				Expect(err).ToNot(HaveOccurred())
+
+				json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{
+					IDs:       []*providerv1beta1.ResourceId{info.GetId()},
+					Timestamp: utils.TimeToTS(utils.TSToTime(created.GetCtime()).Add(-time.Second)),
+				})
+
+				_, err = m.GetPublicShare(ctx, user1, &link.PublicShareReference{Spec: &link.PublicShareReference_Id{Id: created.GetId()}}, false)
+				Expect(err).ToNot(HaveOccurred())
+			})
 		})
 
 		Describe("Dump", func() {

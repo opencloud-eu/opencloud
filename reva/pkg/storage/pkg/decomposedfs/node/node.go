@@ -135,7 +135,7 @@ type Tree interface {
 	CreateDir(ctx context.Context, node *Node) (err error)
 	TouchFile(ctx context.Context, node *Node, markprocessing bool, mtime string) error
 	// CreateReference(ctx context.Context, node *Node, targetURI *url.URL) error
-	Move(ctx context.Context, oldNode *Node, newNode *Node) (err error)
+	Move(ctx context.Context, oldNode *Node, newNode *Node) (unshared []*provider.ResourceId, err error)
 	Delete(ctx context.Context, node *Node) (err error)
 
 	InitNewNode(ctx context.Context, n *Node, fsize uint64) (metadata.UnlockFunc, error)

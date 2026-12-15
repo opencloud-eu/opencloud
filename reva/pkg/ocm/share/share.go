@@ -24,6 +24,7 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"google.golang.org/genproto/protobuf/field_mask"
 )
@@ -38,6 +39,10 @@ type Repository interface {
 
 	// DeleteShare deletes the share pointed by ref.
 	DeleteShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) error
+
+	// DeleteSharesOf deletes the shares of the resources, whoever created them, except the ones
+	// created after until, if given, and returns them.
+	DeleteSharesOf(ctx context.Context, ids []*provider.ResourceId, until *typespb.Timestamp) ([]*ocm.Share, error)
 
 	// UpdateShare updates the mode of the given share.
 	UpdateShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference, f ...*ocm.UpdateOCMShareRequest_UpdateField) (*ocm.Share, error)

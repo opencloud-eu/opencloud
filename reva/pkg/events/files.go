@@ -144,6 +144,36 @@ func (ItemTrashed) Unmarshal(v []byte) (interface{}, error) {
 	return e, err
 }
 
+// ResourcesUnshared is emitted when resources lost their shares, public links and OCM shares,
+// e.g. because a move took them into another space. A large number of
+// resources is spread over several events.
+type ResourcesUnshared struct {
+	Executant *user.UserId
+	IDs       []*provider.ResourceId
+	Timestamp *types.Timestamp
+}
+
+// UnsharedBatchSize is the most resources a ResourcesUnshared event carries
+const UnsharedBatchSize = 1000
+
+// NewResourcesUnshared spreads ids over as many ResourcesUnshared events as needed
+func NewResourcesUnshared(executant *user.UserId, ids []*provider.ResourceId, ts *types.Timestamp) []ResourcesUnshared {
+	evs := make([]ResourcesUnshared, 0, (len(ids)+UnsharedBatchSize-1)/UnsharedBatchSize)
+	for len(ids) > 0 {
+		n := min(len(ids), UnsharedBatchSize)
+		evs = append(evs, ResourcesUnshared{Executant: executant, IDs: ids[:n], Timestamp: ts})
+		ids = ids[n:]
+	}
+	return evs
+}
+
+// Unmarshal to fulfill umarshaller interface
+func (ResourcesUnshared) Unmarshal(v []byte) (interface{}, error) {
+	e := ResourcesUnshared{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}
+
 // ItemMoved is emitted when a file or folder is moved
 type ItemMoved struct {
 	SpaceOwner        *user.UserId

@@ -35,6 +35,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	sharespkg "github.com/opencloud-eu/opencloud/reva/pkg/share"
@@ -1201,6 +1202,85 @@ var _ = Describe("Jsoncs3", func() {
 					Expect(rs.State).To(Equal(collaboration.ShareState_SHARE_STATE_ACCEPTED))
 				})
 			})
+		})
+	})
+
+	Describe("RemoveSharesOf", func() {
+		var (
+			userShare, groupShare, otherShare, otherSpaceShare *collaboration.Share
+			child                                              = &providerv1beta1.ResourceInfo{
+				Id: &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "child"},
+			}
+			other = &providerv1beta1.ResourceInfo{
+				Id: &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "other"},
+			}
+		)
+
+		BeforeEach(func() {
+			var err error
+			userShare, err = m.Share(ctx, sharedResource, grant)
+			Expect(err).ToNot(HaveOccurred())
+			groupShare, err = m.Share(ctx, child, groupGrant)
+			Expect(err).ToNot(HaveOccurred())
+			otherShare, err = m.Share(ctx, other, grant)
+			Expect(err).ToNot(HaveOccurred())
+			otherSpaceShare, err = m.Share(ctx, sharedResource2, grant)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		byID := func(s *collaboration.Share) *collaboration.ShareReference {
+			return &collaboration.ShareReference{Spec: &collaboration.ShareReference_Id{Id: s.GetId()}}
+		}
+
+		It("removes the user and group shares of the resources and keeps the others", func() {
+			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId(), child.GetId(), {StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "unknown"}}})
+
+			for _, gone := range []*collaboration.Share{userShare, groupShare} {
+				_, err := m.GetShare(ctx, byID(gone))
+				Expect(err).To(HaveOccurred())
+			}
+			for _, kept := range []*collaboration.Share{otherShare, otherSpaceShare} {
+				_, err := m.GetShare(ctx, byID(kept))
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			created, err := m.ListShares(ctx, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(created).To(HaveLen(2))
+
+			received, err := m.ListReceivedShares(granteeCtx, []*collaboration.Filter{}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			ids := []string{}
+			for _, rs := range received {
+				ids = append(ids, rs.GetShare().GetId().GetOpaqueId())
+			}
+			Expect(ids).To(ConsistOf(otherShare.GetId().GetOpaqueId(), otherSpaceShare.GetId().GetOpaqueId()))
+		})
+
+		It("keeps the shares created after the event", func() {
+			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{
+				IDs:       []*provider.ResourceId{sharedResource.GetId(), child.GetId()},
+				Timestamp: utils.TimeToTS(utils.TSToTime(userShare.GetCtime()).Add(-time.Second)),
+			})
+
+			for _, kept := range []*collaboration.Share{userShare, groupShare} {
+				_, err := m.GetShare(ctx, byID(kept))
+				Expect(err).ToNot(HaveOccurred())
+			}
+		})
+
+		It("survives a cold cache", func() {
+			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId()}})
+
+			var err error
+			m, err = jsoncs3.New(storage, nil, nil, 0, nil, 0)
+			Expect(err).ToNot(HaveOccurred())
+			m.SkipMigrations()
+
+			_, err = m.GetShare(ctx, byID(userShare))
+			Expect(err).To(HaveOccurred())
+			_, err = m.GetShare(ctx, byID(otherShare))
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 })

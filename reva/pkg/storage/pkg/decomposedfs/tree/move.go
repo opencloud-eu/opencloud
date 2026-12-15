@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/uuid"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
@@ -45,35 +46,36 @@ type movedNode struct {
 }
 
 // Move replaces the target with the source, as a transaction, see package movetx
-func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) error {
+func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) ([]*provider.ResourceId, error) {
 	ctx, span := tracer.Start(ctx, "Move")
 	defer span.End()
 
 	var (
-		j   *movetx.Journal
-		err error
+		j        *movetx.Journal
+		unshared []*provider.ResourceId
+		err      error
 	)
 	st := movetx.StageFromContext(ctx)
 	if t.moves.Holds(oldNode.ID, newNode.ID) {
 		st.Discard(ctx)
-		return errtypes.Unavailable("the node is changed by a move that is not finished yet")
+		return nil, errtypes.Unavailable("the node is changed by a move that is not finished yet")
 	}
 	if oldNode.SpaceID == newNode.SpaceID {
 		j, err = t.planMoveWithinSpace(ctx, oldNode, newNode)
 	} else {
-		j, err = t.planMoveAcrossSpaces(ctx, oldNode, newNode, st)
+		j, unshared, err = t.planMoveAcrossSpaces(ctx, oldNode, newNode, st)
+	}
+	if err == nil && newNode.Exists {
+		err = t.planReplacement(ctx, j, newNode)
 	}
 	if err != nil {
 		st.Discard(ctx)
-		return err
+		return nil, err
 	}
-	if newNode.Exists {
-		if err := t.planReplacement(ctx, j, newNode); err != nil {
-			st.Discard(ctx)
-			return err
-		}
+	if err := t.moves.RunStaged(ctx, j, st); err != nil {
+		return nil, err
 	}
-	return t.moves.RunStaged(ctx, j, st)
+	return unshared, nil
 }
 
 // StageMove copies the blobs of the nodes a move into another space takes along before the
@@ -212,17 +214,21 @@ func (t *Tree) planMoveWithinSpace(ctx context.Context, oldNode, newNode *node.N
 	return j, nil
 }
 
-func (t *Tree) planMoveAcrossSpaces(ctx context.Context, oldNode, newNode *node.Node, st *movetx.Stage) (*movetx.Journal, error) {
+func (t *Tree) planMoveAcrossSpaces(ctx context.Context, oldNode, newNode *node.Node, st *movetx.Stage) (*movetx.Journal, []*provider.ResourceId, error) {
 	if _, ok := t.blobstore.(node.SpaceBlobstore); !ok {
-		return nil, errtypes.NotSupported("cannot move across spaces with this blobstore")
+		return nil, nil, errtypes.NotSupported("cannot move across spaces with this blobstore")
 	}
 	size, err := t.movedSize(ctx, oldNode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	nodes, err := t.collectMovedNodes(ctx, oldNode.SpaceID, oldNode.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	unshared := make([]*provider.ResourceId, 0, len(nodes))
+	for _, mn := range nodes {
+		unshared = append(unshared, &provider.ResourceId{SpaceId: oldNode.SpaceID, OpaqueId: mn.id})
 	}
 
 	src, dst := oldNode.SpaceID, newNode.SpaceID
@@ -278,7 +284,7 @@ func (t *Tree) planMoveAcrossSpaces(ctx context.Context, oldNode, newNode *node.
 		movetx.Op{Kind: opPropagate, Space: dst, Node: oldNode.ID, To: newNode.ParentID, Size: size},
 		movetx.Op{Kind: opUncache, From: from},
 	)
-	return j, nil
+	return j, unshared, nil
 }
 
 func (t *Tree) missingDirs(p string) map[string][]byte {
