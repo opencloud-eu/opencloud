@@ -4,10 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @v-scharf
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- fix(ocdav): honor If-None-Match: * on PUT and TUS create [[#1087](https://github.com/opencloud-eu/reva/pull/1087)]
 - fix: don't log public link tokens and other tokens that give access [[#1136](https://github.com/opencloud-eu/reva/pull/1136)]
 - fix(ocm): compare peer IP addresses by value [[#1169](https://github.com/opencloud-eu/reva/pull/1169)]
 - fix(posix): scan the right path in the GPFS audit log watcher [[#1129](https://github.com/opencloud-eu/reva/pull/1129)]
