@@ -64,7 +64,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/revisioncleanup"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
@@ -251,7 +250,7 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	}
 	if o.ScanFS {
 		// warmup the cache for all space roots right away so clients and migrations don't get confused when starting with a cold cache
-		err := t.warmupSpaceRootCache(o)
+		err := t.warmupSpaceRootCache()
 		if err != nil {
 			return nil, errors.Wrap(err, "error warming up space root cache")
 		}
@@ -278,26 +277,11 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	return t, nil
 }
 
-func (t *Tree) warmupSpaceRootCache(options *options.Options) error {
-	personalRoot := filepath.Clean(filepath.Join(options.Root, templates.Base(options.PersonalSpacePathTemplate)))
-	projectRoot := filepath.Clean(filepath.Join(options.Root, templates.Base(options.GeneralSpacePathTemplate)))
-
-	var paths []string
-	personalEntries, err := os.ReadDir(personalRoot)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not read personal space root directory")
+func (t *Tree) warmupSpaceRootCache() error {
+	paths, err := t.Ignorer.SpaceRoots()
+	if err != nil {
+		return errors.Wrap(err, "could not read the space root directories")
 	}
-	for _, entry := range personalEntries {
-		paths = append(paths, filepath.Join(personalRoot, entry.Name()))
-	}
-	projectEntries, err := os.ReadDir(projectRoot)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not read project space root directory")
-	}
-	for _, entry := range projectEntries {
-		paths = append(paths, filepath.Join(projectRoot, entry.Name()))
-	}
-
 	for _, path := range paths {
 		spaceID, _, _, _, err := t.lookup.MetadataBackend().IdentifyPath(context.TODO(), path)
 		if err != nil {
