@@ -15,8 +15,10 @@ import (
 
 	appproviderpb "github.com/cs3org/go-cs3apis/cs3/app/provider/v1beta1"
 	appregistry "github.com/cs3org/go-cs3apis/cs3/app/registry/v1beta1"
+	authpb "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
@@ -194,6 +196,7 @@ func TestOpenFileInProcessing(t *testing.T) {
 		name         string
 		processing   bool
 		viewMode     string
+		publicRole   authpb.Role
 		wantViewMode gateway.OpenInAppRequest_ViewMode
 	}{
 		{
@@ -214,8 +217,19 @@ func TestOpenFileInProcessing(t *testing.T) {
 			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_VIEW_ONLY,
 		},
 		{
+			name:         "a file in processing is opened read-only for the editor of a public link",
+			processing:   true,
+			publicRole:   authpb.Role_ROLE_EDITOR,
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY,
+		},
+		{
 			name:         "a processed file is opened for editing",
 			viewMode:     "write",
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE,
+		},
+		{
+			name:         "a processed file is opened for editing by the editor of a public link",
+			publicRole:   authpb.Role_ROLE_EDITOR,
 			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE,
 		},
 	}
@@ -232,6 +246,10 @@ func TestOpenFileInProcessing(t *testing.T) {
 				form.Set("view_mode", tc.viewMode)
 			}
 			req := httptest.NewRequest(http.MethodPost, "/open?"+form.Encode(), nil)
+			if tc.publicRole != authpb.Role_ROLE_INVALID {
+				scopes := map[string]*authpb.Scope{"publicshare:link": {Role: tc.publicRole}}
+				req = req.WithContext(ctxpkg.ContextSetScopes(req.Context(), scopes))
+			}
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
 
