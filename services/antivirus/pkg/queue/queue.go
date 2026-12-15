@@ -4,8 +4,9 @@
 // The scan requests wait in a JetStream work queue with two lanes. Every user
 // can have a few scans queued or running in the high-priority lane, further
 // scans of the user and scans that read a lot of data wait in the low-priority
-// lane. Workers take a scan from the low lane only when the high lane is
-// empty. A bulk upload therefore holds back the scans of another user by at
+// lane. Workers take a scan from the low lane when the high lane is empty, and
+// every tenth scan while both lanes are busy, so that the low lane isn't
+// starved. A bulk upload therefore holds back the scans of another user by at
 // most the few scans it has in the high lane.
 //
 // The user is part of the subject of every queued scan, so the number of scans
@@ -22,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -47,17 +49,17 @@ const (
 	// StreamName is the name of the JetStream stream that holds the queued scans.
 	StreamName = "antivirus-queue"
 
-	subjectPrefix = "antivirus.queue"
-	// maxAge matches the main event queue: a scan request is not kept longer
-	// than the event it was created from.
-	maxAge          = 7 * 24 * time.Hour
+	subjectPrefix   = "antivirus.queue"
 	duplicateWindow = 2 * time.Minute
 	defaultAckWait  = time.Minute
 	// a worker extends the lease of its scan this many times per ack wait
 	heartbeatsPerAckWait = 3
 	// idleWait is how long an idle worker waits for a high-priority scan before
 	// it looks at the low lane again.
-	idleWait        = time.Second
+	idleWait = time.Second
+	// lowLaneInterval makes the workers that take low-priority scans take
+	// every lowLaneInterval-th scan from the low lane, if a scan waits there.
+	lowLaneInterval = 10
 	retryDelay      = time.Second
 	backlogInterval = 5 * time.Second
 )
@@ -104,6 +106,9 @@ type Queue struct {
 	opts    Options
 	log     log.Logger
 	metrics *metrics.Metrics
+	// started counts the scans started by the workers that take low-priority
+	// scans.
+	started atomic.Uint64
 }
 
 // New creates or updates the stream and the consumers of the queue.
@@ -111,6 +116,8 @@ func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.L
 	if opts.AckWait <= 0 {
 		opts.AckWait = defaultAckWait
 	}
+	// The stream has no MaxAge: a queued scan only leaves the queue when it is
+	// finished, a waiting upload would otherwise stay in processing.
 	stream, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:        StreamName,
 		Description: "Virus scans waiting for the antivirus service",
@@ -118,7 +125,6 @@ func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.L
 		Retention:   jetstream.WorkQueuePolicy,
 		Storage:     jetstream.FileStorage,
 		Replicas:    max(opts.Replicas, 1),
-		MaxAge:      maxAge,
 		Duplicates:  duplicateWindow,
 	})
 	if err != nil {
@@ -164,8 +170,8 @@ func (q *Queue) Enqueue(ctx context.Context, job Job, scanSize uint64) (Priority
 
 // Run scans the queued jobs with the given number of workers until ctx is
 // done, and returns after the started scans are finished. The first reserved
-// workers only take high-priority scans, at least one worker takes
-// low-priority scans whenever the high-priority lane is empty.
+// workers only take high-priority scans, at least one worker also takes
+// low-priority scans.
 func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) {
 	reserved = min(reserved, workers-1)
 
@@ -222,13 +228,21 @@ func (q *Queue) highScans(ctx context.Context, uploader string) (uint64, error) 
 }
 
 // next claims the next scan: a high-priority one if there is any, otherwise a
-// low-priority one unless highOnly is set. It blocks until there is a scan or
-// ctx is done. A scan is only claimed when the worker starts it right away, so
-// no claimed scan waits in a buffer while its lease runs out.
+// low-priority one unless highOnly is set. Every lowLaneInterval-th scan of
+// the workers without highOnly is a low-priority one if there is any, so that
+// steady high-priority scans don't hold back the low lane forever. It blocks
+// until there is a scan or ctx is done. A scan is only claimed when the worker
+// starts it right away, so no claimed scan waits in a buffer while its lease
+// runs out.
 func (q *Queue) next(ctx context.Context, highOnly bool) (jetstream.Msg, Priority, error) {
 	var wait time.Duration
 	if highOnly {
 		wait = idleWait
+	} else if q.started.Add(1)%lowLaneInterval == 0 {
+		msg, ok, err := claim(ctx, q.low, 0)
+		if err != nil || ok {
+			return msg, PriorityLow, err
+		}
 	}
 	for {
 		msg, ok, err := claim(ctx, q.high, wait)

@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -158,6 +159,29 @@ func TestLightUserIsScannedBeforeTheBulkBacklog(t *testing.T) {
 		"bulk-2", "bulk-3", "bulk-4", "bulk-5", "bulk-6", "bulk-7", "bulk-8", "bulk-9",
 	}, r.scanned())
 	require.Eventually(t, func() bool { return queuedMessages(t, q) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestLowLaneIsScannedWhileOtherUsersKeepTheHighLaneBusy(t *testing.T) {
+	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 1})
+	require.Equal(t, PriorityHigh, enqueue(t, q, scanJob("bulk-0", "bulk"), 1))
+	require.Equal(t, PriorityLow, enqueue(t, q, scanJob("bulk-1", "bulk"), 1))
+	for i := range 2 * lowLaneInterval {
+		require.Equal(t, PriorityHigh, enqueue(t, q, scanJob("light-"+strconv.Itoa(i), "light-"+strconv.Itoa(i)), 1))
+	}
+
+	var r recorder
+	run(t, q, 1, 0, r.handle)
+
+	require.Eventually(t, func() bool { return len(r.scanned()) == 2*lowLaneInterval+2 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, lowLaneInterval-1, slices.Index(r.scanned(), "bulk-1"),
+		"the worker takes the low-priority scan at its turn, although high-priority scans wait")
+}
+
+func TestQueuedScansDoNotExpire(t *testing.T) {
+	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 1})
+	info, err := q.stream.Info(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, info.Config.MaxAge, "a scan that waits long must not be deleted, its upload would stay in processing")
 }
 
 func TestRunningScanUsesItsSlotUntilItIsFinished(t *testing.T) {

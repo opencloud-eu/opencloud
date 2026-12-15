@@ -56,8 +56,8 @@ The number of concurrent scans can be increased by setting `ANTIVIRUS_WORKERS`. 
 
 A user who uploads thousands of files must not hold back a colleague who saves a
 single document. The antivirus service therefore queues the scans in two lanes,
-and its workers take a scan from the low-priority lane only when the
-high-priority lane is empty.
+and its workers take a scan from the low-priority lane when the high-priority
+lane is empty, and every tenth scan while both lanes have scans waiting.
 
 Every user can have `ANTIVIRUS_PRIORITY_MAX_OUTSTANDING_JOBS` scans (10 by
 default) queued or running in the high-priority lane. The further scans of the
@@ -76,8 +76,10 @@ settings no scan is that large. The setting takes effect when
 large files in the high-priority lane.
 
 The scans in the low-priority lane are done in the order of their upload. While
-more files are uploaded than the workers can scan, the low-priority lane waits.
-A running scan is not interrupted.
+other users keep the high-priority lane busy, the low-priority lane gets every
+tenth scan, so bulk uploads are scanned more slowly, but they are scanned. A
+queued scan stays in the queue until it is done, it doesn't expire. A running
+scan is not interrupted.
 
 `ANTIVIRUS_HIGH_PRIORITY_RESERVED_WORKERS` workers (1 by default) never take a
 scan from the low-priority lane, so a high-priority scan doesn't wait for a long
