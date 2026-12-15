@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,13 +24,18 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
-// bolt_timeout makes a second process on the same datapath fail after 5s
-// instead of blocking forever on the file lock.
-var openRuntimeConfig = map[string]any{"bolt_timeout": "5s"}
+var openRuntimeConfig = map[string]any{
+	// make a second process on the same datapath fail after 5s instead of
+	// blocking forever on the file lock
+	"bolt_timeout":           "5s",
+	"asyncErrorCallbackName": asyncErrorCallbackName,
+}
 
 // NewIndex opens (or creates) the bleve index at root and reconciles its schema
 // against NewMapping() via searchmapping.Reconcile.
 func NewIndex(root string, logger log.Logger) (bleve.Index, searchmapping.Classification, error) {
+	asyncErrors.logger.Store(&logger)
+
 	destination := filepath.Join(root, fmt.Sprintf("bleve-v%d", search.SchemaVersion))
 	index, err := bleve.OpenUsing(destination, openRuntimeConfig)
 	if errors.Is(err, bleve.ErrorIndexPathDoesNotExist) {
@@ -37,7 +43,8 @@ func NewIndex(root string, logger log.Logger) (bleve.Index, searchmapping.Classi
 		if err != nil {
 			return nil, searchmapping.Classification{}, err
 		}
-		index, err = bleve.New(destination, indexMapping)
+		// NewUsing adds create-only keys to the map it gets.
+		index, err = bleve.NewUsing(destination, indexMapping, bleve.Config.DefaultIndexType, bleve.Config.DefaultKVStore, maps.Clone(openRuntimeConfig))
 		if err != nil {
 			return nil, searchmapping.Classification{}, err
 		}
