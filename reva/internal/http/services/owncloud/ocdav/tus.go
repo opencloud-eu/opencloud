@@ -160,15 +160,19 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 		return
 	}
 
+	ifMatch := r.Header.Get(net.HeaderIfMatch)
+	if ifMatch != "" && info == nil {
+		// RFC 9110, section 13.1.1: If-Match never matches a missing file
+		log.Debug().Str("client-etag", ifMatch).Msg("If-Match for a missing file")
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
 	if info != nil {
-		clientETag := r.Header.Get(net.HeaderIfMatch)
 		serverETag := info.Etag
-		if clientETag != "" {
-			if clientETag != serverETag {
-				log.Warn().Str("client-etag", clientETag).Str("server-etag", serverETag).Msg("etags mismatch")
-				w.WriteHeader(http.StatusPreconditionFailed)
-				return
-			}
+		if ifMatch != "" && ifMatch != "*" && ifMatch != serverETag {
+			log.Warn().Str("client-etag", ifMatch).Str("server-etag", serverETag).Msg("etags mismatch")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
 		}
 		if isSecretFileDrop {
 			// find next filename
@@ -252,8 +256,12 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 			Map: opaqueMap,
 		},
 	}
-	if createOnly {
+	switch {
+	case createOnly:
 		uReq.Options = &provider.InitiateFileUploadRequest_IfNotExist{IfNotExist: true}
+	case ifMatch != "":
+		// the storage checks it again when the upload is finished
+		uReq.Options = &provider.InitiateFileUploadRequest_IfMatch{IfMatch: ifMatch}
 	}
 
 	uRes, err := client.InitiateFileUpload(ctx, uReq)
