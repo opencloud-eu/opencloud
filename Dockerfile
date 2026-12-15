@@ -30,6 +30,8 @@ RUN make go-generate build
 
 FROM alpine:3.24
 
+RUN apk update && apk upgrade
+
 RUN apk add --no-cache attr ca-certificates curl mailcap tree && \
 	echo 'hosts: files dns' >| /etc/nsswitch.conf
 
