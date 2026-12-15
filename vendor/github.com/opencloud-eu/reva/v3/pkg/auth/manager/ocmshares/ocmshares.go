@@ -84,7 +84,12 @@ func (m *manager) Configure(ml map[string]interface{}) error {
 }
 
 func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret string) (*userpb.User, map[string]*authpb.Scope, error) {
-	log := appctx.GetLogger(ctx).With().Str("ocmshare", ocmshare).Logger()
+	log := appctx.GetLogger(ctx).With().Logger()
+	// With OCM 1.0, the share id is the shared secret too (ocdav passes the
+	// user name of the basic auth as both), so it must not be logged then.
+	if ocmshare != sharedSecret {
+		log = log.With().Str("ocmshare", ocmshare).Logger()
+	}
 	gwc, err := m.gw.Next()
 	if err != nil {
 		return nil, nil, err
@@ -112,7 +117,7 @@ func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret strin
 
 	// compare ocm share id
 	if shareRes.GetShare().GetId().GetOpaqueId() != ocmshare {
-		log.Error().Str("persisted", ocmshare).Str("requested", shareRes.GetShare().GetId().GetOpaqueId()).Msg("mismatching ocm share id for existing secret")
+		log.Error().Str("persisted", shareRes.GetShare().GetId().GetOpaqueId()).Msg("mismatching ocm share id for existing secret")
 		return nil, nil, errtypes.InvalidCredentials("invalid shared secret")
 	}
 

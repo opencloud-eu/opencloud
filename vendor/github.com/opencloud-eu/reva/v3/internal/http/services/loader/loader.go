@@ -24,7 +24,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/archiver"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/datagateway"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/dataprovider"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/helloworld"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/mentix"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/metrics"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/services/ocmd"

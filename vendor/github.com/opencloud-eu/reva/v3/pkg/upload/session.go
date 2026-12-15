@@ -276,6 +276,7 @@ func (s *FileSession) Executant() userpb.UserId {
 		Type:     utils.UserTypeMap(s.info.Storage["UserType"]),
 		Idp:      s.info.Storage["Idp"],
 		OpaqueId: s.info.Storage["UserId"],
+		TenantId: s.info.Storage["UserTenantId"],
 	}
 }
 
@@ -401,6 +402,7 @@ func (s *FileSession) SetSizeIsDeferred(value bool) {
 func (s *FileSession) SetExecutant(u *userpb.User) {
 	s.info.Storage["Idp"] = u.GetId().GetIdp()
 	s.info.Storage["UserId"] = u.GetId().GetOpaqueId()
+	s.info.Storage["UserTenantId"] = u.GetId().GetTenantId()
 	s.info.Storage["UserType"] = utils.UserTypeToString(u.GetId().Type)
 	s.info.Storage["UserName"] = u.GetUsername()
 	s.info.Storage["UserDisplayName"] = u.GetDisplayName()
@@ -535,6 +537,7 @@ func (s *FileSession) ExecutantUser() *userpb.User {
 			Type:     utils.UserTypeMap(s.info.Storage["UserType"]),
 			Idp:      s.info.Storage["Idp"],
 			OpaqueId: s.info.Storage["UserId"],
+			TenantId: s.info.Storage["UserTenantId"],
 		},
 		Username:    s.info.Storage["UserName"],
 		DisplayName: s.info.Storage["UserDisplayName"],

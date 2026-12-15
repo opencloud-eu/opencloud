@@ -1,4 +1,4 @@
-// Copyright 2018-2021 CERN
+// Copyright 2018-2023 CERN
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -16,20 +16,21 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
-syntax = "proto3";
+package provider
 
-package revad.helloworld;
+import "net"
 
-option go_package = "proto";
-
-service HelloWorldService {
-  rpc Hello(HelloRequest) returns (HelloResponse);
-}
-
-message HelloRequest {
-  string name = 1;
-}
-
-message HelloResponse {
-  string message = 2;
+// MatchesEndpointIP compares a peer address to the resolved IPs of the selected
+// OCM endpoint. Invalid addresses never match, even if the strings are identical.
+func MatchesEndpointIP(addresses []string, peer string) bool {
+	ip := net.ParseIP(peer)
+	if ip == nil {
+		return false
+	}
+	for _, address := range addresses {
+		if ip.Equal(net.ParseIP(address)) {
+			return true
+		}
+	}
+	return false
 }

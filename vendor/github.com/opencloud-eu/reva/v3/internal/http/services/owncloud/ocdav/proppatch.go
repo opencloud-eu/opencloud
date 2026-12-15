@@ -37,6 +37,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	rstatus "github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/rs/zerolog"
 )
@@ -47,7 +48,7 @@ func (s *svc) handlePathProppatch(w http.ResponseWriter, r *http.Request, ns str
 
 	fn := path.Join(ns, r.URL.Path)
 
-	sublog := appctx.GetLogger(ctx).With().Str("path", fn).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("path", logsafe.Path(fn)).Logger()
 
 	pp, status, err := readProppatch(r.Body)
 	if err != nil {

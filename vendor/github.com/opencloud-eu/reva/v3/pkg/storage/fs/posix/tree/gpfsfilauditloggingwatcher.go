@@ -34,6 +34,8 @@ import (
 type GpfsFileAuditLoggingWatcher struct {
 	tree *Tree
 	log  *zerolog.Logger
+	// scan scans a change, tree.Scan
+	scan func(path string, action watcher.EventAction, isDir bool) error
 }
 
 type lwe struct {
@@ -46,6 +48,7 @@ func NewGpfsFileAuditLoggingWatcher(tree *Tree, auditLogFile string, log *zerolo
 	w := &GpfsFileAuditLoggingWatcher{
 		tree: tree,
 		log:  log,
+		scan: tree.Scan,
 	}
 
 	_, err := os.Stat(auditLogFile)
@@ -56,48 +59,50 @@ func NewGpfsFileAuditLoggingWatcher(tree *Tree, auditLogFile string, log *zerolo
 	return w, nil
 }
 
+// maxPartialLine is the size up to which the watcher keeps the start of a line that isn't written completely yet.
+const maxPartialLine = 64 << 10
+
 // Watch follows the audit log at path and scans the changes it logs, until ctx is done.
 func (w *GpfsFileAuditLoggingWatcher) Watch(ctx context.Context, path string) {
-	// sleep waits for d, and returns false if ctx is done before
-	sleep := func(d time.Duration) bool {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(d):
-			return true
-		}
-	}
-start:
-	file, err := os.Open(path)
-	if err != nil {
-		// try again later
-		if !sleep(5 * time.Second) {
+	for {
+		w.follow(ctx, path)
+		// the audit log can't be read (anymore), try again later
+		if !sleepCtx(ctx, 5*time.Second) {
 			return
 		}
-		goto start
+	}
+}
+
+// follow reads the lines appended to the audit log at path from now on, and scans the changes they log. It returns when
+// ctx is done, or when the audit log can't be opened or read.
+func (w *GpfsFileAuditLoggingWatcher) follow(ctx context.Context, path string) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
 	}
 	defer file.Close()
 
 	// Seek to the end of the file
-	_, err = file.Seek(0, io.SeekEnd)
-	if err != nil {
-		if !sleep(5 * time.Second) {
-			return
-		}
-		goto start
+	if _, err := file.Seek(0, io.SeekEnd); err != nil {
+		return
 	}
 
 	reader := bufio.NewReader(file)
-	ev := &lwe{}
-	for {
-		// while the log keeps growing, the loop doesn't get to the sleeps below, which also end it when ctx is done
-		if ctx.Err() != nil {
-			return
-		}
+	// the start of a line that wasn't written completely yet
+	var partial string
+	// while the log keeps growing, the loop doesn't get to the sleep below, which also ends it when ctx is done
+	for ctx.Err() == nil {
 		line, err := reader.ReadString('\n')
 		switch err {
 		case nil:
-			err := json.Unmarshal([]byte(line), ev)
+			ev := lwe{}
+			err := json.Unmarshal([]byte(partial+line), &ev)
+			if err != nil && partial != "" {
+				// the start may be what's left of a line that was never completed, e.g. after a crash of the writer
+				ev = lwe{}
+				err = json.Unmarshal([]byte(line), &ev)
+			}
+			partial = ""
 			if err != nil {
 				w.log.Error().Err(err).Str("line", line).Msg("error unmarshalling line")
 				continue
@@ -105,36 +110,52 @@ start:
 			if w.tree.Ignorer.IsIgnored(ev.Path) {
 				continue
 			}
-			go func() {
-				switch ev.Event {
-				case "CREATE":
-					err = w.tree.Scan(ev.Path, watcher.ActionCreate, false)
-				case "CLOSE":
-					var bytesWritten int
-					bytesWritten, err = strconv.Atoi(ev.BytesWritten)
-					if err == nil && bytesWritten > 0 {
-						err = w.tree.Scan(ev.Path, watcher.ActionUpdate, false)
-					}
-				case "RENAME":
-					err = w.tree.Scan(ev.Path, watcher.ActionMove, false)
-					if warmupErr := w.tree.WarmupIDCache(ev.Path, false, false); warmupErr != nil {
-						w.log.Error().Err(warmupErr).Str("path", ev.Path).Msg("error warming up id cache")
-					}
-				}
-				if err != nil {
-					w.log.Error().Err(err).Str("line", line).Msg("error unmarshalling line")
-				}
-			}()
-
+			go w.handleEvent(ev)
 		case io.EOF:
-			if !sleep(1 * time.Second) {
+			// ReadString returns what there is of a line before the end of the file, read the rest later
+			partial += line
+			if len(partial) > maxPartialLine {
+				w.log.Error().Int("size", len(partial)).Msg("dropping a line of the audit log that has no end")
+				partial = ""
+			}
+			if !sleepCtx(ctx, 1*time.Second) {
 				return
 			}
 		default:
-			if !sleep(5 * time.Second) {
-				return
-			}
-			goto start
+			return
 		}
+	}
+}
+
+// handleEvent scans the change that ev logs.
+func (w *GpfsFileAuditLoggingWatcher) handleEvent(ev lwe) {
+	var err error
+	switch ev.Event {
+	case "CREATE":
+		err = w.scan(ev.Path, watcher.ActionCreate, false)
+	case "CLOSE":
+		var bytesWritten int
+		bytesWritten, err = strconv.Atoi(ev.BytesWritten)
+		if err == nil && bytesWritten > 0 {
+			err = w.scan(ev.Path, watcher.ActionUpdate, false)
+		}
+	case "RENAME":
+		err = w.scan(ev.Path, watcher.ActionMove, false)
+		if warmupErr := w.tree.WarmupIDCache(ev.Path, false, false); warmupErr != nil {
+			w.log.Error().Err(warmupErr).Str("path", ev.Path).Msg("error warming up id cache")
+		}
+	}
+	if err != nil {
+		w.log.Error().Err(err).Str("path", ev.Path).Str("event", ev.Event).Msg("error handling event")
+	}
+}
+
+// sleepCtx waits for d, and returns false if ctx is done before.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
 	}
 }

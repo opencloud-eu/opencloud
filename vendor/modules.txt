@@ -1357,7 +1357,7 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78
+# github.com/opencloud-eu/reva/v3 v3.1.1-0.20261215093340-b12ff0ef9c13
 ## explicit; go 1.26.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
@@ -1380,8 +1380,6 @@ github.com/opencloud-eu/reva/v3/internal/grpc/services/authregistry
 github.com/opencloud-eu/reva/v3/internal/grpc/services/datatx
 github.com/opencloud-eu/reva/v3/internal/grpc/services/gateway
 github.com/opencloud-eu/reva/v3/internal/grpc/services/groupprovider
-github.com/opencloud-eu/reva/v3/internal/grpc/services/helloworld
-github.com/opencloud-eu/reva/v3/internal/grpc/services/helloworld/proto
 github.com/opencloud-eu/reva/v3/internal/grpc/services/loader
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmcore
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocminvitemanager
@@ -1421,7 +1419,6 @@ github.com/opencloud-eu/reva/v3/internal/http/services/archiver
 github.com/opencloud-eu/reva/v3/internal/http/services/archiver/manager
 github.com/opencloud-eu/reva/v3/internal/http/services/datagateway
 github.com/opencloud-eu/reva/v3/internal/http/services/dataprovider
-github.com/opencloud-eu/reva/v3/internal/http/services/helloworld
 github.com/opencloud-eu/reva/v3/internal/http/services/loader
 github.com/opencloud-eu/reva/v3/internal/http/services/mentix
 github.com/opencloud-eu/reva/v3/internal/http/services/metrics
@@ -1507,6 +1504,7 @@ github.com/opencloud-eu/reva/v3/pkg/group/manager/loader
 github.com/opencloud-eu/reva/v3/pkg/group/manager/null
 github.com/opencloud-eu/reva/v3/pkg/group/manager/registry
 github.com/opencloud-eu/reva/v3/pkg/logger
+github.com/opencloud-eu/reva/v3/pkg/logsafe
 github.com/opencloud-eu/reva/v3/pkg/mentix
 github.com/opencloud-eu/reva/v3/pkg/mentix/accservice
 github.com/opencloud-eu/reva/v3/pkg/mentix/config
@@ -1614,7 +1612,6 @@ github.com/opencloud-eu/reva/v3/pkg/storage/fs/eos
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/eosgrpc
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/eosgrpchome
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/eoshome
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/hello
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/loader
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/local
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/localhome
