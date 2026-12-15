@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
 
 ### ✨ Features
 
@@ -12,6 +12,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
 - [full-ci] fix(auth-app): skip expired app tokens [[#4322](https://github.com/opencloud-eu/opencloud/pull/4322)]
 - fix(search): log bleve's background errors [[#3782](https://github.com/opencloud-eu/opencloud/pull/3782)]
 - fix(Dockerfile): run node-generate-prod from the repo root [[#3175](https://github.com/opencloud-eu/opencloud/pull/3175)]
