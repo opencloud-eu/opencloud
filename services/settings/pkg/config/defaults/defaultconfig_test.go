@@ -27,7 +27,9 @@ func roleNames(t *testing.T, e2eeForUsers bool, bundlesPath string) []string {
 func TestLoadBundlesE2EEForUsers(t *testing.T) {
 	assert.True(t, DefaultConfig().E2EEForUsers, "users may create end-to-end encrypted folders and spaces by default")
 	assert.NotContains(t, roleNames(t, true, ""), "user-e2ee")
+	assert.NotContains(t, roleNames(t, true, ""), "user-e2ee-personal")
 	assert.Contains(t, roleNames(t, false, ""), "user-e2ee")
+	assert.Contains(t, roleNames(t, false, ""), "user-e2ee-personal")
 
 	// roles from a file are taken as they are
 	path := filepath.Join(t.TempDir(), "roles.json")
@@ -46,4 +48,5 @@ func TestE2EEForUsersFromEnvironment(t *testing.T) {
 		names = append(names, b.GetName())
 	}
 	assert.Contains(t, names, "user-e2ee")
+	assert.Contains(t, names, "user-e2ee-personal")
 }

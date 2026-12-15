@@ -64,26 +64,40 @@ func TestDefaultRolesWithoutVaultsForUsers(t *testing.T) {
 		_, ok := permissionConstraint(roles[id], permissionID)
 		assert.False(t, ok, "the %s role must not be allowed to create vaults", roles[id].GetName())
 	}
-	assert.Len(t, roles, 5)
+	assert.Len(t, roles, 6)
 
-	// the additional role is the user role with the permission, so it can replace the user role
-	userE2EE, user := roles[BundleUUIDRoleUserE2EE], roles[BundleUUIDRoleUser]
-	assert.Equal(t, "user-e2ee", userE2EE.GetName())
-	assert.Equal(t, "User (E2EE)", userE2EE.GetDisplayName())
-	assert.Equal(t, user.GetType(), userE2EE.GetType())
-	assert.Equal(t, user.GetExtension(), userE2EE.GetExtension())
-	others := make([]string, 0, len(userE2EE.GetSettings()))
-	for _, s := range userE2EE.GetSettings() {
-		if s.GetId() != permissionID {
-			others = append(others, s.GetId())
+	// end-to-end encrypted folders in the own personal space only
+	require.Contains(t, roles, BundleUUIDRoleUserE2EEPersonal)
+	constraint, ok := permissionConstraint(roles[BundleUUIDRoleUserE2EEPersonal], permissionID)
+	assert.True(t, ok, "the user-e2ee-personal role must be allowed to create vaults")
+	assert.Equal(t, Own, constraint, "the user-e2ee-personal role must be allowed to create vaults in the own personal space only")
+
+	// the additional roles are the user role with the permission, so they can replace the user role
+	for _, tc := range []struct {
+		id, name, displayName string
+	}{
+		{BundleUUIDRoleUserE2EE, "user-e2ee", "User (E2EE)"},
+		{BundleUUIDRoleUserE2EEPersonal, "user-e2ee-personal", "User (E2EE in personal space)"},
+	} {
+		role, user := roles[tc.id], roles[BundleUUIDRoleUser]
+		assert.Equal(t, tc.name, role.GetName())
+		assert.Equal(t, tc.displayName, role.GetDisplayName())
+		assert.Equal(t, user.GetType(), role.GetType())
+		assert.Equal(t, user.GetExtension(), role.GetExtension())
+		others := make([]string, 0, len(role.GetSettings()))
+		for _, s := range role.GetSettings() {
+			if s.GetId() != permissionID {
+				others = append(others, s.GetId())
+			}
 		}
+		userSettings := make([]string, 0, len(user.GetSettings()))
+		for _, s := range user.GetSettings() {
+			userSettings = append(userSettings, s.GetId())
+		}
+		assert.Equal(t, userSettings, others, "the %s role must hold the permissions of the user role", tc.name)
 	}
-	userSettings := make([]string, 0, len(user.GetSettings()))
-	for _, s := range user.GetSettings() {
-		userSettings = append(userSettings, s.GetId())
-	}
-	assert.Equal(t, userSettings, others, "the additional role must hold the permissions of the user role")
 
-	// the role does not exist while users may create vaults anyway
+	// the roles do not exist while users may create vaults anyway
 	assert.NotContains(t, defaultRoles(true), BundleUUIDRoleUserE2EE)
+	assert.NotContains(t, defaultRoles(true), BundleUUIDRoleUserE2EEPersonal)
 }

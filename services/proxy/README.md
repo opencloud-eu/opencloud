@@ -290,13 +290,15 @@ The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The
   claim_value: opencloudSpaceAdmin
 - role_name: user-e2ee
   claim_value: opencloudUserE2EE
+- role_name: user-e2ee-personal
+  claim_value: opencloudUserE2EEPersonal
 - role_name: user
   claim_value: opencloudUser
 - role_name: user-light
   claim_value: opencloudGuest
 ```
 
-The role `user-e2ee` exists once `SETTINGS_E2EE_FOR_USERS` of the settings service was set to `false`. Before that, the mapping to it is skipped, so give users the claim value `opencloudUserE2EE` in addition to `opencloudUser`.
+The roles `user-e2ee` and `user-e2ee-personal` exist once `SETTINGS_E2EE_FOR_USERS` of the settings service was set to `false`. Before that, the mappings to them are skipped, so give users the claim value `opencloudUserE2EE` or `opencloudUserE2EEPersonal` in addition to `opencloudUser`.
 
 ## Recommendations for Production Deployments
 

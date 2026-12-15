@@ -11,6 +11,7 @@ import (
 	cs3 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
 )
 
 func TestExtractRolesArray(t *testing.T) {
@@ -166,6 +167,37 @@ func TestRoleIDForClaims(t *testing.T) {
 			}
 			if !slices.Equal(missing, tc.wantMissing) {
 				t.Fatalf("want missing roles %v, got %v", tc.wantMissing, missing)
+			}
+		})
+	}
+}
+
+func TestDefaultRoleMappingForE2EE(t *testing.T) {
+	mappings := defaults.DefaultConfig().RoleAssignment.OIDCRoleMapper.RolesMap
+	withE2EERoles := map[string]string{"user-e2ee": "user-e2ee-id", "user-e2ee-personal": "user-e2ee-personal-id", "user": "user-id"}
+	withoutE2EERoles := map[string]string{"user": "user-id"}
+	claims := func(values ...string) map[string]struct{} {
+		c := make(map[string]struct{}, len(values))
+		for _, v := range values {
+			c[v] = struct{}{}
+		}
+		return c
+	}
+
+	tests := []struct {
+		name   string
+		claims map[string]struct{}
+		roles  map[string]string
+		wantID string
+	}{
+		{"end-to-end encryption in the personal space", claims("opencloudUser", "opencloudUserE2EEPersonal"), withE2EERoles, "user-e2ee-personal-id"},
+		{"end-to-end encryption everywhere wins", claims("opencloudUser", "opencloudUserE2EEPersonal", "opencloudUserE2EE"), withE2EERoles, "user-e2ee-id"},
+		{"the user role while end-to-end encryption is on for all users", claims("opencloudUser", "opencloudUserE2EEPersonal"), withoutE2EERoles, "user-id"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, _, _ := roleIDForClaims(mappings, tc.claims, tc.roles); id != tc.wantID {
+				t.Fatalf("want %q, got %q", tc.wantID, id)
 			}
 		})
 	}
