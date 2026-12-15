@@ -172,10 +172,15 @@ func TestRunScansTheQueuedFiles(t *testing.T) {
 	files := fileServer(t)
 	js := jetStream(t, endpoint)
 
-	// the consumer of earlier versions
+	// the push consumer of earlier versions
 	mainQueue, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: events.MainQueueName})
 	require.NoError(t, err)
-	_, err = mainQueue.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: legacyConsumerName})
+	_, err = mainQueue.CreatePushConsumer(t.Context(), jetstream.ConsumerConfig{
+		Durable:        legacyConsumerName,
+		DeliverSubject: "deliver." + legacyConsumerName,
+		DeliverGroup:   legacyConsumerName,
+		AckPolicy:      jetstream.AckExplicitPolicy,
+	})
 	require.NoError(t, err)
 
 	scanner := startService(t, endpoint)
@@ -207,19 +212,34 @@ func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
 	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
 	require.NoError(t, err)
 
-	// an earlier version handed the first request to a worker, the others
-	// still wait when it is stopped
-	legacy, err := js.CreateConsumer(t.Context(), events.MainQueueName, jetstream.ConsumerConfig{
-		Durable:   legacyConsumerName,
-		AckPolicy: jetstream.AckExplicitPolicy,
-	})
+	// An earlier version subscribed with a durable push consumer, which
+	// acknowledged a request once its worker took it. Its worker takes the
+	// first request, the others still wait when it is stopped.
+	oldConn, err := nats.Connect(endpoint)
+	require.NoError(t, err)
+	oldJS, err := oldConn.JetStream()
+	require.NoError(t, err)
+	worker := make(chan *nats.Msg)
+	stopped := make(chan struct{})
+	_, err = oldJS.QueueSubscribe(events.MainQueueName, legacyConsumerName, func(msg *nats.Msg) {
+		select {
+		case worker <- msg:
+		case <-stopped:
+		}
+	}, nats.Durable(legacyConsumerName), nats.DeliverNew(), nats.AckExplicit())
 	require.NoError(t, err)
 	for _, id := range []string{"taken", "waiting-1", "waiting-2"} {
 		require.NoError(t, events.Publish(t.Context(), bus, scanRequest(id, files.URL)))
 	}
-	taken, err := legacy.Next()
-	require.NoError(t, err)
-	require.NoError(t, taken.DoubleAck(t.Context()))
+	<-worker
+	require.Eventually(t, func() bool {
+		info, err := oldJS.ConsumerInfo(events.MainQueueName, legacyConsumerName)
+		return err == nil && info.AckFloor.Stream == 1
+	}, 10*time.Second, 10*time.Millisecond, "the earlier version acknowledged the request its worker took")
+	// closing the connection first, so that the waiting requests aren't
+	// acknowledged when their callbacks return
+	oldConn.Close()
+	close(stopped)
 
 	finished, err := events.Consume(bus, "antivirus-test", events.PostprocessingStepFinished{})
 	require.NoError(t, err)

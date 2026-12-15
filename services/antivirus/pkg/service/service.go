@@ -226,7 +226,7 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 	}
-	legacy, err := mainQueue.Consumer(ctx, legacyConsumerName)
+	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)
 	switch {
 	case err == nil:
 		// Earlier versions acknowledged a request when a worker took it, so
