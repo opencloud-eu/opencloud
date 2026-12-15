@@ -28,7 +28,6 @@ import (
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/datatx"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/gateway"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/groupprovider"
-	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/helloworld"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmcore"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocminvitemanager"
 	_ "github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmproviderauthorizer"
