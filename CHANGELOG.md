@@ -42,6 +42,7 @@
 
 ### 📦️ Dependencies
 
+- chore(deps-dev): bump @babel/core from 8.0.7 to 8.1.7 in /services/idp [[#4221](https://github.com/opencloud-eu/opencloud/pull/4221)]
 - build(deps): bump github.com/go-chi/chi/v5 from 5.4.0 to 5.5.0 [[#3916](https://github.com/opencloud-eu/opencloud/pull/3916)]
 - build(deps-dev): bump mini-css-extract-plugin from 2.9.2 to 2.10.2 in /services/idp [[#3304](https://github.com/opencloud-eu/opencloud/pull/3304)]
 - build(deps): bump github.com/onsi/gomega from 1.43.1 to 1.45.0 [[#4335](https://github.com/opencloud-eu/opencloud/pull/4335)]
