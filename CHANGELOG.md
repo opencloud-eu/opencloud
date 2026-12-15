@@ -10,6 +10,13 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
+### ✅ Tests
+
+- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
+
 ### 🐛 Bug Fixes
 
 - fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
@@ -41,12 +48,6 @@
 - feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
 - feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
 - fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
-### ✅ Tests
-
-- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
-- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 📦️ Dependencies
 
