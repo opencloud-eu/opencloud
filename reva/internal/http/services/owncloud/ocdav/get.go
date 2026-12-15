@@ -62,6 +62,18 @@ func (s *svc) handlePathGet(w http.ResponseWriter, r *http.Request, ns string) {
 }
 
 func (s *svc) handleGet(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, dlProtocol string, log zerolog.Logger) {
+	s.get(ctx, w, r, ref, dlProtocol, false, log)
+}
+
+// handleVersionGet serves an earlier version of a file. An earlier version is complete and
+// finished processing, so it is served while the current version is in processing too.
+func (s *svc) handleVersionGet(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, log zerolog.Logger) {
+	s.get(ctx, w, r, ref, "spaces", true, log)
+}
+
+// get serves the content of ref. Unless earlierVersion is set, a file in processing is not
+// served, its content is not available before processing finished.
+func (s *svc) get(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, dlProtocol string, earlierVersion bool, log zerolog.Logger) {
 	client, err := s.gatewaySelector.Next()
 	if err != nil {
 		log.Error().Err(err).Msg("error selecting next client")
@@ -87,7 +99,8 @@ func (s *svc) handleGet(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if status := utils.ReadPlainFromOpaque(sRes.GetInfo().GetOpaque(), "status"); status == "processing" {
+	// the stat of an earlier version reports the status of the current version
+	if status := utils.ReadPlainFromOpaque(sRes.GetInfo().GetOpaque(), "status"); status == "processing" && !earlierVersion {
 		w.WriteHeader(http.StatusTooEarly)
 		return
 	}
