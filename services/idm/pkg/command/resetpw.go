@@ -14,6 +14,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/idm/pkg/config/parser"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/libregraph/idm/pkg/ldappassword"
 	"github.com/libregraph/idm/pkg/ldbbolt"
 	"github.com/libregraph/idm/server"
 	"github.com/spf13/cobra"
@@ -151,7 +152,14 @@ func resetPassword(_ context.Context, logger log.Logger, cfg *config.Config, use
 		return err
 	}
 
-	pwRequest := ldap.NewPasswordModifyRequest(userDN, "", newPw)
+	// the database stores what it gets, hashing happens in the ldap server, which this tool bypasses
+	hashedPw, err := ldappassword.Hash(newPw, "{ARGON2}")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to hash password: %v\n", err)
+		return err
+	}
+
+	pwRequest := ldap.NewPasswordModifyRequest(userDN, "", hashedPw)
 	if err := bdb.UpdatePassword(pwRequest); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to update user password: %v\n", err)
 		return err

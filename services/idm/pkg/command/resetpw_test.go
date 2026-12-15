@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/libregraph/idm/pkg/ldappassword"
@@ -69,7 +70,9 @@ func TestResetPasswordServiceUser(t *testing.T) {
 	err = resetPassword(context.Background(), logger, cfg, dn, func() (string, error) { return "new-secret", nil })
 	require.NoError(t, err)
 
-	match, err := ldappassword.Validate("new-secret", storedPassword(t, logger, cfg, dn))
+	stored := storedPassword(t, logger, cfg, dn)
+	require.True(t, strings.HasPrefix(stored, "{ARGON2}"), "password must be stored as an argon2 hash")
+	match, err := ldappassword.Validate("new-secret", stored)
 	require.NoError(t, err)
 	require.True(t, match)
 }
