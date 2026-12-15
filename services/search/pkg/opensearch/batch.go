@@ -413,11 +413,14 @@ func (b *Batch) withSizeLimit(f func() error) error {
 // markChildrenOfTrashed marks the documents a push created deleted whose parent
 // is trashed: a space walk reads a folder's children before it writes them, and
 // a trash of the folder meanwhile only marks the documents the index had then.
-// Their own descendants are marked with them, by path.
+// The walk creates a folder before its children, so one pass in the order of
+// creation also finds the children of the folders it marks.
 func (b *Batch) markChildrenOfTrashed(created []string) error {
 	parents := make([]string, 0, len(created))
+	seen := make(map[string]bool, len(created))
 	for _, id := range created {
-		if parentID := b.parentIDs[id]; parentID != "" {
+		if parentID := b.parentIDs[id]; parentID != "" && !seen[parentID] {
+			seen[parentID] = true
 			parents = append(parents, parentID)
 		}
 	}
@@ -430,14 +433,18 @@ func (b *Batch) markChildrenOfTrashed(created []string) error {
 		return fmt.Errorf("failed to look up the parents of the created documents: %w", err)
 	}
 
-	var errs []error
+	var children []string
 	for _, id := range created {
-		if !trashed[b.parentIDs[id]] {
-			continue
-		}
-		if err := markDeleted(context.Background(), b.client, b.index, id); err != nil {
-			errs = append(errs, fmt.Errorf("failed to mark the child %s of a trashed folder deleted: %w", id, err))
+		if trashed[b.parentIDs[id]] {
+			trashed[id] = true
+			children = append(children, id)
 		}
 	}
-	return errors.Join(errs...)
+	if len(children) == 0 {
+		return nil
+	}
+	if err := markDocumentsDeleted(context.Background(), b.client, b.index, children); err != nil {
+		return fmt.Errorf("failed to mark the children of trashed folders deleted: %w", err)
+	}
+	return nil
 }

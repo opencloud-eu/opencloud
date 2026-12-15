@@ -56,6 +56,9 @@ const (
 // scriptLang is the language of the scripts that update documents in place
 const scriptLang = "painless"
 
+// fieldDeleted is the field of a document that tells whether it is trashed
+const fieldDeleted = "Deleted"
+
 // retriesOnConflict is how often a partial update of a document is retried when
 // the document changes while it is updated
 const retriesOnConflict = 3
@@ -96,7 +99,7 @@ func writeTrashedStub(ctx context.Context, client *opensearchgoAPI.Client, index
 			SpaceId:   rid.GetSpaceId(),
 			OpaqueId:  rid.GetSpaceId(),
 		}),
-		"Deleted": true,
+		fieldDeleted: true,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal the stub: %w", err)
@@ -130,7 +133,7 @@ func trashedDocuments(ctx context.Context, client *opensearchgoAPI.Client, index
 	resp, err := client.MGet(ctx, opensearchgoAPI.MGetReq{
 		Index:  index,
 		Body:   bytes.NewReader(body),
-		Params: opensearchgoAPI.MGetParams{SourceIncludes: []string{"Deleted"}},
+		Params: opensearchgoAPI.MGetParams{SourceIncludes: []string{fieldDeleted}},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the documents: %w", err)
@@ -150,6 +153,50 @@ func trashedDocuments(ctx context.Context, client *opensearchgoAPI.Client, index
 		trashed[doc.ID] = source.Deleted
 	}
 	return trashed, nil
+}
+
+// markDocumentsDeleted marks the documents ids deleted, without the documents
+// below their paths, in one bulk request. A document that is gone is no error.
+func markDocumentsDeleted(ctx context.Context, client *opensearchgoAPI.Client, index string, ids []string) error {
+	var body bytes.Buffer
+	for _, id := range ids {
+		for _, part := range []any{
+			map[string]any{"update": map[string]any{"_index": index, "_id": id, "retry_on_conflict": retriesOnConflict}},
+			map[string]any{"doc": map[string]any{fieldDeleted: true}},
+		} {
+			line, err := json.Marshal(part)
+			if err != nil {
+				return fmt.Errorf("failed to marshal bulk operation: %w", err)
+			}
+			body.Write(line)
+			body.WriteByte('\n')
+		}
+	}
+
+	resp, err := client.Bulk(ctx, opensearchgoAPI.BulkReq{
+		Body:   &body,
+		Params: opensearchgoAPI.BulkParams{Refresh: refreshWaitFor},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to execute bulk operations: %w", err)
+	}
+
+	var failed []opensearchgoAPI.BulkRespItem
+	for _, item := range resp.Items {
+		for _, result := range item {
+			if result.Error != nil && result.Status != http.StatusNotFound {
+				failed = append(failed, result)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		failures, err := json.Marshal(failed)
+		if err != nil {
+			return fmt.Errorf("failed to marshal bulk failures: %w", err)
+		}
+		return fmt.Errorf("failed to execute bulk operations, failures: %s", failures)
+	}
+	return nil
 }
 
 // deleteDocument deletes the document id, a missing one is no error
@@ -185,7 +232,7 @@ func markDeleted(ctx context.Context, client *opensearchgoAPI.Client, index stri
 	resp, err := client.Update(ctx, opensearchgoAPI.UpdateReq{
 		Index:      index,
 		DocumentID: id,
-		Body:       strings.NewReader(`{"doc":{"Deleted":true}}`),
+		Body:       strings.NewReader(`{"doc":{"` + fieldDeleted + `":true}}`),
 		// a space walk may write the document at the same time; refreshed, as a
 		// restore right after the trash reads the document through a search
 		Params: opensearchgoAPI.UpdateParams{Refresh: "true", RetryOnConflict: conversions.ToPointer(retriesOnConflict)},
@@ -244,7 +291,7 @@ func updateByPath(ctx context.Context, client *opensearchgoAPI.Client, index str
 	query := osu.NewBoolQuery().
 		Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
 		Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
-		Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted))
+		Must(osu.NewTermQuery[bool](fieldDeleted).Value(resource.Deleted))
 	if descendantsOnly {
 		query = query.MustNot(osu.NewIDsQuery(resource.ID))
 	}

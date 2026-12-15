@@ -43,6 +43,26 @@ func (failingUpdateByQuery) RoundTrip(req *http.Request) (*http.Response, error)
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+// requestRecorder records the paths and bodies of the requests
+type requestRecorder struct {
+	paths  []string
+	bodies []string
+}
+
+func (r *requestRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.paths = append(r.paths, req.URL.Path)
+	var body []byte
+	if req.Body != nil {
+		var err error
+		if body, err = io.ReadAll(req.Body); err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	r.bodies = append(r.bodies, string(body))
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 var _ = Describe("Batch", func() {
 	Describe("trash of a resource that isn't indexed yet", func() {
 		const indexName = "opencloud-test-batch-trashed-stub"
@@ -198,6 +218,35 @@ var _ = Describe("Batch", func() {
 			r, _, err := backend.Get(context.Background(), child.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Deleted).To(BeTrue())
+		})
+
+		It("is marked deleted with its own children in one request", func() {
+			sub := search.Resource{ID: "1$2!sub", RootID: "1$2!2", ParentID: folder.ID, Path: "./folder/sub", Type: 2}
+			grandchild := search.Resource{ID: "1$2!grandchild", RootID: "1$2!2", ParentID: sub.ID, Path: "./folder/sub/grandchild.txt", Type: 1}
+			requests := &requestRecorder{}
+			cfg := defaultConfig.Engine.OpenSearch.Client
+			client, err := opensearchgoAPI.NewClient(opensearchgoAPI.Config{Client: opensearchgo.Config{
+				Addresses: cfg.Addresses, Username: cfg.Username, Password: cfg.Password, Transport: requests,
+			}})
+			Expect(err).ToNot(HaveOccurred())
+			walk, err := opensearch.NewBatch(client, opensearch.VersionedIndexName(indexName), 10)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(backend.Upsert(folder.ID, folder, search.AnyDocVersion)).To(Succeed())
+			for _, r := range []search.Resource{child, sub, grandchild} {
+				Expect(walk.Upsert(r.ID, r, search.DocVersion{})).To(Succeed())
+			}
+
+			Expect(backend.Delete(folder.ID)).To(Succeed())
+			Expect(walk.Push()).To(Succeed())
+
+			for _, r := range []search.Resource{child, sub, grandchild} {
+				got, _, err := backend.Get(context.Background(), r.ID)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(got.Deleted).To(BeTrue(), r.ID)
+			}
+			Expect(requests.paths).To(HaveExactElements(HaveSuffix("/_bulk"), HaveSuffix("/_mget"), HaveSuffix("/_bulk")))
+			Expect(strings.Count(requests.bodies[1], folder.ID)).To(Equal(1), "each parent is looked up once")
 		})
 
 		It("stays live in a live folder", func() {
