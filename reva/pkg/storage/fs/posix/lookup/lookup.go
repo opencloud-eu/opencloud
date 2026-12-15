@@ -22,6 +22,7 @@ package lookup
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,8 +39,11 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/spaceidindex"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
@@ -256,7 +260,51 @@ func (lu *Lookup) NodeFromID(ctx context.Context, id *provider.ResourceId) (n *n
 		// The Resource references the root of a space
 		return lu.NodeFromSpaceID(ctx, id.SpaceId)
 	}
-	return node.ReadNode(ctx, lu, id.SpaceId, id.OpaqueId, "", lu.listDisabledSpaces, nil, false)
+	return lu.nodeFromID(ctx, id.SpaceId, id.OpaqueId, map[string]bool{})
+}
+
+// nodeFromID reads a node. If the metadata cache still knows the node but a
+// failed id cache write lost its path, it finds the path again below the
+// parent, like ListFolder does. visited stops a cycle in the parent ids.
+func (lu *Lookup) nodeFromID(ctx context.Context, spaceID, nodeID string, visited map[string]bool) (*node.Node, error) {
+	n, err := node.ReadNode(ctx, lu, spaceID, nodeID, "", lu.listDisabledSpaces, nil, false)
+	if err != nil || !n.Exists || n.InternalPath() != "" {
+		return n, err
+	}
+	if visited[nodeID] {
+		return nil, errtypes.InternalError("cycle in the parent ids of " + nodeID)
+	}
+	visited[nodeID] = true
+
+	parent, err := lu.nodeFromID(ctx, spaceID, n.ParentID, visited)
+	if err != nil {
+		return nil, err
+	}
+	if !parent.Exists {
+		return nil, errtypes.NotFound(nodeID)
+	}
+	path := filepath.Join(parent.InternalPath(), n.Name)
+	if !lu.hasID(ctx, path, nodeID) {
+		return nil, errtypes.NotFound(nodeID)
+	}
+	if err := lu.CacheID(ctx, spaceID, nodeID, path); err != nil {
+		return nil, errors.Wrap(err, "could not cache the id of "+path)
+	}
+	// a delete can evict the id after the check above, so check again
+	if !lu.hasID(ctx, path, nodeID) {
+		_ = lu.IDCache.Delete(ctx, spaceID, nodeID)
+		return nil, errtypes.NotFound(nodeID)
+	}
+	return node.ReadNode(ctx, lu, spaceID, nodeID, "", lu.listDisabledSpaces, nil, false)
+}
+
+// hasID reports whether path has the node id. It does not follow a symlink.
+func (lu *Lookup) hasID(ctx context.Context, path, nodeID string) bool {
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	_, id, _, _, err := lu.metadataBackend.IdentifyPath(ctx, path)
+	return err == nil && id == nodeID
 }
 
 // Pathify segments the beginning of a string into depth segments of width length
@@ -475,7 +523,8 @@ func (lu *Lookup) GenerateSpaceID(spaceType string, owner *user.User) (string, e
 	case _spaceTypeProject:
 		return uuid.New().String(), nil
 	case _spaceTypePersonal:
-		relPath := templates.WithUser(owner, lu.Options.PersonalSpacePathTemplate)
+		// the space name and id are not known yet
+		relPath := templates.WithSpacePropertiesAndUser(owner, spaceType, "", "", lu.Options.PersonalSpacePathTemplate)
 		path := filepath.Join(lu.Options.Root, relPath)
 
 		// do we already know about this space?
@@ -483,15 +532,13 @@ func (lu *Lookup) GenerateSpaceID(spaceType string, owner *user.User) (string, e
 		if err != nil {
 			// check if the space exists on disk incl. attributes
 			spaceID, _, _, _, err := lu.metadataBackend.IdentifyPath(context.TODO(), path)
-			if err != nil {
-				if metadata.IsNotExist(err) || metadata.IsAttrUnset(err) {
-					return uuid.New().String(), nil
-				} else {
-					return "", err
-				}
-			}
-			if len(spaceID) == 0 {
-				return "", errtypes.InternalError("encountered empty space id on disk")
+			switch {
+			// the template can render another path than it did when the space
+			// was created, or a parent of the space root if it has {{.SpaceId}}
+			case metadata.IsNotExist(err) || metadata.IsAttrUnset(err) || (err == nil && spaceID == ""):
+				return lu.existingPersonalSpaceID(context.TODO(), owner)
+			case err != nil:
+				return "", err
 			}
 			return spaceID, nil
 		}
@@ -499,6 +546,80 @@ func (lu *Lookup) GenerateSpaceID(spaceType string, owner *user.User) (string, e
 	default:
 		return "", fmt.Errorf("unsupported space type: %s", spaceType)
 	}
+}
+
+// existingPersonalSpaceID returns the id of the personal space that the owner's
+// space index lists, or a new id if the owner has no personal space
+func (lu *Lookup) existingPersonalSpaceID(ctx context.Context, owner *user.User) (string, error) {
+	index := spaceidindex.New(filepath.Join(lu.Options.Root, IndexesDir), "by-user-id")
+	spaceIDs, err := index.Load(utils.NewFSSafeUserID(owner.GetId()).SafeFilename())
+	if err != nil && !os.IsNotExist(err) {
+		return "", errors.Wrap(err, "error reading user index")
+	}
+	uncached := map[string]bool{}
+	for spaceID := range spaceIDs {
+		if p, err := lu.getSpaceRootPathWithStatus(ctx, spaceID); err != nil || p == "" {
+			uncached[spaceID] = true
+			continue
+		}
+		if lu.isPersonalSpaceOf(ctx, spaceID, owner) {
+			return spaceID, nil
+		}
+	}
+	// the startup scan only caches the roots that the current templates
+	// match, so look on disk for the roots it missed
+	if len(uncached) > 0 {
+		for spaceID := range lu.cacheSpaceRoots(ctx, uncached) {
+			if lu.isPersonalSpaceOf(ctx, spaceID, owner) {
+				return spaceID, nil
+			}
+		}
+	}
+	return uuid.New().String(), nil
+}
+
+func (lu *Lookup) isPersonalSpaceOf(ctx context.Context, spaceID string, owner *user.User) bool {
+	root, err := node.ReadNode(ctx, lu, spaceID, spaceID, "", true, nil, false)
+	if err != nil || !root.Exists || !utils.UserIDEqual(root.Owner(), owner.GetId()) {
+		return false
+	}
+	spaceType, _ := root.XattrString(ctx, prefixes.SpaceTypeAttr)
+	return spaceType == _spaceTypePersonal
+}
+
+// cacheSpaceRoots walks the storage root for the roots of the given spaces,
+// caches their paths and returns the ids it found. It does not walk into
+// spaces, only the directories that lead to them.
+func (lu *Lookup) cacheSpaceRoots(ctx context.Context, spaceIDs map[string]bool) map[string]bool {
+	found := map[string]bool{}
+	root := filepath.Clean(lu.Options.Root)
+	skip := map[string]bool{
+		filepath.Join(root, IndexesDir):            true,
+		filepath.Join(root, propagator.ChangesDir): true,
+		filepath.Clean(lu.Options.UploadDirectory): true,
+	}
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil || !d.IsDir():
+			return nil
+		case skip[path]:
+			return filepath.SkipDir
+		case path == root:
+			return nil
+		}
+		spaceID, id, _, _, err := lu.metadataBackend.IdentifyPath(ctx, path)
+		if err != nil || spaceID == "" {
+			return nil
+		}
+		// a copy of a space root has the space id but is not the root
+		if spaceIDs[spaceID] && id == spaceID && !found[spaceID] {
+			if err := lu.CacheID(ctx, spaceID, spaceID, path); err == nil {
+				found[spaceID] = true
+			}
+		}
+		return filepath.SkipDir
+	})
+	return found
 }
 
 func (lu *Lookup) PurgeNode(n *node.Node) error {
