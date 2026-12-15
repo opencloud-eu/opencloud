@@ -4,10 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
+@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @junkerderprovinz, @kukanggg89, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- fix(posixfs): find spaces by their space ID, not in users/ and projects/ [[#3717](https://github.com/opencloud-eu/opencloud/pull/3717)]
 - Allow configuring the service registry in opencloud.yaml [[#3875](https://github.com/opencloud-eu/opencloud/pull/3875)]
 - fix(proxy): keep the final response after a 1xx of the backend [[#4285](https://github.com/opencloud-eu/opencloud/pull/4285)]
 - fix(search): engine wrapper which handles panics [[#3854](https://github.com/opencloud-eu/opencloud/pull/3854)]
