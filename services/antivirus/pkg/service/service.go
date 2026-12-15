@@ -145,10 +145,19 @@ func (av Antivirus) Run() error {
 		}
 	}()
 
+	// Close while the service starts makes a step of the start fail, which
+	// is no error.
+	startErr := func(err error) error {
+		if av.stopped.Load() {
+			return nil
+		}
+		return err
+	}
+
 	connName := generators.GenerateConnectionName(av.config.Service.Name, generators.NTypeBus)
 	natsStream, err := stream.NatsFromConfig(connName, false, stream.NatsConfig(av.config.Events))
 	if err != nil {
-		return err
+		return startErr(err)
 	}
 
 	js, err := raw.JetStream(ctx, connName, raw.Config{
@@ -161,7 +170,7 @@ func (av Antivirus) Run() error {
 		AuthPassword:         av.config.Events.AuthPassword,
 	})
 	if err != nil {
-		return err
+		return startErr(err)
 	}
 	defer js.Conn().Close()
 	scans, err := queue.New(ctx, js, queue.Options{
@@ -171,25 +180,25 @@ func (av Antivirus) Run() error {
 		Replicas:      av.config.QueueReplicas,
 	}, av.log, metrics.New())
 	if err != nil {
-		return err
+		return startErr(err)
 	}
 
 	mainQueue, err := js.Stream(ctx, events.MainQueueName)
 	if err != nil {
-		return err
+		return startErr(err)
 	}
 	consumer, err := scanRequestConsumer(ctx, mainQueue)
 	if err != nil {
-		return fmt.Errorf("create the consumer of the scan requests: %w", err)
+		return startErr(fmt.Errorf("create the consumer of the scan requests: %w", err))
 	}
 	// Instances of an earlier version would still receive every scan request
 	// with the consumer of earlier versions and scan the files a second time.
 	if err := deleteLegacyConsumer(ctx, mainQueue, retryDelay); err != nil {
-		return err
+		return startErr(err)
 	}
 	requests, err := consumer.Messages()
 	if err != nil {
-		return err
+		return startErr(err)
 	}
 	defer requests.Stop()
 

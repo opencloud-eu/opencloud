@@ -346,6 +346,20 @@ func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestRunStopsWithoutAnErrorWhenClosedWhileStarting(t *testing.T) {
+	endpoint := startNATS(t)
+	av, _ := newTestService(t, endpoint)
+	av.Close()
+	done := make(chan error, 1)
+	go func() { done <- av.Run() }()
+	select {
+	case err := <-done:
+		assert.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not stop")
+	}
+}
+
 // consumerDeleter fails to delete a consumer a number of times.
 type consumerDeleter struct {
 	jetstream.Stream
