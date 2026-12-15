@@ -206,7 +206,8 @@ func (s *svc) handlePut(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		// TODO: find a way to check if the storage really accepted the value
 		w.Header().Set(net.HeaderOCMtime, "accepted")
 	}
-	if length == 0 {
+	// with If-Match the file must exist, the upload below checks that
+	if length == 0 && r.Header.Get(net.HeaderIfMatch) == "" {
 		tfRes, err := client.TouchFile(ctx, &provider.TouchFileRequest{
 			Opaque: opaque,
 			Ref:    ref,
