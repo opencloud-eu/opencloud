@@ -31,6 +31,8 @@ type gatewayServer struct {
 	providers  []*appregistry.ProviderInfo
 	// processing marks the file as in processing
 	processing bool
+	// tooEarly makes OpenInApp refuse the file like an app that can't open a file in processing
+	tooEarly bool
 
 	mu        sync.Mutex
 	openedApp string
@@ -72,6 +74,9 @@ func (g *gatewayServer) OpenInApp(ctx context.Context, req *gateway.OpenInAppReq
 	g.viewMode = req.GetViewMode()
 	g.mu.Unlock()
 
+	if g.tooEarly {
+		return &appproviderpb.OpenInAppResponse{Status: status.NewTooEarly(ctx, "the file is in processing")}, nil
+	}
 	return &appproviderpb.OpenInAppResponse{
 		Status: status.NewOK(ctx),
 		AppUrl: &appproviderpb.OpenInAppURL{AppUrl: "https://app.example.com/edit"},
@@ -236,4 +241,22 @@ func TestOpenFileInProcessing(t *testing.T) {
 			require.Equal(t, tc.wantViewMode, gw.viewMode)
 		})
 	}
+}
+
+func TestOpenFileInProcessingRefusedByTheApp(t *testing.T) {
+	gw := &gatewayServer{defaultApp: "OnlyOffice", processing: true, tooEarly: true}
+	logger := zerolog.Nop()
+	s, err := New(map[string]interface{}{"gatewaysvc": startGateway(t, gw)}, &logger)
+	require.NoError(t, err)
+
+	form := url.Values{"file_id": {"storage$space!node"}}
+	req := httptest.NewRequest(http.MethodPost, "/open?"+form.Encode(), nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusTooEarly, rec.Code, rec.Body.String())
+	var appErr appError
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &appErr))
+	require.Equal(t, appErrorTooEarly, appErr.Code)
+	require.Equal(t, "The requested file is not yet available, please try again later", appErr.Message)
 }

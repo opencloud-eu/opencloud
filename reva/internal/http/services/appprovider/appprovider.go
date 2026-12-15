@@ -462,6 +462,11 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 				writeError(w, r, appErrorNotFound, openRes.Status.Message, nil)
 				return
 			}
+			// an app that can't show a file in processing read-only refuses to open it
+			if openRes.Status.Code == rpc.Code_CODE_TOO_EARLY {
+				writeError(w, r, appErrorTooEarly, "The requested file is not yet available, please try again later", nil)
+				return
+			}
 			writeError(w, r, appErrorServerError, openRes.Status.Message,
 				status.NewErrorFromCode(openRes.Status.Code, "error calling OpenInApp"))
 			return
