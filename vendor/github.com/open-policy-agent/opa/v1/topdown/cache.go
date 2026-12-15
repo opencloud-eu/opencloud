@@ -97,6 +97,9 @@ func (c *virtualCache) Put(ref ast.Ref, value *ast.Term) {
 			node = x
 		} else {
 			next := newVirtualCacheElem()
+			if node.children == nil {
+				node.children = newVirtualCacheHashMap()
+			}
 			node.children.Put(ref[i], next)
 			node = next
 		}
@@ -128,8 +131,9 @@ func keysRecursive(root ast.Ref, node *virtualCacheElem) []ast.Ref {
 	return keys
 }
 
+// children is allocated on first insert: most frames, and every leaf, never get one.
 func newVirtualCacheElem() *virtualCacheElem {
-	return &virtualCacheElem{children: newVirtualCacheHashMap()}
+	return &virtualCacheElem{}
 }
 
 func newVirtualCacheHashMap() *util.HasherMap[*ast.Term, *virtualCacheElem] {
@@ -180,6 +184,9 @@ func (c *baseCache) Put(ref ast.Ref, value ast.Value) {
 			node = child
 		} else {
 			child := newBaseCacheElem()
+			if node.children == nil {
+				node.children = map[ast.Value]*baseCacheElem{}
+			}
 			node.children[ref[i].Value] = child
 			node = child
 		}
@@ -193,14 +200,12 @@ type baseCacheElem struct {
 }
 
 func newBaseCacheElem() *baseCacheElem {
-	return &baseCacheElem{
-		children: map[ast.Value]*baseCacheElem{},
-	}
+	return &baseCacheElem{}
 }
 
 func (e *baseCacheElem) set(value ast.Value) {
 	e.value = value
-	e.children = map[ast.Value]*baseCacheElem{}
+	e.children = nil
 }
 
 type refStack struct {
@@ -239,7 +244,12 @@ func (s *refStack) Prefixed(ref ast.Ref) bool {
 }
 
 type comprehensionCache struct {
-	stack util.SliceStack[map[*ast.Term]*comprehensionCacheElem]
+	stack util.SliceStack[comprehensionCacheFrame]
+}
+
+type comprehensionCacheFrame struct {
+	elems     map[*ast.Term]*comprehensionCacheElem
+	conflicts map[*comprehensionCacheElem]struct{} // groups with an object key conflict
 }
 
 type comprehensionCacheElem struct {
@@ -254,7 +264,7 @@ func newComprehensionCache() *comprehensionCache {
 }
 
 func (c *comprehensionCache) Push() {
-	c.stack.Push(map[*ast.Term]*comprehensionCacheElem{})
+	c.stack.Push(comprehensionCacheFrame{}) // maps allocated on write, a frame is often never written to
 }
 
 func (c *comprehensionCache) Pop() {
@@ -262,19 +272,45 @@ func (c *comprehensionCache) Pop() {
 }
 
 func (c *comprehensionCache) Elem(t *ast.Term) (*comprehensionCacheElem, bool) {
-	elem, ok := c.stack.Peek()[t]
+	elem, ok := c.stack.Peek().elems[t]
 	return elem, ok
 }
 
 func (c *comprehensionCache) Set(t *ast.Term, elem *comprehensionCacheElem) {
-	c.stack.Peek()[t] = elem
+	top := c.stack.PeekPtr()
+	if top.elems == nil {
+		top.elems = map[*ast.Term]*comprehensionCacheElem{}
+	}
+	top.elems[t] = elem
+}
+
+// SetConflict records that group's object comprehension produced a key twice
+// with different values, which is an error when the group is looked up.
+func (c *comprehensionCache) SetConflict(group *comprehensionCacheElem) {
+	top := c.stack.PeekPtr()
+	if top.conflicts == nil {
+		top.conflicts = map[*comprehensionCacheElem]struct{}{}
+	}
+	top.conflicts[group] = struct{}{}
+}
+
+func (c *comprehensionCache) Conflict(group *comprehensionCacheElem) bool {
+	_, ok := c.stack.Peek().conflicts[group]
+	return ok
 }
 
 func newComprehensionCacheElem() *comprehensionCacheElem {
-	return &comprehensionCacheElem{children: newComprehensionCacheHashMap()}
+	return &comprehensionCacheElem{}
 }
 
 func (c *comprehensionCacheElem) Get(key []*ast.Term) *ast.Term {
+	if node := c.Find(key); node != nil {
+		return node.value
+	}
+	return nil
+}
+
+func (c *comprehensionCacheElem) Find(key []*ast.Term) *comprehensionCacheElem {
 	node := c
 	for i := range key {
 		x, ok := node.children.Get(key[i])
@@ -283,7 +319,7 @@ func (c *comprehensionCacheElem) Get(key []*ast.Term) *ast.Term {
 		}
 		node = x
 	}
-	return node.value
+	return node
 }
 
 func (c *comprehensionCacheElem) Put(key []*ast.Term, value *ast.Term) {
@@ -294,6 +330,9 @@ func (c *comprehensionCacheElem) Put(key []*ast.Term, value *ast.Term) {
 			node = x
 		} else {
 			next := newComprehensionCacheElem()
+			if node.children == nil {
+				node.children = newComprehensionCacheHashMap()
+			}
 			node.children.Put(key[i], next)
 			node = next
 		}
@@ -330,6 +369,10 @@ func (s *functionMocksStack) PopPairs() {
 }
 
 func (s *functionMocksStack) PutPairs(mocks [][2]*ast.Term) {
+	if len(mocks) == 0 {
+		s.Put(nil) // keeps PopPairs balanced
+		return
+	}
 	el := make(frame, len(mocks))
 	for i := range mocks {
 		el[mocks[i][0].Value.String()] = mocks[i][1]

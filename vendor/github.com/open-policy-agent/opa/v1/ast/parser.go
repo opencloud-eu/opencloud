@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
-	"math/big"
 	"net/url"
 	"regexp"
 	"slices"
@@ -28,33 +28,17 @@ import (
 	"github.com/open-policy-agent/opa/v1/util"
 )
 
-// RegoVersion defines the Rego syntax requirements for a module.
-type RegoVersion uint8
-
 const (
-	// DefaultRegoVersion is the default Rego version for this OPA version.
-	DefaultRegoVersion = RegoV1
-
 	// DefaultMaxParsingRecursionDepth is the default maximum recursion depth for the parser
 	DefaultMaxParsingRecursionDepth = 100000
 )
 
+type ruleHeadKeyword uint8
+
 const (
-	// RegoUndefined represents a Rego version unknown to OPA, like for a policy that has
-	// yet to be parsed and a no version information has been provided by other means.
-	RegoUndefined RegoVersion = iota
-	// RegoV0 is the original Rego syntax, which was used by default in OPA < 1.0.
-	RegoV0
-	// RegoV0CompatV1 requires modules to comply with both the RegoV0 and RegoV1
-	// syntax (requiring Rego v1 imports in a module to use v1 keywords).
-	// For more information, see https://www.openpolicyagent.org/docs/v0-compatibility
-	RegoV0CompatV1
-	// RegoV1 is the Rego syntax enforced by OPA 1.0 and later versions, including the following changes:
-	// - Keywords `in`, `every`, `ìf` and `contains` now part of the default set, and don't require explicit import
-	// - Using 'if' and 'contains' now required in rule heads
-	// - Most compiler checks previously enabled in "strict mode" now enabled by default
-	// For more information, see https://www.openpolicyagent.org/docs/v0-upgrade
-	RegoV1
+	ruleHeadKeywordNone ruleHeadKeyword = 0
+	ruleHeadKeywordIf                   = 1 << iota
+	ruleHeadKeywordContains
 )
 
 var (
@@ -63,6 +47,7 @@ var (
 	ErrMaxParsingRecursionDepthExceeded = errors.New("max parsing recursion depth exceeded")
 
 	RegoV1CompatibleRef = Ref{RegoRootDocument, InternedTerm("v1")}
+	RegoV2CompatibleRef = Ref{RegoRootDocument, InternedTerm("v2")}
 
 	// this is the name to use for instantiating an empty set, e.g., `set()`.
 	setConstructor = RefTerm(VarTerm("set"))
@@ -76,48 +61,22 @@ var (
 	noScanOptions      []scanner.ScanOption
 )
 
-func (v RegoVersion) Int() int {
-	if v == RegoV1 {
-		return 1
-	}
-	return 0
-}
-
-func (v RegoVersion) String() string {
-	switch v {
-	case RegoV0:
-		return "v0"
-	case RegoV1:
-		return "v1"
-	case RegoV0CompatV1:
-		return "v0v1"
-	default:
-		return "unknown"
-	}
-}
-
-func RegoVersionFromInt(i int) RegoVersion {
-	if i == 1 {
-		return RegoV1
-	}
-	return RegoV0
-}
-
 // Note: This state is kept isolated from the parser so that we
 // can do efficient shallow copies of these values when doing a
 // save() and restore().
 type state struct {
-	errors    Errors
-	comments  []*Comment
-	hints     []string
-	s         *scanner.Scanner
-	loc       Location
-	lit       string
-	lastEnd   int
-	tokEnd    int
-	wildcard  int
-	tok       tokens.Token
-	skippedNL bool
+	errors               Errors
+	comments             []*Comment
+	hints                []string
+	s                    *scanner.Scanner
+	loc                  Location
+	lit                  string
+	lastEnd              int
+	tokEnd               int
+	wildcard             int
+	tok                  tokens.Token
+	skippedNL            bool
+	templateStringFailed bool
 }
 
 func (s *state) String() string {
@@ -155,6 +114,8 @@ type parsedTermCacheItem struct {
 	post   *state // post is the post-state that's restored on a cache-hit
 	offset int
 	next   *parsedTermCacheItem
+	st     state           // backing storage for post, so the entry is one allocation
+	sc     scanner.Scanner // backing storage for post.s
 }
 
 type parsedTermCache struct {
@@ -183,6 +144,8 @@ type ParserOptions struct {
 	AllFutureKeywords bool
 	FutureKeywords    []string
 	SkipRules         bool
+	// DropLocations drops locations from parsed modules.
+	DropLocations bool
 	// RegoVersion is the version of Rego to parse for.
 	RegoVersion RegoVersion
 }
@@ -292,9 +255,10 @@ func (p *Parser) parsedTermCacheLookup() (*Term, *state) {
 }
 
 func (p *Parser) parsedTermCachePush(t *Term, s0 *state) {
-	s1 := p.save()
 	o0 := s0.loc.Offset
-	entry := parsedTermCacheItem{t: t, post: s1, offset: o0}
+	entry := &parsedTermCacheItem{t: t, offset: o0, st: *p.s, sc: *p.s.s}
+	entry.st.s = &entry.sc
+	entry.post = &entry.st
 
 	// find the first one whose offset is smaller than ours
 	var e *parsedTermCacheItem
@@ -304,7 +268,7 @@ func (p *Parser) parsedTermCachePush(t *Term, s0 *state) {
 		}
 	}
 	entry.next = e
-	p.cache.m = &entry
+	p.cache.m = entry
 }
 
 // futureParser returns a shallow copy of `p` with an empty
@@ -347,18 +311,26 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 
 	allowedFutureKeywords := map[string]tokens.Token{}
 
-	if p.po.EffectiveRegoVersion() == RegoV1 {
-		if !p.po.Capabilities.ContainsFeature(FeatureRegoV1) {
+	if v := p.po.EffectiveRegoVersion(); v == RegoV1 || v == RegoV2 {
+		feature := FeatureRegoV1
+		if v == RegoV2 {
+			feature = FeatureRegoV2
+		}
+		if !p.po.Capabilities.ContainsFeature(feature) {
 			return nil, nil, Errors{
-				&Error{Code: ParseErr, Message: "illegal capabilities: rego_v1 feature required for parsing v1 Rego"},
+				&Error{Code: ParseErr, Message: fmt.Sprintf("illegal capabilities: %s feature required for parsing %s Rego", feature, v)},
 			}
 		}
 
 		// rego-v1 includes all v0 future keywords in the default language definition
 		maps.Copy(allowedFutureKeywords, futureKeywordsV0)
+		if v == RegoV2 {
+			// rego-v2 also includes all v1 future keywords
+			maps.Copy(allowedFutureKeywords, futureKeywordsV1)
+		}
 
 		for _, kw := range p.po.Capabilities.FutureKeywords {
-			if tok, ok := futureKeywords[kw]; ok {
+			if tok, ok := futureKeywordsV1[kw]; ok {
 				allowedFutureKeywords[kw] = tok
 			} else {
 				// For sake of error reporting, we still need to check that keywords in capabilities are known in v0
@@ -405,6 +377,10 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 				}
 				selected[kw] = tok
 			}
+		} else if p.po.EffectiveRegoVersion() == RegoV2 {
+			// For now, v2 contains all known future keywords
+			selected = map[string]tokens.Token{}
+			maps.Copy(selected, allFutureKeywords)
 		} else {
 			selected = make(map[string]tokens.Token, len(p.po.FutureKeywords))
 		}
@@ -455,6 +431,12 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 		if p.s.tok == tokens.Package {
 			s = p.save()
 			if pkg := p.parsePackage(); pkg != nil {
+				if p.s.tok == tokens.Sub {
+					// A trailing minus is not part of the path, and would
+					// otherwise be parsed as a unary minus on the next statement.
+					p.illegalToken()
+					break
+				}
 				stmts = append(stmts, pkg)
 				continue
 			} else if len(p.s.errors) > 0 {
@@ -466,8 +448,12 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 		if p.s.tok == tokens.Import {
 			s = p.save()
 			if imp := p.parseImport(); imp != nil {
+				if p.s.tok == tokens.Sub {
+					p.illegalToken()
+					break
+				}
 				if RegoRootDocument.Equal(imp.Path.Value.(Ref)[0]) {
-					p.regoV1Import(imp)
+					p.regoImport(imp)
 					p.reclassifyKeyword()
 				} else if FutureRootDocument.Equal(imp.Path.Value.(Ref)[0]) {
 					p.futureImport(imp, allowedFutureKeywords)
@@ -524,29 +510,58 @@ func (p *Parser) parseAnnotations(stmts []Statement) []Statement {
 }
 
 func parseAnnotations(comments []*Comment) (stmts []*Annotations, errs Errors) {
-	numBlocks := util.Count(IsMetadataComment, comments...)
-	if numBlocks == 0 {
+	return parseMetadataBlocks(util.Count(IsMetadataComment, comments...), func(yield func(unparsedAnnotation) bool) {
+		for b := range metadataBlocks(comments) {
+			if !yield(unparsedAnnotation{comments: b}) {
+				return
+			}
+		}
+	})
+}
+
+// metadataBlocks yields the comments of each METADATA block.
+func metadataBlocks(comments []*Comment) iter.Seq[[]*Comment] {
+	return func(yield func([]*Comment) bool) {
+		for i := 0; i < len(comments); {
+			if !IsMetadataComment(comments[i]) {
+				i++
+				continue
+			}
+			end := i + 1 // scan until end of block
+			for end < len(comments) && !blockBuster(comments[end], comments[end-1]) {
+				end++
+			}
+			if !yield(comments[i:end:end]) {
+				return
+			}
+			i = end
+		}
+	}
+}
+
+// parseMetadataBlocks parses n blocks into annotations attached to the blocks' nodes.
+func parseMetadataBlocks(n int, blocks iter.Seq[unparsedAnnotation]) (stmts []*Annotations, errs Errors) {
+	if n == 0 {
 		return nil, nil
 	}
 
-	stmts = make([]*Annotations, 0, numBlocks)
+	stmts = make([]*Annotations, 0, n)
 	mdp := metadataParserPool.Get()
 	if mdp.buf == nil {
 		mdp.buf = &bytes.Buffer{}
 	}
 
-	for i := range comments {
-		if IsMetadataComment(comments[i]) { // scan until end of block
-			mdp.Reset(comments[i].Location)
-			for i++; i < len(comments) && !blockBuster(comments[i], comments[i-1]); i++ {
-				mdp.Append(comments[i])
-			}
+	for b := range blocks {
+		mdp.Reset(b.comments[0].Location)
+		for _, c := range b.comments[1:] {
+			mdp.Append(c)
+		}
 
-			if a, err := mdp.Parse(); err != nil {
-				errs = append(errs, &Error{Code: ParseErr, Message: err.Error(), Location: mdp.loc})
-			} else {
-				stmts = append(stmts, a)
-			}
+		if a, err := mdp.Parse(); err != nil {
+			errs = append(errs, &Error{Code: ParseErr, Message: err.Error(), Location: mdp.loc})
+		} else {
+			a.node = b.node
+			stmts = append(stmts, a)
 		}
 	}
 
@@ -704,10 +719,17 @@ func (p *Parser) parseImport() *Import {
 		}
 
 		if alias := p.parseTerm(); alias != nil {
-			v, ok := alias.Value.(Var)
-			if ok {
+			switch v := alias.Value.(type) {
+			case Var:
 				imp.Alias = v
+				imp.AliasLocation = alias.Location
 				return &imp
+			case Ref:
+				// input and data are parsed as single-term refs.
+				if len(v) == 1 && RootDocumentNames.Contains(v[0]) {
+					p.errorf(alias.Location, "unexpected import alias, must not be a reserved name, got: %v", v[0])
+					return nil
+				}
 			}
 		}
 		p.illegal("expected var")
@@ -892,7 +914,7 @@ func (p *Parser) parseRules() []*Rule {
 	}
 
 	if usesContains {
-		rule.Head.keywords = append(rule.Head.keywords, tokens.Contains)
+		rule.Head.keywords |= ruleHeadKeywordContains
 	}
 
 	if rule.Default {
@@ -906,7 +928,8 @@ func (p *Parser) parseRules() []*Rule {
 			}
 		}
 
-		rule.Body = NewBody(NewExpr(BooleanTerm(true).SetLocation(rule.Location)).SetLocation(rule.Location))
+		rule.Location.Text = p.s.Text(rule.Location.Offset, p.s.lastEnd)
+		rule.Body = implicitTrueBody(rule.Location)
 		return []*Rule{&rule}
 	}
 
@@ -951,7 +974,7 @@ func (p *Parser) parseRules() []*Rule {
 
 	switch {
 	case hasIf:
-		rule.Head.keywords = append(rule.Head.keywords, tokens.If)
+		rule.Head.keywords |= ruleHeadKeywordIf
 		p.scan()
 		s := p.save()
 
@@ -993,7 +1016,7 @@ func (p *Parser) parseRules() []*Rule {
 		p.scan()
 
 	case usesContains:
-		rule.Body = NewBody(NewExpr(BooleanTerm(true).SetLocation(rule.Location)).SetLocation(rule.Location))
+		rule.Body = implicitTrueBody(rule.Location)
 		rule.generatedBody = true
 		rule.Location = rule.Head.Location
 
@@ -1064,7 +1087,6 @@ func (p *Parser) parseRules() []*Rule {
 }
 
 func (p *Parser) parseElse(head *Head) *Rule {
-
 	var rule Rule
 	rule.SetLoc(p.s.Loc())
 
@@ -1086,7 +1108,7 @@ func (p *Parser) parseElse(head *Head) *Rule {
 	switch p.s.tok {
 	case tokens.LBrace, tokens.If: // no value, but a body follows directly
 		rule.Head.generatedValue = true
-		rule.Head.Value = BooleanTerm(true)
+		rule.Head.Value = InternedBooleanTrue
 	case tokens.Assign, tokens.Unify:
 		rule.Head.Assign = tokens.Assign == p.s.tok
 		p.scan()
@@ -1104,14 +1126,13 @@ func (p *Parser) parseElse(head *Head) *Rule {
 	hasLBrace := p.s.tok == tokens.LBrace
 
 	if !hasIf && !hasLBrace {
-		rule.Body = NewBody(NewExpr(BooleanTerm(true)))
+		rule.Body = implicitTrueBody(rule.Location)
 		rule.generatedBody = true
-		setLocRecursive(rule.Body, rule.Location)
 		return &rule
 	}
 
 	if hasIf {
-		rule.Head.keywords = append(rule.Head.keywords, tokens.If)
+		rule.Head.keywords |= ruleHeadKeywordIf
 		p.scan()
 	}
 
@@ -1127,7 +1148,7 @@ func (p *Parser) parseElse(head *Head) *Rule {
 			return nil
 		}
 		rule.Body.Append(expr)
-		setLocRecursive(rule.Body, rule.Location)
+		setLocRecursiveBody(rule.Body, rule.Location)
 	} else {
 		p.illegal("rule body expected")
 		return nil
@@ -1365,13 +1386,14 @@ func (p *Parser) parseLiteral() (expr *Expr) {
 	}
 
 	if negated && p.notBodies && p.s.tok == tokens.LBrace {
-		nb := p.parseNotBody(notLoc)
-		if nb == nil {
-			return nil
+		if nb, committed := p.parseNotBody(notLoc); committed {
+			if nb == nil {
+				return nil
+			}
+			// A not-body is a complete operand, so it may lead an and/or chain:
+			// `not { x } and y`.
+			return p.foldLogicalTail(NewBody(nb), false, nb.Location)
 		}
-		// A not-body is a complete operand, so it may lead an and/or chain:
-		// `not { x } and y`.
-		return p.foldLogicalTail(NewBody(nb), false, nb.Location)
 	}
 
 	switch p.s.tok {
@@ -1397,7 +1419,7 @@ func (p *Parser) isAllowedRefKeyword(t tokens.Token) bool {
 }
 
 func (p *Parser) isAllowedRefKeywordStr(s string) bool {
-	if p.po.Capabilities.ContainsFeature(FeatureKeywordsInRefs) {
+	if p.po.Capabilities.ContainsFeatureAt(FeatureKeywordsInRefs, p.po.EffectiveRegoVersion()) {
 		return IsKeywordInRegoVersion(s, p.po.EffectiveRegoVersion()) || p.s.s.IsKeyword(s)
 	}
 
@@ -1519,7 +1541,6 @@ func (p *Parser) parseWith() []*With {
 
 		switch with.Target.Value.(type) {
 		case Ref, Var:
-			break
 		default:
 			p.illegal("expected with target path")
 		}
@@ -1710,7 +1731,11 @@ func (p *Parser) parseSome() *Expr {
 	return NewExpr(decl).SetLocation(decl.Location)
 }
 
-func (p *Parser) parseNotBody(notLoc *Location) *Expr {
+// parseNotBody parses `{...}` after `not` as a body. If a ref operator follows
+// the closing brace, the braces are a term instead: the parser is restored to
+// the opening brace and committed is false. Otherwise committed is true, and a
+// nil expression means an error was reported.
+func (p *Parser) parseNotBody(notLoc *Location) (expr *Expr, committed bool) {
 	braceOffset := p.s.loc.Offset
 	braceLoc := p.s.Loc()
 	s := p.save()
@@ -1723,7 +1748,7 @@ func (p *Parser) parseNotBody(notLoc *Location) *Expr {
 	body := p.parseBody(tokens.RBrace)
 	if body == nil {
 		if empty {
-			return nil
+			return nil, true
 		}
 
 		// The braces may hold a value rather than a body. If so, report the
@@ -1735,24 +1760,29 @@ func (p *Parser) parseNotBody(notLoc *Location) *Expr {
 		// and parens group rather than delimit, so it is the whole operand that has to be wrapped.
 		if term := p.parseTermInfixCall(); term != nil {
 			p.errorOperandBraceNeedsBody(braceLoc, p.s.Text(braceOffset, p.s.lastEnd), term, "not ")
-			return nil
+			return nil, true
 		}
 
 		p.restore(failed)
 
-		return nil
+		return nil, true
 	}
 	p.scan() // consume `}`
 
+	if p.s.tok == tokens.LBrack || p.s.tok == tokens.Dot {
+		p.restore(s)
+		return nil, false
+	}
+
 	if isAmbiguousUnionBody(body) {
 		p.errorAmbiguousUnionBody(braceLoc, braceOffset, body, "not ")
-		return nil
+		return nil, true
 	}
 
 	// Extend the location to also include the 'not ' prefix
 	spanned := p.extendLoc(notLoc)
 	not := &Not{Body: body, ExplicitBody: true, Location: spanned}
-	return NewExpr(not).SetLocation(spanned)
+	return NewExpr(not).SetLocation(spanned), true
 }
 
 // logicalKeywordsActive reports whether the scanner currently treats `and` or
@@ -1937,11 +1967,12 @@ func (p *Parser) parseLogicalOperand(op string) (Body, bool, *Location) {
 	}
 
 	if negated && p.notBodies && p.s.tok == tokens.LBrace {
-		nb := p.parseNotBody(notLoc)
-		if nb == nil {
-			return nil, false, nil
+		if nb, committed := p.parseNotBody(notLoc); committed {
+			if nb == nil {
+				return nil, false, nil
+			}
+			return NewBody(nb), false, nb.Location
 		}
-		return NewBody(nb), false, nb.Location
 	}
 
 	// Parenthesized logical group operand: `(a or b)` or, when negated,
@@ -2113,7 +2144,7 @@ func (p *Parser) errorAmbiguousUnionBody(loc *Location, braceOffset int, body Bo
 	braces := p.s.Text(braceOffset, p.s.lastEnd)
 
 	// Parenthesizing only the union keeps any trailing expressions of the body.
-	union := string(braces)
+	union := util.ByteSliceToString(braces)
 	if e := body[0].Location; e != nil {
 		if rel := e.Offset - braceOffset; rel > 0 && rel+len(e.Text) <= len(braces) {
 			union = fmt.Sprintf("%s(%s)%s", braces[:rel], e.Text, braces[rel+len(e.Text):])
@@ -2640,7 +2671,7 @@ func (p *Parser) parseTerm() *Term {
 
 	term = p.parseTermFinish(term, false)
 	if unaryMinusLoc != nil && term != nil {
-		zero := IntNumberTerm(0).SetLocation(unaryMinusLoc)
+		zero := NewTerm(internedIntNumberValue(0)).SetLocation(unaryMinusLoc)
 		term = p.setLoc(Minus.Call(zero, term), unaryMinusLoc, unaryMinusLoc.Offset, p.s.lastEnd)
 	}
 	p.parsedTermCachePush(term, s0)
@@ -2707,7 +2738,6 @@ func (p *Parser) parseNumber() *Term {
 		p.scan()
 		switch p.s.tok {
 		case tokens.Number, tokens.Dot:
-			break
 		default:
 			p.illegal("expected number")
 			return nil
@@ -2741,23 +2771,22 @@ func (p *Parser) parseNumber() *Term {
 
 	// Ensure that the number is valid
 	s := prefix + p.s.lit
-	f, ok := new(big.Float).SetString(s)
-	if !ok {
-		p.illegal("invalid float")
+	switch err := validateNumber(s); err {
+	case nil:
+	case errNumberTooBig:
+		p.error(p.s.Loc(), err.Error())
+		return nil
+	default:
+		p.illegal("%v", err)
 		return nil
 	}
 
-	// Put limit on size of exponent to prevent non-linear cost of String()
-	// function on big.Float from causing denial of service: https://github.com/golang/go/issues/11068
-	//
-	// n == sign * mantissa * 2^exp
-	// 0.5 <= mantissa < 1.0
-	//
-	// The limit is arbitrary.
-	exp := f.MantExp(nil)
-	if exp > 1e5 || exp < -1e5 || f.IsInf() { // +/- inf, exp is 0
-		p.error(p.s.Loc(), "number too big")
-		return nil
+	loc.Text = p.s.Text(loc.Offset, p.s.tokEnd)
+
+	if prefix == "" && len(s) < 4 {
+		if term := InternedIntNumberTermFromString(s); term != nil {
+			return &Term{Value: term.Value, Location: loc}
+		}
 	}
 
 	// Note: Use the original string, do *not* round trip from
@@ -2767,7 +2796,7 @@ func (p *Parser) parseNumber() *Term {
 
 func (p *Parser) parseString() *Term {
 	if p.s.lit[0] == '"' {
-		if p.s.lit == "\"\"" {
+		if p.s.lit == `""` {
 			return NewTerm(InternedEmptyStringValue).SetLocation(p.s.Loc())
 		}
 
@@ -2818,9 +2847,23 @@ func templateStringPartToStringLiteral(tok tokens.Token, lit string) (string, er
 }
 
 func (p *Parser) parseTemplateString(multiLine bool) *Term {
+	numErrors := len(p.s.errors)
+
+	term := p.parseTemplateStringParts(multiLine)
+	if term == nil && len(p.s.errors) > numErrors {
+		// Report only the first error of a template string that fails to
+		// parse, and none of the follow-ups from the callers.
+		p.s.errors = p.s.errors[:numErrors+1]
+		p.s.templateStringFailed = true
+	}
+
+	return term
+}
+
+func (p *Parser) parseTemplateStringParts(multiLine bool) *Term {
 	loc := p.s.Loc()
 
-	if !p.po.Capabilities.ContainsFeature(FeatureTemplateStrings) {
+	if !p.po.Capabilities.ContainsFeatureAt(FeatureTemplateStrings, p.po.EffectiveRegoVersion()) {
 		p.errorf(loc, "template strings are not supported by current capabilities")
 		return nil
 	}
@@ -2847,9 +2890,17 @@ func (p *Parser) parseTemplateString(multiLine bool) *Term {
 		p.scan()
 		numCommentsAfter := len(p.s.comments)
 
+		if p.s.tok == tokens.RBrace {
+			p.error(p.s.Loc(), "empty template-string expression")
+			return nil
+		}
+
+		numErrors := len(p.s.errors)
 		expr := p.parseLiteral()
 		if expr == nil {
-			p.error(p.s.Loc(), "invalid template-string expression")
+			if len(p.s.errors) == numErrors {
+				p.error(p.s.Loc(), "invalid template-string expression")
+			}
 			return nil
 		}
 
@@ -3400,6 +3451,11 @@ func writeHints(msg *strings.Builder, hints []string) {
 }
 
 func (p *Parser) error(loc *location.Location, reason string) {
+	if p.s.templateStringFailed {
+		p.s.hints = nil
+		return
+	}
+
 	if len(p.s.hints) > 0 {
 		sb := &strings.Builder{}
 		sb.WriteString(reason)
@@ -3417,6 +3473,11 @@ func (p *Parser) error(loc *location.Location, reason string) {
 }
 
 func (p *Parser) errorf(loc *location.Location, f string, a ...any) {
+	if p.s.templateStringFailed {
+		p.s.hints = nil
+		return
+	}
+
 	msg := &strings.Builder{}
 	fmt.Fprintf(msg, f, a...)
 
@@ -3551,6 +3612,13 @@ func setLocRecursive(x any, loc *location.Location) {
 		n.SetLoc(loc)
 		return false
 	})
+}
+
+// avoid allocating body -> any boxing
+func setLocRecursiveBody(body Body, loc *location.Location) {
+	for _, expr := range body {
+		setLocRecursive(expr, loc)
+	}
 }
 
 func (p *Parser) setLoc(term *Term, loc *location.Location, offset, end int) *Term {
@@ -3804,6 +3872,9 @@ func (b *metadataParser) Parse() (result *Annotations, err error) {
 	}
 
 	result.Location = b.loc
+	if result.Location == nil {
+		return result, err
+	}
 
 	// recreate original text of entire metadata block for location text attribute
 	original := bytes.TrimSuffix(b.buf.Bytes(), []byte("\n"))
@@ -3844,7 +3915,7 @@ func augmentYamlError(err error, comments []*Comment) error {
 
 			invalidSpaces = append(invalidSpaces, fmt.Sprintf("%+q", r))
 		}
-		if len(invalidSpaces) > 0 {
+		if len(invalidSpaces) > 0 && comment.Location != nil {
 			err = fmt.Errorf(
 				"%s\n  Hint: on line %d, symbol(s) %v immediately following a"+
 					" key/value separator ':' is not a legal yaml space character",
@@ -3971,7 +4042,7 @@ func parseAuthorString(s string) (*AuthorAnnotation, error) {
 		strings.HasSuffix(trailing, emailSuffix) {
 		email = trailing[len(emailPrefix):]
 		email = email[:len(email)-len(emailSuffix)]
-		namePartCount -= 1
+		namePartCount--
 	}
 
 	name := strings.Join(parts[0:namePartCount], " ")
@@ -4010,11 +4081,7 @@ func convertYAMLMapKeyTypes(x any, path []string) (any, error) {
 
 // futureKeywords is the source of truth for future keywords that will
 // eventually become standard keywords inside of Rego.
-var futureKeywords = map[string]tokens.Token{
-	"not": tokens.Not,
-	"and": tokens.LogicalAnd,
-	"or":  tokens.LogicalOr,
-}
+var futureKeywords = map[string]tokens.Token{}
 
 // futureKeywordsV0 is the source of truth for future keywords that were
 // not yet a standard part of Rego in v0, and required importing.
@@ -4025,7 +4092,28 @@ var futureKeywordsV0 = map[string]tokens.Token{
 	"if":       tokens.If,
 }
 
+// futureKeywordsV1 is the source of truth for future keywords in v1
+var futureKeywordsV1 = map[string]tokens.Token{
+	"not": tokens.Not,
+	"and": tokens.LogicalAnd,
+	"or":  tokens.LogicalOr,
+}
+
+var futureKeywordsV2 = map[string]tokens.Token{}
+
 var allFutureKeywords map[string]tokens.Token
+
+// futureKeywordsForBaseline returns the future keywords a module parsed at baseline v can import.
+func futureKeywordsForBaseline(v RegoVersion) map[string]tokens.Token {
+	switch v {
+	case RegoV1:
+		return futureKeywordsV1
+	case RegoV2:
+		return futureKeywordsV2
+	default:
+		return allFutureKeywords
+	}
+}
 
 // experimentalFutureKeywords are future keywords that exist in the parser but are
 // intentionally hidden from the default capabilities advertisement.
@@ -4051,7 +4139,10 @@ func IsFutureKeywordForRegoVersion(s string, v RegoVersion) bool {
 	case RegoV0, RegoV0CompatV1:
 		_, yes = futureKeywordsV0[s]
 	case RegoV1:
-		_, yes = futureKeywords[s]
+		_, yes = futureKeywordsV1[s]
+	case RegoV2:
+		// v2 currently has no future keywords
+		return false
 	}
 
 	return yes
@@ -4071,7 +4162,7 @@ func (p *Parser) futureImport(imp *Import, allowedFutureKeywords map[string]toke
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.Path.Location, "`future` imports cannot be aliased")
+		p.errorf(imp.AliasLocation, "`future` imports cannot be aliased")
 		return
 	}
 
@@ -4102,17 +4193,25 @@ func (p *Parser) futureImport(imp *Import, allowedFutureKeywords map[string]toke
 	}
 }
 
+func (p *Parser) regoImport(imp *Import) {
+	switch path := imp.Path.Value.(Ref); {
+	case RegoV1CompatibleRef.Equal(path):
+		p.regoV1Import(imp)
+	case RegoV2CompatibleRef.Equal(path):
+		p.regoV2Import(imp)
+	default:
+		p.errorf(imp.Path.Location, "invalid import `%s`, must be one of: `%s`, `%s`", path, RegoV1CompatibleRef, RegoV2CompatibleRef)
+	}
+}
+
 func (p *Parser) regoV1Import(imp *Import) {
-	if !p.po.Capabilities.ContainsFeature(FeatureRegoV1Import) && !p.po.Capabilities.ContainsFeature(FeatureRegoV1) {
+	if !p.po.Capabilities.ContainsFeature(FeatureRegoV1Import) && !p.po.Capabilities.ContainsFeature(FeatureRegoV1) && !p.po.Capabilities.ContainsFeature(FeatureRegoV2) {
 		p.errorf(imp.Path.Location, "invalid import, `%s` is not supported by current capabilities", RegoV1CompatibleRef)
 		return
 	}
 
-	path := imp.Path.Value.(Ref)
-
-	// v1 is only valid option
-	if len(path) == 1 || !path[1].Equal(RegoV1CompatibleRef[1]) || len(path) > 2 {
-		p.errorf(imp.Path.Location, "invalid import `%s`, must be `%s`", path, RegoV1CompatibleRef)
+	if imp.Alias != "" {
+		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
 		return
 	}
 
@@ -4121,23 +4220,40 @@ func (p *Parser) regoV1Import(imp *Import) {
 		return
 	}
 
-	if imp.Alias != "" {
-		p.errorf(imp.Path.Location, "`rego` imports cannot be aliased")
+	p.addKeywords(futureKeywordsV0)
+}
+
+func (p *Parser) regoV2Import(imp *Import) {
+	if !p.po.Capabilities.ContainsFeature(FeatureRegoV2Import) && !p.po.Capabilities.ContainsFeature(FeatureRegoV2) {
+		p.errorf(imp.Path.Location, "invalid import, `%s` is not supported by current capabilities", RegoV2CompatibleRef)
 		return
 	}
 
-	// import all future keywords with the rego.v1 import
-	kwds := util.Keys(futureKeywordsV0)
+	if imp.Alias != "" {
+		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
+		return
+	}
 
-	p.s.s.SetRegoV1Compatible()
-	for _, kw := range kwds {
-		p.s.s.AddKeyword(kw, futureKeywordsV0[kw])
+	if p.po.EffectiveRegoVersion() == RegoV2 {
+		// We're parsing for Rego v2, where the 'rego.v2' import is a no-op.
+		return
+	}
+
+	p.addKeywords(futureKeywordsV0)
+	p.addKeywords(futureKeywordsV1)
+	p.notBodies = true
+}
+
+func (p *Parser) addKeywords(keywords map[string]tokens.Token) {
+	for kw, tok := range keywords {
+		p.s.s.AddKeyword(kw, tok)
 	}
 }
 
 func init() {
 	allFutureKeywords = map[string]tokens.Token{}
 	maps.Copy(allFutureKeywords, futureKeywords)
+	maps.Copy(allFutureKeywords, futureKeywordsV1)
 	maps.Copy(allFutureKeywords, futureKeywordsV0)
 
 	allFutureKeywordTokens = make(map[tokens.Token]struct{}, len(allFutureKeywords))
