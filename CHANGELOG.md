@@ -4,7 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @junkerderprovinz, @kost, @kukanggg89, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+
+### ✨ Features
+
+- feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
 ### 🐛 Bug Fixes
 
@@ -43,6 +47,9 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump guzzlehttp/guzzle from 8.6.2 to 8.6.4 in /vendor-bin/behat [[#4356](https://github.com/opencloud-eu/opencloud/pull/4356)]
+- build(deps): bump go.opentelemetry.io/otel/log from 1.47.0 to 1.48.0 [[#4357](https://github.com/opencloud-eu/opencloud/pull/4357)]
+- build(deps): bump github.com/testcontainers/testcontainers-go/modules/opensearch from 0.44.0 to 0.45.0 [[#4358](https://github.com/opencloud-eu/opencloud/pull/4358)]
 - build(deps): bump github.com/gabriel-vasile/mimetype from 1.4.15 to 1.4.16 [[#4359](https://github.com/opencloud-eu/opencloud/pull/4359)]
 - build(deps): bump google.golang.org/grpc from 1.85.0 to 1.86.0 [[#4360](https://github.com/opencloud-eu/opencloud/pull/4360)]
 - build(deps): bump github.com/prometheus/common from 0.72.0 to 0.74.0 [[#4337](https://github.com/opencloud-eu/opencloud/pull/4337)]
