@@ -5,12 +5,15 @@ package clientreload
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -57,6 +60,17 @@ type CoordinatorOptions struct {
 	// PurgeKey removes a key of the bucket completely, delete markers included. Without it, no
 	// delete markers are removed.
 	PurgeKey func(ctx context.Context, key string) error
+	// Host names this replica in its key and its entry. Empty means the host name of the
+	// machine, e.g. the name of the pod in Kubernetes.
+	Host string
+}
+
+// ReplicaInfo is the entry of a replica. The replicas only compare the fingerprint; the host
+// and the start time tell an operator which replica an entry belongs to.
+type ReplicaInfo struct {
+	Fingerprint Fingerprint `json:"fingerprint"`
+	Host        string      `json:"host"`
+	Started     time.Time   `json:"started"`
 }
 
 // replicaEntry is what the watch has seen of the entry of a replica.
@@ -80,6 +94,8 @@ type replicaEntry struct {
 type Coordinator struct {
 	opts      CoordinatorOptions
 	replicaID string
+	host      string
+	started   time.Time
 
 	mu       sync.Mutex
 	entries  map[string]replicaEntry
@@ -100,15 +116,49 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 	if opts.MarkerAge == 0 {
 		opts.MarkerAge = _defaultMarkerAge
 	}
+	host := opts.Host
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	return &Coordinator{
 		opts:      opts,
-		replicaID: uuid.NewString(),
+		replicaID: replicaID(host),
+		host:      host,
+		started:   time.Now(),
 		entries:   make(map[string]replicaEntry),
 	}
 }
 
+// replicaID returns the id of a replica: the host name, so that an operator can tell which
+// replica an entry belongs to, and a random suffix, so that two processes on the same host never
+// share an entry. Characters other than letters, digits, '-' and '_' become '-': a dot would
+// split the key into more tokens than the watch of the replica keys matches.
+func replicaID(host string) string {
+	name := strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '-'
+	}, host)
+	if len(name) > 63 {
+		name = name[:63]
+	}
+	if name == "" {
+		name = "web"
+	}
+
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix)
+	return name + "-" + hex.EncodeToString(suffix)
+}
+
 func (c *Coordinator) replicaKey() string {
 	return _replicaKeyPrefix + c.replicaID
+}
+
+// Key returns the key of the entry of this replica.
+func (c *Coordinator) Key() string {
+	return c.replicaKey()
 }
 
 // Start starts watching the entries of all replicas until the context is done.
@@ -154,10 +204,10 @@ func (c *Coordinator) apply(entry jetstream.KeyValueEntry) {
 		return
 	}
 
-	var fp Fingerprint
-	err := json.Unmarshal(entry.Value(), &fp)
+	var info ReplicaInfo
+	err := json.Unmarshal(entry.Value(), &info)
 	c.entries[entry.Key()] = replicaEntry{
-		fingerprint: fp,
+		fingerprint: info.Fingerprint,
 		valid:       err == nil,
 		created:     entry.Created(),
 		revision:    entry.Revision(),
@@ -186,7 +236,11 @@ func (c *Coordinator) purgeOldMarker(entry jetstream.KeyValueEntry) {
 
 // Register stores or renews the entry of this replica and returns its revision.
 func (c *Coordinator) Register(ctx context.Context) (uint64, error) {
-	value, err := json.Marshal(c.opts.Fingerprint)
+	value, err := json.Marshal(ReplicaInfo{
+		Fingerprint: c.opts.Fingerprint,
+		Host:        c.host,
+		Started:     c.started,
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -295,6 +349,8 @@ func (c *Coordinator) Run(ctx context.Context) {
 	}
 	if _, err := c.Register(ctx); err != nil {
 		logger.Error().Err(err).Msg("could not register the web configuration of this replica")
+	} else {
+		logger.Info().Str("key", c.replicaKey()).Str("page", c.opts.Fingerprint.Page).Str("config", c.opts.Fingerprint.Config).Msg("registered the web configuration of this replica")
 	}
 	defer func() {
 		// the context is done already
