@@ -40,11 +40,16 @@ var tokenPathPrefixes = []string{
 //   - access_token: the WOPI access token, and the bearer token when it is
 //     sent in the query
 //   - token: the app token of the auth-app service
+//   - public-token: the token of a public link, e.g. on /archiver and
+//     /app/open, where the path doesn't contain it
+//   - oc-jwt-sig: the signature of a signed URL of a guest link
 var secretQueryParameters = []string{
 	"signature",
 	"OC-Signature",
 	"access_token",
 	"token",
+	"public-token",
+	"oc-jwt-sig",
 }
 
 // URL returns s, a path, a request URI or a whole URL, with the secrets it
