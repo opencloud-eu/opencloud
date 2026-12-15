@@ -402,7 +402,7 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 
 		if processing && viewMode == gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE {
 			// The new version of a file in processing is not available yet. The app shows the
-			// file read-only, the client opens it again for editing once processing finished.
+			// file read-only, a client can open it for editing again once processing finished.
 			viewMode = gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY
 		}
 
