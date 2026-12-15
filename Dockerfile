@@ -28,7 +28,7 @@ COPY --from=generate /opencloud /opencloud
 WORKDIR /opencloud/opencloud
 RUN make go-generate build
 
-FROM alpine:3.24
+FROM alpine:3
 
 RUN apk update && apk upgrade
 
