@@ -22,3 +22,10 @@ func (t *Tree) AssimilateForTest(path string) error {
 func (t *Tree) SetUserMapperForTest(um usermapper.Mapper) {
 	t.userMapper = um
 }
+
+// SetXattrSetForTest replaces the function with which the restore of a revision sets the xattrs it
+// keeps on the new file, for tests only: e.g. to fail setting an ACL, which needs a file system
+// that refuses it otherwise.
+func (t *Tree) SetXattrSetForTest(set func(path, name string, value []byte) error) {
+	t.xattrSet = set
+}

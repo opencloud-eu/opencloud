@@ -130,6 +130,9 @@ type Tree struct {
 	// deletes old revisions after a change on disk created a new one, disabled without a strategy
 	revisionsCleanup *revisioncleanup.Service
 
+	// sets the xattrs the restore of a revision keeps, xattr.Set when nil (see setXattr)
+	xattrSet func(path, name string, value []byte) error
+
 	es  events.Stream
 	log *zerolog.Logger
 

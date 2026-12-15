@@ -14,23 +14,24 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
 )
 
-// checkACLs runs checkACLCopy on dir, and with the option start_despite_acl_check_failure, only
-// logs a failure instead of returning it, so that an admin can start the service on a storage where
-// the check fails, but restoring versions would work, without a downgrade.
+// checkACLs runs checkACLCopy on dir. With the option require_atomic_restore, a failure is
+// returned, so that the service refuses to start, rather than failing every restore and every
+// rollback of an upload. Without it, the restore writes into the file itself where it can't keep
+// its ACL, so a failure is only logged.
 func (t *Tree) checkACLs(dir string, set func(path, name string, value []byte) error) error {
 	err := t.checkACLCopy(dir, set)
-	if err == nil || !t.options.StartDespiteACLCheckFailure {
+	if err == nil || t.options.RequireAtomicRestore {
 		return err
 	}
-	t.log.Warn().Err(err).Str("path", dir).Msg("the ACL check failed, starting anyway as start_despite_acl_check_failure is set: restoring versions and rolling back uploads abort for files whose ACL can't be copied")
+	t.log.Warn().Err(err).Str("path", dir).Msg("the ACL check failed: restoring versions and rolling back uploads write into the files whose ACL can't be copied, which isn't atomic. With require_atomic_restore, they abort for those files, and the service refuses to start")
 	return nil
 }
 
 // checkACLCopy checks that the ACL of a file can be copied to another file, as the restore of a
-// revision does when it replaces a file with a new one (see RestoreRevision). The restore aborts
-// when it can't keep the ACL of the file, and so does the rollback of an upload, whose node then
-// stays marked as processing: on a storage where copying an ACL fails in general, the service
-// refuses to start, rather than failing every restore and every rollback.
+// revision does when it replaces a file with a new one (see RestoreRevision). Where it can't keep
+// the ACL of the file, the restore aborts with the option require_atomic_restore, and so does the
+// rollback of an upload, whose node then stays marked as processing. Without the option, it
+// writes into the file itself instead.
 //
 // It only checks the dir, usually the root of the storage, not spaces on other mounts below it.
 // And it can't catch the failures that depend on the ACL of the file itself, e.g. entries for
@@ -59,7 +60,7 @@ func (t *Tree) checkACLCopy(dir string, set func(path, name string, value []byte
 	switch {
 	case errors.Is(err, syscall.ENOTSUP):
 	case err != nil:
-		t.log.Warn().Err(err).Str("path", dir).Msg("could not set a POSIX ACL on a test file, so it can't be checked whether ACLs can be copied: restoring versions and rolling back uploads abort for files whose ACL can't be copied")
+		t.log.Warn().Err(err).Str("path", dir).Msg("could not set a POSIX ACL on a test file, so it can't be checked whether ACLs can be copied")
 	default:
 		if err := copyACL(src, dst, posixACLAccessAttr, set); err != nil {
 			return aclCopyError(posixACLAccessAttr, err)
@@ -109,7 +110,7 @@ func copyACL(src, dst, name string, set func(path, name string, value []byte) er
 }
 
 func aclCopyError(name string, err error) error {
-	return errors.Wrapf(err, "could not copy the ACL %s from one file to another: restoring versions and rolling back uploads would fail on this storage, as they keep the ACL of a file this way", name)
+	return errors.Wrapf(err, "could not copy the ACL %s from one file to another, as restoring versions and rolling back uploads do to keep the ACL of a file", name)
 }
 
 // posixACLForUser returns a POSIX ACL, in the format of the system.posix_acl_access xattr

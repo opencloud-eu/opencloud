@@ -39,11 +39,13 @@ type Options struct {
 	// a revision when the file is changed.
 	EnableFSRevisions bool `mapstructure:"enable_fs_revisions"`
 
-	// Starts the service even where the check at startup finds that the ACL of a file can't be
-	// copied to another file, and only logs the failure: restoring versions and rolling back
-	// uploads then abort for the files whose ACL can't be copied. Without it, the service
-	// refuses to start on such a storage.
-	StartDespiteACLCheckFailure bool `mapstructure:"start_despite_acl_check_failure"`
+	// Makes every restore of a version atomic: it writes the version to a new file that replaces
+	// the file, so that readers never see a partially restored file. Where the ACL of the file
+	// can't be kept on the new file, the restore aborts, and where the check at startup finds
+	// that ACLs can't be copied from one file to another, the service refuses to start.
+	// Without it, the restore of such a file writes into the file itself, as before, and the
+	// check only logs a warning. The rollback of an upload restores a version too.
+	RequireAtomicRestore bool `mapstructure:"require_atomic_restore"`
 
 	ScanFS                   bool   `mapstructure:"scan_fs"`
 	WatchFS                  bool   `mapstructure:"watch_fs"`

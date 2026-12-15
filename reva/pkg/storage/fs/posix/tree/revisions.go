@@ -262,9 +262,21 @@ func isACLAttr(name string) bool {
 	return false
 }
 
+// setXattr sets an xattr like xattr.Set, or with the function a test set with SetXattrSetForTest.
+func (tp *Tree) setXattr(path, name string, value []byte) error {
+	if tp.xattrSet != nil {
+		return tp.xattrSet(path, name, value)
+	}
+	return xattr.Set(path, name, value)
+}
+
 func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadata.MetadataNode, mtime time.Time) error {
 	source := srcNode.InternalPath()
 	target := targetNode.InternalPath()
+	// set the node mtime to the current time if no mtime was provided
+	if mtime.IsZero() {
+		mtime = time.Now()
+	}
 
 	// Run with the group of the space from here on: the restored file is created with it, as
 	// uploads create theirs. A restore by a user runs with it already, but the rollback of an
@@ -364,6 +376,7 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	if err != nil {
 		return err
 	}
+	var aclErr error
 	for _, name := range names {
 		value, err := xattr.FGet(tf, name)
 		if metadata.IsAttrUnset(err) {
@@ -371,7 +384,7 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 			continue
 		}
 		if err == nil {
-			err = xattr.Set(tempName, name, value)
+			err = tp.setXattr(tempName, name, value)
 		}
 		if err == nil {
 			continue
@@ -381,13 +394,23 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 		}
 		// Without its ACL, the restored file would have the mode of the target, and on NFS the
 		// ACL it inherited from the tmp dir, which can grant more than the ACL of the target did
-		// (for a POSIX ACL, the group bits of the mode hold its mask): rather leave the target
-		// as it is. The in-place restore this replaces always kept the ACL.
+		// (for a POSIX ACL, the group bits of the mode hold its mask): never rename it over the
+		// target then.
 		if isACLAttr(name) {
-			return errors.Wrapf(err, "could not keep the ACL %s of %s, the restore was aborted so that it doesn't change who may access the file", name, target)
+			aclErr = errors.Wrapf(err, "could not keep the ACL %s of %s", name, target)
+			break
 		}
 		// e.g. security.*, trusted.* or system.nfs4_sacl can need privileges we don't have
 		tp.log.Warn().Err(err).Str("target", target).Str("xattr", name).Msg("could not keep an xattr of the restored file")
+	}
+	if aclErr != nil {
+		if tp.options.RequireAtomicRestore {
+			return errors.Wrap(aclErr, "the restore was aborted so that it doesn't change who may access the file, as require_atomic_restore is set")
+		}
+		// Writing into the target keeps its ACL, as the restore always did before it was made
+		// atomic.
+		tp.log.Warn().Err(aclErr).Str("target", target).Msg("restoring the version in place instead, as require_atomic_restore isn't set: readers can see a partially restored file meanwhile")
+		return tp.restoreInPlace(ctx, srcNode, targetNode, rf, fi, mtime)
 	}
 
 	revisionAttrs, err := tp.lookup.MetadataBackend().All(ctx, srcNode)
@@ -405,10 +428,6 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 		}
 	}
 
-	// set the node mtime to the current time if no mtime was provided
-	if mtime.IsZero() {
-		mtime = time.Now()
-	}
 	if err := xattr.Set(tempName, prefixes.MTimeAttr, []byte(mtime.UTC().Format(time.RFC3339Nano))); err != nil {
 		return errtypes.InternalError("failed to set mtime attribute on node: " + err.Error())
 	}
@@ -422,8 +441,67 @@ func (tp *Tree) RestoreRevision(ctx context.Context, srcNode, targetNode metadat
 	}
 	renamed = true
 
+	return tp.finishRestore(ctx, srcNode, targetNode, mtime)
+}
+
+// restoreInPlace writes the revision into the target itself, as the restore did before it was made
+// atomic (see RestoreRevision). The target keeps its inode, and with it its owner, mode, ACL and
+// other xattrs, but readers can see a partially written file, and a failed copy leaves the
+// target partially written.
+//
+// rf is the open revision, fi what the target was when RestoreRevision opened it.
+func (tp *Tree) restoreInPlace(ctx context.Context, srcNode, targetNode metadata.MetadataNode, rf *os.File, fi os.FileInfo, mtime time.Time) error {
+	target := targetNode.InternalPath()
+	if _, err := rf.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	wf, err := os.OpenFile(target, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer wf.Close()
+	// the target can have been replaced since RestoreRevision checked it: only write into the
+	// file that was checked
+	wfi, err := wf.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(fi, wfi) {
+		return errors.Errorf("the restore of %s was aborted, the file was replaced meanwhile", target)
+	}
+	if err := wf.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := io.Copy(wf, rf); err != nil {
+		return err
+	}
+	if err := wf.Sync(); err != nil {
+		return err
+	}
+
+	err = tp.lookup.CopyMetadata(ctx, srcNode, targetNode, func(attributeName string, value []byte) (newValue []byte, copy bool) {
+		return value, strings.HasPrefix(attributeName, prefixes.ChecksumPrefix) ||
+			attributeName == prefixes.TypeAttr ||
+			attributeName == prefixes.BlobIDAttr ||
+			attributeName == prefixes.BlobsizeAttr
+	})
+	if err != nil {
+		return errtypes.InternalError("failed to copy blob xattrs to old revision to node: " + err.Error())
+	}
+	if err := os.Chtimes(target, mtime, mtime); err != nil {
+		return errtypes.InternalError("failed to update times:" + err.Error())
+	}
+
+	return tp.finishRestore(ctx, srcNode, targetNode, mtime)
+}
+
+// finishRestore sets the mtime of the restored node through the metadata backend, and with
+// enable_fs_revisions, updates the copy of the current version.
+func (tp *Tree) finishRestore(ctx context.Context, srcNode, targetNode metadata.MetadataNode, mtime time.Time) error {
+	source := srcNode.InternalPath()
+
 	// set the mtime again through the metadata backend so that it updates its cache
-	err = tp.lookup.MetadataBackend().SetMultiple(ctx, targetNode,
+	err := tp.lookup.MetadataBackend().SetMultiple(ctx, targetNode,
 		map[string][]byte{
 			prefixes.MTimeAttr: []byte(mtime.UTC().Format(time.RFC3339Nano)),
 		})

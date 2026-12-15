@@ -196,6 +196,73 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(after.Mode()).To(Equal(before.Mode()))
 		})
 
+		// fails to set an ACL on the temp file of the restore, as e.g. an NFS server can refuse an
+		// ACL with an entry it can't map anymore
+		aclRefusedOnTempFile := func(path, name string, value []byte) error {
+			if name == "system.posix_acl_access" && strings.Contains(path, string(filepath.Separator)+blobstore.TMPDir+string(filepath.Separator)) {
+				return &xattr.Error{Op: "xattr.set", Path: path, Name: name, Err: syscall.EPERM}
+			}
+			return xattr.Set(path, name, value)
+		}
+		inode := func(path string) uint64 {
+			fi, err := os.Stat(path)
+			Expect(err).ToNot(HaveOccurred())
+			return fi.Sys().(*syscall.Stat_t).Ino
+		}
+
+		It("restores in place where it can't keep the ACL of the target on a new file", func() {
+			n := createFile("file.txt", []byte("old content"))
+			rev := createRevision(n, "2020-01-01T00:00:00Z")
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content, longer"), 0600)).To(Succeed())
+			Expect(renv.Lookup.MetadataBackend().Set(renv.Ctx, n, prefixes.BlobsizeAttr, []byte("19"))).To(Succeed())
+			setACL(n.InternalPath(), "system.posix_acl_access")
+			before, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			ino := inode(n.InternalPath())
+			renv.Tree.SetXattrSetForTest(aclRefusedOnTempFile)
+			mtime := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+
+			Expect(renv.Tree.RestoreRevision(renv.Ctx, rev, n, mtime)).To(Succeed())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
+			Expect(inode(n.InternalPath())).To(Equal(ino))
+			Expect(xattr.Get(n.InternalPath(), "system.posix_acl_access")).To(Equal(posixACL()))
+			after, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(after.Mode()).To(Equal(before.Mode()))
+			Expect(after.ModTime().Equal(mtime)).To(BeTrue(), "mtime %v", after.ModTime())
+			blobsize, err := renv.Lookup.MetadataBackend().GetInt64(renv.Ctx, n, prefixes.BlobsizeAttr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(blobsize).To(Equal(int64(len("old content"))))
+			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
+		It("refuses to restore where it can't keep the ACL of the target, with require_atomic_restore", func() {
+			senv, err := helpers.NewTestEnv(map[string]any{"watch_fs": false, "require_atomic_restore": true})
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(senv.Cleanup)
+			n, err := senv.CreateTestFile("file.txt", "blobid-file.txt", senv.SpaceRootRes.OpaqueId, senv.SpaceRootRes.SpaceId, 11)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(n.InternalPath(), []byte("old content"), 0600)).To(Succeed())
+			_, err = senv.Tree.CreateRevision(senv.Ctx, n, "2020-01-01T00:00:00Z")
+			Expect(err).ToNot(HaveOccurred())
+			rev := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+"2020-01-01T00:00:00Z", senv.Lookup)
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+			setACL(n.InternalPath(), "system.posix_acl_access")
+			ino := inode(n.InternalPath())
+			senv.Tree.SetXattrSetForTest(aclRefusedOnTempFile)
+
+			err = senv.Tree.RestoreRevision(senv.Ctx, rev, n, time.Now())
+			Expect(err).To(MatchError(ContainSubstring("require_atomic_restore")))
+			Expect(errors.Is(err, syscall.EPERM)).To(BeTrue())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("new content")))
+			Expect(inode(n.InternalPath())).To(Equal(ino))
+			Expect(xattr.Get(n.InternalPath(), "system.posix_acl_access")).To(Equal(posixACL()))
+			entries, _ := os.ReadDir(filepath.Join(senv.Lookup.InternalSpaceRoot(senv.SpaceRootRes.SpaceId), blobstore.TMPDir))
+			Expect(entries).To(BeEmpty())
+		})
+
 		It("restores a file whose name is as long as the file system allows", func() {
 			n := createFile(strings.Repeat("x", 250), []byte("old content"))
 			rev := createRevision(n, "2020-01-01T00:00:00Z")

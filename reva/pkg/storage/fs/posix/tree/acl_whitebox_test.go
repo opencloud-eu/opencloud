@@ -84,7 +84,7 @@ var _ = Describe("checkACLCopy", func() {
 			return xattr.Set(path, name, value)
 		}
 		err := t.checkACLCopy(dir, copyFails)
-		Expect(err).To(MatchError(ContainSubstring("restoring versions and rolling back uploads would fail")))
+		Expect(err).To(MatchError(ContainSubstring("could not copy the ACL")))
 		Expect(errors.Is(err, syscall.EPERM)).To(BeTrue())
 		Expect(leftovers()).To(BeEmpty())
 	})
@@ -125,21 +125,20 @@ var _ = Describe("checkACLs", func() {
 		t = &Tree{log: &log, options: &options.Options{}}
 	})
 
-	It("refuses to start where the ACL check fails", func() {
+	It("refuses to start where the ACL check fails, with require_atomic_restore", func() {
+		t.options.RequireAtomicRestore = true
 		err := t.checkACLs(dir, failed)
-		Expect(err).To(MatchError(ContainSubstring("restoring versions and rolling back uploads would fail")))
+		Expect(err).To(MatchError(ContainSubstring("could not copy the ACL")))
 		Expect(logs.String()).To(BeEmpty())
 	})
 
-	It("only logs a warning where the ACL check fails, with start_despite_acl_check_failure", func() {
-		t.options.StartDespiteACLCheckFailure = true
+	It("only logs a warning where the ACL check fails", func() {
 		Expect(t.checkACLs(dir, failed)).To(Succeed())
 		Expect(logs.String()).To(ContainSubstring(`"level":"warn"`))
-		Expect(logs.String()).To(ContainSubstring("restoring versions and rolling back uploads would fail"))
+		Expect(logs.String()).To(ContainSubstring("could not copy the ACL"))
 	})
 
-	It("logs nothing where the ACL check passes, with start_despite_acl_check_failure", func() {
-		t.options.StartDespiteACLCheckFailure = true
+	It("logs nothing where the ACL check passes", func() {
 		noACLs := func(path, name string, value []byte) error {
 			return &xattr.Error{Op: "xattr.set", Path: path, Name: name, Err: syscall.ENOTSUP}
 		}
