@@ -20,6 +20,7 @@
  */
 
 use Composer\Autoload\ClassLoader;
+use PHPUnit\Event\Facade as EventFacade;
 use PHPUnit\TextUI\CliArguments\Builder as CliArgumentsBuilder;
 use PHPUnit\TextUI\Configuration\Registry as ConfigurationRegistry;
 use PHPUnit\TextUI\XmlConfiguration\DefaultConfiguration;
@@ -60,7 +61,9 @@ if (!\defined('TEMPORARY_STORAGE_DIR_ON_REMOTE_SERVER')) {
 // With PHPUnit 10+, initialize the PHPUnit configuration registry with default values
 // as config initialization never happens when using behat test runner.
 // This is needed to be able to use some assertions like 'assertSame' from PHPUnit.
+$phpunitEventEmitter = EventFacade::emitter();
 ConfigurationRegistry::init(
-	(new CliArgumentsBuilder())->fromParameters(['phpunit']),
-	DefaultConfiguration::create()
+	(new CliArgumentsBuilder($phpunitEventEmitter))->fromParameters(['phpunit']),
+	DefaultConfiguration::create(),
+	$phpunitEventEmitter
 );
