@@ -10,7 +10,6 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
-	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -52,17 +51,14 @@ var _ = Describe("Authenticating requests", Label("Authentication"), func() {
 		authenticators []Authenticator
 	)
 	oc := oidcmocks.OIDCClient{}
+	// a new map for every call, like the client returns it: the proxy changes the claims it gets
 	oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-		oidc.RegClaimsWithSID{
-			SessionID: "a-session-id",
-			RegisteredClaims: jwt.RegisteredClaims{
-				ExpiresAt: jwt.NewNumericDate(time.Unix(1147483647, 0)),
-			},
-		}, jwt.MapClaims{
-			"sid": "a-session-id",
-			"exp": 1147483647,
+		func(context.Context, string) (oidc.AccessTokenClaims, error) {
+			return oidc.AccessTokenClaims{
+				"sid": "a-session-id",
+				"exp": float64(1147483647),
+			}, nil
 		},
-		nil,
 	)
 
 	ub := mocks.UserBackend{}
@@ -302,8 +298,7 @@ var _ = Describe("Authenticating guest session requests", Label("Authentication"
 
 		oc := &oidcmocks.OIDCClient{}
 		oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-			oidc.RegClaimsWithSID{},
-			jwt.MapClaims{},
+			oidc.AccessTokenClaims{},
 			errors.New("token is expired"),
 		)
 

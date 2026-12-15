@@ -22,8 +22,10 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"github.com/vmihailenco/msgpack/v5"
 	microevents "go-micro.dev/v4/events"
 	"go-micro.dev/v4/store"
+	"golang.org/x/crypto/sha3"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
@@ -145,6 +147,37 @@ func TestBackchannelLogoutIgnoresClaimsFromUserinfo(t *testing.T) {
 	env.cache.failDeletes(errors.New("delete failed"))
 	require.Equal(t, http.StatusOK, env.logout(idp.logoutToken(t, "", "session-a", now)).Code)
 	require.Equal(t, http.StatusUnauthorized, env.request(token))
+}
+
+// The verified token decides about the subject, the session, the issue time and
+// the expiry of a cached token. The userinfo response only replaces the claims
+// that are passed on.
+func TestUserinfoDoesNotReplaceSignedValues(t *testing.T) {
+	idp := newLogoutTestIDP(t)
+	now := time.Now().Truncate(time.Second)
+	idp.userinfoExtra = map[string]any{
+		"sub": "mallory", "sid": "other-session",
+		"iat": now.Add(24 * time.Hour).Unix(), "exp": now.Add(240 * time.Hour).Unix(),
+	}
+	env := newLogoutTestEnv(idp, false)
+	token := idp.accessToken(t, "alice", "session-a", now, time.Hour)
+	require.Equal(t, http.StatusOK, env.request(token))
+	env.waitForLookup(t, "alice", "session-a")
+
+	hash := make([]byte, 64)
+	sha3.ShakeSum256(hash, []byte(token))
+	records, err := env.cache.Read(base64.URLEncoding.EncodeToString(hash))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.LessOrEqual(t, records[0].Expiry, time.Hour)
+	var record bcl.TokenRecord
+	require.NoError(t, msgpack.Unmarshal(records[0].Value, &record))
+	require.Equal(t, "alice", record.Subject)
+	require.Equal(t, "session-a", record.SessionID)
+	require.Equal(t, now.Unix(), record.IssuedAt)
+	require.EqualValues(t, now.Add(time.Hour).Unix(), record.Claims["exp"])
+	require.Equal(t, "mallory", record.Claims["sub"])
+	require.Equal(t, "other-session", record.Claims["sid"])
 }
 
 func TestBackchannelLogoutIsIndependentOfNotifications(t *testing.T) {
