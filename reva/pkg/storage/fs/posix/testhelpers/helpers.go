@@ -320,7 +320,7 @@ func NewTestEnv(config map[string]interface{}) (*TestEnv, error) {
 		return nil, err
 	}
 	// so that the watcher watches the directory of the space created below
-	watchCtx, cancelWatch := context.WithTimeout(context.Background(), watcherStartTimeout())
+	watchCtx, cancelWatch := context.WithTimeout(context.Background(), WatchTimeout())
 	err = tree.WaitUntilWatching(watchCtx)
 	cancelWatch()
 	if err != nil {
@@ -368,9 +368,9 @@ func NewTestEnv(config map[string]interface{}) (*TestEnv, error) {
 	return env, err
 }
 
-// watcherStartTimeout is how long NewTestEnv waits for the watcher to set up its watches: 30 s, or longer if the
-// environment variable REVA_POSIX_WATCH_TEST_TIMEOUT, which the specs use for changes on disk, says so.
-func watcherStartTimeout() time.Duration {
+// WatchTimeout is how long to wait for the watcher, e.g. in NewTestEnv until it has set up its watches: 30 s, or
+// longer if the environment variable REVA_POSIX_WATCH_TEST_TIMEOUT, which the specs use for changes on disk, says so.
+func WatchTimeout() time.Duration {
 	timeout := 30 * time.Second
 	if d, err := time.ParseDuration(os.Getenv("REVA_POSIX_WATCH_TEST_TIMEOUT")); err == nil && d > timeout {
 		timeout = d
