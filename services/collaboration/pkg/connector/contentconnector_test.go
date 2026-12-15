@@ -67,6 +67,8 @@ var _ = Describe("ContentConnector", func() {
 			switch req.URL.Path {
 			case "/download/failed.png":
 				w.WriteHeader(404)
+			case "/download/processing.txt":
+				w.WriteHeader(http.StatusTooEarly)
 			case "/download/test.txt":
 				w.Write([]byte(randomContent))
 			case "/upload/failed.png":
@@ -188,6 +190,26 @@ var _ = Describe("ContentConnector", func() {
 			conErr := err.(*connector.ConnectorError)
 			Expect(conErr.HttpCodeOut).To(Equal(http.StatusTooEarly))
 			gatewayClient.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+		})
+
+		It("File in processing after the stat", func() {
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+
+			gatewayClient.On("InitiateFileDownload", mock.Anything, mock.Anything).Times(1).Return(&gateway.InitiateFileDownloadResponse{
+				Status: status.NewOK(ctx),
+				Protocols: []*gateway.FileDownloadProtocol{
+					{
+						Protocol:         "spaces",
+						DownloadEndpoint: srv.URL + "/download/processing.txt",
+						Token:            "MyDownloadToken",
+					},
+				},
+			}, nil)
+
+			err := cc.GetFile(ctx, httptest.NewRecorder())
+			Expect(err).To(HaveOccurred())
+			conErr := err.(*connector.ConnectorError)
+			Expect(conErr.HttpCodeOut).To(Equal(http.StatusTooEarly))
 		})
 
 		It("Download request success", func() {
