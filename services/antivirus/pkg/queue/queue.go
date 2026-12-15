@@ -30,6 +30,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/metrics"
@@ -63,6 +64,12 @@ const (
 	retryDelay      = time.Second
 	backlogInterval = 5 * time.Second
 )
+
+// ErrUnavailable is wrapped by the errors of Enqueue and Run when the queue
+// can't be used anymore: its stream or a consumer was deleted, e.g. by an
+// administrator or because NATS lost its JetStream state, or the connection to
+// NATS is closed for good. New creates them again.
+var ErrUnavailable = errors.New("the scan queue is unavailable")
 
 // Job is a queued scan request.
 type Job struct {
@@ -144,6 +151,68 @@ func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.L
 
 // Enqueue queues a scan that reads scanSize bytes and returns its priority.
 func (q *Queue) Enqueue(ctx context.Context, job Job, scanSize uint64) (Priority, error) {
+	p, err := q.enqueue(ctx, job, scanSize)
+	if err != nil {
+		if lost := q.lost(ctx); lost != nil {
+			return "", lost
+		}
+		return "", err
+	}
+	return p, nil
+}
+
+// Run scans the queued jobs with the given number of workers until ctx is
+// done, and returns after the started scans are finished. The first reserved
+// workers only take high-priority scans, at least one worker also takes
+// low-priority scans. When the queue can't be used anymore, the workers stop
+// and Run returns an error that wraps ErrUnavailable.
+func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) error {
+	reserved = min(reserved, workers-1)
+
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		q.reportBacklog(ctx)
+		return nil
+	})
+	for i := range workers {
+		highOnly := i < reserved
+		g.Go(func() error {
+			for ctx.Err() == nil {
+				msg, p, err := q.next(ctx, highOnly)
+				if err != nil {
+					if ctx.Err() != nil {
+						continue
+					}
+					if lost := q.lost(ctx); lost != nil {
+						return lost
+					}
+					q.log.Error().Err(err).Msg("cannot fetch a scan from the queue")
+					sleep(ctx, retryDelay)
+					continue
+				}
+				// a started scan is finished even when the service stops, a
+				// repeated scan would be more expensive
+				q.process(context.WithoutCancel(ctx), msg, p, handle)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+// lost returns an error that wraps ErrUnavailable if the queue can't be used
+// anymore. Retrying doesn't help then, only creating the queue again.
+func (q *Queue) lost(ctx context.Context) error {
+	for _, c := range []jetstream.Consumer{q.high, q.low} {
+		_, err := c.Info(ctx)
+		if errors.Is(err, jetstream.ErrStreamNotFound) || errors.Is(err, jetstream.ErrConsumerNotFound) || errors.Is(err, nats.ErrConnectionClosed) {
+			return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+	}
+	return nil
+}
+
+func (q *Queue) enqueue(ctx context.Context, job Job, scanSize uint64) (Priority, error) {
 	uploader := userToken(job.Event.ExecutingUser)
 	p, err := q.priority(ctx, uploader, scanSize)
 	if err != nil {
@@ -166,36 +235,6 @@ func (q *Queue) Enqueue(ctx context.Context, job Job, scanSize uint64) (Priority
 		q.metrics.ScansQueued.WithLabelValues(string(p)).Inc()
 	}
 	return p, nil
-}
-
-// Run scans the queued jobs with the given number of workers until ctx is
-// done, and returns after the started scans are finished. The first reserved
-// workers only take high-priority scans, at least one worker also takes
-// low-priority scans.
-func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) {
-	reserved = min(reserved, workers-1)
-
-	var wg sync.WaitGroup
-	wg.Go(func() { q.reportBacklog(ctx) })
-	for i := range workers {
-		highOnly := i < reserved
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				msg, p, err := q.next(ctx, highOnly)
-				if err != nil {
-					if ctx.Err() == nil {
-						q.log.Error().Err(err).Msg("cannot fetch a scan from the queue")
-						sleep(ctx, retryDelay)
-					}
-					continue
-				}
-				// a started scan is finished even when the service stops, a
-				// repeated scan would be more expensive
-				q.process(context.WithoutCancel(ctx), msg, p, handle)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 func (q *Queue) priority(ctx context.Context, uploader string, scanSize uint64) (Priority, error) {

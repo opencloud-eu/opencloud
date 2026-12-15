@@ -211,12 +211,13 @@ func (av Antivirus) Run() error {
 		cancel()
 	})
 
-	scans.Run(ctx, av.config.Workers, av.config.HighPriorityReservedWorkers, func(ctx context.Context, job queue.Job) error {
+	runErr := scans.Run(ctx, av.config.Workers, av.config.HighPriorityReservedWorkers, func(ctx context.Context, job queue.Job) error {
 		return av.processJob(ctx, job, natsStream)
 	})
+	cancel()
 	wg.Wait()
 
-	return consumeErr
+	return errors.Join(consumeErr, runErr)
 }
 
 // scanRequestConsumer returns the consumer of the scan requests in the main
@@ -299,7 +300,8 @@ func (av Antivirus) Close() {
 }
 
 // consume queues the scan requests until ctx is done. It returns an error when
-// the requests can't be read anymore, e.g. because the consumer was deleted.
+// the requests can't be read or queued anymore, e.g. because the consumer or
+// the scan queue was deleted.
 func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, requests jetstream.MessagesContext) error {
 	for {
 		msg, err := requests.Next(jetstream.NextContext(ctx))
@@ -316,14 +318,17 @@ func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, requests je
 			av.log.Error().Err(err).Msg("cannot read the scan requests")
 			continue
 		}
-		av.enqueue(ctx, scans, msg)
+		if err := av.enqueue(ctx, scans, msg); err != nil {
+			return err
+		}
 	}
 }
 
 // enqueue moves a virus scan request from the main event queue into the scan
 // queue. The event is only acknowledged once the scan is queued, and queuing
-// a redelivered event again has no effect.
-func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstream.Msg) {
+// a redelivered event again has no effect. It returns an error when the scan
+// queue can't be used anymore.
+func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstream.Msg) error {
 	job, ok, err := scanJob(msg.Data())
 	switch {
 	case err != nil:
@@ -332,12 +337,12 @@ func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstre
 		if err := msg.Term(); err != nil {
 			av.log.Error().Err(err).Msg("cannot drop the virus scan request")
 		}
-		return
+		return nil
 	case !ok:
 		if err := msg.Ack(); err != nil {
 			av.log.Error().Err(err).Msg("cannot acknowledge event")
 		}
-		return
+		return nil
 	}
 
 	ev := job.Event
@@ -347,12 +352,16 @@ func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstre
 		if err := msg.NakWithDelay(retryDelay); err != nil {
 			av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot release event")
 		}
-		return
+		if errors.Is(err, queue.ErrUnavailable) {
+			return err
+		}
+		return nil
 	}
 	if err := msg.Ack(); err != nil {
 		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Msg("cannot acknowledge queued virus scan")
 	}
 	av.log.Debug().Str("uploadid", ev.UploadID).Str("priority", string(priority)).Msg("Queued virus scan.")
+	return nil
 }
 
 // scanJob decodes an event of the main event queue into a scan job. It returns

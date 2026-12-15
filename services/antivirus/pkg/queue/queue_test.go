@@ -72,7 +72,7 @@ func run(t *testing.T, q *Queue, workers, reserved int, handle Handler) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		q.Run(ctx, workers, reserved, handle)
+		assert.NoError(t, q.Run(ctx, workers, reserved, handle))
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -337,6 +337,46 @@ func TestMalformedJobIsDropped(t *testing.T) {
 	run(t, q, 1, 0, r.handle)
 	require.Eventually(t, func() bool { return queuedMessages(t, q) == 0 }, 5*time.Second, 10*time.Millisecond)
 	assert.Empty(t, r.scanned())
+}
+
+func TestRunFailsWhenTheQueueIsDeleted(t *testing.T) {
+	tests := []struct {
+		name   string
+		delete func(q *Queue) error
+	}{
+		{name: "stream", delete: func(q *Queue) error { return q.js.DeleteStream(context.Background(), StreamName) }},
+		{name: "high-priority consumer", delete: func(q *Queue) error {
+			return q.stream.DeleteConsumer(context.Background(), "antivirus-"+string(PriorityHigh))
+		}},
+		{name: "low-priority consumer", delete: func(q *Queue) error {
+			return q.stream.DeleteConsumer(context.Background(), "antivirus-"+string(PriorityLow))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 10})
+			var r recorder
+			done := make(chan error, 1)
+			go func() { done <- q.Run(t.Context(), 2, 1, r.handle) }()
+
+			require.NoError(t, tt.delete(q))
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, ErrUnavailable, "the service is restarted and creates the queue again")
+			case <-time.After(10 * time.Second):
+				t.Fatal("the workers did not notice the deleted queue")
+			}
+		})
+	}
+}
+
+func TestEnqueueFailsWhenTheQueueIsDeleted(t *testing.T) {
+	for _, prioritize := range []bool{true, false} {
+		q := newTestQueue(t, Options{Prioritize: prioritize, MaxHighScans: 10})
+		require.NoError(t, q.js.DeleteStream(t.Context(), StreamName))
+		_, err := q.Enqueue(t.Context(), scanJob("job", "u"), 1)
+		assert.ErrorIs(t, err, ErrUnavailable, "prioritize: %v", prioritize)
+	}
 }
 
 func TestUserToken(t *testing.T) {

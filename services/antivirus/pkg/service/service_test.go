@@ -346,6 +346,24 @@ func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestRunFailsWhenTheScanQueueIsDeleted(t *testing.T) {
+	endpoint := startNATS(t)
+	js := jetStream(t, endpoint)
+	av, _ := newTestService(t, endpoint)
+	done := make(chan error, 1)
+	go func() { done <- av.Run() }()
+	t.Cleanup(av.Close)
+	waitForConsumer(t, js, consumerName)
+
+	require.NoError(t, js.DeleteStream(t.Context(), queue.StreamName))
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, queue.ErrUnavailable, "the service is restarted and creates the queue again")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the service did not notice the deleted queue")
+	}
+}
+
 func TestRunStopsWithoutAnErrorWhenClosedWhileStarting(t *testing.T) {
 	endpoint := startNATS(t)
 	av, _ := newTestService(t, endpoint)

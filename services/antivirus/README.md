@@ -93,7 +93,11 @@ upload.
 The queue is the `antivirus-queue` stream in NATS JetStream, shared by all
 instances of the antivirus service. With several instances, a user can get a few
 more scans into the high-priority lane than configured. Set
-`ANTIVIRUS_QUEUE_REPLICAS` to 3 in a clustered NATS. The metrics
+`ANTIVIRUS_QUEUE_REPLICAS` to 3 in a clustered NATS. If the stream or its
+consumers are deleted, e.g. because NATS lost its JetStream state, the service
+stops with an error and creates them again when it is restarted, resume the
+scans that waited in the stream with
+`opencloud postprocessing resume -s virusscan`. The metrics
 `opencloud_antivirus_scans_queued_total`, `opencloud_antivirus_scans_waiting`
 and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
 
