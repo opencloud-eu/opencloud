@@ -167,6 +167,29 @@ var _ = Describe("ContentConnector", func() {
 			Expect(conErr.HttpCodeOut).To(Equal(500))
 		})
 
+		It("File in processing", func() {
+			gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Unset()
+			gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info: &providerv1beta1.ResourceInfo{
+					Id: &providerv1beta1.ResourceId{
+						StorageId: "abc",
+						OpaqueId:  "12345",
+						SpaceId:   "zzz",
+					},
+					Path:   ".",
+					Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+				},
+			}, nil)
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+
+			err := cc.GetFile(ctx, httptest.NewRecorder())
+			Expect(err).To(HaveOccurred())
+			conErr := err.(*connector.ConnectorError)
+			Expect(conErr.HttpCodeOut).To(Equal(http.StatusTooEarly))
+			gatewayClient.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+		})
+
 		It("Download request success", func() {
 			sb := httptest.NewRecorder()
 			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)

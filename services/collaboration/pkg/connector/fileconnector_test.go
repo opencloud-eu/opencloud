@@ -2090,6 +2090,47 @@ var _ = Describe("FileConnector", func() {
 			expectedFileInfo.UserExtraInfo.Avatar = ""
 			Expect(body).To(Equal(expectedFileInfo))
 		})
+		It("Stat success of a file in processing", func() {
+			// the token allows editing, but the new version of the file isn't available yet
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+			ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{
+				Id:          &userv1beta1.UserId{Idp: "example.com", OpaqueId: "aabbcc"},
+				DisplayName: "Pet Shaft",
+			})
+
+			gatewayClient.On("CheckPermission", mock.Anything, mock.Anything).Return(
+				&permissions.CheckPermissionResponse{Status: status.NewOK(ctx)},
+				nil,
+			)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(ctx),
+				Info: &providerv1beta1.ResourceInfo{
+					Owner:    &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+					Size:     uint64(998877),
+					Mtime:    &typesv1beta1.Timestamp{Seconds: uint64(16273849)},
+					Path:     "/path/to/test.odp",
+					Id:       &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					ParentId: &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "parentopaqueid", SpaceId: "spaceid"},
+					Opaque:   utils.AppendPlainToOpaque(nil, "status", "processing"),
+				},
+			}, nil)
+
+			cfg.App.Name = "Collabora"
+			cfg.App.Product = "Collabora"
+
+			response, err := fc.CheckFileInfo(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.Status).To(Equal(200))
+			body := response.Body.(*fileinfo.Collabora)
+			Expect(body.ReadOnly).To(BeTrue())
+			Expect(body.UserCanWrite).To(BeFalse())
+			Expect(body.UserCanRename).To(BeFalse())
+			Expect(body.SupportsLinkAccess).To(BeFalse())
+			Expect(body.DisableExport).To(BeTrue())
+			Expect(body.DisablePrint).To(BeTrue())
+			Expect(body.DownloadURL).To(BeEmpty())
+		})
+
 		It("Stat success authenticated user with a viewer role", func() {
 			// a viewer role opens view only without a view-only token, no secure view, no watermark
 			wopiCtx.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY

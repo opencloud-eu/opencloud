@@ -1346,7 +1346,15 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 		infoMap[fileinfo.KeySize] = size
 	}
 
-	infoMap[fileinfo.KeyReadOnly] = wopiContext.ViewMode != appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE
+	// The new version of a file in processing is not available yet. The app shows the document
+	// read-only, Web opens it again for editing once processing finished.
+	processing := isProcessing(statRes.GetInfo())
+	viewMode := wopiContext.ViewMode
+	if processing && viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+		viewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+	}
+
+	infoMap[fileinfo.KeyReadOnly] = viewMode != appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE
 
 	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
@@ -1360,12 +1368,12 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 		// presentations can contain linked slides, which are resolved via linkaccess.
 		// Collabora only resolves them in views that can change the document.
 		if isPresentation(statRes.GetInfo().GetPath()) &&
-			wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+			viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
 			infoMap[fileinfo.KeySupportsLinkAccess] = true
 		}
 	}
 
-	switch wopiContext.ViewMode {
+	switch viewMode {
 	case appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE:
 		infoMap[fileinfo.KeyUserCanWrite] = true
 		infoMap[fileinfo.KeyUserCanRename] = true
@@ -1386,6 +1394,12 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 		}
 	}
 
+	// the document must not leave the app before the new version finished processing
+	if processing {
+		infoMap[fileinfo.KeyDisableExport] = true // only for collabora
+		infoMap[fileinfo.KeyDisablePrint] = true
+	}
+
 	if !isPublicShare && !isAnonymousUser {
 		extraInfo := &fileinfo.UserExtraInfo{
 			Mail: user.GetMail(),
@@ -1398,8 +1412,9 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 		infoMap[fileinfo.KeyUserExtraInfo] = extraInfo
 	}
 
-	// secure view exists to keep the original file from the user, so it gets no download link
-	if wopiContext.ViewOnlyToken == "" {
+	// secure view exists to keep the original file from the user, so it gets no download link,
+	// neither does a file in processing
+	if wopiContext.ViewOnlyToken == "" && !processing {
 		if du, err := f.createFileDownloadURL(wopiContext, collaborationURL); err == nil {
 			infoMap[fileinfo.KeyDownloadURL] = du
 		} else {
