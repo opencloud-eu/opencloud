@@ -1375,6 +1375,25 @@ var _ = Describe("ocdav", func() {
 				client.AssertNumberOfCalls(GinkgoT(), "InitiateFileDownload", 1)
 			})
 		})
+
+		Describe("GET of a file in processing", func() {
+			BeforeEach(func() {
+				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
+				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+				mockPathStat("./file", status.NewOK(ctx), info)
+
+				rr = httptest.NewRecorder()
+				req, err = http.NewRequest(http.MethodGet, basePath+"/file", nil)
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+			})
+
+			It("answers 425 until processing finished", func() {
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				client.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+			})
+		})
 	})
 
 	Context("at the /dav/avatars endpoint", func() {
@@ -1398,10 +1417,18 @@ var _ = Describe("ocdav", func() {
 		})
 
 		Describe("GET of an earlier version", func() {
-			var downloadSvr *httptest.Server
+			var (
+				downloadStatus int
+				downloadSvr    *httptest.Server
+			)
 
 			BeforeEach(func() {
+				downloadStatus = http.StatusOK
 				downloadSvr = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if downloadStatus != http.StatusOK {
+						w.WriteHeader(downloadStatus)
+						return
+					}
 					_, _ = w.Write([]byte("earlier version"))
 				}))
 
@@ -1431,6 +1458,14 @@ var _ = Describe("ocdav", func() {
 				handler.Handler().ServeHTTP(rr, req)
 				Expect(rr).To(HaveHTTPStatus(http.StatusOK))
 				Expect(rr.Body.String()).To(Equal("earlier version"))
+			})
+
+			It("answers 425 while the upload of the version itself is in processing", func() {
+				// the storage refuses a version whose upload is still in processing
+				downloadStatus = http.StatusTooEarly
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				Expect(rr.Body.String()).To(BeEmpty())
 			})
 
 			It("is not served below the version while the current version is in processing", func() {
