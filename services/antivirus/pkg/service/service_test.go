@@ -205,6 +205,64 @@ func TestRunScansTheQueuedFiles(t *testing.T) {
 	assert.Equal(t, events.PPOutcomeContinue, ev.Outcome)
 }
 
+// earlierVersion is an instance of an earlier version. It subscribed with a
+// durable push consumer, which acknowledged a request once its worker took it.
+type earlierVersion struct {
+	t       *testing.T
+	conn    *nats.Conn
+	js      nats.JetStreamContext
+	worker  chan *nats.Msg
+	stopped chan struct{}
+	taken   uint64
+}
+
+func startEarlierVersion(t *testing.T, endpoint string) *earlierVersion {
+	t.Helper()
+	conn, err := nats.Connect(endpoint)
+	require.NoError(t, err)
+	js, err := conn.JetStream()
+	require.NoError(t, err)
+	v := &earlierVersion{t: t, conn: conn, js: js, worker: make(chan *nats.Msg), stopped: make(chan struct{})}
+	_, err = js.QueueSubscribe(events.MainQueueName, legacyConsumerName, func(msg *nats.Msg) {
+		select {
+		case v.worker <- msg:
+		case <-v.stopped:
+		}
+	}, nats.Durable(legacyConsumerName), nats.DeliverNew(), nats.AckExplicit())
+	require.NoError(t, err)
+	t.Cleanup(v.stop)
+	return v
+}
+
+// take lets the worker take the next request and waits until it is
+// acknowledged.
+func (v *earlierVersion) take() {
+	v.t.Helper()
+	select {
+	case <-v.worker:
+	case <-time.After(10 * time.Second):
+		v.t.Fatal("the earlier version received no request")
+	}
+	v.taken++
+	require.Eventually(v.t, func() bool {
+		info, err := v.js.ConsumerInfo(events.MainQueueName, legacyConsumerName)
+		return err == nil && info.AckFloor.Consumer == v.taken
+	}, 10*time.Second, 10*time.Millisecond, "the earlier version acknowledged the request its worker took")
+}
+
+// stop stops the instance. The requests its worker didn't take stay
+// unacknowledged.
+func (v *earlierVersion) stop() {
+	select {
+	case <-v.stopped:
+	default:
+		// closing the connection first, so that the waiting requests aren't
+		// acknowledged when their callbacks return
+		v.conn.Close()
+		close(v.stopped)
+	}
+}
+
 func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
 	endpoint := startNATS(t)
 	files := fileServer(t)
@@ -212,34 +270,14 @@ func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
 	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
 	require.NoError(t, err)
 
-	// An earlier version subscribed with a durable push consumer, which
-	// acknowledged a request once its worker took it. Its worker takes the
-	// first request, the others still wait when it is stopped.
-	oldConn, err := nats.Connect(endpoint)
-	require.NoError(t, err)
-	oldJS, err := oldConn.JetStream()
-	require.NoError(t, err)
-	worker := make(chan *nats.Msg)
-	stopped := make(chan struct{})
-	_, err = oldJS.QueueSubscribe(events.MainQueueName, legacyConsumerName, func(msg *nats.Msg) {
-		select {
-		case worker <- msg:
-		case <-stopped:
-		}
-	}, nats.Durable(legacyConsumerName), nats.DeliverNew(), nats.AckExplicit())
-	require.NoError(t, err)
+	// the worker of the earlier version takes the first request, the others
+	// still wait when it is stopped
+	old := startEarlierVersion(t, endpoint)
 	for _, id := range []string{"taken", "waiting-1", "waiting-2"} {
 		require.NoError(t, events.Publish(t.Context(), bus, scanRequest(id, files.URL)))
 	}
-	<-worker
-	require.Eventually(t, func() bool {
-		info, err := oldJS.ConsumerInfo(events.MainQueueName, legacyConsumerName)
-		return err == nil && info.AckFloor.Stream == 1
-	}, 10*time.Second, 10*time.Millisecond, "the earlier version acknowledged the request its worker took")
-	// closing the connection first, so that the waiting requests aren't
-	// acknowledged when their callbacks return
-	oldConn.Close()
-	close(stopped)
+	old.take()
+	old.stop()
 
 	finished, err := events.Consume(bus, "antivirus-test", events.PostprocessingStepFinished{})
 	require.NoError(t, err)
@@ -251,6 +289,41 @@ func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
 	select {
 	case body := <-scanner.scanned:
 		t.Fatalf("%s was scanned, although an earlier version took it", body)
+	case <-time.After(time.Second):
+	}
+}
+
+func TestRunDoesNotScanAgainWhatAnEarlierVersionScannedAfterADowngrade(t *testing.T) {
+	endpoint := startNATS(t)
+	files := fileServer(t)
+	js := jetStream(t, endpoint)
+	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
+	require.NoError(t, err)
+
+	av, scanner := newTestService(t, endpoint)
+	done := make(chan error, 1)
+	go func() { done <- av.Run() }()
+	waitForConsumer(t, js, consumerName)
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("before", files.URL)))
+	assert.Equal(t, "/before", waitScanned(t, scanner))
+	av.Close()
+	require.NoError(t, <-done)
+
+	// after the downgrade, the earlier version scans the first requests
+	old := startEarlierVersion(t, endpoint)
+	for _, id := range []string{"downgraded-1", "downgraded-2", "waiting"} {
+		require.NoError(t, events.Publish(t.Context(), bus, scanRequest(id, files.URL)))
+	}
+	old.take()
+	old.take()
+	old.stop()
+
+	scanner = startService(t, endpoint)
+	assert.Equal(t, "/waiting", waitScanned(t, scanner))
+	waitForLegacyConsumerDeleted(t, js)
+	select {
+	case body := <-scanner.scanned:
+		t.Fatalf("%s was scanned again, although the earlier version scanned it", body)
 	case <-time.After(time.Second):
 	}
 }

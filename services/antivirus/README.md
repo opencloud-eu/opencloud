@@ -107,8 +107,12 @@ instances took during the upgrade can be scanned a second time. If the consumer
 can't be deleted, e.g. because the NATS user may not delete consumers, the
 service doesn't start, delete it with `nats consumer rm main-queue antivirus`.
 
-After a downgrade, the scans still waiting in the queue stay in postprocessing,
-resume them with `opencloud postprocessing resume -s virusscan`.
+After a downgrade, the scans still waiting in the queue and the uploads between
+stopping this version and starting the earlier one stay in postprocessing,
+resume them with `opencloud postprocessing resume -s virusscan`. When the
+service is upgraded again, it creates the `antivirus-pull` consumer again where
+the `antivirus` consumer stopped, so the files the earlier version scanned in
+the meantime aren't scanned a second time.
 
 ### Infected File Handling
 

@@ -211,21 +211,17 @@ func (av Antivirus) Run() error {
 }
 
 // scanRequestConsumer returns the consumer of the scan requests in the main
-// event queue. A new one starts where the consumer of earlier versions stopped
+// event queue. It starts where the consumer of earlier versions stopped
 // handing requests to its workers, so that the requests waiting for an earlier
 // version are scanned too.
 func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetstream.Consumer, error) {
-	c, err := mainQueue.Consumer(ctx, consumerName)
-	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
-		return c, err
-	}
-
 	cfg := jetstream.ConsumerConfig{
 		Durable:       consumerName,
 		Description:   "Virus scan requests for the antivirus service",
 		DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 	}
+	var legacyFloor uint64
 	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)
 	switch {
 	case err == nil:
@@ -233,8 +229,26 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		// every request up to the ack floor was handed to a worker. Requests
 		// acknowledged after the ack floor by another instance are scanned a
 		// second time.
+		legacyFloor = legacy.CachedInfo().AckFloor.Stream
 		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
-		cfg.OptStartSeq = legacy.CachedInfo().AckFloor.Stream + 1
+		cfg.OptStartSeq = legacyFloor + 1
+	case !errors.Is(err, jetstream.ErrConsumerNotFound):
+		return nil, err
+	}
+
+	c, err := mainQueue.Consumer(ctx, consumerName)
+	switch {
+	case err == nil && c.CachedInfo().AckFloor.Stream >= legacyFloor:
+		return c, nil
+	case err == nil:
+		// Instances of an earlier version scanned requests the consumer
+		// didn't take yet, after a downgrade or while their consumer couldn't
+		// be deleted. NATS can't move an existing consumer, so it is created
+		// again where they stopped. The other instances of this version can't
+		// read the requests anymore then and are restarted.
+		if err := mainQueue.DeleteConsumer(ctx, consumerName); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return nil, err
+		}
 	case !errors.Is(err, jetstream.ErrConsumerNotFound):
 		return nil, err
 	}
