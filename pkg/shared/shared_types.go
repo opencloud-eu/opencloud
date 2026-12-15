@@ -80,10 +80,10 @@ type Cache struct {
 
 // Registry defines the configuration of the service registry
 type Registry struct {
-	Type         string   `yaml:"type" env:"MICRO_REGISTRY" desc:"The type of the service registry. Supported values are 'nats-js-kv' and 'memory'. 'memory' only works when all services run in the same process." introductionVersion:"1.0.0"`
-	Addresses    []string `yaml:"addresses" env:"MICRO_REGISTRY_ADDRESS" desc:"The NATS addresses the service registry connects to, comma separated when set via the environment variable. This is configured separately from the events endpoint and has to be set on every service that does not run in the same process as the nats service. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"1.0.0"`
-	AuthUsername string   `yaml:"auth_username" env:"MICRO_REGISTRY_AUTH_USERNAME" desc:"The username to authenticate with NATS. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"1.0.0"`
-	AuthPassword string   `mask:"password" yaml:"auth_password" env:"MICRO_REGISTRY_AUTH_PASSWORD" desc:"The password to authenticate with NATS. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"1.0.0"`
+	Type         string   `yaml:"type" env:"MICRO_REGISTRY" desc:"The type of the service registry. Supported values are 'nats-js-kv' and 'memory'. 'memory' only works when all services run in the same process." introductionVersion:"%%NEXT%%"`
+	Addresses    []string `yaml:"addresses" env:"MICRO_REGISTRY_ADDRESS" desc:"The NATS addresses the service registry connects to, comma separated when set via the environment variable. This is configured separately from the events endpoint and has to be set on every service that does not run in the same process as the nats service. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"%%NEXT%%"`
+	AuthUsername string   `yaml:"auth_username" env:"MICRO_REGISTRY_AUTH_USERNAME" desc:"The username to authenticate with NATS. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"%%NEXT%%"`
+	AuthPassword string   `mask:"password" yaml:"auth_password" env:"MICRO_REGISTRY_AUTH_PASSWORD" desc:"The password to authenticate with NATS. Only applies when the registry type is 'nats-js-kv'." introductionVersion:"%%NEXT%%"`
 }
 
 // Commons holds configuration that are common to all extensions. Each extension can then decide whether
