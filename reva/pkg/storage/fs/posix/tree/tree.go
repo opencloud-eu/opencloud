@@ -563,7 +563,8 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	}
 	locked = false
 	if err := unlock(); err != nil {
-		return errors.Wrap(err, "posixfs: could not unlock the moved node")
+		// log error but continue anyway. The move itself was successful
+		t.log.Error().Err(err).Str("path", newNode.InternalPath()).Msg("could not unlock the moved node")
 	}
 
 	subspan.End()
