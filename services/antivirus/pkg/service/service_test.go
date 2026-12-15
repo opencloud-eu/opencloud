@@ -207,7 +207,8 @@ func TestRunScansTheQueuedFiles(t *testing.T) {
 }
 
 // earlierVersion is an instance of an earlier version. It subscribed with a
-// durable push consumer, which acknowledged a request once its worker took it.
+// durable push consumer, and acknowledged a request when the event dispatcher
+// of reva took it.
 type earlierVersion struct {
 	t       *testing.T
 	conn    *nats.Conn
@@ -235,7 +236,7 @@ func startEarlierVersion(t *testing.T, endpoint string) *earlierVersion {
 	return v
 }
 
-// take lets the worker take the next request and waits until it is
+// take lets the event dispatcher take the next request and waits until it is
 // acknowledged.
 func (v *earlierVersion) take() {
 	v.t.Helper()

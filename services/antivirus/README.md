@@ -57,7 +57,8 @@ The number of concurrent scans can be increased by setting `ANTIVIRUS_WORKERS`. 
 A user who uploads thousands of files must not hold back a colleague who saves a
 single document. The antivirus service therefore queues the scans in two lanes,
 and its workers take a scan from the low-priority lane when the high-priority
-lane is empty, and every tenth scan while both lanes have scans waiting.
+lane is empty. While both lanes have scans waiting, every tenth scan the workers
+that take low-priority scans start is a low-priority one.
 
 Every user can have `ANTIVIRUS_PRIORITY_MAX_OUTSTANDING_JOBS` scans (10 by
 default) queued or running in the high-priority lane. The further scans of the
@@ -77,9 +78,9 @@ large files in the high-priority lane.
 
 The scans in the low-priority lane are done in the order of their upload. While
 other users keep the high-priority lane busy, the low-priority lane gets every
-tenth scan, so bulk uploads are scanned more slowly, but they are scanned. A
-queued scan stays in the queue until it is done, it doesn't expire. A running
-scan is not interrupted.
+tenth scan the workers that take low-priority scans start, so bulk uploads are
+scanned more slowly, but they are scanned. A queued scan stays in the queue
+until it is done, it doesn't expire. A running scan is not interrupted.
 
 `ANTIVIRUS_HIGH_PRIORITY_RESERVED_WORKERS` workers (1 by default) never take a
 scan from the low-priority lane, so a high-priority scan doesn't wait for a long
@@ -101,15 +102,29 @@ scans that waited in the stream with
 `opencloud_antivirus_scans_queued_total`, `opencloud_antivirus_scans_waiting`
 and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
 
+The NATS user of the service needs the permissions to create and update the
+`antivirus-queue` stream and its consumers, to create and delete consumers of
+the `main-queue` stream, and to publish to `antivirus.queue.>`.
+
 Earlier versions read the scan requests with the `antivirus` consumer, the new
-version uses the `antivirus-pull` consumer. When it creates it, it starts where
-the `antivirus` consumer stopped handing scan requests to its workers, so the
-scan requests that were waiting for an earlier version are scanned too. Then it
-deletes the `antivirus` consumer, and instances of an earlier version that
-still run during an upgrade stop receiving scan requests. A few files these
-instances took during the upgrade can be scanned a second time. If the consumer
-can't be deleted, e.g. because the NATS user may not delete consumers, the
-service doesn't start, delete it with `nats consumer rm main-queue antivirus`.
+version uses the `antivirus-pull` consumer. When it creates it, it starts after
+the scan requests the `antivirus` consumer acknowledged, so the scan requests
+that were waiting for an earlier version are scanned too. Earlier versions
+acknowledged a scan request when they took it from NATS, before a worker was
+free to scan it. Up to one such request per instance of an earlier version, and
+the scans that were cut off when the instances were stopped, stay in
+postprocessing, resume them with `opencloud postprocessing resume -s virusscan`
+after the upgrade.
+
+Then the service deletes the `antivirus` consumer, and instances of an earlier
+version that still run during an upgrade stop receiving scan requests. They
+still scan the requests they received already, up to about 1000, so the files
+these instances took during the upgrade can be scanned a second time. If the
+consumer can't be deleted, e.g. because the NATS user may not delete consumers,
+the service doesn't start, delete it with
+`nats consumer rm main-queue antivirus`. An instance of an earlier version that
+is started after the upgrade creates the `antivirus` consumer again, and every
+file is scanned a second time while it runs.
 
 After a downgrade, the scans still waiting in the queue and the uploads between
 stopping this version and starting the earlier one stay in postprocessing,

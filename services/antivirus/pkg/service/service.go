@@ -229,9 +229,9 @@ func (av Antivirus) Run() error {
 }
 
 // scanRequestConsumer returns the consumer of the scan requests in the main
-// event queue. It starts where the consumer of earlier versions stopped
-// handing requests to its workers, so that the requests waiting for an earlier
-// version are scanned too.
+// event queue. It starts after the requests the consumer of earlier versions
+// acknowledged, so that the requests waiting for an earlier version are
+// scanned too.
 func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetstream.Consumer, error) {
 	cfg := jetstream.ConsumerConfig{
 		Durable:       consumerName,
@@ -244,8 +244,10 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)
 	switch {
 	case err == nil:
-		// Earlier versions acknowledged a request when a worker took it, so
-		// every request up to the ack floor was handed to a worker. Requests
+		// Earlier versions acknowledged a request when the event dispatcher
+		// of reva took it, before a worker was free to scan it. The request
+		// the dispatcher of a stopped instance held and the scans cut off by
+		// the stop stay in postprocessing until they are resumed. Requests
 		// acknowledged after the ack floor by another instance are scanned a
 		// second time.
 		legacyFloor = legacy.CachedInfo().AckFloor.Stream

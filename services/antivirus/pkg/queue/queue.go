@@ -4,10 +4,11 @@
 // The scan requests wait in a JetStream work queue with two lanes. Every user
 // can have a few scans queued or running in the high-priority lane, further
 // scans of the user and scans that read a lot of data wait in the low-priority
-// lane. Workers take a scan from the low lane when the high lane is empty, and
-// every tenth scan while both lanes are busy, so that the low lane isn't
-// starved. A bulk upload therefore holds back the scans of another user by at
-// most the few scans it has in the high lane.
+// lane. Workers take a scan from the low lane when the high lane is empty.
+// While both lanes are busy, every tenth scan the workers that take low lane
+// scans start is from the low lane, so that it isn't starved. A bulk upload
+// therefore holds back the scans of another user by at most the few scans it
+// has in the high lane.
 //
 // The user is part of the subject of every queued scan, so the number of scans
 // a user has in the high lane is what JetStream reports for its subject. A

@@ -38,7 +38,7 @@ type Config struct {
 
 	InfectedFileHandling string `yaml:"infected-file-handling" env:"ANTIVIRUS_INFECTED_FILE_HANDLING" desc:"Defines the behaviour when a virus has been found. Supported options are: 'delete', 'continue' and 'abort '. Delete will delete the file. Continue will mark the file as infected but continues further processing. Abort will keep the file in the uploads folder for further admin inspection and will not move it to its final destination." introductionVersion:"1.0.0"`
 	Events               Events
-	Workers              int `yaml:"workers" env:"ANTIVIRUS_WORKERS" desc:"The number of concurrent go routines that fetch events from the event queue." introductionVersion:"1.0.0"`
+	Workers              int `yaml:"workers" env:"ANTIVIRUS_WORKERS" desc:"The number of files the service scans concurrently. Every concurrent scan needs memory for the data it scans." introductionVersion:"1.0.0"`
 
 	PriorityEnabled             bool   `yaml:"priority-enabled" env:"ANTIVIRUS_PRIORITY_ENABLED" desc:"Scan the files of users with few pending scans before the files of bulk uploaders. If set to false, the files are scanned in the order of their upload." introductionVersion:"%%NEXT%%"`
 	PriorityMaxOutstandingJobs  int    `yaml:"priority-max-outstanding-jobs" env:"ANTIVIRUS_PRIORITY_MAX_OUTSTANDING_JOBS" desc:"The number of scans a user can have queued or running in the high-priority lane. The further scans of the user wait behind the scans of the other users until some of these are finished. Must be at least 1." introductionVersion:"%%NEXT%%"`
