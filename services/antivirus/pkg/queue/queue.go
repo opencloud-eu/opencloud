@@ -62,6 +62,8 @@ const (
 	// every lowLaneInterval-th scan from the low lane, if a scan waits there.
 	lowLaneInterval = 10
 	retryDelay      = time.Second
+	// maxRetryDelay is the longest delay before a failed scan is retried.
+	maxRetryDelay   = time.Minute
 	backlogInterval = 5 * time.Second
 )
 
@@ -81,7 +83,10 @@ type Job struct {
 	Event       events.StartPostprocessingStep `json:"event"`
 }
 
-// Handler scans a job. When it returns an error, the job is retried.
+// Handler scans a job. When it returns an error, the job is retried, after a
+// delay that grows with every failed attempt. An error that wraps
+// nats.ErrConnectionClosed also stops the workers and Run returns it, as the
+// handler can't recover from it.
 type Handler func(ctx context.Context, job Job) error
 
 // Options configures a Queue.
@@ -165,7 +170,8 @@ func (q *Queue) Enqueue(ctx context.Context, job Job, scanSize uint64) (Priority
 // done, and returns after the started scans are finished. The first reserved
 // workers only take high-priority scans, at least one worker also takes
 // low-priority scans. When the queue can't be used anymore, the workers stop
-// and Run returns an error that wraps ErrUnavailable.
+// and Run returns an error that wraps ErrUnavailable, and when the handler
+// returns an error it can't recover from, Run returns that one.
 func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) error {
 	reserved = min(reserved, workers-1)
 
@@ -192,7 +198,9 @@ func (q *Queue) Run(ctx context.Context, workers, reserved int, handle Handler) 
 				}
 				// a started scan is finished even when the service stops, a
 				// repeated scan would be more expensive
-				q.process(context.WithoutCancel(ctx), msg, p, handle)
+				if err := q.process(context.WithoutCancel(ctx), msg, p, handle); err != nil {
+					return err
+				}
 			}
 			return nil
 		})
@@ -299,17 +307,21 @@ func (q *Queue) next(ctx context.Context, highOnly bool) (jetstream.Msg, Priorit
 	}
 }
 
-func (q *Queue) process(ctx context.Context, msg jetstream.Msg, p Priority, handle Handler) {
+// process scans the job of the message. It returns the error of the handler
+// if the handler can't recover from it.
+func (q *Queue) process(ctx context.Context, msg jetstream.Msg, p Priority, handle Handler) error {
 	var job Job
 	if err := json.Unmarshal(msg.Data(), &job); err != nil {
 		q.log.Error().Err(err).Str("subject", msg.Subject()).Msg("dropping a malformed scan job")
 		if err := msg.Term(); err != nil {
 			q.log.Error().Err(err).Msg("cannot drop the malformed scan job")
 		}
-		return
+		return nil
 	}
+	var attempt uint64
 	if md, err := msg.Metadata(); err == nil {
 		q.metrics.ScanWait.WithLabelValues(string(p)).Observe(time.Since(md.Timestamp).Seconds())
+		attempt = md.NumDelivered
 	}
 
 	stop := keepAlive(msg, q.opts.AckWait/heartbeatsPerAckWait, q.log)
@@ -317,16 +329,32 @@ func (q *Queue) process(ctx context.Context, msg jetstream.Msg, p Priority, hand
 	stop()
 
 	if err != nil {
-		q.log.Error().Err(err).Str("jobID", job.ID).Msg("the scan failed and is retried")
-		if err := msg.NakWithDelay(retryDelay); err != nil {
+		q.log.Error().Err(err).Str("jobID", job.ID).Uint64("attempt", attempt).Msg("the scan failed and is retried")
+		if err := msg.NakWithDelay(retryAfter(attempt)); err != nil {
 			q.log.Error().Err(err).Str("jobID", job.ID).Msg("cannot release the failed scan")
 		}
-		return
+		if errors.Is(err, nats.ErrConnectionClosed) {
+			return fmt.Errorf("the scan of job %s failed: %w", job.ID, err)
+		}
+		return nil
 	}
 	if err := msg.Ack(); err != nil {
 		// NATS hands the scan to a worker again when the lease runs out
 		q.log.Error().Err(err).Str("jobID", job.ID).Msg("cannot acknowledge the finished scan")
 	}
+	return nil
+}
+
+// retryAfter returns the delay before a scan is retried that failed in the
+// given attempt. It doubles with every attempt up to maxRetryDelay, so that a
+// scan that keeps failing, e.g. because its outcome can't be published, isn't
+// repeated every second.
+func retryAfter(attempt uint64) time.Duration {
+	delay := retryDelay
+	for i := uint64(1); i < attempt && delay < maxRetryDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, maxRetryDelay)
 }
 
 func (q *Queue) reportBacklog(ctx context.Context) {

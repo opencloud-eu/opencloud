@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/reva/v3/pkg/bytesize"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
@@ -468,6 +469,11 @@ func (av Antivirus) publish(ctx context.Context, s events.Publisher, ev events.P
 			return nil
 		}
 		av.log.Error().Err(err).Str("uploadid", ev.UploadID).Str("filename", ev.Filename).Int("attempt", attempt+1).Msg("cannot publish events")
+		if errors.Is(err, nats.ErrConnectionClosed) {
+			// a closed connection doesn't come back, the service has to be
+			// restarted
+			break
+		}
 	}
 	return fmt.Errorf("cannot publish events: %w", err)
 }

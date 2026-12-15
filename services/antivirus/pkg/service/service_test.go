@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -506,6 +507,24 @@ func TestProcessJobRetriesThePublishWithoutScanningAgain(t *testing.T) {
 	assert.Equal(t, 2, pub.attempts)
 	require.Len(t, pub.published, 1)
 	assert.Equal(t, "upload", pub.published[0].(events.PostprocessingStepFinished).UploadID)
+}
+
+// closedPublisher fails like a publisher whose connection is closed for good.
+type closedPublisher struct {
+	attempts int
+}
+
+func (p *closedPublisher) Publish(string, any, ...microevents.PublishOption) error {
+	p.attempts++
+	return fmt.Errorf("Error publishing message to topic: %w", nats.ErrConnectionClosed)
+}
+
+func TestPublishGivesUpWhenTheConnectionIsClosed(t *testing.T) {
+	av := Antivirus{log: log.NopLogger()}
+	pub := &closedPublisher{}
+	err := av.publish(t.Context(), pub, events.PostprocessingStepFinished{UploadID: "upload"})
+	assert.ErrorIs(t, err, nats.ErrConnectionClosed, "the queue stops the service, which is restarted with a new connection")
+	assert.Equal(t, 1, pub.attempts, "the connection doesn't come back")
 }
 
 func TestScanSize(t *testing.T) {

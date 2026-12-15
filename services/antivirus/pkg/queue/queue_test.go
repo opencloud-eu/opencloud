@@ -3,6 +3,8 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"sync"
@@ -313,6 +315,57 @@ func TestFailedScanIsRetried(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, 2, attempts)
+}
+
+func TestScanThatKeepsFailingIsRetriedLessOften(t *testing.T) {
+	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 10})
+	var mu sync.Mutex
+	var attempts []time.Time
+	run(t, q, 1, 0, func(context.Context, Job) error {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts = append(attempts, time.Now())
+		if len(attempts) < 3 {
+			return errors.New("cannot publish the outcome")
+		}
+		return nil
+	})
+
+	enqueue(t, q, scanJob("job", "u"), 1)
+	require.Eventually(t, func() bool { return queuedMessages(t, q) == 0 }, 10*time.Second, 10*time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, attempts, 3)
+	assert.GreaterOrEqual(t, attempts[2].Sub(attempts[1]), 2*retryDelay-100*time.Millisecond,
+		"the second retry waits longer than the first one")
+}
+
+func TestRetryAfter(t *testing.T) {
+	assert.Equal(t, retryDelay, retryAfter(0))
+	assert.Equal(t, retryDelay, retryAfter(1))
+	assert.Equal(t, 2*retryDelay, retryAfter(2))
+	assert.Equal(t, 4*retryDelay, retryAfter(3))
+	assert.Equal(t, maxRetryDelay, retryAfter(10))
+	assert.Equal(t, maxRetryDelay, retryAfter(math.MaxUint64))
+}
+
+func TestRunFailsWhenTheHandlerCannotRecover(t *testing.T) {
+	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 10})
+	enqueue(t, q, scanJob("job", "u"), 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- q.Run(t.Context(), 2, 0, func(context.Context, Job) error {
+			return fmt.Errorf("cannot publish events: %w", nats.ErrConnectionClosed)
+		})
+	}()
+
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, nats.ErrConnectionClosed, "the service is restarted with a new connection")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the workers kept running")
+	}
+	assert.Equal(t, uint64(1), queuedMessages(t, q), "the scan is retried")
 }
 
 func TestLongScanKeepsItsLease(t *testing.T) {
