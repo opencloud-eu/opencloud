@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/url"
 	"slices"
 	"strconv"
@@ -80,7 +81,7 @@ func InterfaceToValue(x any) (Value, error) {
 		if interned := InternedIntNumberTermFromString(string(x)); interned != nil {
 			return interned.Value, nil
 		}
-		return Number(x), nil
+		return NumberChecked(string(x))
 	case int:
 		return InternedValueOr(x, newIntNumberValue), nil
 	case int64:
@@ -836,6 +837,69 @@ func newInt64NumberValue(i int64) Value {
 
 func newUint64NumberValue(u uint64) Value {
 	return Number(strconv.FormatUint(u, 10))
+}
+
+// maxNumberExp is the limit on the binary exponent of a number. It is arbitrary.
+const maxNumberExp = 1e5
+
+var (
+	errInvalidFloat = errors.New("invalid float")
+	errNumberTooBig = errors.New("number too big")
+)
+
+// validateNumber checks that s is a number that can be handled when evaluating: parsed as a
+// big.Float, and with an exponent small enough to not cause non-linear cost of String() on
+// big.Float: https://github.com/golang/go/issues/11068
+func validateNumber(s string) error {
+	f, ok := new(big.Float).SetString(s)
+	if !ok {
+		return errInvalidFloat
+	}
+
+	// n == sign * mantissa * 2^exp
+	// 0.5 <= mantissa < 1.0
+	exp := f.MantExp(nil)
+	if exp > maxNumberExp || exp < -maxNumberExp || f.IsInf() { // +/- inf, exp is 0
+		return errNumberTooBig
+	}
+
+	return nil
+}
+
+// NumberChecked returns s as a Number, or an error if it is not a number that can be handled
+// when evaluating, like one with an out-of-range exponent.
+func NumberChecked(s string) (Number, error) {
+	// Only the exponent forms can be out of range. Kept inlinable: this runs for every
+	// non-interned JSON number.
+	for i := range len(s) {
+		if s[i]|0x20 == 'e' { // 'e' or 'E'
+			return Number(s), checkExponent(s, i)
+		}
+	}
+	return Number(s), nil
+}
+
+// NumberInRange reports whether s is within the magnitude bound enforced by
+// NumberChecked. Invalid numbers are reported as in range.
+func NumberInRange(s string) bool {
+	return validateNumber(s) != errNumberTooBig
+}
+
+func checkExponent(s string, i int) error {
+	if !smallExponent(s, i) {
+		if err := validateNumber(s); err != nil {
+			return fmt.Errorf("invalid number: %w", err)
+		}
+	}
+	return nil
+}
+
+// smallExponent reports whether the number s, with its exponent marker at i, is certainly
+// below 2^maxNumberExp: a decimal digit takes at most 4 bits, and the digits are counted
+// with the exponent, so that leading zeros and a long mantissa are covered too.
+func smallExponent(s string, i int) bool {
+	exp, err := strconv.Atoi(s[i+1:])
+	return err == nil && i+max(exp, -exp) <= maxNumberExp/4
 }
 
 func floatNumber(f float64) Number {
@@ -1729,12 +1793,15 @@ func newset(n int) *set {
 	}
 }
 
+// internedEmptySet is the shared empty set handed out by set operations that
+// produce an empty result. We keep it as a concrete *set type so that mutation
+// guards can do a direct pointer compare, without having to do interface
+// unboxing first.
+var internedEmptySet = newset(0)
+
 // SetTerm returns a new Term representing a set containing terms t.
 func SetTerm(t ...*Term) *Term {
-	set := NewSet(t...)
-	return &Term{
-		Value: set,
-	}
+	return &Term{Value: NewSet(t...)}
 }
 
 type set struct {
@@ -1766,7 +1833,7 @@ func (s *set) Copy() Set {
 		i := 0
 		for hash, elem := range s.elems {
 			buf[i] = *elem
-			deepCopyTermValue(&buf[i])
+			buf[i].Value = CopyValue(buf[i].Value)
 			cpy.elems[hash] = &buf[i]
 			cpy.keys[i] = &buf[i]
 			i++
@@ -1820,8 +1887,8 @@ func (s *set) Find(path Ref) (Value, error) {
 }
 
 // Diff returns elements in s that are not in other.
-// A returned empty set will be an interned representation that
-// should not be modified without copying.
+// A returned empty set may be the shared interned empty set. Callers that need
+// to mutate the result must copy it first, since mutating the singleton panics.
 func (s *set) Diff(other Set) Set {
 	if s.Compare(other) == 0 {
 		return InternedEmptySetValue.(Set)
@@ -1876,6 +1943,12 @@ func (s *set) Union(other Set) Set {
 
 // Add updates s to include t.
 func (s *set) Add(t *Term) {
+	// Add is the only entry point that mutates an already-built set, so we
+	// guard it here rather than in insert. Mutating the shared interned empty
+	// set would corrupt a value shared across evaluations, so we reject it.
+	if s == internedEmptySet {
+		panic("ast: attempt to mutate the shared interned set")
+	}
 	s.insert(t, true)
 }
 
@@ -1946,6 +2019,9 @@ func (s *set) Slice() []*Term {
 
 // NOTE(philipc): We assume a many-readers, single-writer model here.
 // This method should NOT be used concurrently, or else we risk data races.
+// insert adds x to s. It runs on the hot set-construction path and does not
+// guard against mutating the shared interned empty set. Callers that extend a
+// set which may be shared must go through Add, which enforces that invariant.
 func (s *set) insert(x *Term, resetSortGuard bool) {
 	hash := x.Hash()
 	insertHash := hash
@@ -2073,7 +2149,7 @@ func ObjectTerm(o ...[2]*Term) *Term {
 }
 
 func LazyObject(blob map[string]any) Object {
-	return &lazyObj{native: blob, cache: map[string]Value{}}
+	return &lazyObj{native: blob}
 }
 
 type lazyObj struct {
@@ -2088,7 +2164,7 @@ func (lob *lazyObj) force() Object {
 		// NOTE(jf): a possible performance improvement here would be to check how many
 		// entries have been realized to AST in the cache, and if some threshold compared to the
 		// total number of keys is exceeded, realize the remaining entries and set l.strict to l.cache.
-		lob.cache = map[string]Value{} // We don't need the cache anymore; drop it to free up memory.
+		lob.cache = nil // We don't need the cache anymore; drop it to free up memory.
 	}
 	return lob.strict
 }
@@ -2173,6 +2249,9 @@ func (lob *lazyObj) Get(k *Term) *Term {
 			default:
 				converted = MustInterfaceToValue(val)
 			}
+			if lob.cache == nil {
+				lob.cache = map[string]Value{}
+			}
 			lob.cache[string(s)] = converted
 			return NewTerm(converted)
 		}
@@ -2228,6 +2307,11 @@ func (lob *lazyObj) Find(path Ref) (Value, error) {
 			return v.Find(path[1:])
 		}
 
+		// don't convert what doesn't exist
+		if _, found, ok := lob.nativeAt(path); ok && !found {
+			return nil, errFindNotFound
+		}
+
 		if v, ok := lob.native[string(p0)]; ok {
 			var converted Value
 			switch v := v.(type) {
@@ -2236,11 +2320,65 @@ func (lob *lazyObj) Find(path Ref) (Value, error) {
 			default:
 				converted = MustInterfaceToValue(v)
 			}
+			if lob.cache == nil {
+				lob.cache = map[string]Value{}
+			}
 			lob.cache[string(p0)] = converted
 			return converted.Find(path[1:])
 		}
 	}
 	return nil, errFindNotFound
+}
+
+// nativeAt returns what lob holds at path without converting any of it, for a
+// caller that only asks what is there. ok is false where the path runs through
+// something already converted, or other than an object, which Find answers for.
+func (lob *lazyObj) nativeAt(path Ref) (v any, found, ok bool) {
+	cur := lob
+	for j, t := range path {
+		if cur.strict != nil {
+			return nil, false, false
+		}
+		s, isStr := t.Value.(String)
+		if !isStr {
+			return nil, false, true
+		}
+		if conv, cached := cur.cache[string(s)]; cached {
+			sub, isLazy := conv.(*lazyObj)
+			if !isLazy {
+				return nil, false, false
+			}
+			cur = sub
+			continue
+		}
+		nv, exists := cur.native[string(s)]
+		if !exists {
+			return nil, false, true
+		}
+		return nativeAt(nv, path[j+1:])
+	}
+	if cur.strict != nil {
+		return nil, false, false
+	}
+	return cur.native, true, true
+}
+
+func nativeAt(v any, path Ref) (any, bool, bool) {
+	for _, t := range path {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return nil, false, false
+		}
+		s, isStr := t.Value.(String)
+		if !isStr {
+			return nil, false, true
+		}
+		var exists bool
+		if v, exists = m[string(s)]; !exists {
+			return nil, false, true
+		}
+	}
+	return v, true, true
 }
 
 type object struct {
@@ -2435,9 +2573,9 @@ func (obj *object) Copy() Object {
 
 	for i, srcElem := range obj.keys {
 		keys[i] = *srcElem.key
-		deepCopyTermValue(&keys[i])
+		keys[i].Value = CopyValue(keys[i].Value)
 		vals[i] = *srcElem.value
-		deepCopyTermValue(&vals[i])
+		vals[i].Value = CopyValue(vals[i].Value)
 
 		elems[i] = objectElem{key: &keys[i], value: &vals[i]}
 		cpy.keys[i] = &elems[i]
@@ -2468,11 +2606,11 @@ func (obj *object) Diff(other Object) Object {
 // as the last two terms in the triplet (respectively).
 func (obj *object) Intersect(other Object) [][3]*Term {
 	r := [][3]*Term{}
-	obj.Foreach(func(k, v *Term) {
-		if v2 := other.Get(k); v2 != nil {
-			r = append(r, [3]*Term{k, v, v2})
+	for _, node := range obj.sortedKeys() {
+		if v2 := other.Get(node.key); v2 != nil {
+			r = append(r, [3]*Term{node.key, node.value, v2})
 		}
-	})
+	}
 	return r
 }
 
@@ -2586,12 +2724,17 @@ func (obj *object) MergeWith(other Object, conflictResolver func(v1, v2 *Term) (
 		return nil, false
 	}
 
+	// Forcing concrete type here avoids function
+	// literal escaping to heap in Foreach call below.
+	otherImp := objectFromObject(other)
+
 	// Copy in any values from other for keys that don't exist in obj
-	other.Foreach(func(k, v *Term) {
+	otherImp.Foreach(func(k, v *Term) {
 		if v2 := obj.Get(k); v2 == nil {
 			result.insert(k, v, false)
 		}
 	})
+
 	return result, true
 }
 
@@ -2639,8 +2782,8 @@ func (obj *object) insert(k, v *Term, resetSortGuard bool) {
 			curr.value = v
 			obj.elems[hash] = curr
 			obj.hash = 0
-			for ehash := range obj.elems {
-				obj.hash += ehash + obj.elems[ehash].value.Hash()
+			for ehash, elem := range obj.elems {
+				obj.hash += ehash + elem.value.Hash()
 			}
 
 			return
@@ -2696,11 +2839,11 @@ func filterObject(o Value, filter Value) (Value, error) {
 			}
 		}
 		return NewArray(values...), nil
-	case Set:
+	case *set:
 		terms := make([]*Term, 0, v.Len())
 		for _, t := range v.Slice() {
-			if filteredObj.Get(t) != nil {
-				filteredValue, err := filterObject(t.Value, filteredObj.Get(t).Value)
+			if vt := filteredObj.Get(t); vt != nil {
+				filteredValue, err := filterObject(t.Value, vt.Value)
 				if err != nil {
 					return nil, err
 				}
@@ -2749,11 +2892,7 @@ type objectKeysIterator struct {
 }
 
 func newobjectKeysIterator(o *object) ObjectKeysIterator {
-	return &objectKeysIterator{
-		obj:     o,
-		numKeys: o.Len(),
-		index:   0,
-	}
+	return &objectKeysIterator{obj: o, numKeys: o.Len()}
 }
 
 func (oki *objectKeysIterator) Next() (*Term, bool) {
@@ -2764,6 +2903,10 @@ func (oki *objectKeysIterator) Next() (*Term, bool) {
 	return oki.obj.sortedKeys()[oki.index-1].key, true
 }
 
+func (oki *objectKeysIterator) Reset() {
+	oki.obj, oki.numKeys, oki.index = nil, 0, 0
+}
+
 // ArrayComprehension represents an array comprehension as defined in the language.
 type ArrayComprehension struct {
 	Term *Term `json:"term"`
@@ -2772,12 +2915,10 @@ type ArrayComprehension struct {
 
 // ArrayComprehensionTerm creates a new Term with an ArrayComprehension value.
 func ArrayComprehensionTerm(term *Term, body Body) *Term {
-	return &Term{
-		Value: &ArrayComprehension{
-			Term: term,
-			Body: body,
-		},
-	}
+	return &Term{Value: &ArrayComprehension{
+		Term: term,
+		Body: body,
+	}}
 }
 
 // Copy returns a deep copy of ac.
@@ -3027,34 +3168,6 @@ func (c Call) String() string {
 	return util.ByteSliceToString(buf)
 }
 
-// deepCopyTermValue deep copies the Value of term in-place.
-// Scalar values (Null, Boolean, Number, String, Var) are already
-// copied by struct assignment, so only container types need work.
-func deepCopyTermValue(term *Term) {
-	switch v := term.Value.(type) {
-	case Null, Boolean, Number, String, Var:
-		// Already copied by *term = *src struct assignment.
-	case Ref:
-		term.Value = v.Copy()
-	case *Array:
-		term.Value = v.Copy()
-	case Set:
-		term.Value = v.Copy()
-	case *object:
-		term.Value = v.Copy()
-	case *ArrayComprehension:
-		term.Value = v.Copy()
-	case *ObjectComprehension:
-		term.Value = v.Copy()
-	case *SetComprehension:
-		term.Value = v.Copy()
-	case *TemplateString:
-		term.Value = v.Copy()
-	case Call:
-		term.Value = v.Copy()
-	}
-}
-
 func termSliceCopy(a []*Term) []*Term {
 	n := len(a)
 	if n == 0 {
@@ -3064,8 +3177,8 @@ func termSliceCopy(a []*Term) []*Term {
 	// instead of N+1) using the same pattern as util.NewPtrSlice.
 	cpy := util.NewPtrSlice[Term](n)
 	for i := range n {
-		*cpy[i] = *a[i]           // copy Term struct (Value + Location)
-		deepCopyTermValue(cpy[i]) // deep copy container Values in-place
+		*cpy[i] = *a[i]                        // copy Term struct (Value + Location)
+		cpy[i].Value = CopyValue(cpy[i].Value) // deep copy container Values in-place
 	}
 	return cpy
 }
@@ -3172,6 +3285,23 @@ func unmarshalExpr(expr *Expr, v map[string]any) error {
 			}
 			expr.Terms = o
 		default:
+			// Every and SomeDecl are written without a type field.
+			if _, ok := ts["domain"]; ok {
+				q := &Every{}
+				if err := unmarshalEvery(q, ts); err != nil {
+					return err
+				}
+				expr.Terms = q
+				break
+			}
+			if _, ok := ts["symbols"]; ok {
+				d := &SomeDecl{}
+				if err := unmarshalSomeDecl(d, ts); err != nil {
+					return err
+				}
+				expr.Terms = d
+				break
+			}
 			t, err := unmarshalTerm(ts)
 			if err != nil {
 				return err
@@ -3473,6 +3603,67 @@ func unmarshalValue(d map[string]any) (Value, error) {
 	}
 unmarshal_error:
 	return nil, errors.New("ast: unable to unmarshal term")
+}
+
+func unmarshalEvery(q *Every, v map[string]any) error {
+	for _, f := range []struct {
+		name string
+		dst  **Term
+	}{{"key", &q.Key}, {"value", &q.Value}, {"domain", &q.Domain}} {
+		switch x := v[f.name].(type) {
+		case nil:
+		case map[string]any:
+			t, err := unmarshalTerm(x)
+			if err != nil {
+				return fmt.Errorf("ast: unable to unmarshal every %s: %w", f.name, err)
+			}
+			*f.dst = t
+		default:
+			return fmt.Errorf("ast: unable to unmarshal every, invalid %s field type: %T (expected object or null)", f.name, x)
+		}
+	}
+
+	b, ok := v["body"].([]any)
+	if !ok {
+		return fmt.Errorf("ast: unable to unmarshal every, invalid body field type: %T (expected list)", v["body"])
+	}
+	body, err := unmarshalBody(b)
+	if err != nil {
+		return fmt.Errorf("ast: unable to unmarshal every body: %w", err)
+	}
+	q.Body = body
+
+	if loc, ok := v["location"].(map[string]any); ok {
+		q.Location = &Location{}
+		if err := unmarshalLocation(q.Location, loc); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func unmarshalSomeDecl(d *SomeDecl, v map[string]any) error {
+	switch x := v["symbols"].(type) {
+	case nil:
+	case []any:
+		symbols, err := unmarshalTermSlice(x)
+		if err != nil {
+			return fmt.Errorf("ast: unable to unmarshal some symbols: %w", err)
+		}
+		d.Symbols = symbols
+	default:
+		return fmt.Errorf("ast: unable to unmarshal some, invalid symbols field type: %T (expected list or null)", x)
+	}
+
+	if loc, ok := v["location"].(map[string]any); ok {
+		d.Location = &Location{}
+		if err := unmarshalLocation(d.Location, loc); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func unmarshalNot(n *Not, v map[string]any) error {
