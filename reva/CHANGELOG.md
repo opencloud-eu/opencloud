@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix: don't log public link tokens and other tokens that give access [[#1136](https://github.com/opencloud-eu/reva/pull/1136)]
 - fix(ocm): compare peer IP addresses by value [[#1169](https://github.com/opencloud-eu/reva/pull/1169)]
 - fix(posix): scan the right path in the GPFS audit log watcher [[#1129](https://github.com/opencloud-eu/reva/pull/1129)]
 - fix(decomposedfs): leave out pseudo space types in a revision cleanup of all spaces [[#1160](https://github.com/opencloud-eu/reva/pull/1160)]
