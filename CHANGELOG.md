@@ -41,6 +41,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/onsi/gomega from 1.43.1 to 1.45.0 [[#4335](https://github.com/opencloud-eu/opencloud/pull/4335)]
 - build(deps): bump github.com/libregraph/lico from 0.67.0 to 0.69.0 [[#3849](https://github.com/opencloud-eu/opencloud/pull/3849)]
 - chore(deps): bump github.com/nats-io/nats-server/v2 from 2.15.0 to 2.15.3 [[#4180](https://github.com/opencloud-eu/opencloud/pull/4180)]
 - chore(deps): bump golang.org/x/image from 0.47.0 to 0.48.0 [[#4179](https://github.com/opencloud-eu/opencloud/pull/4179)]
