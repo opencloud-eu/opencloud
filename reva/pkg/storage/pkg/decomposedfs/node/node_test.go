@@ -43,6 +43,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/grants"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
@@ -403,7 +404,7 @@ var _ = Describe("Node", func() {
 	})
 
 	Describe("Permissions", func() {
-		It("does not panic and grants no access when a grant of the user cannot be read", func() {
+		It("does not panic and denies access when a grant of the user cannot be read", func() {
 			storageSpace, err := env.CreateTestStorageSpace("project", &provider.Quota{QuotaMaxBytes: 2000})
 			Expect(err).ToNot(HaveOccurred())
 			spaceRoot, err := env.Lookup.NodeFromSpaceID(env.Ctx, storageSpace.SpaceId)
@@ -420,8 +421,62 @@ var _ = Describe("Node", func() {
 				perms, denied, err = spaceRoot.ReadUserPermissions(env.Ctx, u)
 			}).ToNot(Panic())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(denied).To(BeFalse())
+			Expect(denied).To(BeTrue())
 			Expect(grants.PermissionsEqual(perms, &provider.ResourcePermissions{})).To(BeTrue())
+		})
+		It("does not let a group grant override an unreadable grant of the user", func() {
+			storageSpace, err := env.CreateTestStorageSpace("project", &provider.Quota{QuotaMaxBytes: 2000})
+			Expect(err).ToNot(HaveOccurred())
+			spaceRoot, err := env.Lookup.NodeFromSpaceID(env.Ctx, storageSpace.SpaceId)
+			Expect(err).ToNot(HaveOccurred())
+			u := proto.Clone(ctxpkg.ContextMustGetUser(env.Ctx)).(*userpb.User)
+			u.Groups = []string{"editors"}
+
+			// the group grant alone would give access
+			principal, value := ace.FromGrant(&provider.Grant{
+				Grantee: &provider.Grantee{
+					Type: provider.GranteeType_GRANTEE_TYPE_GROUP,
+					Id:   &provider.Grantee_GroupId{GroupId: &grouppb.GroupId{OpaqueId: "editors"}},
+				},
+				Permissions: ocsconv.NewEditorRole().CS3ResourcePermissions(),
+			}).Marshal()
+			Expect(spaceRoot.SetXattr(env.Ctx, prefixes.GrantPrefix+principal, value)).To(Succeed())
+			// the grant of the user might have been a denial, but it cannot be read
+			Expect(spaceRoot.SetXattr(env.Ctx, prefixes.GrantPrefix+ace.UserAce(u.Id), []byte("\x00t=A:f=:p"))).To(Succeed())
+
+			perms, denied, err := spaceRoot.ReadUserPermissions(env.Ctx, u)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(denied).To(BeTrue())
+			Expect(grants.PermissionsEqual(perms, &provider.ResourcePermissions{})).To(BeTrue())
+		})
+		It("denies access when the grants of a node on the path cannot be listed", func() {
+			u0 := &userpb.User{Id: &userpb.UserId{Idp: "idp", OpaqueId: helpers.User0ID, Type: userpb.UserType_USER_TYPE_PRIMARY}}
+			u0Ctx := ctxpkg.ContextSetUser(env.Ctx, u0)
+			spaceRoot, err := env.Lookup.NodeFromSpaceID(env.Ctx, env.SpaceRootRes.SpaceId)
+			Expect(err).ToNot(HaveOccurred())
+			dir1, err := env.Lookup.NodeFromResource(env.Ctx, &provider.Reference{ResourceId: env.SpaceRootRes, Path: "./dir1"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(dir1.Exists).To(BeTrue())
+
+			// the grant on the space root gives access to dir1
+			principal, value := ace.FromGrant(&provider.Grant{
+				Grantee:     &provider.Grantee{Type: provider.GranteeType_GRANTEE_TYPE_USER, Id: &provider.Grantee_UserId{UserId: u0.Id}},
+				Permissions: ocsconv.NewEditorRole().CS3ResourcePermissions(),
+			}).Marshal()
+			Expect(spaceRoot.SetXattr(env.Ctx, prefixes.GrantPrefix+principal, value)).To(Succeed())
+			perms, err := node.NewPermissions(env.Lookup).AssemblePermissions(u0Ctx, dir1)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(perms.Stat).To(BeTrue())
+
+			// the metadata of dir1, and with it any denial on it, cannot be read
+			backend := env.Lookup.MetadataBackend()
+			Expect(os.WriteFile(backend.MetadataPath(dir1), []byte("not messagepack"), 0600)).To(Succeed())
+			Expect(backend.InvalidateCache(env.Ctx, dir1)).To(Succeed())
+			dir1.ResetXattrsCache()
+
+			perms, err = node.NewPermissions(env.Lookup).AssemblePermissions(u0Ctx, dir1)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(grants.PermissionsEqual(perms, node.NoPermissions())).To(BeTrue())
 		})
 		It("Checks the owner permissions on a personal space", func() {
 			node1, err := env.Lookup.NodeFromSpaceID(env.Ctx, env.SpaceRootRes.SpaceId)
