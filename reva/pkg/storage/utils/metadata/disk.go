@@ -143,11 +143,12 @@ func (disk *Disk) Upload(_ context.Context, req UploadRequest) (_ *UploadRespons
 		}
 	}
 
-	if err := renameio.WriteFile(p, req.Content, 0644); err != nil {
+	previous, err := os.Stat(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 
-	info, err := os.Stat(p)
+	info, err := writeAtomically(p, req.Content, previous)
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +158,44 @@ func (disk *Disk) Upload(_ context.Context, req UploadRequest) (_ *UploadRespons
 		return nil, err
 	}
 	return res, nil
+}
+
+// writeAtomically replaces the file at p with content, like renameio.WriteFile, and returns the FileInfo of the new
+// file.
+//
+// The etag only depends on the mtime and the size, and the kernel sets the mtime from a clock that only moves every
+// few milliseconds: a write of the same size within the same tick would keep the etag, and a writer holding the etag
+// of the previous content would pass the IfMatchEtag check of Upload. So when the write didn't move the mtime past the
+// one of the previous content, the new file gets the previous mtime plus one nanosecond. That happens before the
+// rename, so that no reader ever sees the new content with the old etag, and an error leaves the old content in
+// place. On filesystems that store coarser timestamps (e.g. whole seconds on vfat), the nanosecond is rounded away
+// and the etag can still stay the same, as before.
+func writeAtomically(p string, content []byte, previous os.FileInfo) (os.FileInfo, error) {
+	f, err := renameio.NewPendingFile(p, renameio.WithPermissions(0644), renameio.WithExistingPermissions())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Cleanup() }()
+
+	if _, err := f.Write(content); err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil && !info.ModTime().After(previous.ModTime()) {
+		if err := os.Chtimes(f.Name(), time.Time{}, previous.ModTime().Add(time.Nanosecond)); err != nil {
+			return nil, err
+		}
+		if info, err = f.Stat(); err != nil {
+			return nil, err
+		}
+	}
+	if err := f.CloseAtomicallyReplace(); err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 // Download reads a file from disk
