@@ -99,8 +99,11 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The notification holds the shared secret of the share, so only the
+	// fields that identify it are logged.
+	sublog := log.With().Str("notificationType", req.NotificationType).Str("resourceType", req.ResourceType).Str("providerId", req.ProviderId).Logger()
 	// TODO(lopresti) this is all to be implemented. For now we just log what we got
-	log.Debug().Msgf("Received OCM notification: %+v", req)
+	sublog.Debug().Msg("Received OCM notification")
 
 	var status *rpc.Status
 	if req.Notification == nil || req.Notification.Grantee == "" {
@@ -111,7 +114,7 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 	case SHARE_UNSHARED:
 		status, err = h.handleShareUnshared(ctx, req)
 		if err != nil {
-			log.Err(err).Any("notificationRequest", req).Msg("error handling the share unshared notification")
+			sublog.Err(err).Msg("error handling the share unshared notification")
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -122,7 +125,7 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 		}
 		status, err = h.handleShareChangePermission(ctx, req)
 		if err != nil {
-			log.Err(err).Any("notificationRequest", req).Msg("error handling the share change permission notification")
+			sublog.Err(err).Msg("error handling the share change permission notification")
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}

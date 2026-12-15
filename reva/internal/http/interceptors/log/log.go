@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/rs/zerolog"
 )
 
@@ -105,7 +106,7 @@ func writeLog(log *zerolog.Logger, req *http.Request, url url.URL, ts time.Time,
 	}
 
 	event.Str("host", host).Str("method", req.Method).
-		Str("uri", uri).Str("url", u).Str("proto", req.Proto).Int("status", status).
+		Str("uri", logsafe.URL(uri)).Str("url", logsafe.URL(u)).Str("proto", req.Proto).Int("status", status).
 		Int("size", size).
 		Str("start", ts.Format("02/Jan/2006:15:04:05 -0700")).
 		Str("end", end.Format("02/Jan/2006:15:04:05 -0700")).Int("time_ns", int(diff)).
