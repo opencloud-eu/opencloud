@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@MahdiBaghbani, @NickWalters, @asaah262, @butonic, @pbleser-oc, @v-scharf
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @v-scharf
 
 ### 🐛 Bug Fixes
 
