@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 	astJSON "github.com/open-policy-agent/opa/v1/ast/json"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -101,6 +100,7 @@ const WildcardPrefix = "$"
 // Keywords contains strings that map to language keywords.
 var Keywords = KeywordsForRegoVersion(DefaultRegoVersion)
 
+// KeywordsV0 is the set of keywords in Rego v0, the legacy Rego syntax.
 var KeywordsV0 = [...]string{
 	"not",
 	"package",
@@ -115,6 +115,7 @@ var KeywordsV0 = [...]string{
 	"some",
 }
 
+// KeywordsV1 is the set of keywords in Rego v1, the current default syntax.
 var KeywordsV1 = [...]string{
 	"not",
 	"package",
@@ -133,14 +134,38 @@ var KeywordsV1 = [...]string{
 	"every",
 }
 
+// KeywordsV2 is the set of keywords in Rego v2: KeywordsV1 plus "and" and "or".
+var KeywordsV2 = [...]string{
+	"not",
+	"package",
+	"import",
+	"as",
+	"default",
+	"else",
+	"with",
+	"null",
+	"true",
+	"false",
+	"some",
+	"if",
+	"contains",
+	"in",
+	"every",
+	"and",
+	"or",
+}
+
 func KeywordsForRegoVersion(v RegoVersion) []string {
 	switch v {
 	case RegoV0:
 		return KeywordsV0[:]
 	case RegoV1, RegoV0CompatV1:
 		return KeywordsV1[:]
+	case RegoV2:
+		return KeywordsV2[:]
+	default:
+		return nil
 	}
-	return nil
 }
 
 // IsKeyword returns true if s is a language keyword.
@@ -163,6 +188,12 @@ func IsKeywordInRegoVersion(s string, regoVersion RegoVersion) bool {
 		}
 	case RegoV1, RegoV0CompatV1:
 		for _, x := range KeywordsV1 {
+			if x == s {
+				return true
+			}
+		}
+	case RegoV2:
+		for _, x := range KeywordsV2 {
 			if x == s {
 				return true
 			}
@@ -198,8 +229,11 @@ type (
 		Annotations []*Annotations `json:"annotations,omitempty"`
 		Rules       []*Rule        `json:"rules,omitempty"`
 		Comments    []*Comment     `json:"comments,omitempty"`
-		stmts       []Statement
-		regoVersion RegoVersion
+		regoVersion RegoVersionSpan
+		keyed       bool              // parsed with annotations, see Rule.SourceKey
+		sourceKeys  map[*Rule]RuleKey // of rules parsed without locations
+		// unparsed holds annotations recorded before locations were dropped; nil means use the rows.
+		unparsed []unparsedAnnotation
 	}
 
 	// Comment contains the raw text from the comment in the definition.
@@ -219,9 +253,10 @@ type (
 	// Import represents a dependency on a document outside of the policy
 	// namespace. Imports are optional.
 	Import struct {
-		Path     *Term     `json:"path"`
-		Alias    Var       `json:"alias,omitempty"`
-		Location *Location `json:"location,omitempty"`
+		Path          *Term     `json:"path"`
+		Alias         Var       `json:"alias,omitempty"`
+		Location      *Location `json:"location,omitempty"`
+		AliasLocation *Location `json:"alias_location,omitempty"`
 	}
 
 	// Rule represents a rule as defined in the language. Rules define the
@@ -250,10 +285,10 @@ type (
 		Args      Args      `json:"args,omitempty"`
 		Key       *Term     `json:"key,omitempty"`
 		Value     *Term     `json:"value,omitempty"`
-		Assign    bool      `json:"assign,omitempty"`
 		Location  *Location `json:"location,omitempty"`
+		Assign    bool      `json:"assign,omitempty"`
 
-		keywords       []tokens.Token
+		keywords       ruleHeadKeyword
 		generatedValue bool
 	}
 
@@ -323,8 +358,10 @@ type (
 )
 
 // SetModuleRegoVersion sets the RegoVersion for the Module.
+//
+// Deprecated: use Module.SetRegoVersionSpan instead.
 func SetModuleRegoVersion(mod *Module, v RegoVersion) {
-	mod.regoVersion = v
+	mod.SetRegoVersion(v)
 }
 
 // Compare returns an integer indicating whether mod is less than, equal to,
@@ -382,9 +419,18 @@ func (mod *Module) Copy() *Module {
 		cpy.Comments[i] = mod.Comments[i].Copy()
 	}
 
-	cpy.stmts = make([]Statement, len(mod.stmts))
-	for i := range mod.stmts {
-		cpy.stmts[i] = nodes[mod.stmts[i]]
+	cpy.unparsed = slices.Clone(mod.unparsed)
+	for i := range cpy.unparsed {
+		cpy.unparsed[i].node = nodes[cpy.unparsed[i].node]
+	}
+
+	if mod.sourceKeys != nil {
+		cpy.sourceKeys = make(map[*Rule]RuleKey, len(mod.sourceKeys))
+		for r, k := range mod.sourceKeys {
+			if c, ok := nodes[r].(*Rule); ok {
+				cpy.sourceKeys[c] = k
+			}
+		}
 	}
 
 	return &cpy
@@ -411,17 +457,29 @@ func (mod *Module) RuleSet(name Var) RuleSet {
 	return rs
 }
 
-func (mod *Module) regoV1Compatible() bool {
-	return mod.regoVersion == RegoV1 || mod.regoVersion == RegoV0CompatV1
-}
-
+// RegoVersion returns the RegoVersion for the module.
+//
+// Deprecated: Use Module.RegoVersionSpan instead.
 func (mod *Module) RegoVersion() RegoVersion {
-	return mod.regoVersion
+	return mod.regoVersion.regoVersion()
 }
 
 // SetRegoVersion sets the RegoVersion for the module.
 // Note: Setting a rego-version that does not match the module's rego-version might have unintended consequences.
+//
+// Deprecated: Use Module.SetRegoVersionSpan instead.
 func (mod *Module) SetRegoVersion(v RegoVersion) {
+	mod.regoVersion = RegoVersionSpanOf(v)
+}
+
+// RegoVersionSpan returns the RegoVersionSpan for this module; holding the span of RegoVersion:s it conforms to.
+func (mod *Module) RegoVersionSpan() RegoVersionSpan {
+	return mod.regoVersion
+}
+
+// SetRegoVersionSpan sets the RegoVersionSpan for the module.
+// Note: Setting a rego-version that does not match the module's rego-version might have unintended consequences.
+func (mod *Module) SetRegoVersionSpan(v RegoVersionSpan) {
 	mod.regoVersion = v
 }
 
@@ -844,8 +902,7 @@ func (head *Head) Copy() *Head {
 	cpy.Args = head.Args.Copy()
 	cpy.Key = head.Key.Copy()
 	cpy.Value = head.Value.Copy()
-	cpy.keywords = nil
-	cpy.Assign = head.Assign
+	cpy.keywords = ruleHeadKeywordNone
 	return &cpy
 }
 
@@ -864,9 +921,11 @@ func (head *Head) stringWithOpts(opts toStringOpts) string {
 }
 
 // Vars returns a set of vars found in the head.
+// Prefer to use [*VarVisitor] to collect variables
+// from the head as that is pooled and reusable without allocating
+// per each call.
 func (head *Head) Vars() VarSet {
 	vis := NewVarVisitor()
-	// TODO: improve test coverage for this.
 	if head.Args != nil {
 		vis.WalkArgs(head.Args)
 	}
@@ -1306,11 +1365,11 @@ func (expr *Expr) OperatorTerm() *Term {
 // at least pos+1 terms, this function returns nil.
 func (expr *Expr) Operand(pos int) *Term {
 	terms, ok := expr.Terms.([]*Term)
-	if !ok {
+	if !ok || pos < 0 {
 		return nil
 	}
-	idx := pos + 1
-	if idx < len(terms) {
+	idx, len := uint(pos+1), uint(len(terms))
+	if idx < len {
 		return terms[idx]
 	}
 	return nil
@@ -1319,7 +1378,7 @@ func (expr *Expr) Operand(pos int) *Term {
 // Operands returns the built-in function operands.
 func (expr *Expr) Operands() []*Term {
 	terms, ok := expr.Terms.([]*Term)
-	if !ok {
+	if !ok || len(terms) == 0 {
 		return nil
 	}
 	return terms[1:]
@@ -1856,7 +1915,7 @@ func validEqAssignArgCount(expr *Expr) bool {
 // function like eq, gt, plus, etc.
 func isGlobalBuiltin(expr *Expr, name Var) bool {
 	terms, ok := expr.Terms.([]*Term)
-	if !ok {
+	if !ok || len(terms) == 0 {
 		return false
 	}
 

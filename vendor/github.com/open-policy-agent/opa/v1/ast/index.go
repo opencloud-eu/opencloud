@@ -117,6 +117,8 @@ func (i *baseDocEqIndex) Build(rules []*Rule) bool {
 			}
 			if !bodySkipsIndexing(rule.Body) {
 				clear(values)
+				clear(indices.domains)
+				clear(indices.elements)
 				for i := range rule.Body {
 					indices.Update(rule, rule.Body[i], values)
 				}
@@ -135,8 +137,7 @@ func (i *baseDocEqIndex) Build(rules []*Rule) bool {
 			}
 
 			// Ids are minted in WalkRules' order, so they ascend with priority
-			// within a ruleset -- the (insertion, priority) pair a node used to
-			// carry, in one integer:
+			// within a ruleset:
 			//
 			//	f(x) := 1 if x == "a"  # group 0, id 0
 			//	else := 2 if x == "b"  #          id 1
@@ -375,45 +376,44 @@ func agreeOnValue(rules []*Rule, value *Value) bool {
 	return true
 }
 
-// resolve answers for a reference, asking the resolver the first time only.
-func (c *resolveCache) resolve(resolver ValueResolver, ref Ref) (Value, error) {
+// key answers for the reference a collection is keyed by, asking the resolver the
+// first time only. It is a term, which is what a collection is asked with.
+func (c *resolveCache) key(resolver ValueResolver, ref Ref) (*Term, error) {
 	if c.keyOK && RefEqual(c.keyRef, ref) {
-		return c.keyVal, nil
+		return c.keyTerm, nil
 	}
 	v, err := resolver.Resolve(ref)
 	if err != nil {
 		return nil, err
 	}
-	c.keyRef, c.keyVal, c.keyOK = ref, v, true
-	return v, nil
+	var t *Term
+	if v != nil {
+		t = NewTerm(v)
+	}
+	c.keyRef, c.keyTerm, c.keyOK = ref, t, true
+	return t, nil
 }
 
-// container resolves the collection at ref, resolving the container holding it
-// once: `data.groups.g1.members` and `data.groups.g2.members` share one resolve.
-func (c *resolveCache) container(resolver ValueResolver, ref Ref) (Value, error) {
+// container resolves what holds the collection at ref, returning it and the path
+// to the collection from there. It resolves the container once:
+// `data.groups.g1.members` and `data.groups.g2.members` share one resolve.
+func (c *resolveCache) container(resolver ValueResolver, ref Ref) (Value, Ref, error) {
 	const shared = 2 // data.<container>
 
 	if len(ref) <= shared {
-		return resolver.Resolve(ref)
+		v, err := resolver.Resolve(ref)
+		return v, nil, err
 	}
 
 	prefix := ref[:shared]
 	if !c.prefixOK || !RefEqual(c.prefix, prefix) {
 		v, err := resolver.Resolve(prefix)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		c.prefix, c.prefixVal, c.prefixOK = prefix, v, true
 	}
-	if c.prefixVal == nil {
-		return nil, nil
-	}
-
-	v, err := c.prefixVal.Find(ref[shared:])
-	if err != nil {
-		return nil, nil // undefined, not an error
-	}
-	return v, nil
+	return c.prefixVal, ref[shared:], nil
 }
 
 // consultsCollections reports whether excluding a candidate is worth consulting
@@ -436,7 +436,7 @@ func (i *baseDocEqIndex) consultsCollections(resolver ValueResolver) bool {
 // only where their lengths differ.
 func (i *baseDocEqIndex) inCollections(resolver ValueResolver, id int32, cache *resolveCache) (bool, error) {
 	for _, m := range i.memberships[id] {
-		key, err := cache.resolve(resolver, m.key)
+		key, err := cache.key(resolver, m.key)
 		if err != nil {
 			if IsUnknownValueErr(err) {
 				continue
@@ -447,32 +447,110 @@ func (i *baseDocEqIndex) inCollections(resolver ValueResolver, id int32, cache *
 			return false, nil
 		}
 
-		coll, err := cache.container(resolver, m.collection)
-		if err != nil {
-			if IsUnknownValueErr(err) {
-				continue
-			}
+		var in bool
+		if m.each {
+			in, err = anyElementInCollection(resolver, cache, m.collections, key)
+		} else {
+			in, err = inAnyCollection(resolver, cache, m.collections, key)
+		}
+		if err != nil || !in {
 			return false, err
 		}
-		if coll == nil {
-			return false, nil
-		}
+	}
 
-		probe := Term{Value: key}
-		switch c := coll.(type) {
-		case Object:
-			if c.Get(&probe) == nil {
+	return true, nil
+}
+
+// anyElementInCollection reports whether an element of coll, the values of an
+// object, is in one of collections. Anything other than a collection has no
+// elements, and the iteration the rule makes over it yields nothing.
+func anyElementInCollection(resolver ValueResolver, cache *resolveCache, collections []Ref, coll *Term) (bool, error) {
+	if arr, ok := coll.Value.(*Array); ok {
+		for j := range arr.Len() {
+			if in, err := inAnyCollection(resolver, cache, collections, arr.Elem(j)); err != nil || in {
+				return in, err
+			}
+		}
+		return false, nil
+	}
+
+	// Sets and objects are iterated by callback, which escapes: it works on a copy
+	// of the cache, so that the caller's, kept on its stack, does not escape too.
+	local := *cache
+	var in bool
+	var err error
+	until := func(elem *Term) bool {
+		in, err = inAnyCollection(resolver, &local, collections, elem)
+		return err != nil || in
+	}
+
+	switch c := coll.Value.(type) {
+	case Set:
+		c.Until(until)
+	case Object:
+		c.Until(func(_, v *Term) bool { return until(v) })
+	}
+	*cache = local
+	return in, err
+}
+
+func inAnyCollection(resolver ValueResolver, cache *resolveCache, collections []Ref, key *Term) (bool, error) {
+	for _, ref := range collections {
+		if in, err := inCollection(resolver, cache, ref, key); err != nil || in {
+			return in, err
+		}
+	}
+	return false, nil
+}
+
+func inCollection(resolver ValueResolver, cache *resolveCache, ref Ref, key *Term) (bool, error) {
+	base, path, err := cache.container(resolver, ref)
+	if err != nil {
+		if IsUnknownValueErr(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	if base == nil {
+		return false, nil
+	}
+
+	// Asking the store's data as it is converts nothing, where Find and Get
+	// would convert every object on the path, and again on every query.
+	if lazy, ok := base.(*lazyObj); ok {
+		if native, found, ok := lazy.nativeAt(path); ok {
+			if !found {
 				return false, nil
 			}
-		// Base data read from JSON holds no set, but a store keeping ast.Value can,
-		// and so can a `with` statement replacing the collection.
-		case Set:
-			if !c.Contains(&probe) {
-				return false, nil
+			switch n := native.(type) {
+			case map[string]any:
+				s, ok := key.Value.(String)
+				if !ok {
+					return false, nil
+				}
+				_, ok = n[string(s)]
+				return ok, nil
+			case []any:
+				return true, nil // as Find's array would below; see inCollections
 			}
 		}
 	}
 
+	coll, err := base.Find(path)
+	if err != nil {
+		return false, nil // undefined, not an error
+	}
+
+	switch c := coll.(type) {
+	case nil:
+		return false, nil
+	case Object:
+		return c.Get(key) != nil, nil
+	// Base data read from JSON holds no set, but a store keeping ast.Value can,
+	// and so can a `with` statement replacing the collection.
+	case Set:
+		return c.Contains(key), nil
+	}
 	return true, nil
 }
 
@@ -492,10 +570,8 @@ func (i *baseDocEqIndex) gather(tr *trieTraversalResult, resolver ValueResolver,
 	consults := i.consultsCollections(resolver)
 
 	// Words are marked as they are first written to, in traversal order.
-	slices.Sort(tr.touched)
-
 	found := 0
-	for _, w := range tr.touched {
+	for _, w := range util.Sorted(tr.touched) {
 		found += bits.OnesCount64(tr.hits[w])
 	}
 	result.Rules = slices.Grow(result.Rules, found)
@@ -588,9 +664,16 @@ type IndexEveryCandidateEvaluated interface {
 	IndexEveryCandidateEvaluated() bool
 }
 
-// membership is "the value at key has to be a key of the collection at
-// collection", which a lookup asks the collection rather than the trie.
-type membership struct{ key, collection Ref }
+// membership is "the value at key has to be a key of one of the collections",
+// which a lookup asks the collections rather than the trie. There is more than
+// one where the lookup is in an `or`: `{data.g.a[k]} or {data.g.b[k]}`.
+type membership struct {
+	key         Ref
+	collections []Ref
+	// each says the value at key is a collection, any element of which will do:
+	// `x := input.subjects[_]; data.groups.g1.members[x]`.
+	each bool
+}
 
 // refID identifies one of the references an index is built on.
 type refID int32
@@ -655,6 +738,9 @@ type refindex struct {
 	// their strings.any_*_match forms contribute. Several of them for one ref
 	// are alternatives, as for `in`.
 	Affix affix
+	// Member says the value at ref has to be a collection holding Value, as
+	// `"v" in input.x` and `input.x[_] == "v"` require, rather than equal it.
+	Member bool
 }
 
 // affix is which end of the value at a reference a refindex constrains, if it
@@ -675,6 +761,9 @@ func (i *refindex) insertInto(node *trieNode, ref Ref) *trieNode {
 		return node.InsertPrefix(ref, i.Value)
 	case affixSuffix:
 		return node.InsertSuffix(ref, i.Value)
+	}
+	if i.Member {
+		return node.InsertMember(ref, i.Value)
 	}
 	return node.Insert(ref, i.Value, i.Mapper)
 }
@@ -742,12 +831,19 @@ type refindices struct {
 	// disjunctions holds the alternatives contributed by each `or` in the rule;
 	// every combination of them is a way to reach it.
 	disjunctions map[*Rule][]alternatives
-	// outer holds the enclosing scope's indices when this is the scratch for an
-	// operand body: resolvable from inside, but not the operand's own.
-	outer []*refindex
-	table *refTable
+	// scratch is set when these are the indices of one operand of `a and b` or
+	// `a or b`, or of one element of `some x in {"a", "b"}`, rather than a
+	// rule's own; see scratch.
+	scratch *scratch
+	table   *refTable
 	// memberships holds the collection memberships of each rule; see membership.
 	memberships map[*Rule][]membership
+	// domains holds, for the rule being indexed, the locals bound by iterating a
+	// literal, `x = {"a", "b"}[_]`; see iteration.
+	domains map[Var]binding
+	// elements holds, for the rule being indexed, the locals bound to an element
+	// of a collection in the input or base data: `x = input.subjects[_]`.
+	elements map[Var]Ref
 	// stats holds what Sorted ranks the references by, indexed by ref id.
 	stats  []refStats
 	sorted []refID
@@ -827,6 +923,13 @@ func (i *refindices) Update(rule *Rule, expr *Expr, values map[Var]Value) {
 		return
 	}
 
+	expr = plugRefs(expr, values)
+
+	if it, ok := i.iterationOf(expr); ok {
+		i.updateIteration(rule, expr, it, values)
+		return
+	}
+
 	switch terms := expr.Terms.(type) {
 	case *LogicalAnd:
 		i.updateLogicalAnd(rule, terms, values)
@@ -893,6 +996,65 @@ func (i *refindices) Update(rule *Rule, expr *Expr, values map[Var]Value) {
 	}
 }
 
+// plugRefs returns expr with each local in its references that is bound to a
+// scalar plugged: `x := "foo"; data.policy[x].yz == "v"` then indexes as
+// `data.policy.foo.yz == "v"` does. The rule is not modified.
+func plugRefs(expr *Expr, constants map[Var]Value) *Expr {
+	if len(constants) == 0 {
+		return expr
+	}
+
+	switch ts := expr.Terms.(type) {
+	case *Term: // a bare reference
+		if g := plugRef(ts, constants); g != ts {
+			cpy := *expr
+			cpy.Terms = g
+			return &cpy
+		}
+	case []*Term: // a call: ts[0] is its operator, which the clone keeps as it is
+		var out []*Term
+		for j := 1; j < len(ts); j++ {
+			if g := plugRef(ts[j], constants); g != ts[j] {
+				if out == nil {
+					out = slices.Clone(ts)
+				}
+				out[j] = g
+			}
+		}
+		if out != nil {
+			cpy := *expr
+			cpy.Terms = out
+			return &cpy
+		}
+	}
+	return expr
+}
+
+func plugRef(t *Term, constants map[Var]Value) *Term {
+	ref, ok := t.Value.(Ref)
+	if !ok {
+		return t
+	}
+
+	var out Ref
+	for j := 1; j < len(ref); j++ {
+		v, ok := ref[j].Value.(Var)
+		if !ok {
+			continue
+		}
+		if c, ok := constants[v]; ok && IsScalar(c) {
+			if out == nil {
+				out = slices.Clone(ref)
+			}
+			out[j] = NewTerm(c)
+		}
+	}
+	if out == nil {
+		return t
+	}
+	return NewTerm(out)
+}
+
 // updateLogicalAnd folds both operands of a conjunction into the rule's
 // indices: `lhs and rhs` only succeeds if both operands do, so whatever either
 // operand requires of the input, the rule requires.
@@ -901,11 +1063,12 @@ func (i *refindices) Update(rule *Rule, expr *Expr, values map[Var]Value) {
 // what its sibling contributes: operand bodies are separate scopes, so the same
 // var in each is a different var, and resolveVarToRef must not connect them.
 func (i *refindices) updateLogicalAnd(rule *Rule, and *LogicalAnd, values map[Var]Value) {
-	lhs := i.operandAlternatives(rule, and.Lhs, values)
-	rhs := i.operandAlternatives(rule, and.Rhs, values)
-
-	i.require(rule, lhs)
-	i.require(rule, rhs)
+	for _, op := range []operand{i.operand(rule, and.Lhs, values), i.operand(rule, and.Rhs, values)} {
+		i.require(rule, op.alts)
+		for _, m := range op.memberships {
+			i.recordMembership(rule, m)
+		}
+	}
 }
 
 // require records that the rule is only defined if one of the alternatives
@@ -933,35 +1096,87 @@ func (i *refindices) require(rule *Rule, alts alternatives) {
 }
 
 // updateLogicalOr records the operands of a disjunction as alternative ways to
-// reach the rule, `lhs or rhs` holding if either operand does. An operand
-// nothing can be indexed on could be satisfied by any input at all, which
-// leaves the disjunction saying nothing about the rule.
+// reach the rule, `lhs or rhs` holding if either operand does.
 func (i *refindices) updateLogicalOr(rule *Rule, or *LogicalOr, values map[Var]Value) {
-	lhs := i.operandAlternatives(rule, or.Lhs, values)
-	if len(lhs) == 0 {
-		return
-	}
-
-	rhs := i.operandAlternatives(rule, or.Rhs, values)
-	if len(rhs) == 0 {
-		return
-	}
-
-	i.require(rule, slices.Concat(lhs, rhs))
+	i.disjoin(rule, []operand{i.operand(rule, or.Lhs, values), i.operand(rule, or.Rhs, values)})
 }
 
-// operandAlternatives returns the ways the body of an `and`/`or` operand can be
-// satisfied; an operand with an `or` of its own has one per branch, and none at
-// all means nothing about it could be indexed. It is indexed into a scratch, so
-// that what it requires reaches the rule only through require().
-func (i *refindices) operandAlternatives(rule *Rule, body Body, values map[Var]Value) alternatives {
-	scratch := newrefindices(i.isVirtual, i.table)
-	scratch.outer = append(slices.Clone(i.rules[rule]), i.outer...)
-	scratch.updateOperand(rule, body, values)
+// disjoin records what the rule requires when one of ops has to hold: what all of
+// them require. Those are the alternatives of each -- unless one operand has none,
+// it then being satisfiable by any input at all -- and, for a key every operand
+// has a membership on, one membership asking all of their collections.
+func (i *refindices) disjoin(rule *Rule, ops []operand) {
+	if !slices.ContainsFunc(ops, func(op operand) bool { return len(op.alts) == 0 }) {
+		var alts alternatives
+		for _, op := range ops {
+			alts = append(alts, op.alts...)
+		}
+		i.require(rule, alts)
+	}
 
-	alts := scratch.paths(rule)
+	for _, m := range ops[0].memberships {
+		merged := membership{key: m.key, collections: slices.Clone(m.collections), each: m.each}
+		for _, op := range ops[1:] {
+			j := slices.IndexFunc(op.memberships, func(o membership) bool { return RefEqual(o.key, m.key) && o.each == m.each })
+			if j < 0 {
+				merged.collections = nil
+				break
+			}
+			merged.collections = append(merged.collections, op.memberships[j].collections...)
+		}
+		if merged.collections != nil {
+			i.recordMembership(rule, merged)
+		}
+	}
+}
+
+// operand is what indexing the body of an `and`/`or` operand found: the ways it
+// can be satisfied, an operand with an `or` of its own having one per branch and
+// none meaning nothing about it could be indexed, and the memberships that hold
+// whichever way it is.
+type operand struct {
+	alts        alternatives
+	memberships []membership
+}
+
+// scratch sets apart the indices that one operand of `a and b` or `a or b`, or
+// one element of `some x in {"a", "b"}`, is indexed into. Indexed into the
+// rule's own, `input.x == 1 or input.y == 2` would require both; kept apart,
+// each operand becomes one alternative way to reach the rule (see disjoin).
+// What a scratch finds reaches the rule's own indices only through require()
+// and recordMembership(), which count it there, so a scratch keeps no
+// statistics: they would never be read, and would size a slice to the build's
+// whole ref table every time.
+type scratch struct {
+	// outer holds the enclosing scope's indices: resolvable from inside, but not
+	// the scratch's own.
+	outer []*refindex
+	// sharedDomains is whether domains belongs to the enclosing indices, and has
+	// to be copied before recording one.
+	sharedDomains bool
+	// sink takes the statistics a scratch does not keep.
+	sink refStats
+}
+
+// operand indexes body apart, so that what it requires reaches the rule only
+// through require() and recordMembership().
+func (i *refindices) operand(rule *Rule, body Body, values map[Var]Value) operand {
+	return i.indexApart(rule, i.domains, func(s *refindices) {
+		s.updateOperand(rule, body, values)
+	})
+}
+
+func (i *refindices) indexApart(rule *Rule, domains map[Var]binding, update func(*refindices)) operand {
+	s := newrefindices(i.isVirtual, i.table)
+	s.scratch = &scratch{outer: append(slices.Clone(i.rules[rule]), i.outer()...), sharedDomains: true}
+	s.domains = domains
+	s.elements = maps.Clone(i.elements)
+	update(s)
+
+	op := operand{memberships: s.memberships[rule]}
+	alts := s.paths(rule)
 	if len(alts) == 1 && len(alts[0]) == 0 {
-		return nil
+		return op
 	}
 
 	for _, alt := range alts {
@@ -975,7 +1190,8 @@ func (i *refindices) operandAlternatives(rule *Rule, body Body, values map[Var]V
 		}
 	}
 
-	return alts
+	op.alts = alts
+	return op
 }
 
 // paths returns every set of indices that can lead to the rule: the ones that
@@ -1162,7 +1378,7 @@ func (i *refindices) tryIndexWildcardRef(rule *Rule, a, b Value, constants map[V
 		return false
 	}
 
-	i.insert(rule, &refindex{ref: i.table.intern(groundPrefix), Value: resolvedValue})
+	i.insert(rule, &refindex{ref: i.table.intern(groundPrefix), Value: resolvedValue, Member: true})
 	return true
 }
 
@@ -1220,7 +1436,10 @@ func (i *refindices) updateMemberValueInRef(rule *Rule, args []*Term, lval Value
 		if ok {
 			lval = val
 		}
-	} else if !IsScalar(lval) {
+	}
+	// A collection would land in the array trie, which tests the value at rref
+	// for equality, not for holding it as an element.
+	if _, ok := lval.(Var); !ok && !IsScalar(lval) {
 		return
 	}
 
@@ -1229,7 +1448,7 @@ func (i *refindices) updateMemberValueInRef(rule *Rule, args []*Term, lval Value
 		return
 	}
 
-	i.insert(rule, &refindex{ref: i.table.intern(rref), Value: lval})
+	i.insert(rule, &refindex{ref: i.table.intern(rref), Value: lval, Member: !valueIsVar(lval)})
 }
 
 func (i *refindices) updateMemberRefInValue(rule *Rule, ref Ref, rhs *Term, constants map[Var]Value) {
@@ -1262,18 +1481,12 @@ func (i *refindices) updateMemberRefInValue(rule *Rule, ref Ref, rhs *Term, cons
 	case Set:
 		forEach, n = rcol.Foreach, rcol.Len()
 	case Object:
-		n = rcol.Len()
-		// Function literal does not escape / allocate
-		if o, ok := rcol.(*object); ok {
-			forEach = func(f func(*Term)) {
-				for _, node := range o.sortedKeys() {
-					f(node.value)
-				}
-			}
-			// Function literal escapes
-		} else {
-			forEach = func(f func(*Term)) {
-				rcol.Foreach(func(_, v *Term) { f(v) })
+		o := objectFromObject(rcol)
+
+		n = o.Len()
+		forEach = func(f func(*Term)) {
+			for _, node := range o.sortedKeys() {
+				f(node.value)
 			}
 		}
 	default:
@@ -1284,6 +1497,12 @@ func (i *refindices) updateMemberRefInValue(rule *Rule, ref Ref, rhs *Term, cons
 	forEach(func(t *Term) {
 		members = append(members, t.Value)
 	})
+
+	// A var member lets the ref be anything, but insertPath would drop it in
+	// favour of the constant members, taking the path's values to all hold.
+	if slices.ContainsFunc(members, valueIsVar) {
+		return
+	}
 
 	i.insertMembers(rule, ref, members)
 }
@@ -1306,20 +1525,7 @@ func (i *refindices) insertMembers(rule *Rule, ref Ref, members []Value) {
 	// the rule's list is short at that point, so the scan it costs is cheap.
 	i.insert(rule, &refindex{ref: id, Value: members[0]})
 
-	// insert is the only one that may put a value somewhere other than the end
-	// of the list, which is what a var needs, so those go in through it and are
-	// left out of the block below. A collection holding one is rare, and paying
-	// a copy for it keeps the common case a single pass.
 	rest := members[1:]
-	if slices.ContainsFunc(rest, valueIsVar) {
-		for _, member := range rest {
-			if valueIsVar(member) {
-				i.insert(rule, &refindex{ref: id, Value: member})
-			}
-		}
-		rest = slices.DeleteFunc(slices.Clone(rest), valueIsVar)
-	}
-
 	concrete := 0
 	seen := util.NewHasherMap[Value, struct{}](ValueEqual)
 
@@ -1330,7 +1536,7 @@ func (i *refindices) insertMembers(rule *Rule, ref Ref, members []Value) {
 		if !other.isVar() {
 			concrete++
 		}
-		if other.Affix == affixNone {
+		if other.Affix == affixNone && !other.Member {
 			seen.Put(other.Value, struct{}{})
 		}
 	}
@@ -1373,39 +1579,199 @@ func (i *refindices) updateCollectionKey(rule *Rule, ref Ref) bool {
 		return false
 	}
 
-	keyRef := i.keyRefOf(rule, ref[len(ref)-1])
+	keyRef, each := i.keyRefOf(rule, ref[len(ref)-1])
 	if keyRef == nil || i.isVirtual(keyRef) {
 		return false
 	}
 
-	i.recordMembership(rule, keyRef, prefix)
+	i.recordMembership(rule, membership{key: keyRef, collections: []Ref{prefix}, each: each})
 	return true
+}
+
+// maxDomainExpansion caps how many times one expression is indexed over the
+// literals its locals iterate: once per combination of their positions. Each
+// costs about 0.45 us to build, so the cap bounds that at about 2 ms.
+const maxDomainExpansion = 4096
+
+// iteration is a literal some locals iterate: `some k, v in {"a": 1, "b": 2}`
+// binds k to a key and v to the value under it, position by position. For a set
+// a key is its value; for an array it is the position.
+type iteration struct {
+	keys, values []Value
+}
+
+// binding is which iteration a local takes part in, and as which of the two.
+type binding struct {
+	it  *iteration
+	key bool
+}
+
+func (b binding) at(pos int) Value {
+	if b.key {
+		return b.it.keys[pos]
+	}
+	return b.it.values[pos]
+}
+
+// recordIteration notes that v and the key next to it iterate a literal, if src
+// is an iteration over one: `v = c[k]`, c being bound to the literal. A local is
+// only bound to scalars: values that are not leave v unbound, and keys that are
+// not leave both unbound.
+func (i *refindices) recordIteration(v Var, src Value, constants map[Var]Value) {
+	ref, ok := src.(Ref)
+	if !ok || len(ref) != 2 {
+		return
+	}
+	k, ok := ref[1].Value.(Var)
+	if !ok {
+		return
+	}
+
+	coll := ref[0].Value
+	if head, ok := coll.(Var); ok {
+		coll = constants[head]
+	}
+
+	it := &iteration{}
+	switch c := coll.(type) {
+	case Set:
+		c.Foreach(func(t *Term) { it.keys, it.values = append(it.keys, t.Value), append(it.values, t.Value) })
+	case *Array:
+		c.Foreach(func(t *Term) {
+			it.keys, it.values = append(it.keys, IntNumberTerm(len(it.keys)).Value), append(it.values, t.Value)
+		})
+	case Object:
+		c.Foreach(func(key, val *Term) { it.keys, it.values = append(it.keys, key.Value), append(it.values, val.Value) })
+	default:
+		return
+	}
+
+	scalars := func(vs []Value) bool { return !slices.ContainsFunc(vs, func(e Value) bool { return !IsScalar(e) }) }
+	if len(it.keys) == 0 || !scalars(it.keys) {
+		return
+	}
+	i.bind(k, binding{it: it, key: true})
+	if scalars(it.values) {
+		i.bind(v, binding{it: it})
+	}
+}
+
+func (i *refindices) bind(v Var, b binding) {
+	if (i.scratch != nil && i.scratch.sharedDomains) || i.domains == nil {
+		i.domains = maps.Clone(i.domains)
+		if i.scratch != nil {
+			i.scratch.sharedDomains = false
+		}
+		if i.domains == nil {
+			i.domains = map[Var]binding{}
+		}
+	}
+	i.domains[v] = b
+}
+
+// iterationOf returns an iteration a local of expr takes part in, provided the
+// combinations of positions of all iterations expr uses are few enough to index
+// one by one. `y = x` is not expanded but recorded: see eqOperandsToRefAndValue.
+func (i *refindices) iterationOf(expr *Expr) (*iteration, bool) {
+	if len(i.domains) == 0 || isLocalAlias(expr) {
+		return nil, false
+	}
+
+	var its []*iteration
+	product := 1
+	WalkVars(expr, func(v Var) bool {
+		if b, ok := i.domains[v]; ok && !slices.Contains(its, b.it) {
+			its = append(its, b.it)
+			product = min(product*len(b.it.keys), maxDomainExpansion+1)
+		}
+		return false
+	})
+
+	if len(its) == 0 || product > maxDomainExpansion {
+		return nil, false
+	}
+	return its[0], true
+}
+
+func isLocalAlias(expr *Expr) bool {
+	if !expr.IsEquality() {
+		return false
+	}
+	_, a := expr.Operand(0).Value.(Var)
+	_, b := expr.Operand(1).Value.(Var)
+	return a && b
+}
+
+// updateIteration indexes expr as the `or` of it at each position of it, every
+// local taking part in it replaced by its key or value there: `some x in {"a",
+// "b"}; input.y == x` as `{input.y == "a"} or {input.y == "b"}`.
+func (i *refindices) updateIteration(rule *Rule, expr *Expr, it *iteration, values map[Var]Value) {
+	rest := maps.Clone(i.domains)
+	maps.DeleteFunc(rest, func(_ Var, b binding) bool { return b.it == it })
+
+	// What indexing expr records in it does not depend on the position: a local
+	// is recorded as a constant only when bound to one.
+	scoped := maps.Clone(values)
+
+	ops := make([]operand, 0, len(it.keys))
+	for pos := range it.keys {
+		for v, b := range i.domains {
+			if b.it == it {
+				scoped[v] = b.at(pos)
+			}
+		}
+		ops = append(ops, i.indexApart(rule, rest, func(s *refindices) {
+			s.Update(rule, expr, scoped)
+		}))
+	}
+	i.disjoin(rule, ops)
 }
 
 // keyRefOf resolves the term a collection is keyed by to the reference it stands
 // for: `input.subject` directly, or the local a rule bound it to.
-func (i *refindices) keyRefOf(rule *Rule, term *Term) Ref {
+func (i *refindices) keyRefOf(rule *Rule, term *Term) (Ref, bool) {
 	switch v := term.Value.(type) {
 	case Ref:
 		if v.IsGround() && !i.isVirtual(v) {
-			return v
+			return v, false
 		}
 	case Var:
-		return i.resolveVarToRef(i.resolvable(rule), rule.Head.Args, v)
+		if coll, ok := i.elements[v]; ok {
+			return coll, true
+		}
+		return i.resolveVarToRef(i.resolvable(rule), rule.Head.Args, v), false
 	}
-	return nil
+	return nil, false
 }
 
-// recordMembership notes that rule only matches when the value at key is a key
-// of the collection at collection, and that both take part in indexing it.
-func (i *refindices) recordMembership(rule *Rule, key, collection Ref) {
-	for _, m := range i.memberships[rule] {
-		if RefEqual(m.key, key) && RefEqual(m.collection, collection) {
+// recordElement notes that v is bound to an element of the collection at a
+// reference, if src is an iteration over one: `v = input.subjects[_]`.
+func (i *refindices) recordElement(rule *Rule, v Var, src Value) {
+	ref, ok := src.(Ref)
+	if !ok || len(ref) < 2 || !valueIsVar(ref[len(ref)-1].Value) {
+		return
+	}
+	coll := i.resolveRefHead(rule, rule.Head.Args, ref[:len(ref)-1])
+	if coll == nil || !i.isValidIndexRef(coll) {
+		return
+	}
+	if i.elements == nil {
+		i.elements = map[Var]Ref{}
+	}
+	i.elements[v] = coll
+}
+
+// recordMembership notes that rule only matches when m holds, and that its key
+// takes part in indexing it.
+func (i *refindices) recordMembership(rule *Rule, m membership) {
+	for _, other := range i.memberships[rule] {
+		if RefEqual(other.key, m.key) && other.each == m.each &&
+			slices.EqualFunc(other.collections, m.collections, RefEqual) {
 			return
 		}
 	}
-	i.memberships[rule] = append(i.memberships[rule], membership{key: key, collection: collection})
-	i.count(i.table.intern(key))
+	i.memberships[rule] = append(i.memberships[rule], m)
+	i.count(i.table.intern(m.key))
 }
 
 func (i *refindices) resolveAndValidateRef(rule *Rule, args []*Term, term *Term) Ref {
@@ -1487,10 +1853,17 @@ func (i *refindices) resolveVarToRef(ri []*refindex, args []*Term, v Var) Ref {
 // resolvable returns the indices a var here can be resolved against: the rule's
 // own, plus those of any scope enclosing an operand body.
 func (i *refindices) resolvable(rule *Rule) []*refindex {
-	if len(i.outer) == 0 {
+	if len(i.outer()) == 0 {
 		return i.rules[rule]
 	}
-	return append(slices.Clone(i.rules[rule]), i.outer...)
+	return append(slices.Clone(i.rules[rule]), i.outer()...)
+}
+
+func (i *refindices) outer() []*refindex {
+	if i.scratch == nil {
+		return nil
+	}
+	return i.scratch.outer
 }
 
 // count records that ref took part in indexing a rule, which is what orders the
@@ -1506,6 +1879,9 @@ func (i *refindices) countN(ref refID, n int) {
 // stat returns the reference's statistics, making room for them if this is the
 // first thing recorded about it.
 func (i *refindices) stat(ref refID) *refStats {
+	if i.scratch != nil {
+		return &i.scratch.sink
+	}
 	i.stats = growTo(i.stats, int(ref)+1)
 	return &i.stats[ref]
 }
@@ -1548,7 +1924,7 @@ func (i *refindices) insert(rule *Rule, index *refindex) {
 	for pos, other := range i.rules[rule] {
 		if other.ref == index.ref {
 			seen = true
-			if other.Affix == index.Affix && ValueEqual(other.Value, index.Value) {
+			if other.Affix == index.Affix && other.Member == index.Member && ValueEqual(other.Value, index.Value) {
 				return
 			}
 			otherValueIsVar := other.isVar()
@@ -1624,17 +2000,13 @@ func (i *baseDocEqIndex) defined(resolver ValueResolver, id int32, cache *resolv
 // skips making the call.
 type resolveCache struct {
 	// required is one entry per ref in the index's requiredRefs, so a memo is
-	// read at a position rather than searched for. It used to be one entry per
-	// ref asked about, found by scanning: refs no rule constrains to a value are
-	// usually the same few, but a rule reading one of its own gives a lookup as
-	// many distinct ones as there are candidates, and the scan then costs a
-	// comparison per pair of them.
+	// read at a position rather than searched for.
 	required []resolved
 	// keyRef and prefix are the last key and the last collection container asked
 	// for: a ruleset's rules test the same field, and their collections sit side
 	// by side under one prefix.
 	keyRef    Ref
-	keyVal    Value
+	keyTerm   *Term
 	keyOK     bool
 	prefix    Ref
 	prefixVal Value
@@ -1775,6 +2147,7 @@ type levelDetail struct {
 	undefined    *trieNode
 	array        *arrayTrie
 	scalars      *util.HasherMap[Value, *trieNode]
+	members      *util.HasherMap[Value, *trieNode]
 	mappers      []*valueMapper
 	prefixes     *prefixTrie
 	suffixes     *prefixTrie
@@ -1785,18 +2158,22 @@ type levelDetail struct {
 // values continue from. The two fields hold the same nodes for two different
 // jobs, and neither does the other's:
 //
-// members answers "which nodes does this value reach", which is what a lookup
+// values answers "which nodes does this value reach", which is what a lookup
 // asks. A node is in it under every one of the values that reaches it, so a
 // rule with a thousand-member collection puts its one node under a thousand
 // keys, and several rules sharing a value put several nodes under that one.
 //
 // converged answers "which nodes are below this level", which is what the
 // walks over the whole trie ask -- traverseUnknown, Do and compact. Reading
-// that off members would visit a node once per value that reaches it: correct,
+// that off values would visit a node once per value that reaches it: correct,
 // since trieTraversalResult.Add folds a rule reached twice into one, but a
 // thousand times the work for the collection above. So the nodes are listed
 // once each here as they are created.
+//
+// members does the job of values for the rules requiring a member of the
+// collection at the level's ref; see refindex.Member.
 type alternativeChildren struct {
+	values    *util.HasherMap[Value, []*trieNode]
 	members   *util.HasherMap[Value, []*trieNode]
 	converged []*trieNode
 }
@@ -1870,13 +2247,17 @@ func (d *levelDetail) do(walker trieWalker) {
 		child.Do(walker)
 		return false
 	})
+	d.members.Iter(func(_ Value, child *trieNode) bool {
+		child.Do(walker)
+		return false
+	})
 
 	for _, child := range d.converged() {
 		child.Do(walker)
 	}
 
-	d.prefixes.do(walker)
-	d.suffixes.do(walker)
+	prefixTrieDo(d.prefixes, walker)
+	prefixTrieDo(d.suffixes, walker)
 	d.array.do(walker)
 }
 
@@ -1895,8 +2276,8 @@ func (d *levelDetail) compact() {
 		return
 	}
 
-	d.prefixes.compact()
-	d.suffixes.compact()
+	prefixTrieCompact(d.prefixes)
+	prefixTrieCompact(d.suffixes)
 
 	d.any.compact()
 	d.undefined.compact()
@@ -1907,6 +2288,10 @@ func (d *levelDetail) compact() {
 	}
 
 	d.scalars.Iter(func(_ Value, child *trieNode) bool {
+		child.compact()
+		return false
+	})
+	d.members.Iter(func(_ Value, child *trieNode) bool {
 		child.compact()
 		return false
 	})
@@ -1933,8 +2318,15 @@ func (node *trieNode) insertAlternatives(ref Ref, values []*refindex) *trieNode 
 		if val.Mapper != nil {
 			level.addMapper(val.Mapper)
 		}
-		nodes, _ := alt.members.Get(val.Value)
-		alt.members.Put(val.Value, append(nodes, converge))
+		keys := alt.values
+		if val.Member {
+			alt.members = util.Or(alt.members, newNodesByValue)
+			keys = alt.members
+			// Set so that a lookup asks traverseMembers by testing one field.
+			level.members = util.Or(level.members, newScalarChildren)
+		}
+		nodes, _ := keys.Get(val.Value)
+		keys.Put(val.Value, append(nodes, converge))
 	}
 
 	return converge
@@ -1942,8 +2334,27 @@ func (node *trieNode) insertAlternatives(ref Ref, values []*refindex) *trieNode 
 
 func newAlternativeChildren() *alternativeChildren {
 	return &alternativeChildren{
-		members: util.NewHasherMap[Value, []*trieNode](ValueEqual),
+		values: newNodesByValue(),
 	}
+}
+
+func newNodesByValue() *util.HasherMap[Value, []*trieNode] {
+	return util.NewHasherMap[Value, []*trieNode](ValueEqual)
+}
+
+// InsertMember returns the node that the rules requiring value as a member of
+// the collection at ref continue from.
+func (node *trieNode) InsertMember(ref Ref, value Value) *trieNode {
+	level := node.level()
+	level.ref = ref
+
+	level.members = util.Or(level.members, newScalarChildren)
+	child, ok := level.members.Get(value)
+	if !ok {
+		child = newTrieNodeImpl()
+		level.members.Put(value, child)
+	}
+	return child
 }
 
 func (node *trieNode) Insert(ref Ref, value Value, mapper *valueMapper) *trieNode {
@@ -2164,6 +2575,14 @@ func (d *levelDetail) traverse(resolver ValueResolver, tr *trieTraversalResult) 
 		return err
 	}
 
+	// Members are looked for in the value as it is: what a mapper makes of a
+	// string is not a collection the rule could have iterated.
+	if d.members != nil {
+		if err = d.traverseMembers(resolver, tr, v); err != nil {
+			return err
+		}
+	}
+
 	// Prefix constraints are tested against the value as it is, never against
 	// what a mapper makes of it: the glob mapper turns a string into the array
 	// of its segments, and matching prefixes against those segments would
@@ -2198,13 +2617,6 @@ func (d *levelDetail) traverseValue(resolver ValueResolver, tr *trieTraversalRes
 				}
 			}
 		}
-		// Alternatives as well as scalars: a level every rule reaches by
-		// several values has its children under alternatives and none under
-		// scalars, and a collection at the reference still has to be tested
-		// against them.
-		if d.scalars.Len() > 0 || d.alternatives != nil {
-			return d.traverseCollectionMembership(resolver, tr, value)
-		}
 	case Null, Boolean, Number, String:
 		if child, ok := d.scalars.Get(value); ok {
 			if err := child.Traverse(resolver, tr); err != nil {
@@ -2224,7 +2636,7 @@ func (d *levelDetail) traverseValue(resolver ValueResolver, tr *trieTraversalRes
 // traverse visits the nodes that the rules reaching this level by value
 // continue from.
 func (alt *alternativeChildren) traverse(resolver ValueResolver, tr *trieTraversalResult, value Value) error {
-	nodes, ok := alt.members.Get(value)
+	nodes, ok := alt.values.Get(value)
 	if !ok {
 		return nil
 	}
@@ -2238,16 +2650,26 @@ func (alt *alternativeChildren) traverse(resolver ValueResolver, tr *trieTravers
 	return nil
 }
 
-func (d *levelDetail) traverseCollectionMembership(resolver ValueResolver, tr *trieTraversalResult, collection Value) error {
-	alt := d.alternatives
+// traverseMembers visits the nodes of the rules requiring a member of the
+// collection at the level's ref, which only a collection can satisfy.
+func (d *levelDetail) traverseMembers(resolver ValueResolver, tr *trieTraversalResult, collection Value) error {
+	var alt *util.HasherMap[Value, []*trieNode]
+	if d.alternatives != nil {
+		alt = d.alternatives.members
+	}
+
 	checkMember := func(t *Term) error {
-		if IsScalar(t.Value) {
-			child, _ := d.scalars.Get(t.Value)
+		if !IsScalar(t.Value) {
+			return nil
+		}
+		child, _ := d.members.Get(t.Value)
+		if err := child.Traverse(resolver, tr); err != nil {
+			return err
+		}
+		nodes, _ := alt.Get(t.Value)
+		for _, child := range nodes {
 			if err := child.Traverse(resolver, tr); err != nil {
 				return err
-			}
-			if alt != nil {
-				return alt.traverse(resolver, tr, t.Value)
 			}
 		}
 		return nil
@@ -2259,16 +2681,11 @@ func (d *levelDetail) traverseCollectionMembership(resolver ValueResolver, tr *t
 	case Set:
 		return col.Iter(checkMember)
 	case Object:
-		// Function literal does not escape
-		if o, ok := col.(*object); ok {
-			return o.Iter(func(_, v *Term) error {
-				return checkMember(v)
-			})
+		for _, node := range objectFromObject(col).sortedKeys() {
+			if err := checkMember(node.value); err != nil {
+				return err
+			}
 		}
-		// Function literal escapes
-		return col.Iter(func(_, v *Term) error {
-			return checkMember(v)
-		})
 	}
 
 	return nil
@@ -2294,11 +2711,11 @@ func (d *levelDetail) traverseUnknown(resolver ValueResolver, tr *trieTraversalR
 		return err
 	}
 
-	if err := d.prefixes.traverseUnknown(resolver, tr); err != nil {
+	if err := prefixTrieTraverseUnknown(d.prefixes, resolver, tr); err != nil {
 		return err
 	}
 
-	if err := d.suffixes.traverseUnknown(resolver, tr); err != nil {
+	if err := prefixTrieTraverseUnknown(d.suffixes, resolver, tr); err != nil {
 		return err
 	}
 
@@ -2310,6 +2727,13 @@ func (d *levelDetail) traverseUnknown(resolver ValueResolver, tr *trieTraversalR
 
 	var iterErr error
 	d.scalars.Iter(func(_ Value, child *trieNode) bool {
+		iterErr = child.Traverse(resolver, tr)
+		return iterErr != nil
+	})
+	if iterErr != nil {
+		return iterErr
+	}
+	d.members.Iter(func(_ Value, child *trieNode) bool {
 		iterErr = child.Traverse(resolver, tr)
 		return iterErr != nil
 	})
@@ -2327,6 +2751,25 @@ func (i *refindices) eqOperandsToRefAndValue(rule *Rule, args []*Term, a, b Valu
 		// a is a var, but we have not been able to resolve it to a ref, save for later
 		if IsConstant(b) {
 			constants[v] = b
+		} else {
+			if bv, ok := b.(Var); ok {
+				// `y := x` binds y to x's constant, x's place in an
+				// iteration, or the collection x is an element of, too.
+				if c, ok := constants[bv]; ok {
+					constants[v] = c
+				}
+				if d, ok := i.domains[bv]; ok {
+					i.bind(v, d)
+				}
+				if coll, ok := i.elements[bv]; ok {
+					if i.elements == nil {
+						i.elements = map[Var]Ref{}
+					}
+					i.elements[v] = coll
+				}
+			}
+			i.recordIteration(v, b, constants)
+			i.recordElement(rule, v, b)
 		}
 
 		bval, ok := indexValue(b)
@@ -2335,6 +2778,11 @@ func (i *refindices) eqOperandsToRefAndValue(rule *Rule, args []*Term, a, b Valu
 		}
 		if ref := i.resolveVarToRef(i.resolvable(rule), args, v); ref != nil {
 			i.insert(rule, &refindex{ref: i.table.intern(ref), Value: bval})
+			return true
+		}
+		// `s := input.subjects[_]; s == "admin"` is `input.subjects[_] == "admin"`.
+		if coll, ok := i.elements[v]; ok && IsScalar(bval) {
+			i.insert(rule, &refindex{ref: i.table.intern(coll), Value: bval, Member: true})
 			return true
 		}
 

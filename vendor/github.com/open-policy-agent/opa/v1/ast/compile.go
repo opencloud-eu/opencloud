@@ -691,7 +691,10 @@ func (c *Compiler) WithVirtual(fn func(Ref) bool) *Compiler {
 func (c *Compiler) Compile(modules map[string]*Module) {
 
 	c.init()
+	c.compileModules(modules)
+}
 
+func (c *Compiler) compileModules(modules map[string]*Module) {
 	c.Modules = make(map[string]*Module, len(modules))
 	c.sorted = util.KeysSorted(modules)
 
@@ -1160,7 +1163,6 @@ func (c *Compiler) counterAdd(name string, n uint64) {
 }
 
 func (c *Compiler) buildRuleIndices() {
-
 	c.RuleTree.DepthFirst(func(node *TreeNode) bool {
 		if len(node.Values) == 0 && node.External == nil {
 			return false
@@ -1211,7 +1213,7 @@ func (c *Compiler) buildComprehensionIndices() {
 			vis = vis.Clear()
 			vis.vars.Update(ReservedVars)
 			if len(r.Head.Args) > 0 {
-				vis.WalkArgs(r.Head.Args)
+				vis.WithParams(VarVisitorParams{SkipWildcardVars: true}).WalkArgs(r.Head.Args)
 			}
 			n := buildComprehensionIndices(c.debug, c.GetArity, vis.vars, c.RewrittenVars, r.Body, c.comprehensionIndices)
 			c.counterAdd(compileStageComprehensionIndexBuild, n)
@@ -1235,47 +1237,32 @@ func (c *Compiler) buildRequiredCapabilities() {
 	keywords := map[string]struct{}{}
 
 	for _, name := range c.sorted {
+		baseline := c.moduleRegoVersion(c.Modules[name]).Min()
 		for _, imp := range c.imports[name] {
 			path := imp.Path.Value.(Ref)
 			switch {
 			case path.Equal(RegoV1CompatibleRef):
-				if !c.moduleIsRegoV1(c.Modules[name]) {
+				if baseline.level() < RegoV1.level() {
 					features[FeatureRegoV1Import] = struct{}{}
 				}
+			case path.Equal(RegoV2CompatibleRef):
+				if baseline.level() < RegoV2.level() {
+					features[FeatureRegoV2Import] = struct{}{}
+				}
 			case path.HasPrefix(futureKeywordsPrefix):
+				importable := futureKeywordsForBaseline(baseline)
 				if len(path) == 2 {
-					if c.moduleIsRegoV1(c.Modules[name]) {
-						for kw := range futureKeywords {
-							// Don't output experimental keywords for wildcard imports
-							if _, internal := experimentalFutureKeywords[kw]; internal {
-								continue
-							}
-							keywords[kw] = struct{}{}
+					for kw := range importable {
+						// Don't output experimental keywords for wildcard imports
+						if _, internal := experimentalFutureKeywords[kw]; internal {
+							continue
 						}
-					} else {
-						for kw := range allFutureKeywords {
-							if _, internal := experimentalFutureKeywords[kw]; internal {
-								continue
-							}
-							keywords[kw] = struct{}{}
-						}
+						keywords[kw] = struct{}{}
 					}
 				} else {
 					kw := string(path[2].Value.(String))
-					if c.moduleIsRegoV1(c.Modules[name]) {
-						for allowedKw := range futureKeywords {
-							if kw == allowedKw {
-								keywords[kw] = struct{}{}
-								break
-							}
-						}
-					} else {
-						for allowedKw := range allFutureKeywords {
-							if kw == allowedKw {
-								keywords[kw] = struct{}{}
-								break
-							}
-						}
+					if _, ok := importable[kw]; ok {
+						keywords[kw] = struct{}{}
 					}
 				}
 			}
@@ -1289,9 +1276,12 @@ func (c *Compiler) buildRequiredCapabilities() {
 	for _, name := range c.sorted {
 		mod := c.Modules[name]
 
-		if c.moduleIsRegoV1(mod) {
+		switch c.moduleRegoVersion(mod).Min() {
+		case RegoV2:
+			features[FeatureRegoV2] = struct{}{}
+		case RegoV1:
 			features[FeatureRegoV1] = struct{}{}
-		} else {
+		default:
 			for _, rule := range mod.Rules {
 				refLen := len(rule.Head.Reference)
 				if refLen >= 3 {
@@ -1319,32 +1309,388 @@ func (c *Compiler) buildRequiredCapabilities() {
 // checkRecursion ensures that there are no recursive definitions, i.e., there are
 // no cycles in the Graph.
 func (c *Compiler) checkRecursion() {
+	// A successful sort means there is no cycle. This avoids a DFS per rule.
+	if _, ok := c.Graph.Sort(); ok {
+		return
+	}
+
 	eq := func(a, b util.T) bool {
 		return a.(*Rule) == b.(*Rule)
 	}
+	gt := NewGraphTraversal(c.Graph)
 
 	c.RuleTree.DepthFirst(func(node *TreeNode) bool {
 		for _, rule := range node.Values {
 			for node := rule; node != nil; node = node.Else {
-				c.checkSelfPath(node.Loc(), eq, node, node)
+				c.checkSelfPath(gt, node.Loc(), eq, node, node)
 			}
 		}
 		return false
 	})
 }
 
-func (c *Compiler) checkSelfPath(loc *Location, eq func(a, b util.T) bool, a, b util.T) {
-	tr := NewGraphTraversal(c.Graph)
-	if p := util.DFSPath(tr, eq, a, b); len(p) > 0 {
-		rw := rewriteVarsInRef(c.RewrittenVars)
-		n := make([]string, 0, len(p))
-		for _, x := range p {
-			n = append(n, astNodeToString(rw, x))
-		}
-		if !c.err(NewError(RecursionErr, loc, "rule %v is recursive: %v", astNodeToString(rw, a), strings.Join(n, " -> "))) {
-			return
+// checkSelfPath reports a cycle from a back to b. A cycle that passes through a
+// ref's variable term is only reported as possible: the compiler cannot tell
+// whether the variable ever selects the rule that closes it.
+func (c *Compiler) checkSelfPath(gt *GraphTraversal, loc *Location, eq func(a, b util.T) bool, a, b util.T) {
+	gt.clear(c.Graph)
+	p := util.DFSPath(gt, eq, a, b)
+	if len(p) == 0 {
+		return
+	}
+
+	rw := rewriteVarsInRef(c.RewrittenVars)
+
+	msg := "rule %v is recursive: %v"
+	var cause string
+	if !c.Graph.isStatic(p) {
+		// The search above may have found a dynamic cycle ahead of a static one.
+		gt.clear(c.Graph)
+		if sp := util.DFSPath(staticGraphTraversal{gt}, eq, a, b); len(sp) > 0 {
+			p = sp
+		} else {
+			msg = "rule %v may be recursive: %v"
+			cause = c.Graph.dynamicCause(rw, p)
 		}
 	}
+
+	n := make([]string, 0, len(p))
+	for _, x := range p {
+		n = append(n, astNodeToString(rw, x))
+	}
+	c.err(NewError(RecursionErr, loc, msg+cause, astNodeToString(rw, a), strings.Join(n, " -> ")))
+}
+
+// maxCauseConditions bounds how many term conditions a recursion error spells
+// out. Past it, the error only names the ref.
+const maxCauseConditions = 2
+
+// dynamicCause describes the first dynamic edge on path: the ref that closes
+// the cycle and, where short enough, the values its terms need for that.
+func (g *Graph) dynamicCause(rw varRewriter, path []util.T) string {
+	for i := 1; i < len(path); i++ {
+		edge := g.dynamicCauseOf(path[i-1], path[i])
+		if edge == nil {
+			continue
+		}
+
+		// Past the target's length, the ref only reads from the rule's value.
+		target := path[i].(*Rule)
+		ref := rw(edge.ref[:min(len(edge.ref), len(target.Ref()))].CopyNonGround())
+
+		var b strings.Builder
+		b.WriteString(" (")
+		b.WriteString(ref.String())
+		if i > 1 {
+			b.WriteString(" in ")
+			b.WriteString(astNodeToString(rw, path[i-1]))
+		}
+
+		var positions []int
+		refSelectsRule(edge.sel, target, edge.bound, &positions)
+		conds, ok := causeConditions(ref, target.Ref(), positions)
+		unchecked := uncheckedCondition(edge, conds)
+
+		switch {
+		case !ok || unchecked != nil || len(conds) == 0 || len(conds) > maxCauseConditions:
+			b.WriteString(" could refer to ")
+			b.WriteString(astNodeToString(rw, target))
+		default:
+			b.WriteString(" refers to ")
+			b.WriteString(astNodeToString(rw, target))
+			for j, cond := range conds {
+				if j == 0 {
+					b.WriteString(" if ")
+				} else {
+					b.WriteString(" and ")
+				}
+				fmt.Fprintf(&b, "%v is %v", cond.term, cond.value)
+				if note := originNote(rw, edge, path[i-1].(*Rule), cond); note != "" {
+					b.WriteString(" (")
+					b.WriteString(note)
+					b.WriteString(")")
+				}
+			}
+		}
+		b.WriteString(")")
+
+		return b.String()
+	}
+
+	return ""
+}
+
+// causeCondition is the term at pos of a ref, shown with rewritten vars, and
+// the value it needs to select a rule.
+type causeCondition struct {
+	pos         int
+	term, value *Term
+}
+
+// causeConditions pairs the terms of ref at positions with the values ruleRef
+// needs there, once per term. A term needing two values can't select ruleRef,
+// so there is no condition to give.
+func causeConditions(ref, ruleRef Ref, positions []int) ([]causeCondition, bool) {
+	conds := make([]causeCondition, 0, len(positions))
+
+	for _, pos := range positions {
+		i := slices.IndexFunc(conds, func(c causeCondition) bool { return c.term.Equal(ref[pos]) })
+		switch {
+		case i < 0:
+			conds = append(conds, causeCondition{pos: pos, term: ref[pos], value: ruleRef[pos]})
+		case !conds[i].value.Equal(ruleRef[pos]):
+			return nil, false
+		}
+	}
+
+	return conds, true
+}
+
+type originKind uint8
+
+const (
+	originInput originKind = iota + 1
+	originRule
+	originCollection
+	originBuiltin
+	originHeadKey
+	originHeadArg
+)
+
+// varOrigin is where a variable gets its value.
+type varOrigin struct {
+	kind       originKind
+	ref        Ref   // originInput, originRule
+	collection Value // originCollection
+	builtin    string
+}
+
+// maxOriginMembers bounds how many values of a collection an error lists.
+const maxOriginMembers = 5
+
+// originNote says where cond's term gets its value, if that is known.
+func originNote(rw varRewriter, edge *dynamicEdge, rule *Rule, cond causeCondition) string {
+	switch v := edge.ref[cond.pos].Value.(type) {
+	case Ref:
+		if v.HasPrefix(DefaultRootRef) {
+			return "rule values aren't known at compile time"
+		}
+		return ""
+	case Var:
+		o, ok := edge.origins[v]
+		if !ok {
+			return ""
+		}
+
+		switch o.kind {
+		case originInput:
+			return fmt.Sprintf("%v comes from %v", cond.term, rw(o.ref.CopyNonGround()))
+		case originRule:
+			return fmt.Sprintf("%v comes from rule %v, whose value isn't known at compile time", cond.term, o.ref)
+		case originCollection:
+			members, _ := valueMembers(o.collection)
+			if len(members) > maxOriginMembers {
+				return fmt.Sprintf("%v is one of %d values", cond.term, len(members))
+			}
+			return fmt.Sprintf("%v is one of %v", cond.term, o.collection)
+		case originBuiltin:
+			return fmt.Sprintf("%v is computed by %v", cond.term, o.builtin)
+		case originHeadKey:
+			return fmt.Sprintf("%v is a key of %v", cond.term, astNodeToString(rw, rule))
+		case originHeadArg:
+			return fmt.Sprintf("%v is an argument of %v", cond.term, astNodeToString(rw, rule))
+		}
+	}
+
+	return ""
+}
+
+// uncheckedCondition returns a condition on a variable that can't hold the
+// value: one from a collection that doesn't hold it, as narrowing gave up on
+// the collection, or one computed by a builtin whose result type rules it out.
+// The condition can't be met as stated.
+func uncheckedCondition(edge *dynamicEdge, conds []causeCondition) *causeCondition {
+	for i, cond := range conds {
+		v, ok := edge.ref[cond.pos].Value.(Var)
+		if !ok {
+			continue
+		}
+		o, ok := edge.origins[v]
+		if !ok {
+			continue
+		}
+
+		switch o.kind {
+		case originCollection:
+			members, _ := valueMembers(o.collection)
+			if !slices.ContainsFunc(members, func(m Value) bool { return m.Compare(cond.value.Value) == 0 }) {
+				return &conds[i]
+			}
+		case originBuiltin:
+			if !builtinMayReturn(o.builtin, cond.value.Value) {
+				return &conds[i]
+			}
+		}
+	}
+
+	return nil
+}
+
+// builtinMayReturn reports whether the builtin name's declared result type
+// admits the scalar value. Anything it can't tell is admitted.
+func builtinMayReturn(name string, value Value) bool {
+	bi, ok := BuiltinMap[name]
+	if !ok || bi.Decl.Result() == nil {
+		return true
+	}
+
+	var tpe types.Type
+	switch value.(type) {
+	case Null:
+		tpe = types.Nl
+	case Boolean:
+		tpe = types.B
+	case Number:
+		tpe = types.N
+	case String:
+		tpe = types.S
+	default:
+		return true
+	}
+
+	return types.Contains(bi.Decl.Result(), tpe)
+}
+
+// varOrigins finds where the variables in ref, in the body expression at index,
+// get their values: from the rule's head, or the expressions ahead of it. It
+// runs as the graph is built, before later stages rewrite the rule's body.
+func varOrigins(rule *Rule, index int, ref Ref) map[Var]varOrigin {
+	bindings := map[Var]*Term{}
+	outputs := map[Var]string{}
+
+	for _, expr := range rule.Body[:min(index, len(rule.Body))] {
+		if expr.Negated || len(expr.With) > 0 {
+			continue
+		}
+
+		if expr.IsEquality() {
+			lhs, rhs := expr.Operand(0), expr.Operand(1)
+			if v, ok := lhs.Value.(Var); ok {
+				if _, seen := bindings[v]; !seen {
+					bindings[v] = rhs
+				}
+			}
+			if v, ok := rhs.Value.(Var); ok {
+				if _, seen := bindings[v]; !seen {
+					bindings[v] = lhs
+				}
+			}
+			continue
+		}
+
+		// A builtin's output is its extra, last operand.
+		if !expr.IsCall() {
+			continue
+		}
+		name := expr.Operator().String()
+		bi, ok := BuiltinMap[name]
+		operands := expr.Operands()
+		if !ok || len(operands) != len(bi.Decl.FuncArgs().Args)+1 {
+			continue
+		}
+		if v, ok := operands[len(operands)-1].Value.(Var); ok {
+			outputs[v] = name
+		}
+	}
+
+	head := map[Var]originKind{}
+	for _, t := range rule.Head.Ref()[1:] {
+		if v, ok := t.Value.(Var); ok {
+			head[v] = originHeadKey
+		}
+	}
+	if rule.Head.Key != nil {
+		if v, ok := rule.Head.Key.Value.(Var); ok {
+			head[v] = originHeadKey
+		}
+	}
+	for _, t := range rule.Head.Args {
+		if v, ok := t.Value.(Var); ok {
+			head[v] = originHeadArg
+		}
+	}
+
+	// A binding chain is followed only as far as it can be in a body of this
+	// size; anything longer loops.
+	var resolve func(v Var, depth int) (varOrigin, bool)
+	resolve = func(v Var, depth int) (varOrigin, bool) {
+		if depth > len(rule.Body) {
+			return varOrigin{}, false
+		}
+
+		if name, ok := outputs[v]; ok {
+			return varOrigin{kind: originBuiltin, builtin: name}, true
+		}
+
+		if t, ok := bindings[v]; ok {
+			switch x := t.Value.(type) {
+			case Var:
+				return resolve(x, depth+1)
+			case Ref:
+				// Show where values come from, not the index the body reads them by.
+				switch {
+				case x.HasPrefix(InputRootRef):
+					return varOrigin{kind: originInput, ref: x.ConstantPrefix().CopyNonGround()}, true
+				case x.HasPrefix(DefaultRootRef):
+					return varOrigin{kind: originRule, ref: x.ConstantPrefix().CopyNonGround()}, true
+				case len(x) == 2 && !IsConstant(x[1].Value):
+					if c, ok := collectionValue(x[0], bindings, depth); ok {
+						return varOrigin{kind: originCollection, collection: c}, true
+					}
+				}
+			}
+		}
+
+		if kind, ok := head[v]; ok {
+			return varOrigin{kind: kind}, true
+		}
+
+		return varOrigin{}, false
+	}
+
+	origins := map[Var]varOrigin{}
+	for _, t := range ref[1:] {
+		if v, ok := t.Value.(Var); ok {
+			if o, ok := resolve(v, 0); ok {
+				origins[v] = o
+			}
+		}
+	}
+
+	return origins
+}
+
+// collectionValue resolves term to a constant collection, directly or through
+// a variable bound to one.
+func collectionValue(term *Term, bindings map[Var]*Term, depth int) (Value, bool) {
+	for ; depth <= len(bindings); depth++ {
+		v, ok := term.Value.(Var)
+		if !ok {
+			break
+		}
+		if term, ok = bindings[v]; !ok {
+			return nil, false
+		}
+	}
+
+	switch term.Value.(type) {
+	case *Array, Set, Object:
+		if IsConstant(term.Value) {
+			return term.Value, true
+		}
+	}
+
+	return nil, false
 }
 
 func astNodeToString(rw varRewriter, x any) string {
@@ -1379,7 +1725,8 @@ func (c *Compiler) checkRuleConflicts() {
 			r := rule
 			ref := r.Ref()
 			name = rw(ref.CopyNonGround()).String() // varRewriter operates in-place
-			kinds[r.Head.RuleKind()] = struct{}{}
+			kind := r.Head.RuleKind()
+			kinds[kind] = struct{}{}
 			arities[len(r.Head.Args)] = struct{}{}
 			if r.Default {
 				defaultRules = append(defaultRules, r)
@@ -1424,13 +1771,13 @@ func (c *Compiler) checkRuleConflicts() {
 				conflicts = node.flattenChildren()
 			}
 
-			if r.Head.RuleKind() == SingleValue && r.Head.Ref().IsGround() {
+			if kind == SingleValue && r.Head.Ref().IsGround() {
 				completeRules++
 			} else {
 				partialRules++
 			}
 
-			if r.Head.RuleKind() == MultiValue {
+			if kind == MultiValue {
 				// A ground ref ends at the node (set); a longer one extends past it (object).
 				if ref.IsGround() {
 					hasMultiValueSet = true
@@ -1459,7 +1806,7 @@ func (c *Compiler) checkRuleConflicts() {
 		case conflicts != nil:
 			return !c.err(NewError(TypeErr, rules[0].Loc(), "rule %v conflicts with%v", name, formatConflict(conflicts, rw)))
 
-		case len(kinds) > 1 || len(arities) > 1 || (completeRules >= 1 && partialRules >= 1) || (hasMultiValueSet && hasMultiValueObject):
+		case (len(kinds) > 1 && mixedKindsOverlap(rules)) || len(arities) > 1 || (completeRules >= 1 && partialRules >= 1) || (hasMultiValueSet && hasMultiValueObject):
 			return !c.err(NewError(TypeErr, rules[0].Loc(), "conflicting rules %v found", name))
 
 		case len(defaultRules) > 1:
@@ -1490,7 +1837,7 @@ func (c *Compiler) checkRuleConflicts() {
 	c.ModuleTree.DepthFirst(func(node *ModuleTreeNode) bool {
 		for _, mod := range node.Modules {
 			for _, rule := range mod.Rules {
-				ref := rule.Head.Ref().GroundPrefix()
+				ref := rule.Head.Reference.GroundPrefix()
 				// Rules with a dynamic portion in their ref are exempted, as a conflict within the dynamic portion
 				// can only be detected at eval-time.
 				if len(ref) < len(rule.Head.Ref()) {
@@ -1521,10 +1868,7 @@ func (c *Compiler) checkUndefinedFuncs() {
 	}
 }
 
-func checkUndefinedFuncs(env *TypeEnv, x any, arity func(Ref) int, rwVars map[Var]Var) Errors {
-
-	var errs Errors
-
+func checkUndefinedFuncs(env *TypeEnv, x any, arity func(Ref) int, rwVars map[Var]Var) (errs Errors) {
 	WalkExprs(x, func(expr *Expr) bool {
 		if !expr.IsCall() {
 			return false
@@ -1583,7 +1927,7 @@ func (c *Compiler) checkSafetyRuleBodies() {
 				// vis.vars == safe
 				vis.vars.Update(ReservedVars)
 				if len(r.Head.Args) > 0 {
-					vis.WalkArgs(r.Head.Args)
+					vis.WithParams(VarVisitorParams{SkipWildcardVars: true}).WalkArgs(r.Head.Args)
 				}
 				r.Body = c.checkBodySafety(vis.vars, r.Body, r, &scopes)
 				return false
@@ -1609,35 +1953,32 @@ func (c *Compiler) checkBodySafety(safe VarSet, b Body, r *Rule, scopes *ruleSco
 // checkSafetyRuleHeads ensures that variables appearing in the head of a
 // rule also appear in the body.
 func (c *Compiler) checkSafetyRuleHeads() {
-	vis := varVisitorPool.Get()
+	vis, hvs := varVisitorPool.Get(), varVisitorPool.Get()
 
 	for _, name := range c.sorted {
 		m := c.Modules[name]
 		scopes := ruleScopes{module: m}
 		WalkRules(m, func(r *Rule) bool {
 			if headMayHaveVars(r.Head) {
-				vis = vis.Clear().WithParams(SafetyCheckVisitorParams)
-				vis.WalkBody(r.Body)
-
-				vis = vis.WithParams(VarVisitorParams{})
+				vis.Clear().WithParams(SafetyCheckVisitorParams).WalkBody(r.Body)
 				if len(r.Head.Args) > 0 {
-					vis.WalkArgs(r.Head.Args)
+					vis.WithParams(VarVisitorParams{}).WalkArgs(r.Head.Args)
 				}
 
-				vars := r.Head.Vars()
-				if vars.DiffCount(vis.vars) > 0 {
-					unsafe := vars.Diff(vis.vars)
-					scope := scopes.scope(r)
+				hvs.Clear().WithParams(VarVisitorParams{SkipRefHead: true}).Walk(r.Head)
+
+				if hvs.vars.DiffCount(vis.vars) > 0 {
+					unsafe := hvs.vars.Diff(vis.vars)
 					for v := range unsafe {
 						// vars is keyed by the original name, so the location must be
 						// read before v is replaced with the rewritten one -- otherwise
 						// the lookup misses and the error is reported without a location.
-						loc := vars[v].Location
+						loc := hvs.vars[v].Location
 						if w, ok := c.RewrittenVars[v]; ok {
 							v = w
 						}
 						if !v.IsGenerated() {
-							if !c.err(NewError(UnsafeVarErr, loc, "var %v is unsafe%v", v, scope)) {
+							if !c.err(NewError(UnsafeVarErr, loc, "var %v is unsafe%v", v, scopes.scope(r))) {
 								return true
 							}
 						}
@@ -1648,7 +1989,7 @@ func (c *Compiler) checkSafetyRuleHeads() {
 		})
 	}
 
-	varVisitorPool.Put(vis)
+	varVisitorPool.Put(vis, hvs)
 }
 
 func compileSchema(goSchema any, allowNet []string) (*gojsonschema.Schema, error) {
@@ -1903,9 +2244,9 @@ func (parser *schemaParser) parseSchemaWithPropertyKey(schema any, propertyKey s
 
 func (c *Compiler) setAnnotationSet() {
 	// Sorting modules by name for stable error reporting
-	sorted := make([]*Module, 0, len(c.Modules))
-	for _, mName := range c.sorted {
-		sorted = append(sorted, c.Modules[mName])
+	sorted := make([]*Module, len(c.Modules))
+	for i, mName := range c.sorted {
+		sorted[i] = c.Modules[mName]
 	}
 
 	as, errs := BuildAnnotationSet(sorted)
@@ -1928,6 +2269,7 @@ func (c *Compiler) checkTypes() {
 		WithRequiredCapabilities(c.Required).
 		WithVarRewriter(rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)).
 		WithDependentsResolver(c.dependentRuleRefs).
+		WithReplacedRules(c.replacedRules).
 		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls)
 	var as *AnnotationSet
 	if c.useTypeCheckAnnotations {
@@ -1936,6 +2278,25 @@ func (c *Compiler) checkTypes() {
 	env, errs := checker.CheckTypes(c.TypeEnv, sorted, as)
 	c.errRecoverable(errs...)
 	c.TypeEnv = env
+}
+
+// replacedRules returns the rules that the with modifier of any module could replace.
+func (c *Compiler) replacedRules() map[*Rule]struct{} {
+	var rules map[*Rule]struct{}
+	for _, module := range c.Modules {
+		WalkWiths(module, func(w *With) bool {
+			if ref, ok := w.Target.Value.(Ref); ok && ref.HasPrefix(DefaultRootRef) {
+				for _, rule := range c.GetRulesDynamicWithOpts(ref, RulesOptions{IncludeHiddenModules: true}) {
+					if rules == nil {
+						rules = map[*Rule]struct{}{}
+					}
+					rules[rule] = struct{}{}
+				}
+			}
+			return false
+		})
+	}
+	return rules
 }
 
 // dependentRuleRefs returns the refs of the rules that ref could refer to,
@@ -1995,7 +2356,7 @@ func (c *Compiler) checkDeprecatedBuiltins() {
 	}
 
 	for _, name := range c.sorted {
-		if c.strict || c.Modules[name].regoV1Compatible() {
+		if c.strict || c.moduleIsRegoV1Compatible(c.Modules[name]) {
 			c.errRecoverable(checkDeprecatedBuiltins(c.deprecatedBuiltinsMap, c.Modules[name])...)
 		}
 	}
@@ -2039,7 +2400,6 @@ func (c *Compiler) sortErrors() {
 }
 
 func (c *Compiler) init() {
-
 	if c.initialized {
 		return
 	}
@@ -2074,7 +2434,6 @@ func (c *Compiler) init() {
 	}
 
 	c.builtins = make(map[string]*Builtin, len(c.capabilities.Builtins)+len(c.customBuiltins))
-
 	for _, bi := range c.capabilities.Builtins {
 		c.builtins[bi.Name] = bi
 		if bi.IsDeprecated() {
@@ -2203,12 +2562,20 @@ func (c *Compiler) checkImports() {
 	modules := make([]*Module, 0, len(c.Modules))
 
 	supportsRegoV1Import := c.capabilities.ContainsFeature(FeatureRegoV1Import) ||
-		c.capabilities.ContainsFeature(FeatureRegoV1)
+		c.capabilities.ContainsFeature(FeatureRegoV1) ||
+		c.capabilities.ContainsFeature(FeatureRegoV2)
+	supportsRegoV2Import := c.capabilities.ContainsFeature(FeatureRegoV2Import) ||
+		c.capabilities.ContainsFeature(FeatureRegoV2)
 
 	for _, name := range c.sorted {
 		for _, imp := range c.Modules[name].Imports {
 			if !supportsRegoV1Import && RegoV1CompatibleRef.Equal(imp.Path.Value) {
 				if !c.errRecoverable(NewError(CompileErr, imp.Loc(), "rego.v1 import is not supported")) {
+					continue
+				}
+			}
+			if !supportsRegoV2Import && RegoV2CompatibleRef.Equal(imp.Path.Value) {
+				if !c.errRecoverable(NewError(CompileErr, imp.Loc(), "rego.v2 import is not supported")) {
 					continue
 				}
 			}
@@ -2244,32 +2611,19 @@ func (c *Compiler) checkKeywordOverrides() {
 	}
 }
 
-func (c *Compiler) moduleIsRegoV1(mod *Module) bool {
-	if mod.regoVersion == RegoUndefined {
-		switch c.defaultRegoVersion {
-		case RegoUndefined:
-			c.err(NewError(CompileErr, mod.Package.Loc(), "cannot determine rego version for module"))
-			return false
-		case RegoV1:
-			return true
-		}
-		return false
+// moduleRegoVersion returns the rego-version span of mod, falling back to the compiler's default.
+func (c *Compiler) moduleRegoVersion(mod *Module) RegoVersionSpan {
+	if !mod.regoVersion.IsUndefined() {
+		return mod.regoVersion
 	}
-	return mod.regoVersion == RegoV1
+	if c.defaultRegoVersion == RegoUndefined {
+		c.err(NewError(CompileErr, mod.Package.Loc(), "cannot determine rego version for module"))
+	}
+	return RegoVersionSpanOf(c.defaultRegoVersion)
 }
 
 func (c *Compiler) moduleIsRegoV1Compatible(mod *Module) bool {
-	if mod.regoVersion == RegoUndefined {
-		switch c.defaultRegoVersion {
-		case RegoUndefined:
-			c.err(NewError(CompileErr, mod.Package.Loc(), "cannot determine rego version for module"))
-			return false
-		case RegoV1, RegoV0CompatV1:
-			return true
-		}
-		return false
-	}
-	return mod.regoV1Compatible()
+	return c.moduleRegoVersion(mod).Max().level() >= RegoV1.level()
 }
 
 // resolveAllRefs resolves references in expressions to their fully qualified values.
@@ -2293,10 +2647,14 @@ func (c *Compiler) resolveAllRefs() {
 	exports := c.getExports()
 	c.unusedImports = nil
 
+	globals := make(map[Var]*usedRef, 32)
+
 	for _, name := range c.sorted {
 		mod := c.Modules[name]
 		ruleExports, _ := exports.Get(mod.Package.Path)
-		globals := getGlobals(mod.Package, ruleExports, mod.Imports)
+
+		clear(globals)
+		storeGlobals(mod.Package, ruleExports, mod.Imports, globals)
 
 		WalkRules(mod, func(rule *Rule) bool {
 			err := resolveRefsInRule(globals, rule)
@@ -2349,8 +2707,7 @@ func (c *Compiler) resolveAllRefs() {
 func (c *Compiler) removeImports() {
 	c.imports = make(map[string][]*Import, len(c.Modules))
 	for name := range c.Modules {
-		c.imports[name] = c.Modules[name].Imports
-		c.Modules[name].Imports = nil
+		c.imports[name], c.Modules[name].Imports = c.Modules[name].Imports, nil
 	}
 }
 
@@ -2409,7 +2766,7 @@ func (c *Compiler) rewriteRuleHeadRefs() {
 					cannotSpeakStringPrefixRefs = false
 				case FeatureRefHeads:
 					cannotSpeakGeneralRefs = false
-				case FeatureRegoV1:
+				case FeatureRegoV1, FeatureRegoV2:
 					cannotSpeakStringPrefixRefs = false
 					cannotSpeakGeneralRefs = false
 				}
@@ -2517,9 +2874,13 @@ func rewriterFromCompiler(c *Compiler) *templateStringRewriter {
 		arity:       c.GetArity,
 		safeRuleRef: c.isRefToKnownDefinedRule,
 		rewritten:   c.RewrittenVars,
-		capsSupport: c.capabilities.ContainsFeature(FeatureTemplateStrings) &&
-			c.capabilities.ContainsBuiltin(InternalTemplateString.Name),
+		capsSupport: c.supportsTemplateStrings(c.defaultRegoVersion),
 	}
+}
+
+func (c *Compiler) supportsTemplateStrings(v RegoVersion) bool {
+	return c.capabilities.ContainsFeatureAt(FeatureTemplateStrings, v) &&
+		c.capabilities.ContainsBuiltin(InternalTemplateString.Name)
 }
 
 func rewriterFromQueryCompiler(qc *queryCompiler, gen *localVarGenerator) *templateStringRewriter {
@@ -2540,6 +2901,7 @@ func (c *Compiler) rewriteTemplateStrings() {
 	modified := false
 	for _, name := range c.sorted {
 		mod := c.Modules[name]
+		tsr.capsSupport = c.supportsTemplateStrings(c.moduleRegoVersion(mod).Min())
 		WalkRules(mod, func(r *Rule) bool {
 			// The output vars computed below are read only to resolve a template
 			// string, and most rules have none to resolve.
@@ -2779,7 +3141,7 @@ func (c *Compiler) rewritePrintCalls() {
 				vis = vis.Clear()
 				vis.vars.Update(ReservedVars)
 				if len(r.Head.Args) > 0 {
-					vis.WalkArgs(r.Head.Args)
+					vis.WithParams(VarVisitorParams{SkipWildcardVars: true}).WalkArgs(r.Head.Args)
 				}
 
 				bodyVis := func(b Body) bool {
@@ -2794,7 +3156,12 @@ func (c *Compiler) rewritePrintCalls() {
 					return false
 				}
 				WalkBodies(r.Head, bodyVis)
-				WalkBodies(r.Body, bodyVis)
+				if !bodyVis(r.Body) {
+					for _, expr := range r.Body {
+						WalkBodies(expr, bodyVis)
+					}
+				}
+
 				return false
 			})
 		}
@@ -2835,7 +3202,6 @@ func checkVoidCalls(env *TypeEnv, x any) Errors {
 //
 //	print({__local0__ | __local0__ = "the value of x is:"}, {__local1__ | __local1__ = input.x})
 func rewritePrintCalls(gen *localVarGenerator, getArity func(Ref) int, globals VarSet, rewritten map[Var]Var, body Body) (bool, Errors) {
-
 	var errs Errors
 	var modified bool
 
@@ -2887,8 +3253,10 @@ func rewritePrintCalls(gen *localVarGenerator, getArity func(Ref) int, globals V
 		}
 	}
 
-	for i := range body {
+	vis := varVisitorPool.Get()
+	defer varVisitorPool.Put(vis)
 
+	for i := range body {
 		if !isPrintCall(body[i]) {
 			continue
 		}
@@ -2908,12 +3276,6 @@ func rewritePrintCalls(gen *localVarGenerator, getArity func(Ref) int, globals V
 		})
 
 		args := body[i].Operands()
-
-		var vis *VarVisitor
-		if len(args) > 0 {
-			vis = varVisitorPool.Get()
-			defer varVisitorPool.Put(vis)
-		}
 
 		for j := range args {
 			// Note: we don't care about not exprs here
@@ -3145,7 +3507,7 @@ func (c *Compiler) parseMetadataBlocks() {
 	regoMetadataCalled := false
 	for _, name := range c.sorted {
 		WalkExprs(c.Modules[name], func(expr *Expr) bool {
-			if isRegoMetadataChainCall(expr) || isRegoMetadataRuleCall(expr) {
+			if isRegoMetadataCall(expr) {
 				regoMetadataCalled = true
 			}
 			return regoMetadataCalled
@@ -3161,9 +3523,12 @@ func (c *Compiler) parseMetadataBlocks() {
 		for _, name := range c.sorted {
 			mod := c.Modules[name]
 			if len(mod.Annotations) == 0 {
+				if mod.unparsed == nil { // rows still known
+					recordMetadata(mod)
+				}
 				var errs Errors
-				mod.Annotations, errs = parseAnnotations(mod.Comments)
-				if !c.err(errs...) || !c.err(attachAnnotationsNodes(mod)...) {
+				mod.Annotations, errs = parseMetadataBlocks(len(mod.unparsed), slices.Values(mod.unparsed))
+				if !c.err(errs...) || !c.err(checkAnnotationScopes(mod)...) {
 					return
 				}
 
@@ -3201,7 +3566,6 @@ func (c *Compiler) rewriteRegoMetadataCalls() {
 				var metadataChainVar Var
 				if chainCalled {
 					// Create and inject metadata chain for rule
-
 					chain, err := createMetadataChain(c.annotationSet.Chain(rule))
 					if err != nil {
 						return !c.err(err)
@@ -3227,7 +3591,7 @@ func (c *Compiler) rewriteRegoMetadataCalls() {
 						metadataRuleTerm = annotObj
 					} else {
 						// If rule has no annotations, assign an empty object
-						metadataRuleTerm = ObjectTerm()
+						metadataRuleTerm = NewTerm(InternedEmptyObjectValue)
 					}
 
 					metadataRuleTerm.Location = firstRuleCall.Location
@@ -3243,7 +3607,11 @@ func (c *Compiler) rewriteRegoMetadataCalls() {
 					return !c.err(rewriteRegoMetadataCalls(&metadataChainVar, &metadataRuleVar, b, &c.RewrittenVars)...)
 				}
 				WalkBodies(rule.Head, vis)
-				WalkBodies(rule.Body, vis)
+				if !vis(rule.Body) {
+					for _, expr := range rule.Body {
+						WalkBodies(expr, vis)
+					}
+				}
 			}
 
 			return false
@@ -3319,37 +3687,48 @@ func rewriteRegoMetadataCalls(metadataChainVar *Var, metadataRuleVar *Var, body 
 	return errs
 }
 
+func isRegoMetadataCall(x *Expr) bool {
+	if x.IsCall() {
+		op := x.Operator()
+		return RefEqual(op, Interned.Refs.RegoMetadataChain) || RefEqual(op, Interned.Refs.RegoMetadataRule)
+	}
+	return false
+}
+
 func isRegoMetadataChainCall(x *Expr) bool {
-	return x.IsCall() && Interned.Refs.RegoMetadataChain.Equal(x.Operator())
+	return x.IsCall() && RefEqual(x.Operator(), Interned.Refs.RegoMetadataChain)
 }
 
 func isRegoMetadataRuleCall(x *Expr) bool {
-	return x.IsCall() && Interned.Refs.RegoMetadataRule.Equal(x.Operator())
+	return x.IsCall() && RefEqual(x.Operator(), Interned.Refs.RegoMetadataRule)
 }
 
 func createMetadataChain(chain []*AnnotationsRef) (*Term, *Error) {
-	metaArray := NewArray()
-	for _, link := range chain {
+	metaTerms := make([]*Term, len(chain))
+	for i, link := range chain {
 		// Dropping leading 'data' element of path
-		p := link.Path[1:].toArray()
-		obj := NewObject(Item(InternedTerm("path"), NewTerm(p)))
+		p := NewTerm(link.Path[1:].toArray())
 		if link.Annotations != nil {
 			annotObj, err := link.Annotations.toTerm()
 			if err != nil {
 				return nil, err
 			}
-			obj.Insert(InternedTerm("annotations"), annotObj)
+			metaTerms[i] = ObjectTerm(
+				Item(InternedTerm("path"), p),
+				Item(InternedTerm("annotations"), annotObj),
+			)
+		} else {
+			metaTerms[i] = ObjectTerm(Item(InternedTerm("path"), p))
 		}
-		metaArray = metaArray.Append(NewTerm(obj))
 	}
 
-	return NewTerm(metaArray), nil
+	return ArrayTerm(metaTerms...), nil
 }
 
 func (c *Compiler) rewriteLocalVars() {
 	var assignment bool
 
-	args := varVisitorPool.Get()
+	argsVis := varVisitorPool.Get()
 	argsStack := newLocalDeclaredVars()
 
 	for _, name := range c.sorted {
@@ -3357,15 +3736,17 @@ func (c *Compiler) rewriteLocalVars() {
 		gen := c.localvargen
 
 		WalkRules(mod, func(rule *Rule) bool {
-			args.Clear()
+			argsVis.Clear()
 			argsStack.Clear()
 
-			if c.strict && len(rule.Head.Args) > 0 {
-				args.WalkArgs(rule.Head.Args)
+			hasArgs := len(rule.Head.Args) > 0
+			if hasArgs {
+				if c.strict {
+					argsVis.WithParams(VarVisitorParams{SkipWildcardVars: true}).WalkArgs(rule.Head.Args)
+				}
+				c.rewriteLocalArgVars(gen, argsStack, rule)
 			}
-			unusedArgs := args.Vars()
-
-			c.rewriteLocalArgVars(gen, argsStack, rule)
+			unusedArgs := argsVis.vars
 
 			// Rewrite local vars in each else-branch of the rule.
 			// Note: this is done instead of a walk so that we can capture any unused function arguments
@@ -3392,16 +3773,14 @@ func (c *Compiler) rewriteLocalVars() {
 			if c.strict {
 				// Report an error for each unused function argument
 				for arg := range unusedArgs {
-					if !arg.IsWildcard() {
-						err := NewError(
-							CompileErr,
-							rule.Head.Location,
-							"unused argument %v. (hint: use _ (wildcard variable) instead)",
-							arg,
-						)
-						if !c.errRecoverable(err) {
-							return true
-						}
+					err := NewError(
+						CompileErr,
+						rule.Head.Location,
+						"unused argument %v. (hint: use _ (wildcard variable) instead)",
+						arg,
+					)
+					if !c.errRecoverable(err) {
+						return true
 					}
 				}
 			}
@@ -3414,10 +3793,15 @@ func (c *Compiler) rewriteLocalVars() {
 		c.Required.addBuiltinSorted(Assign)
 	}
 
-	varVisitorPool.Put(args)
+	varVisitorPool.Put(argsVis)
 }
 
-func (c *Compiler) rewriteLocalVarsInRule(rule *Rule, unusedArgs VarSet, argsStack *localDeclaredVars, gen *localVarGenerator) (*localDeclaredVars, Errors) {
+func (c *Compiler) rewriteLocalVarsInRule(
+	rule *Rule,
+	unusedArgs VarSet,
+	argsStack *localDeclaredVars,
+	gen *localVarGenerator,
+) (*localDeclaredVars, Errors) {
 	onlyScalars := !headMayHaveVars(rule.Head)
 
 	var used VarSet
@@ -3448,22 +3832,22 @@ func (c *Compiler) rewriteLocalVarsInRule(rule *Rule, unusedArgs VarSet, argsSta
 		vis := varVisitorPool.Get()
 		defer varVisitorPool.Put(vis)
 
-		for _, t := range rule.Head.Ref()[1:] {
-			if !IsScalar(t.Value) {
-				vis.Walk(t)
-			}
+		vis.WalkRef(rule.Head.Reference[1:])
+		if rule.Head.Key != nil {
+			vis.walkTerm(rule.Head.Key)
 		}
 
-		if rule.Head.Key != nil && !IsScalar(rule.Head.Key.Value) {
-			vis.Walk(rule.Head.Key)
-		}
-
-		if rule.Head.Value != nil && !IsScalar(rule.Head.Value.Value) {
-			valueVars := rule.Head.Value.Vars()
-			vis.vars.Update(valueVars)
-			for arg := range unusedArgs {
-				if valueVars.Contains(arg) {
-					delete(unusedArgs, arg)
+		if rule.Head.Value != nil {
+			switch v := rule.Head.Value.Value.(type) {
+			case String, Boolean, Number, Null:
+			case Var:
+				vis.vars.Add(v)
+				delete(unusedArgs, v)
+			default:
+				valueVars := rule.Head.Value.Vars()
+				vis.vars.Update(valueVars)
+				for k := range valueVars {
+					delete(unusedArgs, k)
 				}
 			}
 		}
@@ -3472,6 +3856,7 @@ func (c *Compiler) rewriteLocalVarsInRule(rule *Rule, unusedArgs VarSet, argsSta
 	}
 
 	stack := argsStack.Copy()
+	emptyBody := isEmptyBody(rule.Body)
 
 	// A variable shadowing a built-in name (e.g. `count`) is allowed in Rego,
 	// but if left un-rewritten later stages (type checking, arity, partial
@@ -3482,16 +3867,18 @@ func (c *Compiler) rewriteLocalVarsInRule(rule *Rule, unusedArgs VarSet, argsSta
 	// Only variables bound in the body are rewritten. Excluded: head-only
 	// references (stay unsafe-var errors), call operators (SkipRefCallHead),
 	// and `with` targets/values (possible function mocks).
-	if len(c.builtins) > 0 {
+	if len(c.builtins) > 0 && !emptyBody {
 		bodyVis := varVisitorPool.Get().WithParams(VarVisitorParams{
 			SkipRefCallHead: true,
 			SkipClosures:    true,
 		})
 		defer varVisitorPool.Put(bodyVis)
 
-		bodyVis.Walk(rule.Body)
-		bodyVars := bodyVis.Vars()
+		for _, expr := range rule.Body {
+			bodyVis.Walk(expr)
+		}
 
+		bodyVars := bodyVis.Vars()
 		declaredInBody := declaredBodyVars(rule.Body)
 
 		withVis := varVisitorPool.Get().WithParams(VarVisitorParams{SkipRefCallHead: true})
@@ -3589,7 +3976,11 @@ func (xform *rewriteNestedHeadVarLocalTransform) Visit(x any) bool {
 		}
 
 		stop := false
-		stack := newLocalDeclaredVars()
+		stack := localDeclaredVarsPool.Get()
+		defer func() {
+			stack.Clear()
+			localDeclaredVarsPool.Put(stack)
+		}()
 
 		switch x := term.Value.(type) {
 		case *object:
@@ -3653,7 +4044,9 @@ func (xform rewriteHeadVarLocalTransform) Transform(x any) (any, error) {
 func (c *Compiler) rewriteLocalArgVars(gen *localVarGenerator, stack *localDeclaredVars, rule *Rule) {
 	vis := &ruleArgLocalRewriter{stack: stack, gen: gen}
 	vis.gv = &GenericVisitor{f: vis.visit}
-	vis.gv.Walk(rule.Head.Args)
+	for _, arg := range rule.Head.Args {
+		vis.gv.Walk(arg)
+	}
 
 	c.err(vis.errs...)
 }
@@ -3706,24 +4099,26 @@ func (vis *ruleArgLocalRewriter) visit(a any) bool {
 
 func (c *Compiler) rewriteWithModifiers() {
 	f := newEqualityFactory(c.localvargen)
+	t := GenericTransformer{f: func(x any) (any, error) {
+		body, ok := x.(Body)
+		if !ok {
+			return x, nil
+		}
+		body, err := rewriteWithModifiersInBody(c, c.unsafeBuiltinsMap, f, body)
+		if err != nil {
+			c.err(err)
+		}
+
+		return body, nil
+	}}
+
 	for _, name := range c.sorted {
 		mod := c.Modules[name]
 		// As above: a module with no with modifier would be rebuilt unchanged.
 		if !containsWith(mod) {
 			continue
 		}
-		t := GenericTransformer{f: func(x any) (any, error) {
-			body, ok := x.(Body)
-			if !ok {
-				return x, nil
-			}
-			body, err := rewriteWithModifiersInBody(c, c.unsafeBuiltinsMap, f, body)
-			if err != nil {
-				c.err(err)
-			}
 
-			return body, nil
-		}}
 		_, _ = Transform(t, mod) // ignore error
 	}
 }
@@ -4102,7 +4497,7 @@ func buildComprehensionIndices(
 	vis := varVisitorPool.Get()
 	defer varVisitorPool.Put(vis)
 
-	WalkBodies(node, func(b Body) bool {
+	bodyTypeVisitor.walkBody(node, func(b Body) bool {
 		for _, expr := range b {
 			index := getComprehensionIndex(dbg, arity, cpy, rwVars, expr, vis)
 			if index != nil {
@@ -4185,7 +4580,7 @@ func getComprehensionIndex(
 	vis = vis.Clear().WithParams(SafetyCheckVisitorParams)
 	outputs := outputVarsForBody(body, arity, ReservedVars, vis)
 
-	vis.Clear().WithParams(SafetyCheckVisitorParams).Walk(body)
+	vis.Clear().WithParams(SafetyCheckVisitorParams).WalkBody(body)
 	unsafe := vis.Vars().Diff(outputs)
 
 	if unsafe.DiffCount(ReservedVars) > 0 {
@@ -4250,8 +4645,11 @@ func newComprehensionIndexRegressionCheckVisitor(candidates VarSet) *comprehensi
 	}
 }
 
-func (vis *comprehensionIndexRegressionCheckVisitor) Walk(x any) {
-	NewGenericVisitor(vis.visit).Walk(x)
+func (vis *comprehensionIndexRegressionCheckVisitor) Walk(body Body) {
+	gv := NewGenericVisitor(vis.visit)
+	for _, expr := range body {
+		gv.Walk(expr)
+	}
 }
 
 func (vis *comprehensionIndexRegressionCheckVisitor) visit(x any) bool {
@@ -4294,8 +4692,11 @@ func newComprehensionIndexNestedCandidateVisitor(candidates VarSet) *comprehensi
 	}
 }
 
-func (vis *comprehensionIndexNestedCandidateVisitor) Walk(x any) {
-	NewGenericVisitor(vis.visit).Walk(x)
+func (vis *comprehensionIndexNestedCandidateVisitor) Walk(body Body) {
+	gv := NewGenericVisitor(vis.visit)
+	for _, expr := range body {
+		gv.Walk(expr)
+	}
 }
 
 func (vis *comprehensionIndexNestedCandidateVisitor) visit(x any) bool {
@@ -4765,6 +5166,29 @@ func (n *TreeNode) flattenMatchingChildren(f func(*Rule) bool) []ruleRef {
 	})
 }
 
+// mixedKindsOverlap reports whether a single-value and a multi-value rule can
+// define the same document. Rules stored at the same node can't when their refs
+// hold different ground terms at some position, like obj[x].y and obj[x].z.
+func mixedKindsOverlap(rules []*Rule) bool {
+	for i, a := range rules {
+		for _, b := range rules[i+1:] {
+			if a.Head.RuleKind() != b.Head.RuleKind() && refsOverlap(a.Ref(), b.Ref()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func refsOverlap(a, b Ref) bool {
+	for i := range min(len(a), len(b)) {
+		if a[i].IsGround() && b[i].IsGround() && !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func formatConflict(conflicts []ruleRef, rw varRewriter) string {
 	s := strings.Builder{}
 	s.WriteString(":\n")
@@ -4837,10 +5261,54 @@ type Graph struct {
 	radj   map[util.T]map[util.T]struct{}
 	nodes  map[util.T]struct{}
 	sorted []util.T
+
+	// dynamic holds, for rules with edges that no ref selects outright, the
+	// refs behind those edges. Only recursion errors read it.
+	dynamic map[util.T]*dynamicDeps
+	causes  map[util.T]map[util.T]*dynamicEdge
+}
+
+// dynamicDeps are the refs in a rule that may select rules only through a
+// variable term. The rule's AST is rewritten after the graph is built, so
+// everything here is worked out on, or copied from, the AST as it was then.
+type dynamicDeps struct {
+	refs []dynamicRef
+}
+
+// dynamicRef is a ref as written, to show in errors, and the ref that selects
+// its rules, which narrowing may have made more specific. bound holds the
+// variables that may have a value when the ref is evaluated, and origins where
+// the ref's variables get theirs.
+type dynamicRef struct {
+	ref, sel Ref
+	at       int
+	bound    VarSet
+	origins  map[Var]varOrigin
+	rules    []*Rule
+}
+
+// dynamicEdge is the ref that may select a dependency.
+type dynamicEdge = dynamicRef
+
+// ruleDependency is a ref and a rule it selects, while building the graph.
+type ruleDependency struct {
+	src, sel Ref
+	at       int
+	bound    VarSet
+	rule     *Rule
+	static   bool
 }
 
 // NewGraph returns a new Graph based on modules. The list function must return
 // the rules referred to directly by the ref.
+//
+// Variable terms in a ref are narrowed to the values they can hold when those
+// are known at compile time, so `some root in ["foo", "bar"]; data[root].p` does
+// not depend on every rule under data. Only bindings ahead of the ref in the
+// body count: a variable the ref reaches first is unbound there, and the ref
+// enumerates it. Modules must have been through RewriteLocalVars: without it, a
+// comprehension shadowing an outer variable gets narrowed with the outer
+// variable's values.
 func NewGraph(modules map[string]*Module, list func(Ref) []*Rule) *Graph {
 	graph := &Graph{
 		adj:    map[util.T]map[util.T]struct{}{},
@@ -4849,40 +5317,474 @@ func NewGraph(modules map[string]*Module, list func(Ref) []*Rule) *Graph {
 		sorted: nil,
 	}
 
-	// Create visitor to walk a rule AST and add edges to the rule graph for
-	// each dependency.
-	vis := func(a *Rule) *GenericVisitor {
-		stop := false
-		return NewGenericVisitor(func(x any) bool {
-			switch x := x.(type) {
-			case Ref:
-				for _, b := range list(x) {
-					for node := b; node != nil; node = node.Else {
-						graph.addDependency(a, node)
-					}
-				}
-			case *Rule:
-				if stop {
-					// Do not recurse into else clauses (which will be handled
-					// by the outer visitor.)
-					return true
-				}
-				stop = true
-			}
-			return false
-		})
-	}
+	// Reused across rules, so rules without dynamic refs don't allocate.
+	var deps []ruleDependency
 
 	// Walk over all rules, add them to graph, and build adjacency lists.
 	for _, module := range modules {
 		WalkRules(module, func(a *Rule) bool {
 			graph.addNode(a)
-			vis(a).Walk(a)
+
+			deps = deps[:0]
+			dynamic := false
+
+			// bound is cached for the expression at index; refs in one
+			// expression share it.
+			var bound VarSet
+			index := -1
+
+			walkRuleDependencies(a, list, func(src, sel Ref, hasVar bool, at int, b *Rule) {
+				for node := b; node != nil; node = node.Else {
+					graph.addDependency(a, node)
+				}
+
+				static := true
+				if hasVar {
+					if index != at {
+						bound, index = varsBefore(a, at), at
+					}
+					static = refSelectsRule(sel, b, bound, nil)
+					dynamic = dynamic || !static
+				}
+				deps = append(deps, ruleDependency{src: src, sel: sel, at: at, bound: bound, rule: b, static: static})
+			})
+
+			if dynamic {
+				graph.addDynamic(a, deps)
+			}
 			return false
 		})
 	}
 
 	return graph
+}
+
+// addDynamic records the refs in u that may select rules only through a
+// variable term, leaving out rules another ref selects outright.
+func (g *Graph) addDynamic(u util.T, deps []ruleDependency) {
+	static := map[*Rule]struct{}{}
+	for _, dep := range deps {
+		if dep.static {
+			static[dep.rule] = struct{}{}
+		}
+	}
+
+	dd := &dynamicDeps{}
+	for _, dep := range deps {
+		if _, ok := static[dep.rule]; ok {
+			continue
+		}
+
+		// A ref's dependencies are consecutive, one run per expansion.
+		if n := len(dd.refs); n == 0 || !sameRef(dd.refs[n-1].ref, dep.src) {
+			dd.refs = append(dd.refs, dynamicRef{ref: dep.src, sel: dep.sel, at: dep.at, bound: dep.bound})
+		}
+		last := &dd.refs[len(dd.refs)-1]
+		last.rules = append(last.rules, dep.rule)
+	}
+
+	// Copied once per ref, after the dependencies are grouped by identity.
+	for i := range dd.refs {
+		r := &dd.refs[i]
+		r.origins = varOrigins(u.(*Rule), r.at, r.sel)
+		same := sameRef(r.ref, r.sel)
+		r.ref = r.ref.CopyNonGround()
+		if same {
+			r.sel = r.ref
+		} else {
+			r.sel = r.sel.CopyNonGround()
+		}
+	}
+
+	if g.dynamic == nil {
+		g.dynamic = map[util.T]*dynamicDeps{}
+	}
+	g.dynamic[u] = dd
+}
+
+// sameRef reports whether a and b are the same ref value, not equal ones.
+func sameRef(a, b Ref) bool {
+	return len(a) == len(b) && len(a) > 0 && &a[0] == &b[0]
+}
+
+// walkRuleDependencies calls f with each ref in rule, as written, the ref
+// narrowed if that leaves a single ref (src otherwise), whether src has a
+// variable term, the index of the body expression it's in (len(rule.Body) for
+// the head, evaluated after the body), and each rule the ref may select. Else
+// clauses are rules of their own, so they aren't walked here.
+func walkRuleDependencies(rule *Rule, list func(Ref) []*Rule, f func(src, sel Ref, hasVar bool, at int, b *Rule)) {
+	// Most rules have no ref with a variable term; don't resolve until one
+	// turns up.
+	var bindings []varBindingAt
+	resolved := false
+
+	// known is cached for the expression at index; refs in one expression
+	// share it.
+	var known map[Var][]Value
+	index := -1
+
+	at := 0
+	dependencies := func(src, sel, ref Ref, hasVar bool) {
+		for _, b := range list(ref) {
+			f(src, sel, hasVar, at, b)
+		}
+	}
+
+	visit := func(ref Ref) bool {
+		if !refHasVarTerm(ref) {
+			dependencies(ref, ref, ref, false)
+			return false
+		}
+
+		if !resolved {
+			bindings, resolved = orderedVarBindings(rule.Body), true
+		}
+
+		if index != at {
+			known, index = knownBefore(bindings, at), at
+		}
+
+		if len(known) == 0 {
+			dependencies(ref, ref, ref, true)
+			return false
+		}
+
+		// A variable narrowed to one value selects exactly what that value
+		// does; several values may or may not each be reached.
+		expanded := expandRefVars(ref, known)
+		sel := ref
+		if len(expanded) == 1 {
+			sel = expanded[0]
+		}
+
+		for _, e := range expanded {
+			dependencies(ref, sel, e, true)
+		}
+		return false
+	}
+
+	for i, expr := range rule.Body {
+		at = i
+		WalkRefs(expr, visit)
+	}
+
+	at = len(rule.Body)
+	WalkRefs(rule.Head, visit)
+}
+
+// maxRefExpansion bounds how many concrete refs one ref is narrowed into.
+// Larger enumerations fall back to the dynamic lookup.
+const maxRefExpansion = 64
+
+// varBindingAt is a variable the body expression at index binds to a finite
+// set of constant values.
+type varBindingAt struct {
+	index  int
+	v      Var
+	values []Value
+}
+
+// orderedVarBindings returns the variables in body that range over a finite set
+// of constant values, in body order. Only the top-level body is read, and only
+// the first binding per variable: a body is a conjunction, so any one binding
+// already over-approximates what the variable can hold.
+//
+// A binding counts only if what it reads is bound ahead of it, so it is safe
+// where it stands and reordering for safety keeps it ahead of everything after
+// it. Bindings that chain backwards (`x = xs[_]` before `xs = [...]`) are not
+// followed: reordering moves them after refs between the two.
+func orderedVarBindings(body Body) []varBindingAt {
+	var bindings []varBindingAt
+	var known map[Var][]Value
+
+	for i, expr := range body {
+		if !expr.IsEquality() || expr.Negated || len(expr.With) > 0 {
+			continue
+		}
+
+		v, values, ok := varBinding(expr, known)
+		if !ok {
+			continue
+		}
+		if _, seen := known[v]; seen {
+			continue
+		}
+
+		if known == nil {
+			known = map[Var][]Value{}
+		}
+		known[v] = values
+		bindings = append(bindings, varBindingAt{index: i, v: v, values: values})
+	}
+
+	return bindings
+}
+
+// knownBefore returns the values of the variables bound ahead of the body
+// expression at index.
+func knownBefore(bindings []varBindingAt, index int) map[Var][]Value {
+	var known map[Var][]Value
+
+	for _, b := range bindings {
+		if b.index >= index {
+			break
+		}
+		if known == nil {
+			known = map[Var][]Value{}
+		}
+		known[b.v] = b.values
+	}
+
+	return known
+}
+
+// varBinding returns the variable expr unifies with a finite set of constant
+// values, if it does.
+func varBinding(expr *Expr, known map[Var][]Value) (Var, []Value, bool) {
+	lhs, rhs := expr.Operand(0), expr.Operand(1)
+	if lhs == nil || rhs == nil {
+		return "", nil, false
+	}
+
+	if v, ok := lhs.Value.(Var); ok {
+		if values, ok := termValues(rhs, known); ok {
+			return v, values, true
+		}
+	}
+
+	if v, ok := rhs.Value.(Var); ok {
+		if values, ok := termValues(lhs, known); ok {
+			return v, values, true
+		}
+	}
+
+	return "", nil, false
+}
+
+// termValues resolves the constant values term can take. The bool separates
+// "cannot resolve" from "provably no value".
+func termValues(term *Term, known map[Var][]Value) ([]Value, bool) {
+	switch v := term.Value.(type) {
+	case Var:
+		values, ok := known[v]
+		return values, ok
+	case Ref:
+		return refValues(v, known)
+	default:
+		if IsConstant(v) {
+			return []Value{v}, true
+		}
+	}
+
+	return nil, false
+}
+
+// refValues resolves a ref by indexing into its base one term at a time. A
+// constant term selects one member, anything else selects them all.
+func refValues(ref Ref, known map[Var][]Value) ([]Value, bool) {
+	values, ok := termValues(ref[0], known)
+	if !ok {
+		return nil, false
+	}
+
+	for _, term := range ref[1:] {
+		var next []Value
+
+		if IsConstant(term.Value) {
+			for _, value := range values {
+				if member := NewTerm(value).Get(term); member != nil {
+					next = append(next, member.Value)
+				}
+			}
+		} else {
+			for _, value := range values {
+				members, ok := valueMembers(value)
+				if !ok {
+					return nil, false
+				}
+				next = append(next, members...)
+			}
+		}
+
+		if len(next) > maxRefExpansion {
+			return nil, false
+		}
+
+		values = next
+	}
+
+	return values, true
+}
+
+// valueMembers returns every member of a constant collection: array or set
+// elements, object values.
+func valueMembers(value Value) ([]Value, bool) {
+	var (
+		foreach func(func(*Term))
+		n       int
+	)
+
+	switch col := value.(type) {
+	case *Array:
+		foreach, n = col.Foreach, col.Len()
+	case Set:
+		foreach, n = col.Foreach, col.Len()
+	case Object:
+		members := make([]Value, 0, col.Len())
+		col.Foreach(func(_, value *Term) {
+			members = append(members, value.Value)
+		})
+		return members, true
+	default:
+		return nil, false
+	}
+
+	members := make([]Value, 0, n)
+	foreach(func(elem *Term) {
+		members = append(members, elem.Value)
+	})
+
+	return members, true
+}
+
+// varsBefore returns the variables that may have a value when the body
+// expression at index is evaluated: those in rule's head, which a caller or
+// query can bind, and in the expressions ahead of it.
+func varsBefore(rule *Rule, index int) VarSet {
+	vars := NewVarSet()
+	add := func(v Var) bool {
+		vars.Add(v)
+		return false
+	}
+
+	WalkVars(rule.Head, add)
+	for _, expr := range rule.Body[:min(index, len(rule.Body))] {
+		WalkVars(expr, add)
+	}
+
+	return vars
+}
+
+// refSelectsRule reports whether ref selects rule whatever its variable terms
+// hold. A variable not in bound that occurs once in ref has no value when ref
+// is evaluated, so it enumerates every child like a wildcard; any other
+// variable may or may not select the rule. Variable terms in the rule's own
+// ref match anything.
+//
+// If positions is non-nil, it collects the terms of ref that must equal rule's
+// ref for ref to select it.
+func refSelectsRule(ref Ref, rule *Rule, bound VarSet, positions *[]int) bool {
+	// rule.Ref() without allocating it: this runs for every dependency. Like
+	// rule.Ref(), it reads the rule's name, the head's first term, as a string.
+	pkg, head := rule.Module.Package.Path, rule.Head.Ref()
+	ruleTerm := func(i int) (*Term, bool) {
+		if i < len(pkg) {
+			return pkg[i], IsConstant(pkg[i].Value)
+		}
+		if i == len(pkg) {
+			return head[0], true
+		}
+		return head[i-len(pkg)], IsConstant(head[i-len(pkg)].Value)
+	}
+	equal := func(term *Term, i int) bool {
+		rt, _ := ruleTerm(i)
+		if name, ok := rt.Value.(Var); ok && i == len(pkg) {
+			s, ok := term.Value.(String)
+			return ok && string(s) == string(name)
+		}
+		return term.Equal(rt)
+	}
+
+	static := true
+
+	for i := 1; i < min(len(ref), len(pkg)+len(head)); i++ {
+		if _, constant := ruleTerm(i); !constant {
+			continue
+		}
+
+		if v, ok := ref[i].Value.(Var); ok && !bound.Contains(v) && refVarCount(ref, v) == 1 {
+			continue
+		}
+
+		if IsConstant(ref[i].Value) {
+			if !equal(ref[i], i) {
+				return false
+			}
+			continue
+		}
+
+		if positions == nil {
+			return false
+		}
+		static = false
+		*positions = append(*positions, i)
+	}
+
+	return static
+}
+
+// refVarCount counts the terms of ref that are v.
+func refVarCount(ref Ref, v Var) int {
+	n := 0
+	for _, t := range ref {
+		if x, ok := t.Value.(Var); ok && x == v {
+			n++
+		}
+	}
+
+	return n
+}
+
+// refHasVarTerm reports whether any term past the base is non-constant.
+func refHasVarTerm(ref Ref) bool {
+	for _, term := range ref[1:] {
+		if !IsConstant(term.Value) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// expandRefVars returns the concrete refs ref can resolve to, replacing each
+// variable term whose values are known. Unresolvable terms, and expansions that
+// would not pay for themselves, are left as-is, so the result is never narrower
+// than what the policy can reference, and never empty. known must be non-empty.
+func expandRefVars(ref Ref, known map[Var][]Value) []Ref {
+	expanded := []Ref{ref}
+
+	for i := 1; i < len(ref); i++ {
+		if IsConstant(ref[i].Value) {
+			continue
+		}
+
+		values, ok := termValues(ref[i], known)
+
+		// No values means the body cannot be satisfied. Narrowing to zero refs
+		// would drop every edge on the strength of this analysis alone.
+		if !ok || len(values) == 0 {
+			continue
+		}
+
+		// Leave this term dynamic rather than discard earlier narrowing.
+		if len(expanded)*len(values) > maxRefExpansion {
+			continue
+		}
+
+		next := make([]Ref, 0, len(expanded)*len(values))
+		for _, prefix := range expanded {
+			for _, value := range values {
+				// Only position i changes, and these refs are never stored.
+				cp := slices.Clone(prefix)
+				cp[i] = NewTerm(value)
+				next = append(next, cp)
+			}
+		}
+
+		expanded = next
+	}
+
+	return expanded
 }
 
 // Dependencies returns the set of rules that x depends on.
@@ -4947,6 +5849,44 @@ func (g *Graph) addDependency(u util.T, v util.T) {
 	}
 
 	edges[u] = struct{}{}
+}
+
+// dynamicCauseOf returns the ref that may make u depend on v, or nil if the
+// edge is static.
+func (g *Graph) dynamicCauseOf(u, v util.T) *dynamicEdge {
+	dd, ok := g.dynamic[u]
+	if !ok {
+		return nil
+	}
+
+	causes, ok := g.causes[u]
+	if !ok {
+		causes = map[util.T]*dynamicEdge{}
+		for i := len(dd.refs) - 1; i >= 0; i-- { // first ref wins
+			for _, b := range dd.refs[i].rules {
+				for node := b; node != nil; node = node.Else {
+					causes[node] = &dd.refs[i]
+				}
+			}
+		}
+		if g.causes == nil {
+			g.causes = map[util.T]map[util.T]*dynamicEdge{}
+		}
+		g.causes[u] = causes
+	}
+
+	return causes[v]
+}
+
+// isStatic reports whether every edge along path is static.
+func (g *Graph) isStatic(path []util.T) bool {
+	for i := 1; i < len(path); i++ {
+		if g.dynamicCauseOf(path[i-1], path[i]) != nil {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (g *Graph) addNode(n util.T) {
@@ -5032,6 +5972,27 @@ func (g *GraphTraversal) Visited(u util.T) bool {
 	_, ok := g.visited[u]
 	g.visited[u] = struct{}{}
 	return ok
+}
+
+func (g *GraphTraversal) clear(graph *Graph) {
+	clear(g.visited)
+	g.graph = graph
+}
+
+// staticGraphTraversal is a GraphTraversal over static edges only.
+type staticGraphTraversal struct {
+	*GraphTraversal
+}
+
+func (g staticGraphTraversal) Edges(x util.T) []util.T {
+	var edges []util.T
+	for v := range g.graph.Dependencies(x) {
+		if g.graph.dynamicCauseOf(x, v) == nil {
+			edges = append(edges, v)
+		}
+	}
+
+	return edges
 }
 
 type unsafePair struct {
@@ -5287,18 +6248,44 @@ func unsafeImplicitBodyVars(body Body, arity func(Ref) int) VarSet {
 		return result
 	}
 
-	// 2. Collect bindings (eq outputs + trailing call-arg outputs).
+	// 2. Collect bindings (eq outputs + trailing call-arg outputs). Vars that
+	// are not themselves a side of an equality are taken from outside the
+	// body; if nothing binds them, step 3 returns them for the enclosing body
+	// to bind. This lets `__local1__ = x.y` bind through `x`.
+	safe := ReservedVars.Copy()
+	for v := range occurrences {
+		safe.Add(v)
+	}
+	for _, e := range body {
+		if e.IsEquality() {
+			for i := range 2 {
+				if v, ok := e.Operand(i).Value.(Var); ok {
+					delete(safe, v)
+				}
+			}
+		}
+	}
+
 	bindings := map[Var]struct{}{}
+	for changed := true; changed; {
+		changed = false
+		for _, e := range body {
+			if !e.IsEquality() {
+				continue
+			}
+			for v := range outputVarsForExprEq(e, safe, nil) {
+				if _, ok := bindings[v]; !ok {
+					bindings[v] = struct{}{}
+					safe.Add(v)
+					changed = true
+				}
+			}
+		}
+	}
+
 	for _, e := range body {
 		terms, ok := e.Terms.([]*Term)
-		if !ok {
-			continue
-		}
-
-		if e.IsEquality() {
-			for v := range outputVarsForExprEq(e, VarSet{}, nil) {
-				bindings[v] = struct{}{}
-			}
+		if !ok || e.IsEquality() {
 			continue
 		}
 
@@ -5698,16 +6685,16 @@ func (l *localVarGenerator) putSubject(local Var, value Value) {
 }
 
 func newLocalVarGeneratorForModuleSet(sorted []string, modules map[string]*Module) *localVarGenerator {
-	vis := NewVarVisitor()
+	vis := &VarVisitor{vars: NewVarSetOfSize(len(sorted) * 8)}
 	for _, key := range sorted {
 		vis.Walk(modules[key])
 	}
 	return &localVarGenerator{exclude: vis.vars, suffix: LocalVarPrefix}
 }
 
-func newLocalVarGenerator(suffix string, node any) *localVarGenerator {
+func newLocalVarGenerator(suffix string, node Body) *localVarGenerator {
 	vis := NewVarVisitor()
-	vis.Walk(node)
+	vis.WalkBody(node)
 	return &localVarGenerator{exclude: vis.vars, suffix: LocalVarPrefix + suffix}
 }
 
@@ -5725,11 +6712,12 @@ func (l *localVarGenerator) Generate() Var {
 	}
 }
 
-func getGlobals(pkg *Package, rules []Ref, imports []*Import) map[Var]*usedRef {
-	globals := make(map[Var]*usedRef, len(rules)+len(imports))
-
+func storeGlobals(pkg *Package, rules []Ref, imports []*Import, globals map[Var]*usedRef) {
 	for _, ref := range rules {
 		v := ref[0].Value.(Var)
+		if _, ok := globals[v]; ok {
+			continue
+		}
 		globals[v] = &usedRef{ref: pkg.Path.Append(StringTerm(string(v)))}
 	}
 
@@ -5740,6 +6728,11 @@ func getGlobals(pkg *Package, rules []Ref, imports []*Import) map[Var]*usedRef {
 		}
 		globals[imp.Name()] = &usedRef{ref: path}
 	}
+}
+
+func getGlobals(pkg *Package, rules []Ref, imports []*Import) map[Var]*usedRef {
+	globals := make(map[Var]*usedRef, len(rules)+len(imports))
+	storeGlobals(pkg, rules, imports, globals)
 
 	return globals
 }
@@ -5749,6 +6742,22 @@ func requiresEval(x *Term) bool {
 		return false
 	}
 	return ContainsRefs(x) || ContainsComprehensions(x)
+}
+
+func refNeedsResolve(globals map[Var]*usedRef, ignore *declaredVarStack, ref Ref) bool {
+	if head, ok := ref[0].Value.(Var); ok {
+		if _, ok := globals[head]; ok && !ignore.Contains(head) {
+			return true
+		}
+		for _, term := range ref[1:] {
+			if !IsScalar(term.Value) {
+				return true
+			}
+		}
+	} else {
+		return true
+	}
+	return false
 }
 
 func resolveRef(globals map[Var]*usedRef, ignore *declaredVarStack, ref Ref) Ref {
@@ -5786,6 +6795,10 @@ type usedRef struct {
 }
 
 func resolveRefsInRule(globals map[Var]*usedRef, rule *Rule) error {
+	if isConstantRule(rule) {
+		return nil
+	}
+
 	vars := NewVarSet()
 	var vis *GenericVisitor
 	var err error
@@ -5850,6 +6863,10 @@ func resolveRefsInRule(globals map[Var]*usedRef, rule *Rule) error {
 }
 
 func resolveRefsInBody(globals map[Var]*usedRef, ignore *declaredVarStack, body Body) Body {
+	if isEmptyBody(body) {
+		return body
+	}
+
 	r := make([]*Expr, 0, len(body))
 	for _, expr := range body {
 		r = append(r, resolveRefsInExpr(globals, ignore, expr))
@@ -5858,24 +6875,32 @@ func resolveRefsInBody(globals map[Var]*usedRef, ignore *declaredVarStack, body 
 }
 
 func resolveRefsInExpr(globals map[Var]*usedRef, ignore *declaredVarStack, expr *Expr) *Expr {
-	cpy := *expr
 	switch ts := expr.Terms.(type) {
 	case *Term:
-		cpy.Terms = resolveRefsInTerm(globals, ignore, ts)
-	case []*Term:
-		buf := make([]*Term, len(ts))
-		for i := range ts {
-			buf[i] = resolveRefsInTerm(globals, ignore, ts[i])
+		if resolved := resolveRefsInTerm(globals, ignore, ts); resolved != ts {
+			cpy := *expr
+			cpy.Terms = resolved
+			return resolveRefsInWith(globals, ignore, &cpy)
 		}
-		cpy.Terms = buf
+	case []*Term:
+		if terms, changed := resolveRefsInTermSlice(globals, ignore, ts); changed {
+			cpy := *expr
+			cpy.Terms = terms
+			return resolveRefsInWith(globals, ignore, &cpy)
+		}
 	case *SomeDecl:
 		if val, ok := ts.Symbols[0].Value.(Call); ok {
-			cpy.Terms = &SomeDecl{
-				Symbols:  []*Term{CallTerm(resolveRefsInTermSlice(globals, ignore, val)...)},
-				Location: ts.Location,
+			if terms, changed := resolveRefsInTermSlice(globals, ignore, val); changed {
+				cpy := *expr
+				cpy.Terms = &SomeDecl{
+					Symbols:  []*Term{CallTerm(terms...)},
+					Location: ts.Location,
+				}
+				return resolveRefsInWith(globals, ignore, &cpy)
 			}
 		}
 	case *Every:
+		cpy := *expr
 		vis := varVisitorPool.Get()
 		if ts.Key != nil {
 			vis.Walk(ts.Key)
@@ -5890,13 +6915,17 @@ func resolveRefsInExpr(globals map[Var]*usedRef, ignore *declaredVarStack, expr 
 		}
 		ignore.Pop()
 		varVisitorPool.Put(vis)
+		return resolveRefsInWith(globals, ignore, &cpy)
 	case *Not:
+		cpy := *expr
 		cpy.Terms = &Not{
 			Body:         resolveRefsInBody(globals, ignore, ts.Body),
 			ExplicitBody: ts.ExplicitBody,
 			Location:     ts.Location,
 		}
+		return resolveRefsInWith(globals, ignore, &cpy)
 	case *LogicalAnd:
+		cpy := *expr
 		cpy.Terms = &LogicalAnd{
 			Lhs:         resolveRefsInBody(globals, ignore, ts.Lhs),
 			Rhs:         resolveRefsInBody(globals, ignore, ts.Rhs),
@@ -5904,7 +6933,9 @@ func resolveRefsInExpr(globals map[Var]*usedRef, ignore *declaredVarStack, expr 
 			ExplicitRhs: ts.ExplicitRhs,
 			Location:    ts.Location,
 		}
+		return resolveRefsInWith(globals, ignore, &cpy)
 	case *LogicalOr:
+		cpy := *expr
 		cpy.Terms = &LogicalOr{
 			Lhs:         resolveRefsInBody(globals, ignore, ts.Lhs),
 			Rhs:         resolveRefsInBody(globals, ignore, ts.Rhs),
@@ -5912,7 +6943,17 @@ func resolveRefsInExpr(globals map[Var]*usedRef, ignore *declaredVarStack, expr 
 			ExplicitRhs: ts.ExplicitRhs,
 			Location:    ts.Location,
 		}
+		return resolveRefsInWith(globals, ignore, &cpy)
 	}
+	return resolveRefsInWith(globals, ignore, expr)
+}
+
+func resolveRefsInWith(globals map[Var]*usedRef, ignore *declaredVarStack, expr *Expr) *Expr {
+	if len(expr.With) == 0 {
+		return expr
+	}
+
+	cpy := *expr
 	for _, w := range cpy.With {
 		w.Target = resolveRefsInTerm(globals, ignore, w.Target)
 		w.Value = resolveRefsInTerm(globals, ignore, w.Value)
@@ -5931,8 +6972,10 @@ func resolveRefsInTerm(globals map[Var]*usedRef, ignore *declaredVarStack, term 
 			g.used = true
 			return NewTerm(cpy).SetLocation(term.Location)
 		}
-		return term
 	case Ref:
+		if !refNeedsResolve(globals, ignore, v) {
+			return term
+		}
 		cpy := *term
 		cpy.Value = resolveRef(globals, ignore, v)
 		return &cpy
@@ -5945,19 +6988,23 @@ func resolveRefsInTerm(globals map[Var]*usedRef, ignore *declaredVarStack, term 
 		})
 		return &cpy
 	case *Array:
-		cpy := *term
-		cpy.Value = NewArray(resolveRefsInTermArray(globals, ignore, v)...)
-		return &cpy
+		if elems, changed := resolveRefsInTermSlice(globals, ignore, v.elems); changed {
+			cpy := *term
+			cpy.Value = NewArray(elems...)
+			return &cpy
+		}
 	case Call:
-		cpy := *term
-		cpy.Value = Call(resolveRefsInTermSlice(globals, ignore, v))
-		return &cpy
-	case Set:
-		cpy := *term
-		cpy.Value, _ = v.Map(func(e *Term) (*Term, error) {
-			return resolveRefsInTerm(globals, ignore, e), nil
-		})
-		return &cpy
+		if elems, changed := resolveRefsInTermSlice(globals, ignore, v); changed {
+			cpy := *term
+			cpy.Value = Call(elems)
+			return &cpy
+		}
+	case *set:
+		if elems, changed := resolveRefsInTermSlice(globals, ignore, v.Slice()); changed {
+			cpy := *term
+			cpy.Value = NewSet(elems...)
+			return &cpy
+		}
 	case *ArrayComprehension:
 		ignore.Push(declaredBodyVars(v.Body))
 		cpy := *term
@@ -6001,25 +7048,26 @@ func resolveRefsInTerm(globals map[Var]*usedRef, ignore *declaredVarStack, term 
 		cpy := *term
 		cpy.Value = ts
 		return &cpy
-	default:
-		return term
 	}
+	return term
 }
 
-func resolveRefsInTermArray(globals map[Var]*usedRef, ignore *declaredVarStack, terms *Array) []*Term {
-	cpy := make([]*Term, terms.Len())
-	for i := range terms.Len() {
-		cpy[i] = resolveRefsInTerm(globals, ignore, terms.Elem(i))
-	}
-	return cpy
-}
-
-func resolveRefsInTermSlice(globals map[Var]*usedRef, ignore *declaredVarStack, terms []*Term) []*Term {
-	cpy := make([]*Term, len(terms))
+func resolveRefsInTermSlice(globals map[Var]*usedRef, ignore *declaredVarStack, terms []*Term) ([]*Term, bool) {
 	for i := range terms {
-		cpy[i] = resolveRefsInTerm(globals, ignore, terms[i])
+		if resolved := resolveRefsInTerm(globals, ignore, terms[i]); resolved != terms[i] {
+			cpy := make([]*Term, len(terms))
+			copy(cpy, terms[:i])
+			cpy[i] = resolved
+
+			for j := i + 1; j < len(terms); j++ {
+				cpy[j] = resolveRefsInTerm(globals, ignore, terms[j])
+			}
+
+			return cpy, true
+		}
 	}
-	return cpy
+
+	return terms, false
 }
 
 type declaredVarStack []VarSet
@@ -6156,18 +7204,15 @@ func rewriteComprehensionTerms(f *equalityFactory, node any) (any, error) {
 // partial evaluation cases we do want to rewrite == to = to simplify the
 // result.
 func rewriteEquals(x any) (modified bool) {
-	// Note: can't use Interned.Refs.Equality here as this may be mutated
-	unifyOp := Equality.Ref()
-	t := GenericTransformer{f: func(x any) (any, error) {
-		if x, ok := x.(*Expr); ok && x.IsCall() {
-			if x.Operator().Equal(Interned.Refs.Equal) && len(x.Operands()) == 2 {
+	WalkExprs(x, func(x *Expr) bool {
+		if x.IsCall() {
+			if Interned.Refs.Equal.Equal(x.OperatorTerm().Value) && len(x.Operands()) == 2 {
 				modified = true
-				x.SetOperator(NewTerm(unifyOp))
+				x.Terms.([]*Term)[0].Value = Interned.Refs.Equality
 			}
 		}
-		return x, nil
-	}}
-	_, _ = Transform(t, x) // ignore error
+		return false
+	})
 	return modified
 }
 
@@ -6334,13 +7379,14 @@ func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result B
 		}
 		return result, term
 	case *object:
-		cpy := NewObject()
-		v.Foreach(func(key, value *Term) {
-			result, key = rewriteDynamicsOne(original, f, key, result)
-			result, value = rewriteDynamicsOne(original, f, value, result)
-			cpy.Insert(key, value)
-		})
-		return result, NewTerm(cpy).SetLocation(term.Location)
+		pairs := make([][2]*Term, v.Len())
+		for j, elem := range v.sortedKeys() {
+			var key, value *Term
+			result, key = rewriteDynamicsOne(original, f, elem.key, result)
+			result, value = rewriteDynamicsOne(original, f, elem.value, result)
+			pairs[j] = [2]*Term{key, value}
+		}
+		return result, ObjectTerm(pairs...).SetLocation(term.Location)
 	case Set:
 		terms := make([]*Term, 0, v.Len())
 		for _, term := range v.Slice() {
@@ -6399,27 +7445,35 @@ func rewriteExprTermsInHead(gen *localVarGenerator, rule *Rule) {
 	}
 }
 
-// isEmptyBody true for a rule like `pi := 3.14 if { true}`
+// isEmptyBody true for a rule like `pi := 3.14 if { true }`
 func isEmptyBody(body Body) bool {
 	if len(body) == 1 {
-		if term, ok := body[0].Terms.(*Term); ok {
-			return Boolean(true).Equal(term.Value)
-		}
+		term, ok := body[0].Terms.(*Term)
+		return ok && body[0].With == nil && !body[0].Negated && Boolean(true).Equal(term.Value)
 	}
 
+	return len(body) == 0
+}
+
+func isConstantTerm(term *Term) bool {
+	if term == nil {
+		return true
+	}
+	switch term.Value.(type) {
+	case String, Number, Boolean, Null:
+		return true
+		// case *Array, *object, *set:
+		// 	return false v.IsGround()
+	}
 	return false
 }
 
 func isConstantRule(rule *Rule) bool {
-	if isEmptyBody(rule.Body) {
-		switch v := rule.Head.Value.Value.(type) {
-		case String, Var, Number, Boolean, Null:
-			return true
-		case *Array, *object, Set:
-			return v.IsGround()
-		}
-	}
-	return false
+	return isEmptyBody(rule.Body) &&
+		(rule.Head.Key == nil || isConstantTerm(rule.Head.Key)) &&
+		(rule.Head.Value == nil || isConstantTerm(rule.Head.Value)) &&
+		(len(rule.Head.Reference) <= 1 || util.Every(rule.Head.Reference[1:], isConstantTerm)) &&
+		(len(rule.Head.Args) == 0 || util.Every(rule.Head.Args, isConstantTerm))
 }
 
 // appendToBody inlines Body.Append and adds additional logic for
@@ -6448,6 +7502,9 @@ func appendToBody(body Body, exprs ...*Expr) Body {
 }
 
 func rewriteExprTermsInBody(gen *localVarGenerator, body Body) Body {
+	if isEmptyBody(body) {
+		return body
+	}
 	cpy := make(Body, 0, len(body))
 	for i := range body {
 		for _, expr := range expandExpr(gen, body[i]) {
@@ -6548,7 +7605,7 @@ func expandExprTerm(gen *localVarGenerator, term *Term) (support []*Expr, output
 			return expandedKey, expandedValue, nil
 		})
 		output = NewTerm(cpy).SetLocation(term.Location)
-	case Set:
+	case *set:
 		cpy, _ := v.Map(func(x *Term) (*Term, error) {
 			extras, expanded := expandExprTerm(gen, x)
 			support = append(support, extras...)
@@ -6743,7 +7800,6 @@ func (s localDeclaredVars) Insert(x, y Var, occurrence varOccurrence) {
 	elem := s.vars[len(s.vars)-1]
 	elem.vs[x] = y
 	elem.occurrence[x] = occurrence
-
 	elem.count[x] = 1
 
 	// If the variable has been rewritten (where x != y, with y being
@@ -6946,7 +8002,11 @@ func checkUnusedDeclaredVars(body Body, stack *localDeclaredVars, used VarSet, c
 		}
 	}
 
-	bodyvars := cpy.Vars(VarVisitorParams{})
+	vis := varVisitorPool.Get().WithParams(VarVisitorParams{SkipWildcardVars: true})
+	defer varVisitorPool.Put(vis)
+
+	vis.WalkBody(cpy)
+	bodyvars := vis.Vars()
 
 	for v := range used {
 		if gv, ok := stack.Declared(v); ok {
@@ -6997,8 +8057,7 @@ func checkUnusedDeclaredVars(body Body, stack *localDeclaredVars, used VarSet, c
 	}
 }
 
-func rewriteEveryStatement(g *localVarGenerator, stack *localDeclaredVars, expr *Expr, errs Errors, strict bool) (*Expr, Errors) {
-	e := expr.Copy()
+func rewriteEveryStatement(g *localVarGenerator, stack *localDeclaredVars, e *Expr, errs Errors, strict bool) (*Expr, Errors) {
 	every := e.Terms.(*Every)
 
 	errs = rewriteDeclaredVarsInTermRecursive(g, stack, every.Domain, errs, strict)
@@ -7034,9 +8093,9 @@ func rewriteEveryStatement(g *localVarGenerator, stack *localDeclaredVars, expr 
 	return rewriteDeclaredVarsInExpr(g, stack, e, errs, strict)
 }
 
-func rewriteSomeDeclStatement(g *localVarGenerator, stack *localDeclaredVars, expr *Expr, errs Errors, strict bool) (*Expr, Errors) {
-	e := expr.Copy()
+func rewriteSomeDeclStatement(g *localVarGenerator, stack *localDeclaredVars, e *Expr, errs Errors, strict bool) (*Expr, Errors) {
 	decl := e.Terms.(*SomeDecl)
+
 	for i := range decl.Symbols {
 		switch v := decl.Symbols[i].Value.(type) {
 		case Var:
@@ -7056,18 +8115,43 @@ func rewriteSomeDeclStatement(g *localVarGenerator, stack *localDeclaredVars, ex
 				container = v[2]
 			}
 
-			var rhs *Term
-			switch c := container.Value.(type) {
-			case Ref:
-				rhs = RefTerm(append(c, key)...)
-			default:
-				rhs = RefTerm(container, key)
+			// Vars bound by this `some .. in` must not also appear in the domain.
+			boundVis := varVisitorPool.Get().WithParams(VarVisitorParams{
+				SkipRefHead:      true,
+				SkipObjectKeys:   true,
+				SkipClosures:     true,
+				SkipWildcardVars: true,
+			})
+			if key != nil {
+				boundVis.walkTerm(key)
 			}
-			e.Terms = []*Term{
-				RefTerm(VarTerm(Equality.Name)), val, rhs,
+			if val != nil {
+				boundVis.walkTerm(val)
+			}
+			bound := boundVis.Vars().Copy()
+			domainVis := varVisitorPool.Get().WithParams(VarVisitorParams{SkipClosures: true, SkipWildcardVars: true})
+			domainVis.Walk(container)
+			nerrs := len(errs)
+			for _, v0 := range bound.Intersect(domainVis.Vars()).Sorted() {
+				errs = append(errs, NewError(CompileErr, decl.Loc(), "var %v assigned before", v0))
+			}
+			varVisitorPool.Put(boundVis, domainVis)
+			if len(errs) > nerrs {
+				return nil, errs
 			}
 
-			output := NewVarSet()
+			// We don't need this anymore, so we can reuse the term
+			eqVarTerm := decl.Symbols[i]
+			eqVarTerm.Value = Interned.Refs.Equality[0].Value
+
+			switch c := container.Value.(type) {
+			case Ref:
+				e.Terms = []*Term{RefTerm(eqVarTerm), val, RefTerm(append(c, key)...)}
+			default:
+				e.Terms = []*Term{RefTerm(eqVarTerm), val, RefTerm(container, key)}
+			}
+
+			output := bound // can be reused as it gets cleared directly in outputVarsForExprEq
 
 			for _, v0 := range outputVarsForExprEq(e, container.Vars(), output).Sorted() {
 				if _, err := rewriteDeclaredVar(g, stack, v0, declaredVar); err != nil {
@@ -7080,18 +8164,17 @@ func rewriteSomeDeclStatement(g *localVarGenerator, stack *localDeclaredVars, ex
 	return nil, errs
 }
 
-func rewriteNotStatement(g *localVarGenerator, stack *localDeclaredVars, expr *Expr, errs Errors, strict bool) (*Expr, Errors) {
-	if not := expr.Terms.(*Not); !not.ExplicitBody {
+func rewriteNotStatement(g *localVarGenerator, stack *localDeclaredVars, e *Expr, errs Errors, strict bool) (*Expr, Errors) {
+	if not := e.Terms.(*Not); !not.ExplicitBody {
 		// Only explicit not bodies are allowed to declare vars.
 		numErrsBefore := len(errs)
 		errs = rewriteDeclaredVarsInImplicitBody(g, stack, not.Body, errAssignInNegated, errs, strict)
 		if len(errs) > numErrsBefore {
-			return expr, errs
+			return e, errs
 		}
-		return rewriteDeclaredVarsInExpr(g, stack, expr, errs, strict)
+		return rewriteDeclaredVarsInExpr(g, stack, e, errs, strict)
 	}
 
-	e := expr.Copy()
 	not := e.Terms.(*Not)
 
 	stack.Push()
@@ -7103,9 +8186,7 @@ func rewriteNotStatement(g *localVarGenerator, stack *localDeclaredVars, expr *E
 	return rewriteDeclaredVarsInExpr(g, stack, e, errs, strict)
 }
 
-func rewriteLogicalStatement(g *localVarGenerator, stack *localDeclaredVars, expr *Expr, errs Errors, strict bool) (*Expr, Errors) {
-	e := expr.Copy()
-
+func rewriteLogicalStatement(g *localVarGenerator, stack *localDeclaredVars, e *Expr, errs Errors, strict bool) (*Expr, Errors) {
 	numErrsBefore := len(errs)
 
 	switch t := e.Terms.(type) {

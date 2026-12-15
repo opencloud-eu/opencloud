@@ -5,6 +5,8 @@
 package bundle
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -76,6 +78,10 @@ func metadataPath(name string) storage.Path {
 
 func moduleRegoVersionPath(id string) storage.Path {
 	return append(ModulesInfoBasePath, strings.Trim(id, "/"), "rego_version")
+}
+
+func moduleGeneratedPath(id string) storage.Path {
+	return append(ModulesInfoBasePath, strings.Trim(id, "/"), "generated")
 }
 
 func moduleInfoPath(id string) storage.Path {
@@ -479,7 +485,7 @@ func activateBundles(opts *ActivateOpts) error {
 			for _, item := range b.Raw {
 				path := filepath.ToSlash(item.Path)
 
-				if filepath.Base(path) == dataFile || filepath.Base(path) == yamlDataFile {
+				if filepath.Base(path) == dataFile || IsYAMLDataFile(path) {
 					var val map[string]json.RawMessage
 					err = util.Unmarshal(item.Value, &val)
 					if err == nil {
@@ -734,6 +740,7 @@ func eraseData(ctx context.Context, store storage.Store, txn storage.Transaction
 
 type moduleInfo struct {
 	RegoVersion ast.RegoVersion `json:"rego_version"`
+	Generated   bool            `json:"generated"`
 }
 
 func readModuleInfoFromStore(ctx context.Context, store storage.Store, txn storage.Transaction) (map[string]moduleInfo, error) {
@@ -750,16 +757,27 @@ func readModuleInfoFromStore(ctx context.Context, store storage.Store, txn stora
 		versions := make(map[string]moduleInfo, len(m))
 
 		for k, v := range m {
-			if m0, ok := v.(map[string]any); ok {
-				if ver, ok := m0["rego_version"]; ok {
-					if vs, ok := ver.(json.Number); ok {
-						i, err := vs.Int64()
-						if err != nil {
-							return nil, errors.New("corrupt rego version")
-						}
-						versions[k] = moduleInfo{RegoVersion: ast.RegoVersionFromInt(int(i))}
+			m0, ok := v.(map[string]any)
+			if !ok {
+				continue
+			}
+			var info moduleInfo
+			if ver, ok := m0["rego_version"]; ok {
+				if vs, ok := ver.(json.Number); ok {
+					i, err := vs.Int64()
+					if err != nil {
+						return nil, errors.New("corrupt rego version")
 					}
+					rv, err := ast.RegoVersionFromIntStrict(int(i))
+					if err != nil {
+						return nil, fmt.Errorf("corrupt rego version: %w", err)
+					}
+					info.RegoVersion = rv
 				}
+			}
+			info.Generated, _ = m0["generated"].(bool)
+			if info != (moduleInfo{}) {
+				versions[k] = info
 			}
 		}
 		return versions, nil
@@ -779,12 +797,16 @@ func erasePolicies(ctx context.Context, store storage.Store, txn storage.Transac
 		return nil, nil, fmt.Errorf("failed to read module info from store: %w", err)
 	}
 
-	getRegoVersion := func(modId string) (ast.RegoVersion, bool) {
-		info, ok := modulesInfo[strings.TrimPrefix(modId, "/")]
-		if !ok {
-			return ast.RegoUndefined, false
+	parserOptsFor := func(modID string) ast.ParserOptions {
+		info := modulesInfo[strings.TrimPrefix(modID, "/")]
+		opts := parserOpts
+		if info.RegoVersion != ast.RegoUndefined {
+			opts.RegoVersion = info.RegoVersion
 		}
-		return info.RegoVersion, true
+		if info.Generated {
+			opts = generatedParserOptions(opts)
+		}
+		return opts
 	}
 
 	remaining := map[string]*ast.Module{}
@@ -796,38 +818,69 @@ func erasePolicies(ctx context.Context, store storage.Store, txn storage.Transac
 			return nil, nil, err
 		}
 
-		parserOptsCpy := parserOpts
-		if regoVersion, ok := getRegoVersion(id); ok {
-			parserOptsCpy.RegoVersion = regoVersion
-		}
-
-		module, err := ast.ParseModuleWithOpts(id, string(bs), parserOptsCpy)
+		// Modules that are about to be deleted only need their package.
+		erase, err := underRoots(packageOnly(bs), roots)
 		if err != nil {
 			return nil, nil, err
 		}
-		path, err := storage.NewPathForRef(module.Package.Path)
-		if err != nil {
-			return nil, nil, err
-		}
-		deleted := false
-		for root := range roots {
-			if rootPathsContainSegments([]string{root}, path) {
-				if err := store.DeletePolicy(ctx, txn, id); err != nil {
-					return nil, nil, err
-				}
-				deleted = true
-				break
+		var module *ast.Module
+		if !erase {
+			if module, err = ast.ParseModuleWithOpts(id, util.ByteSliceToString(bs), parserOptsFor(id)); err != nil {
+				return nil, nil, err
+			}
+			if erase, err = underRoots(module.Package, roots); err != nil {
+				return nil, nil, err
 			}
 		}
 
-		if deleted {
+		if erase {
+			if err := store.DeletePolicy(ctx, txn, id); err != nil {
+				return nil, nil, err
+			}
 			removed = append(removed, id)
-		} else {
-			remaining[id] = module
+			continue
 		}
+		remaining[id] = module
 	}
 
 	return remaining, removed, nil
+}
+
+// underRoots reports whether pkg is under one of roots, and false for pkg=nil.
+func underRoots(pkg *ast.Package, roots map[string]struct{}) (bool, error) {
+	if pkg == nil {
+		return false, nil
+	}
+	path, err := storage.NewPathForRef(pkg.Path)
+	if err != nil {
+		return false, err
+	}
+	for root := range roots {
+		if rootPathsContainSegments([]string{root}, path) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// packageOnly parses the package statement of a module if it is the first
+// non-comment line, and returns nil if it is not or cannot be parsed alone.
+func packageOnly(bs []byte) *ast.Package {
+	for line := range bytes.Lines(bs) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if !bytes.HasPrefix(line, []byte("package ")) {
+			return nil
+		}
+		pkg, err := ast.ParsePackage(util.ByteSliceToString(line))
+		if err != nil {
+			return nil
+		}
+		return pkg
+	}
+	return nil
 }
 
 func writeManifestToStore(opts *ActivateOpts, name string, manifest Manifest) error {
@@ -845,25 +898,34 @@ func writeEtagToStore(opts *ActivateOpts, name, etag string) error {
 	return WriteEtagToStore(opts.Ctx, opts.Store, opts.Txn, name, etag)
 }
 
-func writeModuleRegoVersionToStore(ctx context.Context, store storage.Store, txn storage.Transaction, b *Bundle,
+func writeModuleInfoToStore(ctx context.Context, store storage.Store, txn storage.Transaction, b *Bundle,
 	mf ModuleFile, storagePath string, runtimeRegoVersion ast.RegoVersion,
 ) error {
 	var regoVersion ast.RegoVersion
 	if mf.Parsed != nil {
-		regoVersion = mf.Parsed.RegoVersion()
+		regoVersion = mf.Parsed.RegoVersionSpan().Min()
 	}
 
 	if regoVersion == ast.RegoUndefined {
+		// file_rego_versions keys are relative to the bundle root.
+		path := cmp.Or(mf.RelativePath, mf.Path)
 		var err error
-		regoVersion, err = b.RegoVersionForFile(mf.Path, runtimeRegoVersion)
+		regoVersion, err = b.RegoVersionForFile(path, runtimeRegoVersion)
 		if err != nil {
 			return fmt.Errorf("failed to get rego version for module '%s' in bundle: %w", mf.Path, err)
 		}
 	}
 
-	if regoVersion != ast.RegoUndefined && regoVersion != runtimeRegoVersion {
+	// A module without a recorded rego-version is read back at the runtime's, so only record one
+	// whose integer form differs. An undefined runtime records every version.
+	if regoVersion != ast.RegoUndefined && (runtimeRegoVersion == ast.RegoUndefined || regoVersion.Int() != runtimeRegoVersion.Int()) {
 		if err := write(ctx, store, txn, moduleRegoVersionPath(storagePath), regoVersion.Int()); err != nil {
 			return fmt.Errorf("failed to write rego version for module '%s': %w", storagePath, err)
+		}
+	}
+	if b.Manifest.Generated {
+		if err := write(ctx, store, txn, moduleGeneratedPath(storagePath), true); err != nil {
+			return fmt.Errorf("failed to write generated flag for module '%s': %w", storagePath, err)
 		}
 	}
 	return nil
@@ -896,7 +958,7 @@ func writeDataAndModules(ctx context.Context, store storage.Store, txn storage.T
 					return err
 				}
 
-				if err := writeModuleRegoVersionToStore(ctx, store, txn, b, mf, path, runtimeRegoVersion); err != nil {
+				if err := writeModuleInfoToStore(ctx, store, txn, b, mf, path, runtimeRegoVersion); err != nil {
 					return err
 				}
 			}
@@ -918,7 +980,7 @@ func writeDataAndModules(ctx context.Context, store storage.Store, txn storage.T
 					if m := f.module; m != nil {
 						// 'f.module.Path' contains the module's path as it relates to the bundle root, and can be used for looking up the rego-version.
 						// 'f.Path' can differ, based on how the bundle reader was initialized.
-						if err := writeModuleRegoVersionToStore(ctx, store, txn, b, *m, p.PolicyID(), runtimeRegoVersion); err != nil {
+						if err := writeModuleInfoToStore(ctx, store, txn, b, *m, p.PolicyID(), runtimeRegoVersion); err != nil {
 							return err
 						}
 					}

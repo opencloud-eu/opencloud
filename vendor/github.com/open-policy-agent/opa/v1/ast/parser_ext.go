@@ -13,11 +13,8 @@ package ast
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 )
 
 // MustParseBody returns a parsed body.
@@ -218,7 +215,13 @@ func ParseRuleFromExpr(module *Module, expr *Expr) (*Rule, error) {
 		return nil, errors.New("rule name conflicts with built-in function")
 	}
 
-	return ParseRuleFromCallExpr(module, expr.Terms.([]*Term))
+	rule, err := ParseRuleFromCallExpr(module, expr.Terms.([]*Term))
+	if err != nil {
+		return nil, err
+	}
+	// The rule's location is the call's, not just its operator's.
+	rule.Location = expr.Location
+	return rule, nil
 }
 
 func parseCompleteRuleFromEq(module *Module, expr *Expr) (rule *Rule, err error) {
@@ -283,7 +286,7 @@ func ParseCompleteDocRuleFromEqExpr(module *Module, lhs, rhs *Term) (*Rule, erro
 	head.Value = rhs
 	head.Location = lhs.Location
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(rhs.Location)).SetLocation(rhs.Location))
+	body := implicitTrueBody(rhs.Location)
 
 	return &Rule{
 		Location:      lhs.Location,
@@ -307,7 +310,7 @@ func ParseCompleteDocRuleWithDotsFromTerm(module *Module, term *Term) (*Rule, er
 	head.generatedValue = true
 	head.Location = term.Location
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(term.Location)).SetLocation(term.Location))
+	body := implicitTrueBody(term.Location)
 
 	return &Rule{
 		Location: term.Location,
@@ -336,7 +339,7 @@ func ParsePartialObjectDocRuleFromEqExpr(module *Module, lhs, rhs *Term) (*Rule,
 	}
 	head.Location = rhs.Location
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(rhs.Location)).SetLocation(rhs.Location))
+	body := implicitTrueBody(rhs.Location)
 
 	rule := &Rule{
 		Location:      rhs.Location,
@@ -373,7 +376,7 @@ func ParsePartialSetDocRuleFromTerm(module *Module, term *Term) (*Rule, error) {
 	}
 	head.Location = term.Location
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(term.Location)).SetLocation(term.Location))
+	body := implicitTrueBody(term.Location)
 
 	rule := &Rule{
 		Location: term.Location,
@@ -406,13 +409,14 @@ func ParseRuleFromCallEqExpr(module *Module, lhs, rhs *Term) (*Rule, error) {
 	head.Location = lhs.Location
 	head.Args = Args(call[1:])
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(rhs.Location)).SetLocation(rhs.Location))
+	body := implicitTrueBody(rhs.Location)
 
 	rule := &Rule{
-		Location: lhs.Location,
-		Head:     head,
-		Body:     body,
-		Module:   module,
+		Location:      lhs.Location,
+		Head:          head,
+		Body:          body,
+		Module:        module,
+		generatedBody: true,
 	}
 
 	return rule, nil
@@ -435,13 +439,14 @@ func ParseRuleFromCallExpr(module *Module, terms []*Term) (*Rule, error) {
 	head.Location = loc
 	head.Args = terms[1:]
 
-	body := NewBody(NewExpr(BooleanTerm(true).SetLocation(loc)).SetLocation(loc))
+	body := implicitTrueBody(loc)
 
 	rule := &Rule{
-		Location: loc,
-		Head:     head,
-		Module:   module,
-		Body:     body,
+		Location:      loc,
+		Head:          head,
+		Module:        module,
+		Body:          body,
+		generatedBody: true,
 	}
 	return rule, nil
 }
@@ -478,7 +483,91 @@ func ParseModuleWithOpts(filename, input string, popts ParserOptions) (*Module, 
 	if err != nil {
 		return nil, err
 	}
-	return parseModule(filename, stmts, comments, popts.RegoVersion)
+	mod, err := parseModule(filename, stmts, comments, popts.RegoVersion)
+	// Without annotations, a compile may still attach some, changing the keys.
+	if err == nil && popts.ProcessAnnotation {
+		setSourceKeys(mod, popts.DropLocations)
+	}
+	if err == nil && popts.DropLocations {
+		if len(mod.Annotations) == 0 { // attached later, by the statements recorded now
+			recordMetadata(mod)
+		}
+		dropLocations(mod)
+	}
+	return mod, err
+}
+
+func dropLocations(mod *Module) {
+	var vis *GenericVisitor
+	vis = NewGenericVisitor(func(x any) bool {
+		switch x := x.(type) {
+		case *Comment:
+			x.Location = nil
+		case *Package:
+			x.Location = nil
+		case *Import:
+			x.Location, x.AliasLocation = nil, nil
+		// Rules and heads walked here, as the visitor would box their slices.
+		case *Rule:
+			x.Location = nil
+			vis.Walk(x.Head)
+			for _, e := range x.Body {
+				vis.Walk(e)
+			}
+			if x.Else != nil {
+				vis.Walk(x.Else)
+			}
+			for _, a := range x.Annotations {
+				vis.Walk(a)
+			}
+			return true
+		case *Head:
+			x.Location = nil
+			for _, t := range x.Reference {
+				vis.Walk(t)
+			}
+			for _, t := range x.Args {
+				vis.Walk(t)
+			}
+			if x.Key != nil {
+				vis.Walk(x.Key)
+			}
+			if x.Value != nil {
+				vis.Walk(x.Value)
+			}
+			return true
+		case *Expr:
+			x.Location = nil
+		case *With:
+			x.Location = nil
+		case *Term:
+			x.Location = nil
+		case *SomeDecl:
+			x.Location = nil
+		case *Every:
+			x.Location = nil
+		case *Not:
+			x.Location = nil
+		case *LogicalAnd:
+			x.Location = nil
+		case *LogicalOr:
+			x.Location = nil
+		case *Annotations:
+			x.Location, x.endLoc = nil, nil
+			for _, s := range x.Schemas {
+				vis.Walk(s.Path)
+				vis.Walk(s.Schema)
+			}
+			if x.Compile != nil {
+				for _, u := range x.Compile.Unknowns {
+					vis.Walk(u)
+				}
+				vis.Walk(x.Compile.MaskRule)
+			}
+		}
+		return false
+	})
+	vis.Walk(mod)
 }
 
 // ParseBody returns exactly one body.
@@ -682,20 +771,28 @@ func parseModule(filename string, stmts []Statement, comments []*Comment, regoCo
 		Package: pkg,
 		// The comments slice only holds comments that were not their own statements.
 		Comments: comments,
-		stmts:    stmts,
 	}
 
-	mod.regoVersion = regoCompatibilityMode
 	if regoCompatibilityMode == RegoUndefined {
-		mod.regoVersion = DefaultRegoVersion
+		mod.regoVersion = RegoVersionSpanOf(DefaultRegoVersion)
+	} else {
+		mod.regoVersion = RegoVersionSpanOf(regoCompatibilityMode)
 	}
 
 	for i, stmt := range stmts[1:] {
 		switch stmt := stmt.(type) {
 		case *Import:
 			mod.Imports = append(mod.Imports, stmt)
-			if mod.regoVersion == RegoV0 && RegoV1CompatibleRef.Equal(stmt.Path.Value) {
-				mod.regoVersion = RegoV0CompatV1
+			var err error
+			switch {
+			case RegoV1CompatibleRef.Equal(stmt.Path.Value):
+				mod.regoVersion, err = mod.regoVersion.RaisedTo(RegoV1)
+			case RegoV2CompatibleRef.Equal(stmt.Path.Value):
+				mod.regoVersion, err = mod.regoVersion.RaisedTo(RegoV2)
+			}
+			if err != nil {
+				// Unreachable; indicates mod.regoVersion was invalid
+				panic(fmt.Sprintf("illegal %s import", stmt))
 			}
 		case *Rule:
 			setRuleModule(stmt, mod)
@@ -713,11 +810,6 @@ func parseModule(filename string, stmts []Statement, comments []*Comment, regoCo
 			}
 			rule.generatedBody = true
 			mod.Rules = append(mod.Rules, rule)
-
-			// NOTE(tsandall): the statement should now be interpreted as a
-			// rule so update the statement list. This is important for the
-			// logic below that associates annotations with statements.
-			stmts[i+1] = rule
 		case *Package:
 			errs = append(errs, NewError(ParseErr, stmt.Loc(), "unexpected package"))
 		case *Annotations:
@@ -729,7 +821,7 @@ func parseModule(filename string, stmts []Statement, comments []*Comment, regoCo
 		}
 	}
 
-	if mod.regoVersion == RegoV0CompatV1 || mod.regoVersion == RegoV1 {
+	if mod.regoVersion.Max().level() >= RegoV1.level() {
 		for _, rule := range mod.Rules {
 			for r := rule; r != nil; r = r.Else {
 				errs = append(errs, CheckRegoV1(r)...)
@@ -763,9 +855,9 @@ var headFutureKeywords = map[string]string{
 // misparsed around. Unimported, the keyword is just a var, so `p if { ... }`
 // parses as the body `p` followed by a rule named `if`. idx is stmt's index
 // within stmts.
-func missingHeadKeyword(v RegoVersion, stmt Body, stmts []Statement, idx int) (string, bool) {
+func missingHeadKeyword(v RegoVersionSpan, stmt Body, stmts []Statement, idx int) (string, bool) {
 	// From v1 on these are ordinary keywords.
-	if v != RegoV0 {
+	if v.Max() != RegoV0 {
 		return "", false
 	}
 
@@ -812,10 +904,6 @@ func statementHeadKeyword(stmt Statement) (string, bool) {
 	return string(name), ok
 }
 
-func ruleDeclarationHasKeyword(rule *Rule, keyword tokens.Token) bool {
-	return slices.Contains(rule.Head.keywords, keyword)
-}
-
 func newScopeAttachmentErr(a *Annotations, want string) *Error {
 	var have string
 	if a.node != nil {
@@ -838,7 +926,6 @@ type ParserErrorDetail struct {
 }
 
 func newParserErrorDetail(bs []byte, offset int) *ParserErrorDetail {
-
 	// Find first non-space character at or before offset position.
 	if offset >= len(bs) {
 		offset = len(bs) - 1
@@ -892,4 +979,11 @@ func (d ParserErrorDetail) Lines() []string {
 
 func isNewLineChar(b byte) bool {
 	return b == '\r' || b == '\n'
+}
+
+func implicitTrueBody(loc *Location) Body {
+	expr := NewExpr(BooleanTerm(true).SetLocation(loc)).SetLocation(loc)
+	expr.Generated = true
+
+	return NewBody(expr)
 }
