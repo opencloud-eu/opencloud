@@ -1042,8 +1042,8 @@ func (t *Tree) WarmupIDCache(root string, assimilate, onlyDirty bool) error {
 		nodeSpaceID, id, parentID, mtime, err := t.lookup.MetadataBackend().IdentifyPath(context.Background(), path)
 		if err == nil {
 			parent := folders[filepath.Dir(path)]
-			if repaired, err := t.repairMoveAcrossSpaces(context.Background(), path, pathIdentity{nodeSpaceID, id, parentID}, parent[0], parent[1]); err != nil {
-				t.log.Error().Err(err).Str("path", path).Msg("could not finish a move into another space")
+			if repaired, repairErr := t.repairMoveAcrossSpaces(context.Background(), path, pathIdentity{nodeSpaceID, id, parentID}, parent[0], parent[1]); repairErr != nil {
+				t.log.Error().Err(repairErr).Str("path", path).Msg("could not finish a move into another space")
 			} else if repaired {
 				nodeSpaceID, id, parentID, mtime, err = t.lookup.MetadataBackend().IdentifyPath(context.Background(), path)
 			}

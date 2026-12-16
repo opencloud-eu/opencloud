@@ -16,11 +16,10 @@ import (
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
-	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"google.golang.org/protobuf/encoding/prototext"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	. "github.com/onsi/ginkgo/v2" //nolint:staticcheck
+	. "github.com/onsi/gomega"    //nolint:staticcheck
 )
 
 // Revision is a revision of a file as the storage returns it.
@@ -359,8 +358,4 @@ func rawDiffs(before, after map[string]string) []string {
 // expectRawUnchanged checks that the files of the storage are as they were before.
 func expectRawUnchanged(before, after map[string]string) {
 	Expect(rawDiffs(before, after)).To(BeEmpty(), "the files of the storage")
-}
-
-func formatID(id *provider.ResourceId) string {
-	return storagespace.FormatResourceID(id)
 }

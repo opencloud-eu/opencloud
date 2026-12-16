@@ -21,8 +21,8 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	. "github.com/onsi/ginkgo/v2" //nolint:staticcheck
+	. "github.com/onsi/gomega"    //nolint:staticcheck
 )
 
 // the most steps a move may have, so that a matrix stops if the hook is called forever
@@ -289,7 +289,7 @@ func (s *suite) expectUnshared(before Snapshot, src *provider.ResourceId, srcPat
 			want = append(want, src.GetSpaceId()+"!"+id)
 		}
 	}
-	got := []string{}
+	got := make([]string, 0, len(s.result.UnsharedIDs))
 	for _, id := range s.result.UnsharedIDs {
 		Expect(id.GetStorageId()).To(Equal(dst.GetStorageId()))
 		got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
@@ -623,8 +623,9 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 									want = append(want, src.GetSpaceId()+"!"+id)
 								}
 							}
-							got := []string{}
-							for _, id := range ur.Unshared() {
+							unshared := ur.Unshared()
+							got := make([]string, 0, len(unshared))
+							for _, id := range unshared {
 								got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
 							}
 							Expect(got).To(ConsistOf(want))
@@ -1038,13 +1039,13 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						wg.Wait()
 
 						found := where(s.snapshot(), id)
-						var trashed []*provider.RecycleItem
+						trashed := 0
 						for _, root := range s.spaces {
 							items, err := env.FS().ListRecycle(env.Ctx(), ref(root, "."), "", "")
 							Expect(err).ToNot(HaveOccurred())
-							trashed = append(trashed, items...)
+							trashed += len(items)
 						}
-						Expect(len(found)+len(trashed)).To(Equal(1), "move: %v, delete: %v, found: %v, trashed: %d", moveErr, deleteErr, found, len(trashed))
+						Expect(len(found)+trashed).To(Equal(1), "move: %v, delete: %v, found: %v, trashed: %d", moveErr, deleteErr, found, trashed)
 						if moveErr == nil && deleteErr != nil {
 							expectMoved(before, s.snapshot(), s.projectA.GetSpaceId(), srcPath, s.projectB.GetSpaceId(), "moved")
 						}

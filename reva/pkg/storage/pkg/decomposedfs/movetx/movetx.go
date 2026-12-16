@@ -695,7 +695,7 @@ func (e *Engine) Stage(ctx context.Context, ops []Op) (*Stage, error) {
 				return nil, fmt.Errorf("movetx: could not write the journal: %w", err)
 			}
 		case err != nil:
-			j.Staged = append(done, op)
+			j.Staged = append(append([]Op{}, done...), op)
 			e.undoStaged(ctx, l, j)
 			return nil, err
 		default:
