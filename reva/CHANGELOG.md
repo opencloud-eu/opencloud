@@ -6,6 +6,14 @@
 
 @MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
 
+### ✅ Tests
+
+- test(posix): wait for the content of '.CURRENT' before guessing a revision name [[#1166](https://github.com/opencloud-eu/reva/pull/1166)]
+- test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
+- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
+
 ### 🐛 Bug Fixes
 
 - fix(upload): keep the tenant of the space owner in the session [[#1162](https://github.com/opencloud-eu/reva/pull/1162)]
@@ -34,13 +42,6 @@
 
 - perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
 - feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
-
-### ✅ Tests
-
-- test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
-- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
-- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
-- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
