@@ -894,8 +894,8 @@ github.com/kovidgoyal/imaging/webp
 ## explicit; go 1.24.0
 github.com/leodido/go-urn
 github.com/leodido/go-urn/scim/schema
-# github.com/leonelquinteros/gotext v1.8.0
-## explicit; go 1.27
+# github.com/leonelquinteros/gotext v1.7.3-0.20260422134830-b012b4ccae69
+## explicit; go 1.25
 github.com/leonelquinteros/gotext
 github.com/leonelquinteros/gotext/plurals
 # github.com/lestrrat-go/blackmagic v1.0.4

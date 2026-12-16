@@ -1,6 +1,6 @@
 module github.com/opencloud-eu/opencloud
 
-go 1.27
+go 1.26.11
 
 require (
 	dario.cat/mergo v1.0.2
@@ -62,7 +62,7 @@ require (
 	github.com/justinas/alice v1.2.0
 	github.com/klauspost/compress v1.20.5
 	github.com/kovidgoyal/imaging v1.9.0
-	github.com/leonelquinteros/gotext v1.8.0
+	github.com/leonelquinteros/gotext v1.7.3-0.20260422134830-b012b4ccae69
 	github.com/libregraph/idm v0.5.0
 	github.com/libregraph/lico v0.69.0
 	github.com/minio/minio-go/v7 v7.4.1
