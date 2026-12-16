@@ -120,6 +120,7 @@ type Decomposedfs struct {
 	groupSpaceIndex *spaceidindex.Index
 	mailSpaceIndex  *spaceidindex.Index
 	spaceTypeIndex  *spaceidindex.Index
+	nodeGrantIndex  *spaceidindex.Index
 
 	log *zerolog.Logger
 }
@@ -233,6 +234,11 @@ func New(o *options.Options, aspects aspects.Aspects, log *zerolog.Logger) (stor
 	if err != nil {
 		return nil, err
 	}
+	nodeGrantIndex := spaceidindex.New(filepath.Join(o.Root, lookup.IndexesDir), "node-grants")
+	err = nodeGrantIndex.Init()
+	if err != nil {
+		return nil, err
+	}
 
 	if aspects.Trashbin == nil {
 		return nil, errors.New("need trashbin")
@@ -257,6 +263,7 @@ func New(o *options.Options, aspects aspects.Aspects, log *zerolog.Logger) (stor
 		groupSpaceIndex:  groupSpaceIndex,
 		mailSpaceIndex:   mailSpaceIndex,
 		spaceTypeIndex:   spaceTypeIndex,
+		nodeGrantIndex:   nodeGrantIndex,
 		log:              log,
 	}
 	if err = fs.trashbin.Setup(fs); err != nil {
@@ -556,6 +563,11 @@ func (fs *Decomposedfs) CreateDir(ctx context.Context, ref *provider.Reference) 
 	if err = fs.tp.CreateDir(ctx, n); err != nil {
 		return nil, err
 	}
+	if ctxpkg.ContextGetHidden(ctx) {
+		if err := n.SetXattrString(ctx, prefixes.HiddenAttr, "1"); err != nil {
+			return nil, err
+		}
+	}
 	setAuditItem(ctx, n)
 	fs.setAuditPath(ctx, n, ref)
 
@@ -630,6 +642,9 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 	var oldNode, newNode *node.Node
 	var err error
 	if oldNode, err = fs.lu.NodeFromResource(ctx, oldRef); err != nil {
+		return nil, err
+	}
+	if err := checkHiddenContent(ctx, oldNode); err != nil {
 		return nil, err
 	}
 
@@ -817,6 +832,9 @@ func (fs *Decomposedfs) ListFolder(ctx context.Context, ref *provider.Reference,
 	for i := 0; i < numWorkers; i++ {
 		g.Go(func() error {
 			for child := range work {
+				if child.IsHidden(ctx) {
+					continue
+				}
 				// copy the parent's permissions: the workers must not share them
 				np := proto.Clone(rp).(*provider.ResourcePermissions)
 				// add this childs permissions
@@ -842,11 +860,11 @@ func (fs *Decomposedfs) ListFolder(ctx context.Context, ref *provider.Reference,
 		close(results)
 	}()
 
-	finfos := make([]*provider.ResourceInfo, len(children))
-	i := 0
+	finfos := make([]*provider.ResourceInfo, 0, len(children))
 	for fi := range results {
-		finfos[i] = fi
-		i++
+		if fi != nil {
+			finfos = append(finfos, fi)
+		}
 	}
 
 	if err := g.Wait(); err != nil {
@@ -953,9 +971,11 @@ func (fs *Decomposedfs) Delete(ctx context.Context, ref *provider.Reference) (dr
 		return nil, errtypes.ResourceProcessing(ref.String())
 	}
 
+	trashed := fs.nodeGrantsToTrash(ctx, node)
 	if err := fs.tp.Delete(ctx, node); err != nil {
 		return nil, err
 	}
+	fs.trashNodeGrants(ctx, node.SpaceID, trashed)
 	return &storage.DeleteResult{
 		SpaceOwner: node.SpaceOwnerOrManager(ctx),
 		ResourceId: &provider.ResourceId{
@@ -975,6 +995,7 @@ func (fs *Decomposedfs) Download(ctx context.Context, ref *provider.Reference, o
 		return fs.DownloadRevision(ctx, ref, ref.ResourceId.OpaqueId, openReaderFunc)
 	}
 
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		return nil, nil, err
@@ -1091,6 +1112,9 @@ func (fs *Decomposedfs) SetLock(ctx context.Context, ref *provider.Reference, lo
 	node, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		return nil, errors.Wrap(err, "Decomposedfs: error resolving ref")
+	}
+	if err := checkHiddenContent(ctx, node); err != nil {
+		return nil, err
 	}
 
 	if !node.Exists {
@@ -1266,6 +1290,7 @@ func (fs *Decomposedfs) RestoreRecycleItem(ctx context.Context, space *provider.
 	if err != nil {
 		return nil, err
 	}
+	fs.untrashNodeGrants(ctx, spaceID, key, relativePath, false)
 
 	var sizeDiff int64
 	if restoredNode.IsDir(ctx) {
@@ -1323,7 +1348,11 @@ func (fs *Decomposedfs) PurgeRecycleItem(ctx context.Context, space *provider.Re
 		return errtypes.NotFound(key)
 	}
 
-	return fs.trashbin.PurgeRecycleItem(ctx, spaceID, key, relativePath)
+	if err := fs.trashbin.PurgeRecycleItem(ctx, spaceID, key, relativePath); err != nil {
+		return err
+	}
+	fs.untrashNodeGrants(ctx, spaceID, key, relativePath, true)
+	return nil
 }
 
 func (fs *Decomposedfs) EmptyRecycle(ctx context.Context, space *provider.Reference) error {
@@ -1354,7 +1383,11 @@ func (fs *Decomposedfs) EmptyRecycle(ctx context.Context, space *provider.Refere
 		}
 		return errtypes.NotFound(spaceID)
 	}
-	return fs.trashbin.EmptyRecycle(ctx, spaceID)
+	if err := fs.trashbin.EmptyRecycle(ctx, spaceID); err != nil {
+		return err
+	}
+	fs.untrashNodeGrants(ctx, spaceID, "", "", true)
+	return nil
 }
 
 // checkParentPermission checks the permission to take n out of its parent, by

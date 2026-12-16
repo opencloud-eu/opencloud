@@ -6,6 +6,7 @@ package decomposedfs
 import (
 	"context"
 	"fmt"
+	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -187,6 +188,7 @@ func (fs *Decomposedfs) revisionCleanupRoot(ctx context.Context, spaceID, path s
 	if path == "" {
 		n, err = fs.lu.NodeFromSpaceID(ctx, spaceID)
 	} else {
+		ctx = ctxpkg.ContextAllowHidden(ctx)
 		n, err = fs.lu.NodeFromResource(ctx, &provider.Reference{
 			ResourceId: &provider.ResourceId{SpaceId: spaceID, OpaqueId: spaceID},
 			Path:       "./" + strings.TrimLeft(path, "/"),
@@ -210,7 +212,15 @@ func (fs *Decomposedfs) revisionCleanupRoot(ctx context.Context, spaceID, path s
 }
 
 // allSpaceIDs lists the ids of all spaces from the space type index, of all space types,
-// without permission checks.
+// without permission checks. It leaves out the indexes of the types "share" and "" (empty),
+// which aren't types of spaces: a grant stored without the type of its space in the context
+// adds the space to "share" for a grant on a file or folder below the root (and, before
+// https://github.com/opencloud-eu/reva/issues/1159 was fixed, to "" for one on the root),
+// and spaces purged before https://github.com/opencloud-eu/reva/issues/1159 was fixed are
+// still in them. Every space is also in the index of its
+// own type, which CreateStorageSpace writes, so no space is missed:
+// https://github.com/opencloud-eu/reva/issues/1158
+// https://github.com/opencloud-eu/reva/issues/1159
 func (fs *Decomposedfs) allSpaceIDs() ([]string, error) {
 	spaceTypes, err := fs.spaceTypeIndex.Indexes()
 	if err != nil {
@@ -219,6 +229,9 @@ func (fs *Decomposedfs) allSpaceIDs() ([]string, error) {
 	// a space can be in the index of more than one type, collect each once
 	unique := map[string]struct{}{}
 	for _, spaceType := range spaceTypes {
+		if spaceType == spaceTypeShare || spaceType == "" {
+			continue
+		}
 		spaces, err := fs.spaceTypeIndex.Load(spaceType)
 		if err != nil {
 			if os.IsNotExist(err) {

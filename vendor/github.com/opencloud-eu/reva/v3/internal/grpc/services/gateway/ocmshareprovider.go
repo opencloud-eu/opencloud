@@ -20,18 +20,12 @@ package gateway
 
 import (
 	"context"
-	"fmt"
-	"net/url"
-	"path"
-	"slices"
-	"strings"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	incoming "github.com/cs3org/go-cs3apis/cs3/ocm/incoming/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	datatx "github.com/cs3org/go-cs3apis/cs3/tx/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
@@ -329,7 +323,7 @@ func (s *svc) UpdateReceivedOCMShare(ctx context.Context, req *ocm.UpdateReceive
 		case "state":
 			switch req.GetShare().GetState() {
 			case ocm.ShareState_SHARE_STATE_ACCEPTED:
-				// for a transfer this is handled elsewhere
+				// currently no consequences
 			case ocm.ShareState_SHARE_STATE_PENDING:
 				// currently no consequences
 			case ocm.ShareState_SHARE_STATE_REJECTED:
@@ -346,133 +340,7 @@ func (s *svc) UpdateReceivedOCMShare(ctx context.Context, req *ocm.UpdateReceive
 			return nil, errtypes.NotSupported("updating " + req.UpdateMask.Paths[i] + " is not supported")
 		}
 	}
-	// handle transfer in case it has not already been accepted
-	if s.isTransferShare(share) && req.GetShare().State == ocm.ShareState_SHARE_STATE_ACCEPTED {
-		if share.State == ocm.ShareState_SHARE_STATE_ACCEPTED {
-			log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare, share already accepted.")
-			return &ocm.UpdateReceivedOCMShareResponse{
-				Status: &rpc.Status{
-					Code:    rpc.Code_CODE_FAILED_PRECONDITION,
-					Message: "Share already accepted.",
-				},
-			}, err
-		}
-		// get provided destination path
-		transferDestinationPath, err := s.getTransferDestinationPath(ctx, req)
-		if err != nil {
-			if err != nil {
-				log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare")
-				return &ocm.UpdateReceivedOCMShareResponse{
-					Status: &rpc.Status{
-						Code: rpc.Code_CODE_INTERNAL,
-					},
-				}, err
-			}
-		}
-
-		error := s.handleTransfer(ctx, share, transferDestinationPath)
-		if error != nil {
-			log.Err(error).Msg("gateway: error handling transfer in UpdateReceivedOCMShare")
-			return &ocm.UpdateReceivedOCMShareResponse{
-				Status: &rpc.Status{
-					Code: rpc.Code_CODE_INTERNAL,
-				},
-			}, error
-		}
-	}
 	return res, nil
-}
-
-func (s *svc) handleTransfer(ctx context.Context, share *ocm.ReceivedShare, transferDestinationPath string) error {
-	log := appctx.GetLogger(ctx)
-
-	protocol, ok := s.getTransferProtocol(share)
-	if !ok {
-		return errors.New("gateway: unable to retrieve transfer protocol")
-	}
-	sourceURI := protocol.Uri
-
-	// get the webdav endpoint of the grantee's idp
-	var granteeIdp string
-	if share.GetGrantee().Type == provider.GranteeType_GRANTEE_TYPE_USER {
-		granteeIdp = share.GetGrantee().GetUserId().Idp
-	}
-	if share.GetGrantee().Type == provider.GranteeType_GRANTEE_TYPE_GROUP {
-		granteeIdp = share.GetGrantee().GetGroupId().Idp
-	}
-	destWebdavEndpoint, err := s.getWebdavEndpoint(ctx, granteeIdp)
-	if err != nil {
-		log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare")
-		return err
-	}
-	destWebdavEndpointURL, err := url.Parse(destWebdavEndpoint)
-	if err != nil {
-		log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare: unable to parse webdav endpoint \"" + destWebdavEndpoint + "\" into URL structure")
-		return err
-	}
-	destWebdavHost, err := s.getWebdavHost(ctx, granteeIdp)
-	if err != nil {
-		log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare")
-		return err
-	}
-	var dstWebdavURLString string
-	if strings.Contains(destWebdavHost, "://") {
-		dstWebdavURLString = destWebdavHost
-	} else {
-		dstWebdavURLString = "http://" + destWebdavHost
-	}
-	dstWebdavHostURL, err := url.Parse(dstWebdavURLString)
-	if err != nil {
-		log.Err(err).Msg("gateway: error calling UpdateReceivedOCMShare: unable to parse webdav service host \"" + dstWebdavURLString + "\" into URL structure")
-		return err
-	}
-	destServiceHost := dstWebdavHostURL.Host + dstWebdavHostURL.Path
-	// optional prefix must only appear in target url path:
-	// http://...token...@reva.eu/prefix/?name=remote.php/webdav/home/...
-	destEndpointPath := strings.TrimPrefix(destWebdavEndpointURL.Path, dstWebdavHostURL.Path)
-	destEndpointScheme := destWebdavEndpointURL.Scheme
-	destToken := ctxpkg.ContextMustGetToken(ctx)
-	destPath := path.Join(destEndpointPath, transferDestinationPath, path.Base(share.Name))
-	destTargetURI := fmt.Sprintf("%s://%s@%s?name=%s", destEndpointScheme, destToken, destServiceHost, destPath)
-	// var destUri string
-	req := &datatx.CreateTransferRequest{
-		SrcTargetUri:  sourceURI,
-		DestTargetUri: destTargetURI,
-		ShareId:       share.Id,
-	}
-
-	res, err := s.CreateTransfer(ctx, req)
-	if err != nil {
-		return err
-	}
-	log.Info().Msgf("gateway: CreateTransfer: %v", res.TxInfo)
-	return nil
-}
-
-func (s *svc) isTransferShare(share *ocm.ReceivedShare) bool {
-	_, ok := s.getTransferProtocol(share)
-	return ok
-}
-
-func (s *svc) getTransferDestinationPath(ctx context.Context, req *ocm.UpdateReceivedOCMShareRequest) (string, error) {
-	log := appctx.GetLogger(ctx)
-	// the destination path is not part of any protocol, but an opaque field
-	destPathOpaque, ok := req.GetOpaque().GetMap()["transfer_destination_path"]
-	if ok {
-		switch destPathOpaque.Decoder {
-		case "plain":
-			if string(destPathOpaque.Value) != "" {
-				return string(destPathOpaque.Value), nil
-			}
-		default:
-			return "", errtypes.NotSupported("decoder of opaque entry 'transfer_destination_path' not recognized: " + destPathOpaque.Decoder)
-		}
-	}
-	log.Info().Msg("destination path not provided, trying default transfer destination folder")
-	if s.c.DataTransfersFolder == "" {
-		return "", errtypes.NotSupported("no destination path provided and default transfer destination folder is not set")
-	}
-	return s.c.DataTransfersFolder, nil
 }
 
 func (s *svc) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedOCMShareRequest) (*ocm.GetReceivedOCMShareResponse, error) {
@@ -490,17 +358,6 @@ func (s *svc) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedOCMSh
 	}
 
 	return res, nil
-}
-
-func (s *svc) getTransferProtocol(share *ocm.ReceivedShare) (*ocm.WebDAVProtocol, bool) {
-	for _, p := range share.Protocols {
-		if d, ok := p.Term.(*ocm.Protocol_WebdavOptions); ok {
-			if slices.Contains(d.WebdavOptions.AccessTypes, ocm.AccessType_ACCESS_TYPE_DATATX) {
-				return d.WebdavOptions, true
-			}
-		}
-	}
-	return nil, false
 }
 
 func (s *svc) CreateOCMIncomingShare(context.Context, *incoming.CreateOCMIncomingShareRequest) (*incoming.CreateOCMIncomingShareResponse, error) {

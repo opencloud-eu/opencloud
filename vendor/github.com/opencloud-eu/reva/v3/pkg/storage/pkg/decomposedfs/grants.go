@@ -81,6 +81,9 @@ func (fs *Decomposedfs) AddGrant(ctx context.Context, ref *provider.Reference, g
 	defer span.End()
 	log := appctx.GetLogger(ctx)
 	log.Debug().Interface("ref", ref).Interface("grant", g).Msg("AddGrant()")
+	if target := ctxpkg.ContextGetNodeGrant(ctx); target != "" {
+		return fs.addNodeGrant(ctx, ref, target, g)
+	}
 	grantNode, unlockFunc, grant, err := fs.loadGrant(ctx, ref, g)
 	if err != nil {
 		return err
@@ -160,6 +163,12 @@ func (fs *Decomposedfs) ListGrants(ctx context.Context, ref *provider.Reference)
 		f, _ := storagespace.FormatReference(ref)
 		return nil, errtypes.NotFound(f)
 	}
+	if ctxpkg.ContextGetNodeGrant(ctx) == listNodeGrants {
+		if !rp.ListGrants {
+			return []*provider.Grant{}, nil
+		}
+		return fs.listNodeGrants(ctx, grantNode)
+	}
 	log := appctx.GetLogger(ctx)
 	var attrs node.Attributes
 	if attrs, err = grantNode.Xattrs(ctx); err != nil {
@@ -169,7 +178,7 @@ func (fs *Decomposedfs) ListGrants(ctx context.Context, ref *provider.Reference)
 
 	aces := []*ace.ACE{}
 	for k, v := range attrs {
-		if strings.HasPrefix(k, prefixes.GrantPrefix) {
+		if strings.HasPrefix(k, prefixes.GrantPrefix) && !strings.HasPrefix(k, prefixes.GrantNodeAcePrefix) {
 			var err error
 			var e *ace.ACE
 			principal := k[len(prefixes.GrantPrefix):]
@@ -201,6 +210,9 @@ func (fs *Decomposedfs) ListGrants(ctx context.Context, ref *provider.Reference)
 func (fs *Decomposedfs) RemoveGrant(ctx context.Context, ref *provider.Reference, g *provider.Grant) (err error) {
 	_, span := tracer.Start(ctx, "RemoveGrant")
 	defer span.End()
+	if target := ctxpkg.ContextGetNodeGrant(ctx); target != "" {
+		return fs.removeNodeGrant(ctx, ref, target)
+	}
 	grantNode, unlockFunc, grant, err := fs.loadGrant(ctx, ref, g)
 	if err != nil {
 		return err

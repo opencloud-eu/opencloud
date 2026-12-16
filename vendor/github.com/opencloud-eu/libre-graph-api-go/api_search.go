@@ -66,6 +66,10 @@ Modeled on the MS Graph search query endpoint
 response follow the MS Graph resource types; Libregraph additions carry
 the `@libre.graph.` prefix.
 
+Bundles are returned as driveItems with a `bundle` facet. `bundle.type`
+matches their `@libre.graph.type` and `bundle.childCount` their number of
+children, for example `bundle.type:eu.opencloud.music.playlist`.
+
 
  @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
  @return ApiSearchQueryRequest

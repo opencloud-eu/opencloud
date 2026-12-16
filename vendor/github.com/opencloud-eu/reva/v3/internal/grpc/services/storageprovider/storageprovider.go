@@ -332,6 +332,12 @@ func (s *Service) InitiateFileDownload(ctx context.Context, req *provider.Initia
 	u := *s.dataServerURL
 	log.Info().Str("data-server", u.String()).Interface("ref", req.Ref).Msg("file download")
 
+	if err := s.checkHiddenContent(ctx, req.GetRef()); err != nil {
+		return &provider.InitiateFileDownloadResponse{
+			Status: status.NewStatusFromErrType(ctx, "initiate download", err),
+		}, nil
+	}
+
 	protocol := &provider.FileDownloadProtocol{Expose: s.conf.ExposeDataServer}
 
 	if utils.IsRelativeReference(req.Ref) {
@@ -353,8 +359,34 @@ func (s *Service) InitiateFileDownload(ctx context.Context, req *provider.Initia
 	}, nil
 }
 
+func (s *Service) checkHiddenContent(ctx context.Context, ref *provider.Reference) error {
+	if ctxpkg.ContextGetHiddenAccess(ctx) {
+		return nil
+	}
+	md, err := s.Storage.GetMD(ctx, ref, []string{ctxpkg.HiddenContentKey}, []string{"id"})
+	if err != nil {
+		if _, ok := err.(errtypes.IsNotFound); ok {
+			return nil
+		}
+		return err
+	}
+	return hiddenContentError(md)
+}
+
+func hiddenContentError(info *provider.ResourceInfo) error {
+	if utils.ReadPlainFromOpaque(info.GetOpaque(), "hiddencontent") == "1" {
+		return errtypes.PermissionDenied("hidden content")
+	}
+	return nil
+}
+
+// validateIfMatch checks an If-Match condition, see RFC 9110, section 13.1.1:
+// * matches any existing file, an etag only the file with that etag
 func validateIfMatch(ifMatch string, info *provider.ResourceInfo) bool {
-	return ifMatch == info.GetEtag()
+	if info == nil {
+		return false
+	}
+	return ifMatch == "*" || ifMatch == info.GetEtag()
 }
 
 func validateIfUnmodifiedSince(ifUnmodifiedSince *typesv1beta1.Timestamp, info *provider.ResourceInfo) bool {
@@ -378,12 +410,19 @@ func (s *Service) InitiateFileUpload(ctx context.Context, req *provider.Initiate
 	}
 
 	// FIXME move the etag check into the InitiateUpload call instead of making a Stat call here
-	sRes, err := s.Stat(ctx, &provider.StatRequest{Ref: req.Ref})
+	sRes, err := s.Stat(ctx, &provider.StatRequest{Ref: req.Ref, ArbitraryMetadataKeys: []string{ctxpkg.HiddenContentKey}})
 	if err != nil {
 		return nil, err
 	}
 	switch sRes.Status.Code {
 	case rpc.Code_CODE_OK:
+		if !ctxpkg.ContextGetHiddenAccess(ctx) {
+			if err := hiddenContentError(sRes.GetInfo()); err != nil {
+				return &provider.InitiateFileUploadResponse{
+					Status: status.NewPermissionDenied(ctx, err, "hidden content"),
+				}, nil
+			}
+		}
 		if req.GetIfNotExist() {
 			return &provider.InitiateFileUploadResponse{
 				Status: status.NewAlreadyExists(ctx, errors.New("already exists"), "already exists"),
@@ -735,6 +774,9 @@ func (s *Service) CreateContainer(ctx context.Context, req *provider.CreateConta
 	if req.Opaque != nil {
 		if e, ok := req.Opaque.Map["lockid"]; ok && e.Decoder == "plain" {
 			ctx = ctxpkg.ContextSetLockID(ctx, string(e.Value))
+		}
+		if utils.ExistsInOpaque(req.Opaque, "hidden") {
+			ctx = ctxpkg.ContextSetHidden(ctx)
 		}
 	}
 
@@ -1138,6 +1180,9 @@ func (s *Service) ListGrants(ctx context.Context, req *provider.ListGrantsReques
 		}
 	}
 
+	if utils.ExistsInOpaque(req.Opaque, "nodegrants") {
+		ctx = ctxpkg.ContextSetNodeGrant(ctx, "*")
+	}
 	grants, err := fs.ListGrants(ctx, req.Ref)
 	if err != nil {
 		var st *rpc.Status
@@ -1235,6 +1280,13 @@ func (s *Service) AddGrant(ctx context.Context, req *provider.AddGrantRequest) (
 		}, nil
 	}
 
+	if target := utils.ReadPlainFromOpaque(req.Opaque, "nodegrant"); target != "" {
+		err := s.Storage.AddGrant(ctxpkg.ContextSetNodeGrant(ctx, target), req.Ref, req.Grant)
+		return &provider.AddGrantResponse{
+			Status: status.NewStatusFromErrType(ctx, "add node grant", err),
+		}, nil
+	}
+
 	// check grantee type is valid
 	if req.Grant.Grantee.Type == provider.GranteeType_GRANTEE_TYPE_INVALID {
 		return &provider.AddGrantResponse{
@@ -1287,6 +1339,13 @@ func (s *Service) UpdateGrant(ctx context.Context, req *provider.UpdateGrantRequ
 
 func (s *Service) RemoveGrant(ctx context.Context, req *provider.RemoveGrantRequest) (*provider.RemoveGrantResponse, error) {
 	ctx = ctxpkg.ContextSetLockID(ctx, req.LockId)
+
+	if target := utils.ReadPlainFromOpaque(req.Opaque, "nodegrant"); target != "" {
+		err := s.Storage.RemoveGrant(ctxpkg.ContextSetNodeGrant(ctx, target), req.Ref, req.Grant)
+		return &provider.RemoveGrantResponse{
+			Status: status.NewStatusFromErrType(ctx, "remove node grant", err),
+		}, nil
+	}
 
 	// check targetType is valid
 	if req.Grant.Grantee.Type == provider.GranteeType_GRANTEE_TYPE_INVALID {

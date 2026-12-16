@@ -280,6 +280,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 					r.Get("/", svc.GetSingleDriveV1Beta1)
 					r.Patch("/", svc.UpdateDriveV1Beta1)
 					r.Delete("/", svc.DeleteDrive)
+					svc.mountBundles(r)
 					r.Route("/root", func(r chi.Router) {
 						r.Post("/children", drivesDriveItemApi.CreateDriveItem)
 						r.Post("/invite", driveItemPermissionsApi.SpaceRootInvite)
@@ -296,10 +297,11 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 					})
 					r.Route("/items/{itemID}", func(r chi.Router) {
 						r.Get("/", drivesDriveItemApi.GetDriveItem)
-						r.Patch("/", drivesDriveItemApi.UpdateDriveItem)
-						r.Delete("/", drivesDriveItemApi.DeleteDriveItem)
+						r.Patch("/", svc.bundleItemHandler(svc.UpdateBundle, drivesDriveItemApi.UpdateDriveItem))
+						r.Delete("/", svc.bundleItemHandler(svc.DeleteBundle, drivesDriveItemApi.DeleteDriveItem))
+						r.Post("/permanentDelete", svc.bundleItemHandler(svc.DeleteBundle, notImplemented))
 						r.Post("/invite", driveItemPermissionsApi.Invite)
-						r.Post("/createLink", driveItemPermissionsApi.CreateLink)
+						r.Post("/createLink", svc.bundleItemHandler(bundleLinksNotSupported, driveItemPermissionsApi.CreateLink))
 						r.Route("/permissions", func(r chi.Router) {
 							r.Get("/", driveItemPermissionsApi.ListPermissions)
 							r.Route("/{permissionID}", func(r chi.Router) {
@@ -409,8 +411,8 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 					r.Get("/", svc.GetSingleDrive)
 					r.Delete("/", svc.DeleteDrive)
 					r.Route("/items/{driveItemID}", func(r chi.Router) {
-						r.Get("/", svc.GetDriveItem)
-						r.Get("/children", svc.GetDriveItemChildren)
+						r.Get("/", svc.bundleItemHandler(svc.GetBundle, svc.GetDriveItem))
+						r.Get("/children", svc.bundleItemHandler(svc.ListBundleChildren, svc.GetDriveItemChildren))
 						r.Post("/createUploadSession", svc.CreateUploadSession)
 					})
 				})

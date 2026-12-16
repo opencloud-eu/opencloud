@@ -20,6 +20,7 @@ package decomposedfs
 
 import (
 	"context"
+	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	iofs "io/fs"
 	"os"
 	"path/filepath"
@@ -351,6 +352,7 @@ func (tb *DecomposedfsTrashbin) RestoreRecycleItem(ctx context.Context, spaceID 
 
 	var targetNode *node.Node
 	if restoreRef != nil {
+		ctx = ctxpkg.ContextAllowHidden(ctx)
 		tn, err := tb.fs.lu.NodeFromResource(ctx, restoreRef)
 		if err != nil {
 			return nil, err

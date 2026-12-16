@@ -127,6 +127,12 @@ func (FileUnlocked) Unmarshal(v []byte) (interface{}, error) {
 }
 
 // ItemTrashed is emitted when a file or folder is trashed
+// NodeGrant is a node grant on an item that a trash, restore or purge affected, e.g. the bundle the item is in.
+type NodeGrant struct {
+	Item   *provider.ResourceId
+	Target string
+}
+
 type ItemTrashed struct {
 	SpaceOwner        *user.UserId
 	Executant         *user.UserId
@@ -135,6 +141,7 @@ type ItemTrashed struct {
 	Owner             *user.UserId
 	Timestamp         *types.Timestamp
 	ImpersonatingUser *user.User
+	NodeGrants        []NodeGrant `json:",omitempty"`
 }
 
 // Unmarshal to fulfill umarshaller interface
@@ -169,6 +176,7 @@ type TrashbinPurged struct {
 	Owner             *user.UserId
 	Timestamp         *types.Timestamp
 	ImpersonatingUser *user.User
+	NodeGrants        []NodeGrant `json:",omitempty"`
 }
 
 // Unmarshal to fulfill umarshaller interface
@@ -186,6 +194,7 @@ type ItemPurged struct {
 	Owner             *user.UserId
 	Timestamp         *types.Timestamp
 	ImpersonatingUser *user.User
+	NodeGrants        []NodeGrant `json:",omitempty"`
 }
 
 // Unmarshal to fulfill umarshaller interface
@@ -206,6 +215,7 @@ type ItemRestored struct {
 	Key               string
 	Timestamp         *types.Timestamp
 	ImpersonatingUser *user.User
+	NodeGrants        []NodeGrant `json:",omitempty"`
 }
 
 // Unmarshal to fulfill umarshaller interface

@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
@@ -1120,7 +1121,8 @@ func (s *service) resolveAcceptedShare(ctx context.Context, ref *provider.Refere
 					return nil, nil, err
 				}
 				sRes, err := gatewayClient.Stat(ctx, &provider.StatRequest{
-					Ref: &provider.Reference{ResourceId: receivedShare.GetShare().GetResourceId()},
+					Ref:                   &provider.Reference{ResourceId: receivedShare.GetShare().GetResourceId()},
+					ArbitraryMetadataKeys: []string{ctxpkg.HiddenContentKey},
 				})
 				if err != nil {
 					appctx.GetLogger(ctx).Debug().
@@ -1134,6 +1136,9 @@ func (s *service) resolveAcceptedShare(ctx context.Context, ref *provider.Refere
 						Interface("resourceID", receivedShare.GetShare().GetResourceId()).
 						Interface("status", sRes.Status).
 						Msg("resolveAcceptedShare: failed to stat shared resource")
+					continue
+				}
+				if isHiddenContent(sRes.GetInfo()) {
 					continue
 				}
 				return receivedShare, lsRes.Status, nil
@@ -1245,7 +1250,7 @@ func (s *service) fetchAcceptedShares(ctx context.Context, opaque *typesv1beta1.
 				sRes, err := gatewayClient.Stat(ctx, &provider.StatRequest{
 					Opaque:                opaque,
 					Ref:                   &provider.Reference{ResourceId: rs.Share.ResourceId},
-					ArbitraryMetadataKeys: arbitraryMetadataKeys,
+					ArbitraryMetadataKeys: append(slices.Clone(arbitraryMetadataKeys), ctxpkg.HiddenContentKey),
 					FieldMask:             fieldMask,
 				})
 				if err != nil {
@@ -1260,6 +1265,9 @@ func (s *service) fetchAcceptedShares(ctx context.Context, opaque *typesv1beta1.
 						Interface("resourceID", rs.Share.ResourceId).
 						Interface("status", sRes.Status).
 						Msg("ListRecievedShares: failed to stat the resource")
+					continue
+				}
+				if isHiddenContent(sRes.GetInfo()) {
 					continue
 				}
 				select {
@@ -1363,4 +1371,8 @@ func isShareJailRoot(id *provider.ResourceId) bool {
 
 func isVirtualRoot(ref *provider.Reference) bool {
 	return isShareJailRoot(ref.ResourceId) && (ref.Path == "" || ref.Path == "." || ref.Path == "./")
+}
+
+func isHiddenContent(info *provider.ResourceInfo) bool {
+	return utils.ReadPlainFromOpaque(info.GetOpaque(), "hiddencontent") == "1"
 }

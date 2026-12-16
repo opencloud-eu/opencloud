@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"io"
 	"io/fs"
 	"os"
@@ -559,6 +560,7 @@ func (t *Tree) RestoreRecycleItemFunc(ctx context.Context, spaceid, key, trashPa
 	}
 
 	if targetNode == nil {
+		ctx = ctxpkg.ContextAllowHidden(ctx)
 		targetNode, err = t.lookup.NodeFromResource(ctx, targetRef)
 		if err != nil {
 			return nil, nil, nil, err

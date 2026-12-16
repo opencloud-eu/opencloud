@@ -56,6 +56,7 @@ type DriveItem struct {
 	Trash *Trash `json:"trash,omitempty"`
 	SpecialFolder *SpecialFolder `json:"specialFolder,omitempty"`
 	RemoteItem *RemoteItem `json:"remoteItem,omitempty"`
+	Bundle *Bundle `json:"bundle,omitempty"`
 	// Size of the item in bytes. Read-only.
 	Size *int64 `json:"size,omitempty"`
 	// WebDAV compatible URL for the item. Read-only.
@@ -902,6 +903,38 @@ func (o *DriveItem) SetRemoteItem(v RemoteItem) {
 	o.RemoteItem = &v
 }
 
+// GetBundle returns the Bundle field value if set, zero value otherwise.
+func (o *DriveItem) GetBundle() Bundle {
+	if o == nil || IsNil(o.Bundle) {
+		var ret Bundle
+		return ret
+	}
+	return *o.Bundle
+}
+
+// GetBundleOk returns a tuple with the Bundle field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *DriveItem) GetBundleOk() (*Bundle, bool) {
+	if o == nil || IsNil(o.Bundle) {
+		return nil, false
+	}
+	return o.Bundle, true
+}
+
+// HasBundle returns a boolean if a field has been set.
+func (o *DriveItem) HasBundle() bool {
+	if o != nil && !IsNil(o.Bundle) {
+		return true
+	}
+
+	return false
+}
+
+// SetBundle gets a reference to the given Bundle and assigns it to the Bundle field.
+func (o *DriveItem) SetBundle(v Bundle) {
+	o.Bundle = &v
+}
+
 // GetSize returns the Size field value if set, zero value otherwise.
 func (o *DriveItem) GetSize() int64 {
 	if o == nil || IsNil(o.Size) {
@@ -1498,6 +1531,9 @@ func (o DriveItem) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.RemoteItem) {
 		toSerialize["remoteItem"] = o.RemoteItem
+	}
+	if !IsNil(o.Bundle) {
+		toSerialize["bundle"] = o.Bundle
 	}
 	if !IsNil(o.Size) {
 		toSerialize["size"] = o.Size

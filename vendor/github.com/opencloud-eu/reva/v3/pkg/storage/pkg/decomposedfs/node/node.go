@@ -30,6 +30,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,8 @@ func init() {
 const (
 	LockdiscoveryKey = "lockdiscovery"
 	FavoriteKey      = "http://owncloud.org/ns/favorite"
+	NodeGrantsKey    = "oc.nodegrants"
+	HiddenContentKey = ctxpkg.HiddenContentKey
 	ShareTypesKey    = "http://owncloud.org/ns/share-types"
 	ChecksumsKey     = "http://owncloud.org/ns/checksums"
 	UserShareType    = "0"
@@ -112,9 +115,6 @@ type TimeManager interface {
 	TMTime(ctx context.Context, n *Node) (time.Time, error)
 	// SetTMTime sets the tmtime of the node
 	SetTMTime(ctx context.Context, n *Node, tmtime *time.Time) error
-
-	// CTime returns the ctime of the node
-	CTime(ctx context.Context, n *Node) (time.Time, error)
 
 	// DTime returns the deletion time of the node
 	DTime(ctx context.Context, n *Node) (time.Time, error)
@@ -1086,6 +1086,21 @@ func (n *Node) AsResourceInfo(ctx context.Context, rp *provider.ResourcePermissi
 		Metadata: metadata,
 	}
 
+	if _, ok := mdKeysMap[NodeGrantsKey]; ok && rp.GetListGrants() && attrs != nil {
+		targets := []string{}
+		for key := range attrs {
+			if strings.HasPrefix(key, prefixes.GrantNodeAcePrefix) {
+				targets = append(targets, strings.TrimPrefix(key, prefixes.GrantNodeAcePrefix))
+			}
+		}
+		slices.Sort(targets)
+		ri.Opaque = utils.AppendJSONToOpaque(ri.Opaque, "nodegrants", targets)
+	}
+
+	if _, ok := mdKeysMap[HiddenContentKey]; ok && n.InHiddenContainer(ctx) {
+		ri.Opaque = utils.AppendPlainToOpaque(ri.Opaque, "hiddencontent", "1")
+	}
+
 	// add virusscan information
 	if scanned, _, date := n.ScanData(ctx); scanned {
 		ri.Opaque = utils.AppendPlainToOpaque(ri.Opaque, "scantime", date.Format(time.RFC3339Nano))
@@ -1213,18 +1228,8 @@ func (n *Node) GetBlobSize(ctx context.Context) (treesize uint64, err error) {
 	return uint64(s), nil
 }
 
-// SetChecksum writes the checksum with the given checksum type to the extended attributes
-func (n *Node) SetChecksum(ctx context.Context, csType string, h hash.Hash) (err error) {
-	return n.SetXattr(ctx, prefixes.ChecksumPrefix+csType, h.Sum(nil))
-}
-
-// UnsetTempEtag removes the temporary etag attribute
-func (n *Node) UnsetTempEtag(ctx context.Context) (err error) {
-	return n.RemoveXattr(ctx, prefixes.TmpEtagAttr)
-}
-
 func isGrantExpired(g *provider.Grant) bool {
-	if g.Expiration == nil {
+	if g == nil || g.Expiration == nil {
 		return false
 	}
 	return time.Now().After(time.Unix(int64(g.Expiration.Seconds), int64(g.Expiration.Nanos)))
@@ -1297,8 +1302,11 @@ func (n *Node) ReadUserPermissions(ctx context.Context, u *userpb.User) (ap *pro
 			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Interface("grantees", grantees).Msg("grant vanished from node after listing")
 			// continue with next segment
 		default:
-			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Msg("error reading permissions")
-			// continue with next segment
+			// We cannot tell whether an unreadable grant is a denial, so fail
+			// closed. Returning the error would not deny anything: callers log it
+			// and continue with the next segment.
+			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Msg("error reading permissions, denying access")
+			return NoPermissions(), true, nil
 		}
 	}
 
@@ -1421,6 +1429,9 @@ func (n *Node) ListGrants(ctx context.Context) ([]*provider.Grant, error) {
 
 	grants := make([]*provider.Grant, 0, len(grantees))
 	for _, g := range grantees {
+		if strings.HasPrefix(g, prefixes.GrantNodeAcePrefix) {
+			continue
+		}
 		grant, err := n.ReadGrant(ctx, g)
 		if err != nil {
 			appctx.GetLogger(ctx).

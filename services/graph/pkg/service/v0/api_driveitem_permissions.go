@@ -549,7 +549,10 @@ func (s DriveItemPermissionsService) ListPermissions(ctx context.Context, itemID
 		return collectionOfPermissions, err
 	}
 
-	statResponse, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{Ref: &storageprovider.Reference{ResourceId: itemID}})
+	statResponse, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{
+		Ref:                   &storageprovider.Reference{ResourceId: itemID},
+		ArbitraryMetadataKeys: []string{"*", _nodeGrantsKey},
+	})
 	if err := errorcode.FromStat(statResponse, err); err != nil {
 		errorEvent(&logger, err).Str(_logKeyItemID, storagespace.FormatResourceID(itemID)).Msg("stat failed")
 		return collectionOfPermissions, err
@@ -655,6 +658,12 @@ func (s DriveItemPermissionsService) ListPermissions(ctx context.Context, itemID
 		if !queryOptions.NoValues {
 			collectionOfPermissions.Value = append(collectionOfPermissions.Value, driveItem.Permissions...)
 		}
+	}
+
+	inherited := s.inheritedPermissions(ctx, statResponse.GetInfo(), queryOptions)
+	permissionsCount += len(inherited)
+	if !queryOptions.NoValues {
+		collectionOfPermissions.Value = append(collectionOfPermissions.Value, inherited...)
 	}
 
 	if queryOptions.Count {

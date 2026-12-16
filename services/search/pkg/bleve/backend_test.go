@@ -159,6 +159,16 @@ var _ = Describe("Bleve", func() {
 			Expect(r.Deleted).To(BeTrue())
 		})
 
+		It("returns the bundle facet", func() {
+			count := int32(3)
+			childResource.Bundle = &content.Bundle{Type: "playlist", ChildCount: &count}
+			Expect(eng.Upsert(childResource.ID, childResource)).To(Succeed())
+
+			r, err := eng.Get(context.Background(), childResource.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(r.Bundle).To(Equal(childResource.Bundle))
+		})
+
 		It("fails with ErrResourceNotFound for an unknown id", func() {
 			_, err := eng.Get(context.Background(), "1$2!unknown")
 			Expect(err).To(MatchError(search.ErrResourceNotFound))

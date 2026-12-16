@@ -143,9 +143,116 @@ var _ = Describe("Searchprovider", func() {
 				Status: status.NewOK(context.Background()),
 				Info:   ri,
 			}, nil)
+			gatewayClient.On("ListContainer", mock.Anything, mock.Anything).Return(&sprovider.ListContainerResponse{
+				Status: status.NewNotFound(context.Background(), "no bundles"),
+			}, nil)
 
 			err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 			Expect(err).ShouldNot(HaveOccurred())
+		})
+
+		Describe("bundles", func() {
+			var (
+				indexed  *search.Resource
+				upserted *search.Resource
+			)
+			count := int32(2)
+			current := func() *search.Resource {
+				mtime := time.Unix(4000, 0)
+				return &search.Resource{Document: content.Document{
+					Name:   "Road Trip",
+					Mtime:  &mtime,
+					Bundle: &content.Bundle{Type: "playlist", ChildCount: &count},
+				}}
+			}
+
+			BeforeEach(func() {
+				indexed, upserted = nil, nil
+				root := &sprovider.ResourceInfo{
+					Id:    &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+					Type:  sprovider.ResourceType_RESOURCE_TYPE_CONTAINER,
+					Path:  ".",
+					Mtime: &typesv1beta1.Timestamp{Seconds: 4000},
+				}
+				bundle := &sprovider.ResourceInfo{
+					Id:       &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "bundle"},
+					ParentId: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "bundles"},
+					Type:     sprovider.ResourceType_RESOURCE_TYPE_FILE,
+					Path:     "6f1c.json",
+					Size:     10,
+					Mtime:    &typesv1beta1.Timestamp{Seconds: 4000},
+					ArbitraryMetadata: &sprovider.ArbitraryMetadata{Metadata: map[string]string{
+						content.BundleNameKey:       "Road Trip",
+						content.BundleTypeKey:       "playlist",
+						content.BundleChildCountKey: "2",
+					}},
+				}
+				batch := &engineMocks.BatchOperator{}
+				batch.EXPECT().Push().Return(nil)
+				gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+					Status: status.NewOK(context.Background()),
+					User:   user,
+				}, nil)
+				extractor.On("Extract", mock.Anything, mock.Anything).Return(content.Document{Name: "Road Trip"}, nil)
+				indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+				indexClient.On("Get", mock.Anything, "storageid$spaceid!bundle").Return(func(context.Context, string) (*search.Resource, error) {
+					if indexed == nil {
+						return nil, search.ErrResourceNotFound
+					}
+					return indexed, nil
+				})
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+				gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "spaceid"
+				})).Return(&sprovider.StatResponse{Status: status.NewOK(context.Background()), Info: root}, nil)
+				gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "bundle"
+				})).Return(&sprovider.StatResponse{Status: status.NewOK(context.Background()), Info: bundle}, nil)
+				gatewayClient.On("ListContainer", mock.Anything, mock.MatchedBy(func(req *sprovider.ListContainerRequest) bool {
+					return req.GetRef().GetPath() == "."
+				})).Return(&sprovider.ListContainerResponse{Status: status.NewOK(context.Background())}, nil)
+				gatewayClient.On("ListContainer", mock.MatchedBy(revactx.ContextGetHiddenAccess), mock.MatchedBy(func(req *sprovider.ListContainerRequest) bool {
+					return req.GetRef().GetPath() == "./.bundles"
+				})).Return(&sprovider.ListContainerResponse{Status: status.NewOK(context.Background()), Infos: []*sprovider.ResourceInfo{bundle}}, nil)
+				gatewayClient.On("GetPath", mock.Anything, mock.MatchedBy(func(req *sprovider.GetPathRequest) bool {
+					return req.GetResourceId().GetOpaqueId() == "bundle"
+				})).Return(&sprovider.GetPathResponse{Status: status.NewOK(context.Background()), Path: "./.bundles/6f1c.json"}, nil)
+				batch.On("Upsert", "storageid$spaceid!bundle", mock.Anything).Run(func(args mock.Arguments) {
+					r := args.Get(1).(search.Resource)
+					upserted = &r
+				}).Return(nil)
+				batch.On("Upsert", mock.Anything, mock.Anything).Return(nil)
+			})
+
+			index := func() {
+				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+			}
+
+			It("indexes the bundles in the hidden bundles container of the space", func() {
+				index()
+				Expect(upserted).ToNot(BeNil())
+				Expect(upserted.Name).To(Equal("Road Trip"))
+				Expect(upserted.Path).To(Equal("./.bundles/6f1c.json"))
+			})
+
+			It("skips a bundle that is indexed as it is", func() {
+				indexed = current()
+				index()
+				Expect(upserted).To(BeNil())
+			})
+
+			DescribeTable("indexes a bundle again when the index has another",
+				func(change func(*search.Resource)) {
+					indexed = current()
+					change(indexed)
+					index()
+					Expect(upserted).ToNot(BeNil())
+				},
+				Entry("mtime", func(r *search.Resource) { t := time.Unix(3000, 0); r.Mtime = &t }),
+				Entry("name", func(r *search.Resource) { r.Name = "Night Drive" }),
+				Entry("type", func(r *search.Resource) { r.Bundle.Type = "album" }),
+				Entry("child count", func(r *search.Resource) { n := int32(3); r.Bundle.ChildCount = &n }),
+			)
 		})
 
 		It("descends into an unchanged folder and indexes only what is missing or outdated below it", func() {

@@ -32,13 +32,11 @@ import (
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	permissions "github.com/cs3org/go-cs3apis/cs3/permissions/v1beta1"
-	preferences "github.com/cs3org/go-cs3apis/cs3/preferences/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	storageregistry "github.com/cs3org/go-cs3apis/cs3/storage/registry/v1beta1"
-	datatx "github.com/cs3org/go-cs3apis/cs3/tx/v1beta1"
 )
 
 // GetGatewayServiceClient returns a GatewayServiceClient.
@@ -119,12 +117,6 @@ func GetPublicShareProviderClient(id string, opts ...Option) (link.LinkAPIClient
 	return selector.Next()
 }
 
-// GetPreferencesClient returns a new PreferencesClient.
-func GetPreferencesClient(id string, opts ...Option) (preferences.PreferencesAPIClient, error) {
-	selector, _ := PreferencesSelector(id, opts...)
-	return selector.Next()
-}
-
 // GetPermissionsClient returns a new PermissionsClient.
 func GetPermissionsClient(id string, opts ...Option) (permissions.PermissionsAPIClient, error) {
 	selector, _ := PermissionsSelector(id, opts...)
@@ -158,11 +150,5 @@ func GetOCMProviderAuthorizerClient(id string, opts ...Option) (ocmprovider.Prov
 // GetOCMCoreClient returns a new OCMCoreClient.
 func GetOCMCoreClient(id string, opts ...Option) (ocmcore.OcmCoreAPIClient, error) {
 	selector, _ := OCMCoreSelector(id, opts...)
-	return selector.Next()
-}
-
-// GetDataTxClient returns a new DataTxClient.
-func GetDataTxClient(id string, opts ...Option) (datatx.TxAPIClient, error) {
-	selector, _ := TXSelector(id, opts...)
 	return selector.Next()
 }

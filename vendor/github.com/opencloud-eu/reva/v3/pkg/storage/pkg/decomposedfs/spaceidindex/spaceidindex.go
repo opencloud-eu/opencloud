@@ -112,12 +112,41 @@ func (i *Index) AddAll(index string, m map[string]string) error {
 	return i.updateIndex(index, m, []string{})
 }
 
-// Remove removes an entry from the index
+// Remove removes an entry from the index. Removing from an index that doesn't exist, or an entry
+// it doesn't have, changes nothing: the index isn't created or rewritten for it.
 func (i *Index) Remove(index, key string) error {
+	// checked before taking the lock, whose lock file would otherwise be created next to an index
+	// that isn't there. A concurrent Add of another entry that creates the index in between
+	// doesn't matter: the index doesn't have this entry then either.
+	if _, err := os.Stat(filepath.Join(i.root, i.name, index+".mpk")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return i.updateIndex(index, map[string]string{}, []string{key})
 }
 
-func (i *Index) updateIndex(index string, addLinks map[string]string, removeLinks []string) (err error) {
+// Update changes the entries of an index with change, which runs while the index is locked for writing.
+// The index is only written if change reports a change.
+func (i *Index) Update(index string, change func(links map[string]string) bool) error {
+	return i.update(index, change)
+}
+
+func (i *Index) updateIndex(index string, addLinks map[string]string, removeLinks []string) error {
+	return i.update(index, func(links map[string]string) bool {
+		for key, val := range addLinks {
+			links[key] = val
+		}
+		changed := len(addLinks) > 0
+		for _, key := range removeLinks {
+			if _, ok := links[key]; ok {
+				delete(links, key)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (i *Index) update(index string, change func(links map[string]string) bool) (err error) {
 	indexPath := filepath.Join(i.root, i.name, index+".mpk")
 
 	unlock := lockIndex(indexPath)
@@ -155,12 +184,8 @@ func (i *Index) updateIndex(index string, addLinks map[string]string, removeLink
 		}
 	}
 
-	// set new metadata
-	for key, val := range addLinks {
-		links[key] = val
-	}
-	for _, key := range removeLinks {
-		delete(links, key)
+	if !change(links) {
+		return nil
 	}
 
 	// Write new metadata to a temporary file next to the index, fsync it and rename it over the index

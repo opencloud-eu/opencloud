@@ -253,6 +253,9 @@ Delete a DriveItem by using its ID.
 
 Deleting items using this method moves the items to the recycle bin instead of permanently deleting the item.
 
+Bundles are deleted permanently, as with the MS Graph delete bundle endpoint
+(https://learn.microsoft.com/en-us/graph/api/bundle-delete). The items a bundle references are not affected.
+
 Mounted shares in the share jail are unmounted. The `@client.synchronize` property of the `driveItem` in the [sharedWithMe](#/me.drive/ListSharedWithMe) endpoint will change to false.
 
 
@@ -508,7 +511,7 @@ func (r ApiGetDriveItemChildrenRequest) Execute() (*CollectionOfDriveItems, *htt
 /*
 GetDriveItemChildren List children of a DriveItem
 
-List the children of the item identified by `item-id` in the drive identified by `drive-id`. The item must exist and be a folder.
+List the children of the item identified by `item-id` in the drive identified by `drive-id`. The item must exist and be a folder or a bundle.
 
 Modeled on the MS Graph list driveItem children endpoint
 (https://learn.microsoft.com/en-us/graph/api/driveitem-list-children).
@@ -796,6 +799,8 @@ GetDriveItemV1 Get a DriveItem.
 
 Get a DriveItem by using its ID.
 
+If the item is a bundle, `$expand=children` returns the driveItems the bundle references.
+
 Modeled on the MS Graph get driveItem endpoint
 (https://learn.microsoft.com/en-us/graph/api/driveitem-get).
 
@@ -912,17 +917,166 @@ func (a *DriveItemApiService) GetDriveItemV1Execute(r ApiGetDriveItemV1Request) 
 	return localVarReturnValue, localVarHTTPResponse, nil
 }
 
+type ApiPermanentDeleteDriveItemRequest struct {
+	ctx context.Context
+	ApiService *DriveItemApiService
+	driveId string
+	itemId string
+}
+
+func (r ApiPermanentDeleteDriveItemRequest) Execute() (*http.Response, error) {
+	return r.ApiService.PermanentDeleteDriveItemExecute(r)
+}
+
+/*
+PermanentDeleteDriveItem Permanently delete a DriveItem
+
+Permanently delete a driveItem without moving it to the recycle bin.
+
+Modeled on the MS Graph permanentDelete endpoint
+(https://learn.microsoft.com/en-us/graph/api/driveitem-permanentdelete).
+Currently only bundles can be deleted with this endpoint. For other items it returns `501 Not Implemented`.
+
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param driveId key: id of drive
+ @param itemId key: id of item
+ @return ApiPermanentDeleteDriveItemRequest
+*/
+func (a *DriveItemApiService) PermanentDeleteDriveItem(ctx context.Context, driveId string, itemId string) ApiPermanentDeleteDriveItemRequest {
+	return ApiPermanentDeleteDriveItemRequest{
+		ApiService: a,
+		ctx: ctx,
+		driveId: driveId,
+		itemId: itemId,
+	}
+}
+
+// Execute executes the request
+func (a *DriveItemApiService) PermanentDeleteDriveItemExecute(r ApiPermanentDeleteDriveItemRequest) (*http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodPost
+		localVarPostBody     interface{}
+		formFiles            []formFile
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "DriveItemApiService.PermanentDeleteDriveItem")
+	if err != nil {
+		return nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1beta1/drives/{drive-id}/items/{item-id}/permanentDelete"
+	localVarPath = strings.Replace(localVarPath, "{"+"drive-id"+"}", url.PathEscape(parameterValueToString(r.driveId, "driveId")), -1)
+	localVarPath = strings.Replace(localVarPath, "{"+"item-id"+"}", url.PathEscape(parameterValueToString(r.itemId, "itemId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 403 {
+			var v OdataError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+			return localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 404 {
+			var v OdataError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+			return localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 501 {
+			var v OdataError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+			return localVarHTTPResponse, newErr
+		}
+			var v OdataError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		return localVarHTTPResponse, newErr
+	}
+
+	return localVarHTTPResponse, nil
+}
+
 type ApiUpdateDriveItemRequest struct {
 	ctx context.Context
 	ApiService *DriveItemApiService
 	driveId string
 	itemId string
 	driveItem *DriveItem
+	ifMatch *string
 }
 
 // DriveItem properties to update
 func (r ApiUpdateDriveItemRequest) DriveItem(driveItem DriveItem) ApiUpdateDriveItemRequest {
 	r.driveItem = &driveItem
+	return r
+}
+
+// ETag of the bundle. If it does not match the current eTag, &#x60;412 Precondition Failed&#x60; is returned and the bundle is not updated. Only evaluated for bundles. 
+func (r ApiUpdateDriveItemRequest) IfMatch(ifMatch string) ApiUpdateDriveItemRequest {
+	r.ifMatch = &ifMatch
 	return r
 }
 
@@ -941,6 +1095,9 @@ Only the properties that are provided will be updated.
 Currently it supports updating the following properties:
 
 * `@UI.Hidden` - Hides the item from the UI.
+
+If the item is a bundle, `name` and `bundle/@libre.graph.type` are updated and other properties are ignored, as with the MS Graph update bundle endpoint
+(https://learn.microsoft.com/en-us/graph/api/bundle-update).
 
 
  @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
@@ -1000,6 +1157,9 @@ func (a *DriveItemApiService) UpdateDriveItemExecute(r ApiUpdateDriveItemRequest
 	if localVarHTTPHeaderAccept != "" {
 		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
 	}
+	if r.ifMatch != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "If-Match", r.ifMatch, "simple", "")
+	}
 	// body params
 	localVarPostBody = r.driveItem
 	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
@@ -1023,6 +1183,17 @@ func (a *DriveItemApiService) UpdateDriveItemExecute(r ApiUpdateDriveItemRequest
 		newErr := &GenericOpenAPIError{
 			body:  localVarBody,
 			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 412 {
+			var v OdataError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+			return localVarReturnValue, localVarHTTPResponse, newErr
 		}
 			var v OdataError
 			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))

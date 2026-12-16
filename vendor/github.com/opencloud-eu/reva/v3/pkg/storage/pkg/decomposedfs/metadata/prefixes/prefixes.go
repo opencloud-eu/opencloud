@@ -60,6 +60,8 @@ var (
 	GrantUserAcePrefix  string = OcPrefix + "grant." + ace.UserAcePrefix
 	GrantGroupAcePrefix string = OcPrefix + "grant." + ace.GroupAcePrefix
 	GrantMailAcePrefix  string = OcPrefix + "grant." + ace.MailAcePrefix
+	GrantNodeAcePrefix  string = OcPrefix + "grant." + ace.NodeAcePrefix
+	HiddenAttr          string = OcPrefix + "hidden"
 	MetadataPrefix      string = OcPrefix + "md."
 
 	// favorite flag, per user
@@ -165,6 +167,8 @@ func setKeys(p string) {
 	GrantUserAcePrefix = p + "grant." + ace.UserAcePrefix
 	GrantGroupAcePrefix = p + "grant." + ace.GroupAcePrefix
 	GrantMailAcePrefix = p + "grant." + ace.MailAcePrefix
+	GrantNodeAcePrefix = p + "grant." + ace.NodeAcePrefix
+	HiddenAttr = p + "hidden"
 	MetadataPrefix = p + "md."
 	FavPrefix = p + "fav."
 	TmpEtagAttr = p + "tmp.etag"

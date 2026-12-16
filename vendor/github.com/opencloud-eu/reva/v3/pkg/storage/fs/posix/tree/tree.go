@@ -29,6 +29,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -64,7 +65,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/revisioncleanup"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
@@ -89,8 +89,11 @@ type Blobstore interface {
 
 // Watcher picks up changes on disk and scans them through the tree.
 type Watcher interface {
-	// Watch watches path until ctx is done, and returns then.
-	Watch(ctx context.Context, path string)
+	// Watch watches path until ctx is done, and returns then. It calls watching as soon as it picks up every change
+	// from then on, e.g. once all its watches are set up: changes made before may be missed. watching may be called
+	// more than once, and is not called if the watcher fails before it gets that far. A watcher that connects lazily,
+	// e.g. to Kafka, may call it before it knows whether it can connect.
+	Watch(ctx context.Context, path string, watching func())
 }
 
 type IDResolver interface {
@@ -130,6 +133,9 @@ type Tree struct {
 	// deletes old revisions after a change on disk created a new one, disabled without a strategy
 	revisionsCleanup *revisioncleanup.Service
 
+	// sets the xattrs the restore of a revision keeps, xattr.Set when nil (see setXattr)
+	xattrSet func(path, name string, value []byte) error
+
 	es  events.Stream
 	log *zerolog.Logger
 
@@ -138,6 +144,8 @@ type Tree struct {
 	cancel context.CancelFunc
 	// watcherDone is closed when the watcher has returned, nil without a watcher
 	watcherDone chan struct{}
+	// watching is closed when the watcher picks up every change, see Watcher and WaitUntilWatching
+	watching chan struct{}
 }
 
 // PermissionCheckFunc defined a function used to check resource permissions
@@ -243,15 +251,17 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 			log.Warn().Msg("'scan_debounce_delay' is set to 0. This is not recommended for production setups.")
 		}
 		t.watcherDone = make(chan struct{})
+		t.watching = make(chan struct{})
+		watching := sync.OnceFunc(func() { close(t.watching) })
 		go func() {
 			defer close(t.watcherDone)
-			t.watcher.Watch(t.ctx, watchPath)
+			t.watcher.Watch(t.ctx, watchPath, watching)
 		}()
 		go t.workScanQueue()
 	}
 	if o.ScanFS {
 		// warmup the cache for all space roots right away so clients and migrations don't get confused when starting with a cold cache
-		err := t.warmupSpaceRootCache(o)
+		err := t.warmupSpaceRootCache()
 		if err != nil {
 			return nil, errors.Wrap(err, "error warming up space root cache")
 		}
@@ -278,26 +288,11 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	return t, nil
 }
 
-func (t *Tree) warmupSpaceRootCache(options *options.Options) error {
-	personalRoot := filepath.Clean(filepath.Join(options.Root, templates.Base(options.PersonalSpacePathTemplate)))
-	projectRoot := filepath.Clean(filepath.Join(options.Root, templates.Base(options.GeneralSpacePathTemplate)))
-
-	var paths []string
-	personalEntries, err := os.ReadDir(personalRoot)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not read personal space root directory")
+func (t *Tree) warmupSpaceRootCache() error {
+	paths, err := t.Ignorer.SpaceRoots()
+	if err != nil {
+		return errors.Wrap(err, "could not read the space root directories")
 	}
-	for _, entry := range personalEntries {
-		paths = append(paths, filepath.Join(personalRoot, entry.Name()))
-	}
-	projectEntries, err := os.ReadDir(projectRoot)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errors.Wrap(err, "could not read project space root directory")
-	}
-	for _, entry := range projectEntries {
-		paths = append(paths, filepath.Join(projectRoot, entry.Name()))
-	}
-
 	for _, path := range paths {
 		spaceID, _, _, _, err := t.lookup.MetadataBackend().IdentifyPath(context.TODO(), path)
 		if err != nil {
@@ -354,7 +349,7 @@ func (t *Tree) checkStorage() error {
 	if string(val) != string(attrVal) {
 		return errors.New("extended attribute mismatch")
 	}
-	return nil
+	return t.checkACLs(t.options.Root, xattr.Set)
 }
 
 func (t *Tree) PublishEvent(ev interface{}) {
@@ -518,6 +513,20 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		newNode.ID = oldNode.ID
 	}
 
+	// The watcher assimilates the moved item under its metadata lock. Hold the lock until the id
+	// cache and the attributes know the new path: the assimilation then finds the move done,
+	// instead of taking it for a change outside of OpenCloud and publishing events of its own.
+	unlock, err := t.lookup.MetadataBackend().Lock(newNode)
+	if err != nil {
+		return errors.Wrap(err, "posixfs: could not lock the node to move")
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_ = unlock()
+		}
+	}()
+
 	_, subspan := tracer.Start(ctx, "os.Rename")
 	// rename node
 	err = os.Rename(
@@ -546,6 +555,11 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	attribs.SetString(prefixes.NameAttr, newNode.Name)
 	if err := newNode.SetXattrsWithContext(ctx, attribs); err != nil {
 		return errors.Wrap(err, "posixfs: could not update node attributes")
+	}
+	locked = false
+	if err := unlock(); err != nil {
+		// log error but continue anyway. The move itself was successful
+		t.log.Error().Err(err).Str("path", newNode.InternalPath()).Msg("could not unlock the moved node")
 	}
 
 	subspan.End()
@@ -838,6 +852,31 @@ func (t *Tree) Shutdown(ctx context.Context) error {
 	select {
 	case <-t.watcherDone:
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// WaitUntilWatching waits until the watcher picks up every change on disk, e.g. once inotifywait has set up its
+// watches, at most until ctx is done. Changes made before may be missed: inotifywait never watches a directory that is
+// created while it sets up its watches. It returns an error if the watcher stops before, and nil without a watcher.
+//
+// New does not wait for the watcher, as setting up the watches takes a while on a big tree.
+func (t *Tree) WaitUntilWatching(ctx context.Context) error {
+	if t.watcherDone == nil {
+		return nil
+	}
+	select {
+	case <-t.watching:
+		return nil
+	case <-t.watcherDone:
+		// the watcher may have been watching before it stopped
+		select {
+		case <-t.watching:
+			return nil
+		default:
+			return errors.New("the watcher stopped before it was watching")
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}

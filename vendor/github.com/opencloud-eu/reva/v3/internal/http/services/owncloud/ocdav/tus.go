@@ -36,6 +36,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
@@ -63,7 +64,7 @@ func (s *svc) handlePathTusPost(w http.ResponseWriter, r *http.Request, ns strin
 		Path: path.Join(ns, r.URL.Path, meta["filename"]),
 	}
 
-	sublog := appctx.GetLogger(ctx).With().Str("path", r.URL.Path).Str("filename", meta["filename"]).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("path", logsafe.Path(path.Join(ns, r.URL.Path))).Str("filename", meta["filename"]).Logger()
 
 	s.handleTusPost(ctx, w, r, meta, ref, sublog)
 }
@@ -87,7 +88,7 @@ func (s *svc) handleSpacesTusPost(w http.ResponseWriter, r *http.Request, spaceI
 }
 
 func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.Request, meta map[string]string, ref *provider.Reference, log zerolog.Logger) {
-	w.Header().Add(net.HeaderAccessControlAllowHeaders, strings.Join([]string{net.HeaderTusResumable, net.HeaderUploadLength, net.HeaderUploadMetadata, net.HeaderIfMatch}, ", "))
+	w.Header().Add(net.HeaderAccessControlAllowHeaders, strings.Join([]string{net.HeaderTusResumable, net.HeaderUploadLength, net.HeaderUploadMetadata, net.HeaderIfMatch, net.HeaderIfNoneMatch}, ", "))
 	w.Header().Add(net.HeaderAccessControlExposeHeaders, strings.Join([]string{net.HeaderTusResumable, net.HeaderUploadOffset, net.HeaderLocation}, ", "))
 	w.Header().Set(net.HeaderTusExtension, "creation,creation-with-upload,checksum,expiration")
 
@@ -159,15 +160,19 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 		return
 	}
 
+	ifMatch := r.Header.Get(net.HeaderIfMatch)
+	if ifMatch != "" && info == nil {
+		// RFC 9110, section 13.1.1: If-Match never matches a missing file
+		log.Debug().Str("client-etag", ifMatch).Msg("If-Match for a missing file")
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
 	if info != nil {
-		clientETag := r.Header.Get(net.HeaderIfMatch)
 		serverETag := info.Etag
-		if clientETag != "" {
-			if clientETag != serverETag {
-				log.Warn().Str("client-etag", clientETag).Str("server-etag", serverETag).Msg("etags mismatch")
-				w.WriteHeader(http.StatusPreconditionFailed)
-				return
-			}
+		if ifMatch != "" && ifMatch != "*" && ifMatch != serverETag {
+			log.Warn().Str("client-etag", ifMatch).Str("server-etag", serverETag).Msg("etags mismatch")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
 		}
 		if isSecretFileDrop {
 			// find next filename
@@ -244,11 +249,19 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 
 	// initiateUpload
+	createOnly := isCreateOnly(r)
 	uReq := &provider.InitiateFileUploadRequest{
 		Ref: ref,
 		Opaque: &typespb.Opaque{
 			Map: opaqueMap,
 		},
+	}
+	switch {
+	case createOnly:
+		uReq.Options = &provider.InitiateFileUploadRequest_IfNotExist{IfNotExist: true}
+	case ifMatch != "":
+		// the storage checks it again when the upload is finished
+		uReq.Options = &provider.InitiateFileUploadRequest_IfMatch{IfMatch: ifMatch}
 	}
 
 	uRes, err := client.InitiateFileUpload(ctx, uReq)
@@ -263,7 +276,7 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 			// drain body to avoid `connection closed` errors
 			_, _ = io.Copy(io.Discard, r.Body)
 		}
-		if uRes.Status.Code == rpc.Code_CODE_NOT_FOUND {
+		if uRes.Status.Code == rpc.Code_CODE_NOT_FOUND || (createOnly && uRes.Status.Code == rpc.Code_CODE_ALREADY_EXISTS) {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
 		}

@@ -158,8 +158,10 @@ func (g Graph) runSingleSearch(ctx context.Context, sr libregraph.SearchRequest,
 	hits := make([]libregraph.SearchHit, 0, len(rsp.Matches))
 	for i, match := range rsp.Matches {
 		item := searchEntityToDriveItem(match.GetEntity(), uid)
-		item.WebUrl = webURLForID(g.publicBaseURL, item.GetId())
-		if expandThumbnails {
+		if item.Bundle == nil {
+			item.WebUrl = webURLForID(g.publicBaseURL, item.GetId())
+		}
+		if expandThumbnails && item.Bundle == nil {
 			setDriveItemThumbnailsByID(item, item.GetId(), g.config.Commons.OpenCloudURL, g.sourceTypes)
 		}
 		hit := libregraph.SearchHit{HitId: item.Id, Rank: libregraph.PtrInt32(from + int32(i) + 1), Resource: item}

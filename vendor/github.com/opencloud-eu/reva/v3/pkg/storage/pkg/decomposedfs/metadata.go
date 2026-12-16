@@ -40,6 +40,9 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 	if err != nil {
 		return nil, errors.Wrap(err, "Decomposedfs: error resolving ref")
 	}
+	if err := checkHiddenContent(ctx, n); err != nil {
+		return nil, err
+	}
 	if !n.Exists {
 		err = errtypes.NotFound(filepath.Join(n.ParentID, n.Name))
 		return nil, err
@@ -136,6 +139,9 @@ func (fs *Decomposedfs) UnsetArbitraryMetadata(ctx context.Context, ref *provide
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		return nil, errors.Wrap(err, "Decomposedfs: error resolving ref")
+	}
+	if err := checkHiddenContent(ctx, n); err != nil {
+		return nil, err
 	}
 	sublog := appctx.GetLogger(ctx).With().Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Logger()
 

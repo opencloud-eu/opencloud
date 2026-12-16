@@ -21,6 +21,5 @@ package loader
 import (
 	// Load core share manager drivers.
 	_ "github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json"
-	_ "github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/memory"
 	// Add your own here
 )

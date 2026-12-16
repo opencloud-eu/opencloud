@@ -168,7 +168,7 @@ func (t Tika) Extract(ctx context.Context, ri *provider.ResourceInfo) (Document,
 
 // Remote tells whether extracting ri goes to tika, only a file with content does
 func (t Tika) Remote(ri *provider.ResourceInfo) bool {
-	return ri.GetType() == provider.ResourceType_RESOURCE_TYPE_FILE && ri.GetSize() > 0
+	return ri.GetType() == provider.ResourceType_RESOURCE_TYPE_FILE && ri.GetSize() > 0 && !IsBundle(ri)
 }
 
 // Probe asks tika for its version, which tells a tika that is down or hangs

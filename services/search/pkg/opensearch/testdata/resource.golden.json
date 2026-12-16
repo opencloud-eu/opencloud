@@ -188,6 +188,20 @@
           }
         }
       },
+      "bundle": {
+        "properties": {
+          "childCount": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "keyword"
+          },
+          "type_lowercase": {
+            "doc_values": false,
+            "type": "keyword"
+          }
+        }
+      },
       "image": {
         "properties": {
           "height": {

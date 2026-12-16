@@ -558,6 +558,7 @@ func cs3ResourceToDriveItem(logger *log.Logger, publicBaseURL *url.URL, res *sto
 		if t := metadata["tags"]; t != "" {
 			driveItem.LibreGraphTags = tags.New(t).AsSlice()
 		}
+		applyBundleFacet(driveItem, res)
 	}
 
 	driveItem.LockInfo = lockToFacet(res.GetLock())

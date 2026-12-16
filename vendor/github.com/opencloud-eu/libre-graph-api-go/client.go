@@ -57,6 +57,8 @@ type APIClient struct {
 
 	DrivesApi *DrivesApiService
 
+	DrivesBundlesApi *DrivesBundlesApiService
+
 	DrivesGetDrivesApi *DrivesGetDrivesApiService
 
 	DrivesPermissionsApi *DrivesPermissionsApiService
@@ -103,6 +105,8 @@ type APIClient struct {
 
 	UserAppRoleAssignmentApi *UserAppRoleAssignmentApiService
 
+	UserDriveApi *UserDriveApiService
+
 	UserPhotoApi *UserPhotoApiService
 
 	UserTeamworkApi *UserTeamworkApiService
@@ -130,6 +134,7 @@ func NewAPIClient(cfg *Configuration) *APIClient {
 	c.ApplicationsApi = (*ApplicationsApiService)(&c.common)
 	c.DriveItemApi = (*DriveItemApiService)(&c.common)
 	c.DrivesApi = (*DrivesApiService)(&c.common)
+	c.DrivesBundlesApi = (*DrivesBundlesApiService)(&c.common)
 	c.DrivesGetDrivesApi = (*DrivesGetDrivesApiService)(&c.common)
 	c.DrivesPermissionsApi = (*DrivesPermissionsApiService)(&c.common)
 	c.DrivesRootApi = (*DrivesRootApiService)(&c.common)
@@ -153,6 +158,7 @@ func NewAPIClient(cfg *Configuration) *APIClient {
 	c.TagsApi = (*TagsApiService)(&c.common)
 	c.UserApi = (*UserApiService)(&c.common)
 	c.UserAppRoleAssignmentApi = (*UserAppRoleAssignmentApiService)(&c.common)
+	c.UserDriveApi = (*UserDriveApiService)(&c.common)
 	c.UserPhotoApi = (*UserPhotoApiService)(&c.common)
 	c.UserTeamworkApi = (*UserTeamworkApiService)(&c.common)
 	c.UsersApi = (*UsersApiService)(&c.common)

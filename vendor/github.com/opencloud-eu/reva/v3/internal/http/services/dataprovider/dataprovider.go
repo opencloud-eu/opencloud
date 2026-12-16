@@ -31,6 +31,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
 	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	datatxregistry "github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx/manager/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
@@ -227,7 +228,7 @@ func (s *svc) setHandler() error {
 
 	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log := appctx.GetLogger(r.Context())
-		log.Debug().Msgf("dataprovider routing: path=%s", r.URL.Path)
+		log.Debug().Str("uri", logsafe.URL(r.RequestURI)).Msg("dataprovider routing")
 
 		head, tail := router.ShiftPath(r.URL.Path)
 

@@ -23,6 +23,7 @@ type RemoteItem struct {
 	CreatedBy *IdentitySet `json:"createdBy,omitempty"`
 	// Date and time of item creation. Read-only.
 	CreatedDateTime *time.Time `json:"createdDateTime,omitempty" validate:"regexp=^[0-9]{4,}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,12})?(Z|[+-][0-9][0-9]:[0-9][0-9])$"`
+	Bundle *Bundle `json:"bundle,omitempty"`
 	File *OpenGraphFile `json:"file,omitempty"`
 	FileSystemInfo *FileSystemInfo `json:"fileSystemInfo,omitempty"`
 	Folder *Folder `json:"folder,omitempty"`
@@ -135,6 +136,38 @@ func (o *RemoteItem) HasCreatedDateTime() bool {
 // SetCreatedDateTime gets a reference to the given time.Time and assigns it to the CreatedDateTime field.
 func (o *RemoteItem) SetCreatedDateTime(v time.Time) {
 	o.CreatedDateTime = &v
+}
+
+// GetBundle returns the Bundle field value if set, zero value otherwise.
+func (o *RemoteItem) GetBundle() Bundle {
+	if o == nil || IsNil(o.Bundle) {
+		var ret Bundle
+		return ret
+	}
+	return *o.Bundle
+}
+
+// GetBundleOk returns a tuple with the Bundle field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *RemoteItem) GetBundleOk() (*Bundle, bool) {
+	if o == nil || IsNil(o.Bundle) {
+		return nil, false
+	}
+	return o.Bundle, true
+}
+
+// HasBundle returns a boolean if a field has been set.
+func (o *RemoteItem) HasBundle() bool {
+	if o != nil && !IsNil(o.Bundle) {
+		return true
+	}
+
+	return false
+}
+
+// SetBundle gets a reference to the given Bundle and assigns it to the Bundle field.
+func (o *RemoteItem) SetBundle(v Bundle) {
+	o.Bundle = &v
 }
 
 // GetFile returns the File field value if set, zero value otherwise.
@@ -760,6 +793,9 @@ func (o RemoteItem) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.CreatedDateTime) {
 		toSerialize["createdDateTime"] = o.CreatedDateTime
+	}
+	if !IsNil(o.Bundle) {
+		toSerialize["bundle"] = o.Bundle
 	}
 	if !IsNil(o.File) {
 		toSerialize["file"] = o.File

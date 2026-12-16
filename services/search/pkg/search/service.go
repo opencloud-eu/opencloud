@@ -8,6 +8,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,6 +280,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		})
 		mountpointMap[grantSpaceID] = space.Id.OpaqueId
 	}
+	visibleShares := s.visibleSharesWithoutMountpoint(ctx, spaces, mountpointMap)
 
 	matches := matchArray{}
 	total := int32(0)
@@ -308,7 +310,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for space := range work {
-				res, err := s.searchIndex(ctx, req, queryAst, space, mountpointMap[space.Id.OpaqueId], scopeRoot)
+				res, err := s.searchIndex(ctx, req, queryAst, space, mountpointMap[space.Id.OpaqueId], visibleShares, scopeRoot)
 				if err != nil && err != errSkipSpace {
 					return err
 				}
@@ -416,7 +418,7 @@ func engineFetchSize(from int32, pageSize *int32) int32 {
 	return math.MaxInt32
 }
 
-func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, mountpointID string, scopeRoot *provider.ResourceId) (res *IndexResult, err error) {
+func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, mountpointID string, visibleShares map[string]bool, scopeRoot *provider.ResourceId) (res *IndexResult, err error) {
 	// the workers run in an errgroup, which does not recover, one failing space must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
@@ -451,7 +453,9 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 	case _spaceTypeGrant:
 		// In case of grant spaces we search the root of the outer space and translate the paths to the according mountpoint
 		searchRootID.OpaqueId = space.Root.SpaceId
-		if mountpointID == "" {
+		// shared bundles are left out of the share jail and have no mountpoint
+		bundle := mountpointID == "" && visibleShares[storagespace.FormatResourceID(space.GetRoot())] && s.isBundle(ctx, space.GetRoot())
+		if mountpointID == "" && !bundle {
 			s.logger.Warn().Interface("space", space).Msg("could not find mountpoint space for grant space")
 			return nil, errSkipSpace
 		}
@@ -481,32 +485,34 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		if searchPathPrefix == "" {
 			searchPathPrefix = mountpointPrefix
 		}
-		sid, spid, oid, err := storagespace.SplitID(mountpointID)
-		if err != nil {
-			s.logger.Error().Err(err).Str("space", space.Id.OpaqueId).Str("mountpointId", mountpointID).Msg("invalid mountpoint space id")
-			return nil, errSkipSpace
-		}
-		// exclude the hidden shares
-		rs, err := gatewayClient.GetReceivedShare(ctx, &collaborationv1beta1.GetReceivedShareRequest{
-			Ref: &collaborationv1beta1.ShareReference{
-				Spec: &collaborationv1beta1.ShareReference_Id{
-					Id: &collaborationv1beta1.ShareId{
-						OpaqueId: oid,
+		if !bundle {
+			sid, spid, oid, err := storagespace.SplitID(mountpointID)
+			if err != nil {
+				s.logger.Error().Err(err).Str("space", space.Id.OpaqueId).Str("mountpointId", mountpointID).Msg("invalid mountpoint space id")
+				return nil, errSkipSpace
+			}
+			// exclude the hidden shares
+			rs, err := gatewayClient.GetReceivedShare(ctx, &collaborationv1beta1.GetReceivedShareRequest{
+				Ref: &collaborationv1beta1.ShareReference{
+					Spec: &collaborationv1beta1.ShareReference_Id{
+						Id: &collaborationv1beta1.ShareId{
+							OpaqueId: oid,
+						},
 					},
 				},
-			},
-		})
-		if err != nil {
-			s.logger.Error().Err(err).Str("space", space.Id.OpaqueId).Str("shareId", oid).Msg("invalid receive share")
-		}
-		if rs.GetStatus().GetCode() == rpcv1beta1.Code_CODE_OK && rs.GetShare().GetHidden() {
-			return nil, errSkipSpace
-		}
+			})
+			if err != nil {
+				s.logger.Error().Err(err).Str("space", space.Id.OpaqueId).Str("shareId", oid).Msg("invalid receive share")
+			}
+			if rs.GetStatus().GetCode() == rpcv1beta1.Code_CODE_OK && rs.GetShare().GetHidden() {
+				return nil, errSkipSpace
+			}
 
-		mountpointRootID = &searchmsg.ResourceID{
-			StorageId: sid,
-			SpaceId:   spid,
-			OpaqueId:  oid,
+			mountpointRootID = &searchmsg.ResourceID{
+				StorageId: sid,
+				SpaceId:   spid,
+				OpaqueId:  oid,
+			}
 		}
 		rootName = space.GetRootInfo().GetPath()
 		permissions = space.GetRootInfo().GetPermissionSet()
@@ -680,6 +686,7 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	if err != nil {
 		return err
 	}
+	s.indexBundles(session.Ctx(), &rootID, batch)
 	err = unreachable.err()
 	if err != nil {
 		return err
@@ -687,6 +694,88 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	success = true
 
 	return nil
+}
+
+// bundlesFolder must match _bundlesFolder in services/graph/pkg/service/v0/bundles.go.
+const bundlesFolder = ".bundles"
+
+// visibleSharesWithoutMountpoint returns the resources of the grant spaces without a mountpoint that the user
+// accepted and did not hide. Shared bundles are such spaces, they are left out of the share jail.
+func (s *Service) visibleSharesWithoutMountpoint(ctx context.Context, spaces []*provider.StorageSpace, mountpoints map[string]string) map[string]bool {
+	if !slices.ContainsFunc(spaces, func(space *provider.StorageSpace) bool {
+		return space.GetSpaceType() == _spaceTypeGrant && mountpoints[space.GetId().GetOpaqueId()] == ""
+	}) {
+		return nil
+	}
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return nil
+	}
+	res, err := gatewayClient.ListReceivedShares(ctx, &collaborationv1beta1.ListReceivedSharesRequest{
+		Filters: []*collaborationv1beta1.Filter{{
+			Type: collaborationv1beta1.Filter_TYPE_STATE,
+			Term: &collaborationv1beta1.Filter_State{State: collaborationv1beta1.ShareState_SHARE_STATE_ACCEPTED},
+		}},
+	})
+	if err != nil || res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+		s.logger.Error().Err(err).Interface("status", res.GetStatus()).Msg("could not list the received shares")
+		return nil
+	}
+	visible := map[string]bool{}
+	for _, rs := range res.GetShares() {
+		if !rs.GetHidden() {
+			visible[storagespace.FormatResourceID(rs.GetShare().GetResourceId())] = true
+		}
+	}
+	return visible
+}
+
+func (s *Service) isBundle(ctx context.Context, id *provider.ResourceId) bool {
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return false
+	}
+	res, err := gatewayClient.Stat(ctx, &provider.StatRequest{
+		Ref:                   &provider.Reference{ResourceId: id},
+		ArbitraryMetadataKeys: []string{content.BundleNameKey},
+	})
+	return err == nil && res.GetStatus().GetCode() == rpc.Code_CODE_OK && content.IsBundle(res.GetInfo())
+}
+
+// indexBundles indexes the bundles of a space. The walk does not reach them, they live in a hidden container.
+func (s *Service) indexBundles(ctx context.Context, rootID *provider.ResourceId, batch BatchOperator) {
+	ctx = revactx.ContextSetHiddenAccess(ctx)
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		s.logger.Error().Err(err).Msg("could not get gateway client")
+		return
+	}
+	res, err := gatewayClient.ListContainer(ctx, &provider.ListContainerRequest{
+		Ref:                   &provider.Reference{ResourceId: rootID, Path: "./" + bundlesFolder},
+		ArbitraryMetadataKeys: []string{content.BundleNameKey, content.BundleTypeKey, content.BundleChildCountKey},
+	})
+	if err != nil || res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+		return
+	}
+	for _, info := range res.GetInfos() {
+		if content.IsBundle(info) && !s.isBundleIndexed(ctx, info) {
+			s.doUpsertItem(ctx, &provider.Reference{ResourceId: info.GetId()}, batch, nil)
+		}
+	}
+}
+
+// isBundleIndexed compares the metadata too: a bundle gets a new mtime before its new metadata is set.
+func (s *Service) isBundleIndexed(ctx context.Context, info *provider.ResourceInfo) bool {
+	if !s.isIndexed(ctx, info) {
+		return false
+	}
+	r, err := s.engine.Get(ctx, storagespace.FormatResourceID(info.GetId()))
+	if err != nil {
+		return false
+	}
+	want := content.Document{}
+	content.AddBundle(&want, info)
+	return r.Name == want.Name && reflect.DeepEqual(r.Bundle, want.Bundle)
 }
 
 // TrashItem marks the item as deleted.

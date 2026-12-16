@@ -80,6 +80,7 @@ Class | Method | HTTP request | Description
 *DriveItemApi* | [**GetDriveItemChildren**](docs/DriveItemApi.md#getdriveitemchildren) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/children | List children of a DriveItem
 *DriveItemApi* | [**GetDriveItemContent**](docs/DriveItemApi.md#getdriveitemcontent) | **Get** /v1beta1/drives/{drive-id}/items/{item-id}/content | Download the content of a DriveItem
 *DriveItemApi* | [**GetDriveItemV1**](docs/DriveItemApi.md#getdriveitemv1) | **Get** /v1.0/drives/{drive-id}/items/{item-id} | Get a DriveItem.
+*DriveItemApi* | [**PermanentDeleteDriveItem**](docs/DriveItemApi.md#permanentdeletedriveitem) | **Post** /v1beta1/drives/{drive-id}/items/{item-id}/permanentDelete | Permanently delete a DriveItem
 *DriveItemApi* | [**UpdateDriveItem**](docs/DriveItemApi.md#updatedriveitem) | **Patch** /v1beta1/drives/{drive-id}/items/{item-id} | Update a DriveItem.
 *DrivesApi* | [**CreateDrive**](docs/DrivesApi.md#createdrive) | **Post** /v1.0/drives | Create a new drive of a specific type
 *DrivesApi* | [**CreateDriveBeta**](docs/DrivesApi.md#createdrivebeta) | **Post** /v1beta1/drives | Alias for creating a drive with &#39;/v1.0/drives&#39;, but the new drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
@@ -89,6 +90,11 @@ Class | Method | HTTP request | Description
 *DrivesApi* | [**GetDriveBeta**](docs/DrivesApi.md#getdrivebeta) | **Get** /v1beta1/drives/{drive-id} | Alias for &#39;/v1.0/drives/{drive-id}&#39;, but the drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
 *DrivesApi* | [**UpdateDrive**](docs/DrivesApi.md#updatedrive) | **Patch** /v1.0/drives/{drive-id} | Update the drive
 *DrivesApi* | [**UpdateDriveBeta**](docs/DrivesApi.md#updatedrivebeta) | **Patch** /v1beta1/drives/{drive-id} | Alias for updating a drive with &#39;/v1.0/drives/{drive-id}&#39;, but the updated drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
+*DrivesBundlesApi* | [**AddBundleChild**](docs/DrivesBundlesApi.md#addbundlechild) | **Post** /v1beta1/drives/{drive-id}/bundles/{bundle-id}/children | Add an item to a bundle
+*DrivesBundlesApi* | [**CreateBundle**](docs/DrivesBundlesApi.md#createbundle) | **Post** /v1beta1/drives/{drive-id}/bundles | Create a bundle
+*DrivesBundlesApi* | [**GetBundle**](docs/DrivesBundlesApi.md#getbundle) | **Get** /v1beta1/drives/{drive-id}/bundles/{bundle-id} | Get a bundle
+*DrivesBundlesApi* | [**ListBundles**](docs/DrivesBundlesApi.md#listbundles) | **Get** /v1beta1/drives/{drive-id}/bundles | List the bundles of a drive
+*DrivesBundlesApi* | [**RemoveBundleChild**](docs/DrivesBundlesApi.md#removebundlechild) | **Delete** /v1beta1/drives/{drive-id}/bundles/{bundle-id}/children/{item-id} | Remove an item from a bundle
 *DrivesGetDrivesApi* | [**ListAllDrives**](docs/DrivesGetDrivesApi.md#listalldrives) | **Get** /v1.0/drives | Get all available drives
 *DrivesGetDrivesApi* | [**ListAllDrivesBeta**](docs/DrivesGetDrivesApi.md#listalldrivesbeta) | **Get** /v1beta1/drives | Alias for &#39;/v1.0/drives&#39;, the difference is that grantedtoV2 is used and roles contain unified roles instead of cs3 roles
 *DrivesPermissionsApi* | [**CreateLink**](docs/DrivesPermissionsApi.md#createlink) | **Post** /v1beta1/drives/{drive-id}/items/{item-id}/createLink | Create a sharing link for a DriveItem
@@ -178,6 +184,7 @@ Class | Method | HTTP request | Description
 *UserAppRoleAssignmentApi* | [**UserCreateAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#usercreateapproleassignments) | **Post** /v1.0/users/{user-id}/appRoleAssignments | Grant an appRoleAssignment to a user
 *UserAppRoleAssignmentApi* | [**UserDeleteAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#userdeleteapproleassignments) | **Delete** /v1.0/users/{user-id}/appRoleAssignments/{appRoleAssignment-id} | Delete the appRoleAssignment from a user
 *UserAppRoleAssignmentApi* | [**UserListAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#userlistapproleassignments) | **Get** /v1.0/users/{user-id}/appRoleAssignments | Get appRoleAssignments from a user
+*UserDriveApi* | [**GetUserDrive**](docs/UserDriveApi.md#getuserdrive) | **Get** /v1.0/users/{user-id}/drive | Get a user&#39;s drive.
 *UserPhotoApi* | [**GetUserPhoto**](docs/UserPhotoApi.md#getuserphoto) | **Get** /v1.0/users/{user-id}/photo/$value | Get the photo of a user
 *UserTeamworkApi* | [**SendActivityNotification**](docs/UserTeamworkApi.md#sendactivitynotification) | **Post** /v1.0/users/{user-id}/teamwork/sendActivityNotification | Send an activity notification to a user
 *UsersApi* | [**CreateUser**](docs/UsersApi.md#createuser) | **Post** /v1.0/users | Add new entity to users
@@ -198,6 +205,7 @@ Class | Method | HTTP request | Description
  - [Audio](docs/Audio.md)
  - [BucketAggregationRange](docs/BucketAggregationRange.md)
  - [BucketDefinition](docs/BucketDefinition.md)
+ - [Bundle](docs/Bundle.md)
  - [ClassMemberReference](docs/ClassMemberReference.md)
  - [ClassReference](docs/ClassReference.md)
  - [ClassTeacherReference](docs/ClassTeacherReference.md)
@@ -205,6 +213,7 @@ Class | Method | HTTP request | Description
  - [CollectionOfAppRoleAssignments](docs/CollectionOfAppRoleAssignments.md)
  - [CollectionOfApplications](docs/CollectionOfApplications.md)
  - [CollectionOfClass](docs/CollectionOfClass.md)
+ - [CollectionOfDriveItem](docs/CollectionOfDriveItem.md)
  - [CollectionOfDriveItems](docs/CollectionOfDriveItems.md)
  - [CollectionOfDriveItems1](docs/CollectionOfDriveItems1.md)
  - [CollectionOfDrives](docs/CollectionOfDrives.md)
@@ -240,6 +249,7 @@ Class | Method | HTTP request | Description
  - [Group](docs/Group.md)
  - [GuestLinkError](docs/GuestLinkError.md)
  - [GuestLinkRenewRequest](docs/GuestLinkRenewRequest.md)
+ - [GuestLinkRenewResponse](docs/GuestLinkRenewResponse.md)
  - [GuestLinkSessionResponse](docs/GuestLinkSessionResponse.md)
  - [GuestLinkVerifyPinRequest](docs/GuestLinkVerifyPinRequest.md)
  - [GuestLinkVerifyTokenRequest](docs/GuestLinkVerifyTokenRequest.md)

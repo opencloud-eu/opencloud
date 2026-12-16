@@ -160,6 +160,7 @@ var resourceFieldOverrides = sync.OnceValue(func() map[string]mapping.FieldOpts 
 		"Tags":                {NoWordBreaker: &True, IncludeInAll: &False},
 		"Favorites":           {NoWordBreaker: &True, IncludeInAll: &False, CaseInsensitive: &False, Internal: true}, // opaque user ids
 		"livePhoto.contentId": {NoWordBreaker: &True, CaseInsensitive: &False},                                       // opaque pairing uuid
+		"bundle.type":         {NoWordBreaker: &True},
 		"location":            {Type: mapping.TypeGeopoint},
 	}
 })

@@ -48,6 +48,7 @@ func (fs *Decomposedfs) PrepareUpload(ctx context.Context, ref *provider.Referen
 	ctx, span := tracer.Start(ctx, "PrepareUpload")
 	defer span.End()
 
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		appctx.GetLogger(ctx).Error().Err(err).Msg("PrepareUpload: unexpected NodeFromResource failure")
@@ -247,7 +248,7 @@ func (fs *Decomposedfs) PrepareUpload(ctx context.Context, ref *provider.Referen
 			return nil, err
 		}
 
-		if info.IfMatch != "" && info.IfMatch != oldEtag {
+		if info.IfMatch != "" && info.IfMatch != "*" && info.IfMatch != oldEtag {
 			return nil, errtypes.Aborted("etag mismatch")
 		}
 		if info.IfNoneMatch != "" {
@@ -436,6 +437,7 @@ func removeRevision(ctx context.Context, lu node.PathLookup, revisionNode *node.
 // When the node metadata has become unreadable the ids recorded in info are used to release
 // its quota, and to remove the node if the upload created it.
 func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Reference, sessionID string, info storage.RollbackInfo) error {
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		if !errors.Is(err, node.ErrMissingParentID) {

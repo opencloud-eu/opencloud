@@ -87,7 +87,7 @@ func (h *WebDavHandler) Handler(s *svc) http.Handler {
 		case MethodCopy:
 			s.handlePathCopy(w, r, ns)
 		case MethodReport:
-			s.handleReport(w, r, ns)
+			w.WriteHeader(http.StatusNotImplemented)
 		case http.MethodGet:
 			s.handlePathGet(w, r, ns)
 		case http.MethodPut:
