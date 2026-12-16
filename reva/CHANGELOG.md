@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-15
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-16
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(decomposedfs): remove a purged space from the share and empty type indexes [[#1174](https://github.com/opencloud-eu/reva/pull/1174)]
 - Let walker callers handle directories that can't be listed [[#1052](https://github.com/opencloud-eu/reva/pull/1052)]
 - Hold the node lock while moving a posix node [[#1172](https://github.com/opencloud-eu/reva/pull/1172)]
 - fix(ace): return an error for unreadable ACEs instead of panicking [[#1184](https://github.com/opencloud-eu/reva/pull/1184)]
