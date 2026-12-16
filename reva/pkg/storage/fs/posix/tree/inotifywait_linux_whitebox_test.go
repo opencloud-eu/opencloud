@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -146,7 +148,7 @@ var _ = Describe("stale inotifywait processes", func() {
 
 	It("are stopped when a watcher starts, which leaves all other inotifywait processes alone", func() {
 		dir := GinkgoT().TempDir()
-		go newWatcher().Watch(GinkgoT().Context(), dir)
+		go newWatcher().Watch(GinkgoT().Context(), dir, func() {})
 
 		// the inotifywait of the watcher carries the variable, so that it can be cleaned up after a crash
 		var own int
@@ -166,7 +168,7 @@ var _ = Describe("stale inotifywait processes", func() {
 	})
 
 	It("stops the inotifywait of an earlier watcher of the same directory in this process", func() {
-		go newWatcher().Watch(GinkgoT().Context(), live.dir)
+		go newWatcher().Watch(GinkgoT().Context(), live.dir, func() {})
 
 		Eventually(live.done).Should(BeClosed())
 		var own int
@@ -186,7 +188,7 @@ var _ = Describe("stale inotifywait processes", func() {
 		watchDone := make(chan struct{})
 		go func() {
 			defer close(watchDone)
-			newWatcher().Watch(ctx, dir)
+			newWatcher().Watch(ctx, dir, func() {})
 		}()
 
 		var own int
@@ -226,10 +228,42 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
 
 		// inotifywait can't watch a directory that doesn't exist, and ends at once
-		iw.Watch(GinkgoT().Context(), filepath.Join(GinkgoT().TempDir(), "missing"))
+		watching := false
+		iw.Watch(GinkgoT().Context(), filepath.Join(GinkgoT().TempDir(), "missing"), func() { watching = true })
 
 		Expect(out.String()).To(ContainSubstring("inotifywait ended, the watcher stops"))
 		Expect(out.String()).To(ContainSubstring("No such file or directory"))
+		Expect(watching).To(BeFalse(), "watching is not called")
+	})
+
+	// inotifywait writes its two lines to stderr within milliseconds on a tree this small, so this only shows that
+	// watching is called end to end; that it waits for the second line is shown by the specs of stderrTail
+	It("calls watching, and inotifywait watches every directory by then", func() {
+		dir := GinkgoT().TempDir()
+		for i := range 50 {
+			Expect(os.MkdirAll(filepath.Join(dir, strconv.Itoa(i), "sub"), 0700)).To(Succeed())
+		}
+		watching := make(chan struct{})
+		log := zerolog.Nop()
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+		go iw.Watch(GinkgoT().Context(), dir, sync.OnceFunc(func() { close(watching) }))
+
+		Eventually(watching).WithTimeout(10 * time.Second).Should(BeClosed())
+		// the inotifywait of the watcher is the one whose command line ends with dir
+		var own string
+		entries, err := os.ReadDir("/proc")
+		Expect(err).ToNot(HaveOccurred())
+		for _, e := range entries {
+			cmdline, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
+			if err == nil && strings.HasPrefix(string(cmdline), "inotifywait\x00") && strings.HasSuffix(string(cmdline), "\x00"+dir+"\x00") {
+				own = e.Name()
+			}
+		}
+		Expect(own).ToNot(BeEmpty(), "the inotifywait of the watcher runs")
+		// one watch for dir and one for each of its 100 subdirectories
+		watches, _, err := countInotifyFDs(own)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(watches).To(Equal(101))
 	})
 
 	It("logs no error if its context is done before it starts", func() {
@@ -239,7 +273,7 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		iw.Watch(ctx, GinkgoT().TempDir())
+		iw.Watch(ctx, GinkgoT().TempDir(), func() {})
 
 		Expect(out.String()).To(BeEmpty())
 	})
@@ -260,6 +294,17 @@ var _ = Describe("stderrTail", func() {
 		_, _ = s.Write([]byte("Failed to watch /x; upper "))
 		_, _ = s.Write([]byte("limit on inotify watches reached!\n\n"))
 		Expect(s.String()).To(Equal("Failed to watch /x; upper limit on inotify watches reached!"))
+	})
+
+	It("calls established when inotifywait has set up its watches, also if the line comes in pieces", func() {
+		established := 0
+		s := stderrTail{established: func() { established++ }}
+		_, _ = s.Write([]byte("Setting up watches.  Beware: since -r was given, this may take a while!\n"))
+		Expect(established).To(Equal(0))
+		_, _ = s.Write([]byte("Watches estab"))
+		Expect(established).To(Equal(0))
+		_, _ = s.Write([]byte("lished.\n"))
+		Expect(established).To(Equal(1))
 	})
 })
 

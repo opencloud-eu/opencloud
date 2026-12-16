@@ -149,7 +149,7 @@ func (w *FSnotifyWatcher) handleEvent(fsWatcher *fsnotify.Watcher, event fsnotif
 }
 
 // Watch starts watching the given path for changes.
-func (w *FSnotifyWatcher) Watch(ctx context.Context, path string) {
+func (w *FSnotifyWatcher) Watch(ctx context.Context, path string, watching func()) {
 	fsWatcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		w.log.Error().Err(err).Msg("failed to create watcher")
@@ -185,6 +185,8 @@ func (w *FSnotifyWatcher) Watch(ctx context.Context, path string) {
 	base := filepath.Join(path, "users")
 	if err := w.add(fsWatcher, base); err != nil {
 		w.log.Error().Err(err).Str("path", base).Msg("failed to add initial watches")
+	} else {
+		watching()
 	}
 
 	<-ctx.Done()

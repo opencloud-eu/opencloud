@@ -307,9 +307,26 @@ func NewTestEnv(config map[string]interface{}) (*TestEnv, error) {
 	if err != nil {
 		return nil, err
 	}
+	// inotifywait sets up the watch of a new directory only after reading it, and never watches a directory created in
+	// between, see WaitUntilWatching. So the directory of the personal spaces is there before the watcher starts:
+	// MkdirAll of a space would otherwise create it and the space directory in it right after another.
+	if o.WatchFS {
+		if err := os.MkdirAll(filepath.Join(o.Root, "users"), 0700); err != nil {
+			return nil, err
+		}
+	}
 	tree, err := tree.New(lu, bs, um, tb, permissions.Permissions{}, o, nil, c, &logger)
 	if err != nil {
 		return nil, err
+	}
+	// so that the watcher watches the directory of the space created below
+	watchCtx, cancelWatch := context.WithTimeout(context.Background(), watcherStartTimeout())
+	err = tree.WaitUntilWatching(watchCtx)
+	cancelWatch()
+	if err != nil {
+		_ = tree.Shutdown(context.Background())
+		_ = tree.RevisionsCleanup().Shutdown(context.Background())
+		return nil, fmt.Errorf("the watcher of the test environment did not start: %w", err)
 	}
 	aspects := aspects.Aspects{
 		Lookup:      lu,
@@ -349,6 +366,16 @@ func NewTestEnv(config map[string]interface{}) (*TestEnv, error) {
 
 	env.SpaceRootRes, err = env.CreateTestStorageSpace("personal", nil)
 	return env, err
+}
+
+// watcherStartTimeout is how long NewTestEnv waits for the watcher to set up its watches: 30 s, or longer if the
+// environment variable REVA_POSIX_WATCH_TEST_TIMEOUT, which the specs use for changes on disk, says so.
+func watcherStartTimeout() time.Duration {
+	timeout := 30 * time.Second
+	if d, err := time.ParseDuration(os.Getenv("REVA_POSIX_WATCH_TEST_TIMEOUT")); err == nil && d > timeout {
+		timeout = d
+	}
+	return timeout
 }
 
 // Cleanup shuts the storage down, which stops its watcher, and removes all files from disk

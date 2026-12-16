@@ -109,3 +109,39 @@ var _ = Describe("Tree", func() {
 		})
 	})
 })
+
+var _ = Describe("Tree.WaitUntilWatching", func() {
+	var t *Tree
+
+	BeforeEach(func() {
+		t = &Tree{watcherDone: make(chan struct{}), watching: make(chan struct{})}
+	})
+
+	It("returns nil without a watcher", func() {
+		Expect((&Tree{}).WaitUntilWatching(context.Background())).To(Succeed())
+	})
+
+	It("returns nil once the watcher is watching", func() {
+		go close(t.watching)
+		Expect(t.WaitUntilWatching(context.Background())).To(Succeed())
+	})
+
+	It("returns nil if the watcher was watching before it stopped", func() {
+		close(t.watching)
+		close(t.watcherDone)
+		for range 100 {
+			Expect(t.WaitUntilWatching(context.Background())).To(Succeed())
+		}
+	})
+
+	It("fails if the watcher stops before it is watching", func() {
+		go close(t.watcherDone)
+		Expect(t.WaitUntilWatching(context.Background())).To(MatchError(ContainSubstring("stopped before it was watching")))
+	})
+
+	It("fails when ctx is done", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		Expect(t.WaitUntilWatching(ctx)).To(MatchError(context.Canceled))
+	})
+})

@@ -30,6 +30,8 @@ const inotifywaitBinary = "inotifywait"
 // inotifywaitCommand returns the inotifywait command that watches dir recursively for the events the watcher handles,
 // with watcherPIDEnv in its environment. It is killed when ctx is done.
 func inotifywaitCommand(ctx context.Context, dir string) (*exec.Cmd, error) {
+	// without -q (Quiet), as the watcher learns from inotifywait's stderr when all watches are set up, see
+	// watchesEstablished
 	args, err := inotifywaitgo.GenerateShellCommands(&inotifywaitgo.Settings{
 		Dir: dir,
 		Options: &inotifywaitgo.Options{

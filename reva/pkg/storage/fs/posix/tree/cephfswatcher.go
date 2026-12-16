@@ -63,13 +63,15 @@ type cephfsEvent struct {
 }
 
 // Watch consumes the events of topic and scans the changes, until ctx is done.
-func (w *CephFSWatcher) Watch(ctx context.Context, topic string) {
+func (w *CephFSWatcher) Watch(ctx context.Context, topic string, watching func()) {
 	w.log.Info().Str("topic", topic).Msg("cephfs watcher watching topic")
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers: w.brokers,
 		GroupID: "opencloud-posixfs",
 		Topic:   topic,
 	})
+	// the consumer group goes on from its last committed offset, so no change is missed from now on
+	watching()
 
 	for {
 		m, err := r.ReadMessage(ctx)
