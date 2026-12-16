@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -102,13 +103,14 @@ func TestFailedFinishIsRetriedInTheBackground(t *testing.T) {
 	e, _ := newEngine(t, ex)
 
 	require.NoError(t, e.Run(context.Background(), journal()))
-	require.Len(t, e.Pending(), 1)
+	require.True(t, e.Holds("n1"))
 
 	ex.setFail("cleanup-b", nil)
 	require.Eventually(t, func() bool { return len(e.Pending()) == 0 }, 5*time.Second, 10*time.Millisecond)
 	done, undone := ex.state()
 	require.Empty(t, undone)
 	require.Equal(t, []string{"copy-a", "copy-b", "commit", "cleanup-a", "cleanup-b"}, done)
+	require.False(t, e.Holds("n1"))
 }
 
 func TestRecoverLeavesTheMovesOfOtherProcessesAlone(t *testing.T) {
@@ -335,4 +337,28 @@ func TestRecoverEveryRecoversWhileRunning(t *testing.T) {
 	t.Cleanup(running.Close)
 	running.RecoverEvery(10 * time.Millisecond)
 	require.Eventually(t, func() bool { return len(running.Pending()) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestHoldsSeesEveryChangeOfTheJournals(t *testing.T) {
+	ex := &fakeExecutor{fail: map[string]error{}}
+	e, root := newEngine(t, ex)
+	require.False(t, e.Holds("n1"))
+
+	e.SetHook(func(_ int, name string) error {
+		if name == "commit: commit" {
+			return ErrSimulatedCrash
+		}
+		return nil
+	})
+	require.ErrorIs(t, e.Run(context.Background(), journal()), ErrSimulatedCrash)
+	require.True(t, e.Holds("n1"))
+
+	dir := filepath.Join(root, "moves")
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(dir, old, old))
+	require.True(t, e.Holds("n1"))
+	require.True(t, e.Holds("n1"), "from the cache")
+
+	require.NoError(t, e.Recover(context.Background()))
+	require.False(t, e.Holds("n1"))
 }

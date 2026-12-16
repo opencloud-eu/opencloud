@@ -140,6 +140,10 @@ type Engine struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	retries    sync.WaitGroup
+
+	pendingMu    sync.Mutex
+	pendingMtime time.Time
+	pendingNodes map[string]bool
 }
 
 // New returns an engine that keeps its journals in dir and their locks in lockDir.
@@ -503,6 +507,58 @@ func (e *Engine) Pending() []string {
 		}
 	}
 	return ids
+}
+
+// PendingNodes returns the ids of the nodes that the moves that were not completed or undone
+// change.
+func (e *Engine) PendingNodes() map[string]bool {
+	nodes := map[string]bool{}
+	for _, id := range e.Pending() {
+		j, err := e.read(id)
+		if err != nil {
+			continue
+		}
+		for _, op := range append(append(append([]Op{j.Commit}, j.Staged...), j.Before...), j.After...) {
+			if op.Node != "" {
+				nodes[op.Node] = true
+			}
+		}
+	}
+	return nodes
+}
+
+// pendingCacheAge is how old the last change of the journals must be for Holds to keep what it
+// read, as a newer change may have the same modification time as one after it
+const pendingCacheAge = time.Second
+
+// Holds tells whether a move that was not completed or undone yet changes one of the nodes.
+func (e *Engine) Holds(nodeIDs ...string) bool {
+	pending := e.cachedPendingNodes()
+	for _, id := range nodeIDs {
+		if pending[id] {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) cachedPendingNodes() map[string]bool {
+	fi, err := os.Stat(e.dir)
+	if err != nil {
+		return nil
+	}
+	e.pendingMu.Lock()
+	defer e.pendingMu.Unlock()
+	if e.pendingNodes != nil && fi.ModTime().Equal(e.pendingMtime) {
+		return e.pendingNodes
+	}
+	nodes := e.PendingNodes()
+	if time.Since(fi.ModTime()) > pendingCacheAge {
+		e.pendingMtime, e.pendingNodes = fi.ModTime(), nodes
+	} else {
+		e.pendingNodes = nil
+	}
+	return nodes
 }
 
 func (e *Engine) read(id string) (*Journal, error) {

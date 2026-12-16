@@ -69,6 +69,9 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	} else {
 		size = oldNode.Blobsize
 	}
+	if t.moves.Holds(oldNode.ID, newNode.ID) {
+		return errtypes.Unavailable("the node is changed by a move that is not finished yet")
+	}
 	j, err := t.moveJournal(ctx, movedItem{
 		from: from, to: to,
 		srcSpace: oldNode.SpaceID, dstSpace: newNode.SpaceID,
@@ -104,7 +107,7 @@ type renamedNode struct {
 func (t *Tree) rename(ctx context.Context, op movetx.Op) error {
 	rn, ok := ctx.Value(renamedNodeKey{}).(renamedNode)
 	if !ok {
-		return t.renameNoReplace(op)
+		return t.renameNoReplace(ctx, op)
 	}
 	n := node.NewBaseNode(rn.spaceID, rn.id, t.lookup)
 	unlock, err := t.lookup.MetadataBackend().Lock(n)
@@ -116,7 +119,7 @@ func (t *Tree) rename(ctx context.Context, op movetx.Op) error {
 			t.log.Error().Err(err).Str("path", op.To).Msg("could not unlock the moved node")
 		}
 	}()
-	if err := t.renameNoReplace(op); err != nil {
+	if err := t.renameNoReplace(ctx, op); err != nil {
 		return err
 	}
 	if err := t.lookup.IDCache.DeleteByPath(ctx, op.From); err != nil {
@@ -134,7 +137,7 @@ func (t *Tree) rename(ctx context.Context, op movetx.Op) error {
 	return nil
 }
 
-func (t *Tree) renameNoReplace(op movetx.Op) error {
+func (t *Tree) renameNoReplace(ctx context.Context, op movetx.Op) error {
 	err := movetx.RenameNoReplace(op.From, op.To)
 	if errors.Is(err, movetx.ErrExists) {
 		return errtypes.AlreadyExists(filepath.Base(op.To))
@@ -142,7 +145,11 @@ func (t *Tree) renameNoReplace(op movetx.Op) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return errtypes.NotFound(filepath.Base(op.From))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	_ = t.lookup.IDCache.DeleteByPath(ctx, op.To)
+	return nil
 }
 
 func (t *Tree) planReplacement(ctx context.Context, j *movetx.Journal, replaced *node.Node) error {

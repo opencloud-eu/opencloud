@@ -368,6 +368,65 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				s.expectMovedCompletely(before, s.personal, "src.bin", small, "moved")
 			})
 
+			for _, pr := range []pair{overwriting(sameSpaceRename), overwriting(projectToProject), overwritingFolder(projectToPersonal)} {
+				It(fmt.Sprintf("never lists anything but the destination while moving %s", pr.name), func() {
+					s = setup()
+					src, srcPath, dst, dstPath := s.prepare(fileFixture, pr)
+					parent, dstName := path.Dir(dstPath), path.Base(dstPath)
+					stat := func(root *provider.ResourceId, p string) string {
+						info, err := s.env.FS().GetMD(s.env.Ctx(), ref(root, p), nil, nil)
+						Expect(err).ToNot(HaveOccurred())
+						return info.GetId().GetOpaqueId()
+					}
+					movedID, replacedID := stat(src, srcPath), stat(dst, dstPath)
+					sameFolder := src.GetSpaceId() == dst.GetSpaceId() && path.Dir(srcPath) == parent
+					listing := func() map[string]string {
+						infos, err := s.env.FS().ListFolder(s.env.Ctx(), ref(dst, parent), nil, nil)
+						Expect(err).ToNot(HaveOccurred())
+						ids := map[string]string{}
+						for _, info := range infos {
+							name := path.Base(info.GetPath())
+							Expect(ids).ToNot(HaveKey(name), "%s is listed twice", name)
+							ids[name] = info.GetId().GetOpaqueId()
+						}
+						return ids
+					}
+					allowed := listing()
+					check := func(step string, committed bool) {
+						ids := listing()
+						for name := range ids {
+							Expect(allowed).To(HaveKey(name), "%s is listed at step %s", name, step)
+						}
+						if sameFolder {
+							return
+						}
+						if _, ok := ids[dstName]; !ok && strings.HasPrefix(step, "commit: ") {
+							return
+						}
+						want := replacedID
+						if committed {
+							want = movedID
+						}
+						Expect(ids).To(HaveKeyWithValue(dstName, want), "at step %s", step)
+					}
+					steps, failures := 0, []string{}
+					s.env.SetMoveHook(func(_ int, step string) error {
+						steps++
+						failures = append(failures, InterceptGomegaFailures(func() {
+							check(step, strings.HasPrefix(step, movetx.FinishPrefix))
+						})...)
+						return nil
+					})
+					DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+					before := s.snapshot()
+					Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+					Expect(steps).To(BeNumerically(">", 0))
+					Expect(failures).To(BeEmpty())
+					check("after the move", true)
+					s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
+				})
+			}
+
 			for _, pr := range []pair{projectToProject, sameSpaceFolder} {
 				It(fmt.Sprintf("keeps the lock of the user on a file moved %s", pr.name), func() {
 					s = setup()
@@ -723,6 +782,18 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
 					var exists errtypes.IsAlreadyExists
 					return errors.As(err, &exists)
+				})
+			})
+
+			It("refuses to replace a destination when the space has too little quota even without it", func() {
+				s = setup()
+				s.upload(s.personal, "src.bin", content(20, 5500))
+				small := s.addSpace(5000)
+				s.upload(small, "moved", content(21, 1000))
+				s.overwrite = true
+				refused(s, s.personal, "src.bin", small, "moved", func(err error) bool {
+					var insufficient errtypes.IsInsufficientStorage
+					return errors.As(err, &insufficient)
 				})
 			})
 

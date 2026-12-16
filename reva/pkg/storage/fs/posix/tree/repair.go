@@ -51,7 +51,7 @@ func (t *Tree) repairMoveAcrossSpaces(ctx context.Context, path string, ident pa
 		}
 		oldSpace = t.findPreviousSpace(ctx, id, path, newSpace)
 	}
-	if oldSpace == "" || oldSpace == newSpace {
+	if oldSpace == "" || oldSpace == newSpace || t.moves.Holds(id) {
 		return false, nil
 	}
 

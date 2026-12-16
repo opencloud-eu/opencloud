@@ -37,8 +37,6 @@ const (
 	opTrash        = "trash"
 )
 
-const replacedPrefix = ".oc-replaced-"
-
 type movedNode struct {
 	id        string
 	dir       bool
@@ -56,6 +54,10 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		err error
 	)
 	st := movetx.StageFromContext(ctx)
+	if t.moves.Holds(oldNode.ID, newNode.ID) {
+		st.Discard(ctx)
+		return errtypes.Unavailable("the node is changed by a move that is not finished yet")
+	}
 	if oldNode.SpaceID == newNode.SpaceID {
 		j, err = t.planMoveWithinSpace(ctx, oldNode, newNode)
 	} else {
@@ -123,14 +125,14 @@ func (t *Tree) planReplacement(ctx context.Context, j *movetx.Journal, replaced 
 		j.ID = uuid.New().String()
 	}
 	entry := filepath.Join(replaced.ParentPath(), replaced.Name)
-	aside := filepath.Join(replaced.ParentPath(), replacedPrefix+j.ID)
-	j.Before = append(j.Before, movetx.Op{Kind: opSetAside, From: entry, To: aside})
+	aside := filepath.Join(t.options.Root, "spaces", lookup.Pathify(replaced.SpaceID, 1, 2), "tmp", "replaced-"+j.ID)
+	j.Before = append(j.Before, movetx.Op{Kind: opSetAside, From: entry, To: aside, Set: t.missingDirs(aside)})
 	j.After = append([]movetx.Op{
+		{Kind: opUncache, From: entry},
 		{Kind: opTrash, Space: replaced.SpaceID, Node: replaced.ID, From: aside, To: origin, Set: map[string][]byte{
 			"time": []byte(time.Now().UTC().Format(time.RFC3339Nano)),
 		}},
 		{Kind: opPropagate, Space: replaced.SpaceID, Node: replaced.ID, To: replaced.ParentID, Size: -size},
-		{Kind: opUncache, From: entry},
 	}, j.After...)
 	return nil
 }
@@ -375,6 +377,17 @@ func childIDFromLink(link string) (string, error) {
 	return strings.ReplaceAll(rel, "/", ""), nil
 }
 
+func removeDirs(dirs map[string][]byte) {
+	sorted := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		sorted = append(sorted, dir)
+	}
+	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	for _, dir := range sorted {
+		_ = os.Remove(dir)
+	}
+}
+
 func ignoreNotExist(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -482,7 +495,11 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return errtypes.NotFound(filepath.Base(op.From))
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		_ = t.idCache.Delete(op.To)
+		return nil
 
 	case opSetAttrs:
 		return backend.SetMultiple(ctx, node.NewBaseNode(op.Space, op.Node, t.lookup), op.Set)
@@ -518,6 +535,9 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 		return nil
 
 	case opSetAside:
+		if err := os.MkdirAll(filepath.Dir(op.To), 0700); err != nil {
+			return err
+		}
 		err := movetx.RenameNoReplace(op.From, op.To)
 		if errors.Is(err, fs.ErrNotExist) {
 			return errtypes.NotFound(filepath.Base(op.From))
@@ -542,14 +562,7 @@ func (t *Tree) Undo(ctx context.Context, op movetx.Op) error {
 		if err := ignoreNotExist(os.Remove(to + ".lock")); err != nil {
 			return err
 		}
-		dirs := make([]string, 0, len(op.Set))
-		for dir := range op.Set {
-			dirs = append(dirs, dir)
-		}
-		sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
-		for _, dir := range dirs {
-			_ = os.Remove(dir)
-		}
+		removeDirs(op.Set)
 		return nil
 	case opCopyMetadata:
 		n := node.NewBaseNode(op.To, op.Node, t.lookup)
@@ -561,10 +574,13 @@ func (t *Tree) Undo(ctx context.Context, op movetx.Op) error {
 		b := &node.Node{BaseNode: node.BaseNode{SpaceID: op.To}, BlobID: op.Blob}
 		return ignoreNotExist(t.blobstore.Delete(b))
 	case opSetAside:
-		if _, err := os.Lstat(op.To); errors.Is(err, fs.ErrNotExist) {
-			return nil
+		if _, err := os.Lstat(op.To); err == nil {
+			if err := movetx.RenameNoReplace(op.To, op.From); err != nil {
+				return err
+			}
 		}
-		return movetx.RenameNoReplace(op.To, op.From)
+		removeDirs(op.Set)
+		return nil
 	}
 	return fmt.Errorf("cannot undo move operation %q", op.Kind)
 }
