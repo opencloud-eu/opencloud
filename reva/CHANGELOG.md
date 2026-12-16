@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(revisioncleanup): report a stopped on-demand run also after its last cleanup [[#1192](https://github.com/opencloud-eu/reva/pull/1192)]
 - fix(posix): let the test environment wait for the watcher's watches [[#1182](https://github.com/opencloud-eu/reva/pull/1182)]
 - fix(rgrpc): don't panic when stopping a server whose services failed to start [[#1176](https://github.com/opencloud-eu/reva/pull/1176)]
 - fix(metadata): change the etag of the disk storage on every write [[#1186](https://github.com/opencloud-eu/reva/pull/1186)]
