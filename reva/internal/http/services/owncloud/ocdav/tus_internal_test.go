@@ -15,6 +15,7 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
@@ -308,6 +309,72 @@ var _ = Describe("handleTusPost", func() {
 			// an uploader may not do anything with the file, not what the owner may do ("RDNVW")
 			Expect(rec.Header().Values(net.HeaderOCPermissions)).To(Equal([]string{""}))
 			client.AssertNumberOfCalls(GinkgoT(), "Stat", 1)
+		})
+	})
+
+	Describe("creation-with-upload of an empty file over an existing one", func() {
+		var client *mocks.GatewayAPIClient
+
+		BeforeEach(func() {
+			client = &mocks.GatewayAPIClient{}
+			s.gatewaySelector = gatewayStub{client: client}
+			// the storage provider finishes an empty upload when it is initiated
+			client.On("TouchFile", mock.Anything, mock.Anything).Return(&provider.TouchFileResponse{
+				Status: status.NewAlreadyExists(context.Background(), nil, "already exists"),
+			}, nil)
+			client.On("InitiateFileUpload", mock.Anything, mock.Anything).Return(&gateway.InitiateFileUploadResponse{
+				Status:    status.NewOK(context.Background()),
+				Protocols: []*gateway.FileUploadProtocol{{Protocol: "tus", UploadEndpoint: "http://data/upload"}},
+			}, nil)
+		})
+
+		existing := &provider.StatResponse{
+			Status: status.NewOK(context.Background()),
+			Info: &provider.ResourceInfo{
+				Type:          provider.ResourceType_RESOURCE_TYPE_FILE,
+				Id:            &provider.ResourceId{StorageId: "provider", SpaceId: "space", OpaqueId: "node"},
+				Etag:          `"etag"`,
+				Mtime:         &typesv1beta1.Timestamp{Seconds: 1565237893},
+				PermissionSet: &provider.ResourcePermissions{Stat: true, InitiateFileUpload: true},
+			},
+		}
+
+		post := func() *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			r.Header.Set(net.HeaderTusResumable, "1.0.0")
+			r.Header.Set(net.HeaderUploadLength, "0")
+			r.Header.Set(net.HeaderContentType, "application/offset+octet-stream")
+			rec := httptest.NewRecorder()
+
+			s.handleTusPost(context.Background(), rec, r, map[string]string{"filename": "existing.txt"}, &provider.Reference{Path: "/existing.txt"}, zerolog.Nop())
+			return rec
+		}
+
+		// there is no dataprovider response to take the metadata from
+		It("returns the metadata from a stat after the upload", func() {
+			client.On("Stat", mock.Anything, mock.Anything).Return(existing, nil)
+
+			rec := post()
+
+			Expect(rec.Code).To(Equal(http.StatusCreated))
+			Expect(rec.Header().Get(net.HeaderOCFileID)).To(Equal("provider$space!node"))
+			Expect(rec.Header().Get(net.HeaderOCETag)).To(Equal(`"etag"`))
+			Expect(rec.Header().Get(net.HeaderETag)).To(Equal(`"etag"`))
+			Expect(rec.Header().Get(net.HeaderLastModified)).To(Equal("Thu, 08 Aug 2019 04:18:13 +0000"))
+			Expect(rec.Header().Get(net.HeaderOCPermissions)).ToNot(BeEmpty())
+			client.AssertNumberOfCalls(GinkgoT(), "Stat", 2)
+		})
+
+		It("reports success without metadata when the stat after the upload fails", func() {
+			client.On("Stat", mock.Anything, mock.Anything).Return(existing, nil).Once()
+			client.On("Stat", mock.Anything, mock.Anything).Return(&provider.StatResponse{
+				Status: status.NewNotFound(context.Background(), "not found"),
+			}, nil).Once()
+
+			rec := post()
+
+			Expect(rec.Code).To(Equal(http.StatusCreated))
+			Expect(rec.Header().Get(net.HeaderOCETag)).To(BeEmpty())
 		})
 	})
 

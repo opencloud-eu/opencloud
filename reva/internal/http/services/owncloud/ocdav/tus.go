@@ -37,6 +37,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
+	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/rs/zerolog"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
@@ -354,6 +355,20 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 				// does not see the new file yet.
 				copyUploadMetadataHeaders(ctx, w.Header(), httpRes.Header)
 			}
+		} else {
+			// Only an empty upload of an existing file gets here, the storage
+			// provider finished it when it was initiated, so there is no
+			// dataprovider response to take the metadata from. The file existed
+			// before the upload, so every storage provider instance finds it.
+			sRes, err := client.Stat(ctx, &provider.StatRequest{Ref: uReq.GetRef()})
+			switch {
+			case err != nil:
+				log.Warn().Err(err).Msg("could not stat the emptied file, not setting metadata headers")
+			case sRes.GetStatus().GetCode() != rpc.Code_CODE_OK || sRes.GetInfo() == nil:
+				log.Warn().Interface("status", sRes.GetStatus()).Msg("could not stat the emptied file, not setting metadata headers")
+			default:
+				setUploadMetadataHeaders(ctx, w.Header(), sRes.GetInfo())
+			}
 		}
 	}
 
@@ -380,4 +395,14 @@ func copyUploadMetadataHeaders(ctx context.Context, dst, src http.Header) {
 	} else if v := src.Get(net.HeaderOCPermissions); v != "" {
 		dst.Set(net.HeaderOCPermissions, v)
 	}
+}
+
+// setUploadMetadataHeaders sets the metadata headers of an uploaded file from
+// a stat of it.
+func setUploadMetadataHeaders(ctx context.Context, dst http.Header, info *provider.ResourceInfo) {
+	dst.Set(net.HeaderOCFileID, storagespace.FormatResourceID(info.GetId()))
+	dst.Set(net.HeaderOCETag, info.GetEtag())
+	dst.Set(net.HeaderETag, info.GetEtag())
+	dst.Set(net.HeaderOCPermissions, net.WebDAVPermissions(ctx, info))
+	dst.Set(net.HeaderLastModified, net.RFC1123Z(info.GetMtime()))
 }
