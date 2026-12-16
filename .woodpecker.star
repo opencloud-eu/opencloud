@@ -61,8 +61,7 @@ PROFILES = {
         "notifications": True,
         # the bucket for pipeline info and playwright reports
         "artifactsBucket": "public",
-        # the ID of the repository in Woodpecker and a token for its API
-        "repoId": "3",
+        # a token for the API of Woodpecker
         "woodpeckerToken": "no-auth-needed-on-this-repo",
     },
     "private": {
@@ -74,7 +73,6 @@ PROFILES = {
         "artifactsBucket": {
             "from_secret": "cache_s3_bucket",
         },
-        "repoId": "26",
         "woodpeckerToken": {
             "from_secret": "openclouders_woodpecker_token",
         },
@@ -688,7 +686,6 @@ def savePipelineInfoStep(ctx):
             "image": MINIO_MC,
             "environment": dict(
                 artifactsEnv(ctx),
-                CI_REPO_ID = settings["repoId"],
                 CI_WOODPECKER_TOKEN = settings["woodpeckerToken"],
             ),
             "commands": [
@@ -2604,10 +2601,11 @@ def notifyMatrixCheckSteps(ctx, depends_on):
                     "CI_WOODPECKER_URL": {
                         "from_secret": "oc_ci_url",
                     },
-                    "CI_REPO_ID": profile(ctx)["repoId"],
                     "CI_WOODPECKER_TOKEN": profile(ctx)["woodpeckerToken"],
                 },
                 "commands": [
+                    # the ID of the repository in Woodpecker, from e.g. https://ci.example.com/repos/3/pipeline/1234
+                    "export CI_REPO_ID=$(printf '%s' \"$CI_PIPELINE_URL\" | sed 's|.*/repos/\\([0-9]*\\)/.*|\\1|')",
                     "git clone --single-branch --branch $QA_REPO_BRANCH $QA_REPO /tmp/qa",
                     "cd /tmp/qa/scripts/matrix-notification/",
                     "go run matrix-notification.go",
