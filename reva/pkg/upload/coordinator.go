@@ -169,11 +169,7 @@ func (c *coordinator) populateSession(ctx context.Context, session Session, t *u
 		session.SetStorageValue("NodeId", uuid.New().String())
 	}
 
-	if t.spaceOwner != nil {
-		session.SetStorageValue("SpaceOwnerOrManager", t.spaceOwner.GetOpaqueId())
-		session.SetStorageValue("SpaceOwnerIdp", t.spaceOwner.GetIdp())
-		session.SetStorageValue("SpaceOwnerType", utils.UserTypeToString(t.spaceOwner.GetType()))
-	}
+	setSpaceOwner(session, t.spaceOwner)
 	if t.chunkName != "" {
 		session.SetStorageValue("Chunk", t.chunkName)
 	}
@@ -422,11 +418,19 @@ func (c *coordinator) touchNode(ctx context.Context, session Session) error {
 func setTouchedNode(session Session, id *provider.ResourceId, owner *user.UserId) {
 	session.SetStorageValue("NodeId", id.GetOpaqueId())
 	session.SetStorageValue("SpaceRoot", id.GetSpaceId())
-	if owner != nil {
-		session.SetStorageValue("SpaceOwnerOrManager", owner.GetOpaqueId())
-		session.SetStorageValue("SpaceOwnerIdp", owner.GetIdp())
-		session.SetStorageValue("SpaceOwnerType", utils.UserTypeToString(owner.GetType()))
+	setSpaceOwner(session, owner)
+}
+
+// setSpaceOwner records the owner of the space, or one of its managers, which
+// FileSession.SpaceOwner returns. Without an owner, it keeps the one recorded before.
+func setSpaceOwner(session Session, owner *user.UserId) {
+	if owner == nil {
+		return
 	}
+	session.SetStorageValue("SpaceOwnerOrManager", owner.GetOpaqueId())
+	session.SetStorageValue("SpaceOwnerIdp", owner.GetIdp())
+	session.SetStorageValue("SpaceOwnerType", utils.UserTypeToString(owner.GetType()))
+	session.SetStorageValue("SpaceOwnerTenantId", owner.GetTenantId())
 }
 
 // prepare has the driver write the node metadata, mark it as processing so clients
@@ -457,11 +461,7 @@ func (c *coordinator) prepare(ctx context.Context, session Session, info storage
 		return false, err
 	}
 
-	if prepared.SpaceOwner != nil {
-		session.SetStorageValue("SpaceOwnerOrManager", prepared.SpaceOwner.GetOpaqueId())
-		session.SetStorageValue("SpaceOwnerIdp", prepared.SpaceOwner.GetIdp())
-		session.SetStorageValue("SpaceOwnerType", utils.UserTypeToString(prepared.SpaceOwner.GetType()))
-	}
+	setSpaceOwner(session, prepared.SpaceOwner)
 	session.SetSizeDiff(prepared.SizeDiff)
 	session.SetVersionCreated(prepared.VersionCreated)
 	session.SetObsoleteBlobID(prepared.ObsoleteBlobID)

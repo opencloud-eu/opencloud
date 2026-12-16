@@ -141,7 +141,7 @@ var _ = Describe("coordinator", func() {
 			It("takes the node and space owner TouchFile reported without reading them back", func() {
 				session := newSession(false)
 				fs.touchResult = &storage.TouchFileResult{
-					SpaceOwner: &userpb.UserId{OpaqueId: "manager", Idp: "https://idp.example.org", Type: userpb.UserType_USER_TYPE_PRIMARY},
+					SpaceOwner: &userpb.UserId{OpaqueId: "manager", Idp: "https://idp.example.org", Type: userpb.UserType_USER_TYPE_PRIMARY, TenantId: "tenant-1"},
 					SpaceID:    spaceID,
 					ResourceID: &provider.ResourceId{StorageId: mountID, SpaceId: spaceID, OpaqueId: "reported-node-id"},
 				}
@@ -155,6 +155,7 @@ var _ = Describe("coordinator", func() {
 				Expect(session.SpaceOwner().GetOpaqueId()).To(Equal("manager"))
 				Expect(session.SpaceOwner().GetIdp()).To(Equal("https://idp.example.org"))
 				Expect(session.SpaceOwner().GetType()).To(Equal(userpb.UserType_USER_TYPE_PRIMARY))
+				Expect(session.SpaceOwner().GetTenantId()).To(Equal("tenant-1"))
 			})
 
 			It("reads the node back when TouchFile reports no space owner", func() {
@@ -231,7 +232,7 @@ var _ = Describe("coordinator", func() {
 				c.pub = &fakePublisher{}
 				fs.prepared = &storage.PrepareUploadResult{
 					SizeDiff:   bodyLen,
-					SpaceOwner: &userpb.UserId{OpaqueId: "manager-1", Idp: "idp.example.com", Type: userpb.UserType_USER_TYPE_PRIMARY},
+					SpaceOwner: &userpb.UserId{OpaqueId: "manager-1", Idp: "idp.example.com", Type: userpb.UserType_USER_TYPE_PRIMARY, TenantId: "tenant-1"},
 				}
 
 				_, err := c.finishUpload(ctx, session)
@@ -241,6 +242,7 @@ var _ = Describe("coordinator", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(saved.NodeID()).To(Equal(nodeID))
 				Expect(saved.SpaceOwner().GetOpaqueId()).To(Equal("manager-1"))
+				Expect(saved.SpaceOwner().GetTenantId()).To(Equal("tenant-1"))
 			})
 
 			// The parent went away, or the share was revoked, while bytes were in flight.
