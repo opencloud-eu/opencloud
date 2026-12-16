@@ -8,6 +8,8 @@
 
 ### 🐛 Bug Fixes
 
+- fix(rgrpc): don't panic when stopping a server whose services failed to start [[#1176](https://github.com/opencloud-eu/reva/pull/1176)]
+- fix(metadata): change the etag of the disk storage on every write [[#1186](https://github.com/opencloud-eu/reva/pull/1186)]
 - fix(posix): restore revisions atomically [[#1144](https://github.com/opencloud-eu/reva/pull/1144)]
 - fix(upload): keep the tenant of the space owner in the session [[#1162](https://github.com/opencloud-eu/reva/pull/1162)]
 - fix(decomposedfs): remove a purged space from the share and empty type indexes [[#1174](https://github.com/opencloud-eu/reva/pull/1174)]
