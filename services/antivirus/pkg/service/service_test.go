@@ -123,6 +123,31 @@ func waitForConsumer(t *testing.T, js jetstream.JetStream, name string) {
 	}, 10*time.Second, 50*time.Millisecond)
 }
 
+// waitForStoppedPulls waits until NATS dropped the pulls of the stopped
+// instances. A message published while such a pull still waits at the server
+// can be delivered to it, and then waits for the ack wait before another
+// instance gets it.
+func waitForStoppedPulls(t *testing.T, js jetstream.JetStream) {
+	t.Helper()
+	consumers := map[string][]string{
+		events.MainQueueName: {consumerName},
+		queue.StreamName:     {"antivirus-" + string(queue.PriorityHigh), "antivirus-" + string(queue.PriorityLow)},
+	}
+	require.Eventually(t, func() bool {
+		for stream, names := range consumers {
+			for _, name := range names {
+				c, err := js.Consumer(t.Context(), stream, name)
+				switch {
+				case errors.Is(err, jetstream.ErrStreamNotFound), errors.Is(err, jetstream.ErrConsumerNotFound):
+				case err != nil, c.CachedInfo().NumWaiting > 0:
+					return false
+				}
+			}
+		}
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "NATS dropped the pulls of the stopped instance")
+}
+
 func waitForLegacyConsumerDeleted(t *testing.T, js jetstream.JetStream) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -310,6 +335,7 @@ func TestRunScansTheRequestsThatWaitedDuringADowngrade(t *testing.T) {
 	assert.Equal(t, "/before", waitScanned(t, scanner))
 	av.Close()
 	require.NoError(t, <-done)
+	waitForStoppedPulls(t, js)
 
 	// Uploads arrive while no version scans. The earlier version creates its
 	// consumer at the end of the stream, so it never receives them, and
