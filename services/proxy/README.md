@@ -298,7 +298,7 @@ The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The
   claim_value: opencloudGuest
 ```
 
-The roles `user-e2ee` and `user-e2ee-personal` exist once `SETTINGS_E2EE_FOR_USERS` of the settings service was set to `false`. Before that, the mappings to them are skipped, so give users the claim value `opencloudUserE2EE` or `opencloudUserE2EEPersonal` in addition to `opencloudUser`.
+The roles `user-e2ee` and `user-e2ee-personal` exist once `SETTINGS_E2EE_FOR_USERS` of the settings service was set to `false`. Before that, the mappings to them are skipped, so give users the claim value `opencloudUserE2EE` or `opencloudUserE2EEPersonal` in addition to `opencloudUser`. Both roles are based on the `user` role, a guest with one of these claim values gets the permissions of a user.
 
 ## Recommendations for Production Deployments
 
