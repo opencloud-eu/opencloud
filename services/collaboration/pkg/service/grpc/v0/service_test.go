@@ -67,6 +67,15 @@ func MintToken(u *userv1beta1.User, secret string, nowTime time.Time) string {
 	return tkn
 }
 
+// lockedBy returns the lock a WOPI session of the app appName holds on the file it edits
+func lockedBy(appName string) *providerv1beta1.Lock {
+	return &providerv1beta1.Lock{
+		LockId:  "lock-id",
+		AppName: appName,
+		Type:    providerv1beta1.LockType_LOCK_TYPE_WRITE,
+	}
+}
+
 var _ = Describe("Discovery", func() {
 	var (
 		cfg           *config.Config
@@ -323,13 +332,13 @@ var _ = Describe("Discovery", func() {
 		)
 		DescribeTable(
 			"File in processing",
-			func(product string, viewMode appproviderv1beta1.ViewMode, expectedCode rpcv1beta1.Code) {
+			func(product, appName string, lock *providerv1beta1.Lock, viewMode appproviderv1beta1.ViewMode, expectedCode rpcv1beta1.Code) {
 				ctx := context.Background()
 				nowTime := time.Now()
 
 				cfg.Wopi.WopiSrc = "https://wopi.opencloud.test"
 				cfg.Wopi.Secret = "my_supa_secret"
-				cfg.App.Name = product
+				cfg.App.Name = appName
 				cfg.App.Product = product
 
 				myself := &userv1beta1.User{
@@ -350,6 +359,7 @@ var _ = Describe("Discovery", func() {
 						},
 						Path:   "/path/to/file.docx",
 						Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+						Lock:   lock,
 					},
 					ViewMode:    viewMode,
 					AccessToken: MintToken(myself, cfg.TokenManager.JWTSecret, nowTime),
@@ -370,12 +380,16 @@ var _ = Describe("Discovery", func() {
 					Expect(resp.GetAppUrl()).To(BeNil())
 				}
 			},
-			Entry("Collabora shows it read-only", "Collabora", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
-			Entry("the product is matched case-insensitively", "collabora", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
-			Entry("OnlyOffice refuses it", "OnlyOffice", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
-			Entry("OnlyOffice refuses it in the secure view", "OnlyOffice", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
-			Entry("Microsoft refuses it", "Microsoft", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
-			Entry("an unknown product refuses it like Microsoft", "FakeOffice", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora shows it read-only while a session of it edits the file", "Collabora", "Collabora", lockedBy("Collabora"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("the product is matched case-insensitively", "collabora", "Collabora", lockedBy("Collabora"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("Collabora refuses it while no session edits the file", "Collabora", "Collabora", nil, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora refuses it locked by another app", "Collabora", "Collabora", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora refuses it locked by a client that isn't an app", "Collabora", "Collabora", lockedBy(""), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora without an app name refuses it while no session edits the file", "Collabora", "", nil, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("OnlyOffice refuses it", "OnlyOffice", "OnlyOffice", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("OnlyOffice refuses it in the secure view", "OnlyOffice", "OnlyOffice", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Microsoft refuses it", "Microsoft", "Microsoft", lockedBy("Microsoft"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("an unknown product refuses it like Microsoft", "FakeOffice", "FakeOffice", lockedBy("FakeOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
 		)
 
 		It("Success with Wopi Proxy", func() {

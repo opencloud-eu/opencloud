@@ -104,9 +104,11 @@ func (s *Service) OpenInApp(
 
 	// The new version of a file in processing isn't available before processing finished. Only
 	// Collabora lets a user join the document that is open already, in the session of the user
-	// who saved it. The other products load a separate document, which fails until then.
+	// who saved it. A session that edits the document holds the lock of the file, with the name
+	// of this app. Otherwise the document is loaded through GetFile, which fails until then.
+	lock := req.GetResourceInfo().GetLock()
 	if utils.ReadPlainFromOpaque(req.GetResourceInfo().GetOpaque(), "status") == "processing" &&
-		strings.ToLower(s.config.App.Product) != "collabora" {
+		(strings.ToLower(s.config.App.Product) != "collabora" || lock.GetAppName() == "" || lock.GetAppName() != s.config.App.Name) {
 		logger.Debug().Msg("OpenInApp: the file is still being processed")
 		return &appproviderv1beta1.OpenInAppResponse{
 			Status: &rpcv1beta1.Status{
