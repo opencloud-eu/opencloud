@@ -51,6 +51,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump github.com/tus/tusd/v2 from 2.10.0 to 2.10.4 [[#4379](https://github.com/opencloud-eu/opencloud/pull/4379)]
 - build(deps): bump go.opentelemetry.io/otel/exporters/stdout/stdouttrace from 1.47.0 to 1.48.0 [[#4364](https://github.com/opencloud-eu/opencloud/pull/4364)]
 - build(deps): bump github.com/KimMachineGun/automemlimit from 1.0.1 to 1.0.2 [[#4367](https://github.com/opencloud-eu/opencloud/pull/4367)]
 - build(deps): bump github.com/open-policy-agent/opa from 1.21.1 to 1.23.2 [[#4365](https://github.com/opencloud-eu/opencloud/pull/4365)]
