@@ -924,7 +924,13 @@ def testOpencloud(ctx):
                 "THUMBNAILS_PARITY_IMAGOR_MAGICK_URL": "http://imagor-magick:8000",
             },
             "commands": [
-                "make test",
+                # Run the tests as a regular user, as OpenCloud runs in production (uid 1000
+                # in its container image): root bypasses file permissions, so tests that
+                # depend on them can pass as root and fail for everyone else, and some
+                # tests skip themselves as root.
+                "adduser -D -u 1000 tester",
+                "chown -R tester:tester /go",
+                "su tester -c 'HOME=/home/tester make test'",
                 "mv coverage.out unit.coverage.out",
             ],
         },
