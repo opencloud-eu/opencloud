@@ -90,9 +90,37 @@ func hash(v any) (string, error) {
 // nothing has changed, on the first start, or when another replica of the web service has
 // already stored the same change, so that only one replica sends the event.
 func Changed(ctx context.Context, kv jetstream.KeyValue, fp Fingerprint) (Mode, bool, error) {
+	change, err := Announce(ctx, kv, fp)
+	if err != nil || change == nil {
+		return "", false, err
+	}
+	return change.Mode, true, nil
+}
+
+// Change is a change of the fingerprint the web clients were last told about, stored by this
+// replica, which now has to send the event.
+type Change struct {
+	Mode     Mode
+	previous []byte
+	revision uint64
+}
+
+// Revert puts the previous fingerprint back, e.g. because the event couldn't be sent, so that the
+// next check finds the change again and retries. If another replica stored a fingerprint in the
+// meantime, it keeps that one.
+func (c *Change) Revert(ctx context.Context, kv jetstream.KeyValue) error {
+	if _, err := kv.Update(ctx, _announcedKey, c.previous, c.revision); err != nil && !errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
+		return err
+	}
+	return nil
+}
+
+// Announce is Changed, but returns the change, so that it can be reverted. It returns nil when
+// there is nothing to announce.
+func Announce(ctx context.Context, kv jetstream.KeyValue, fp Fingerprint) (*Change, error) {
 	value, err := json.Marshal(fp)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 
 	entry, err := kv.Get(ctx, _announcedKey)
@@ -100,11 +128,11 @@ func Changed(ctx context.Context, kv jetstream.KeyValue, fp Fingerprint) (Mode, 
 	case errors.Is(err, jetstream.ErrKeyNotFound):
 		// first start with this feature: there is nothing to compare with
 		if _, err := kv.Create(ctx, _announcedKey, value); err != nil && !errors.Is(err, jetstream.ErrKeyExists) {
-			return "", false, err
+			return nil, err
 		}
-		return "", false, nil
+		return nil, nil
 	case err != nil:
-		return "", false, err
+		return nil, err
 	}
 
 	var previous Fingerprint
@@ -113,19 +141,21 @@ func Changed(ctx context.Context, kv jetstream.KeyValue, fp Fingerprint) (Mode, 
 		previous = Fingerprint{}
 	}
 	if previous == fp {
-		return "", false, nil
+		return nil, nil
 	}
 
-	if _, err := kv.Update(ctx, _announcedKey, value, entry.Revision()); err != nil {
+	revision, err := kv.Update(ctx, _announcedKey, value, entry.Revision())
+	if err != nil {
 		if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 			// another replica was faster and sends the event
-			return "", false, nil
+			return nil, nil
 		}
-		return "", false, err
+		return nil, err
 	}
 
+	change := &Change{Mode: ModeConfig, previous: entry.Value(), revision: revision}
 	if previous.Page != fp.Page {
-		return ModePage, true, nil
+		change.Mode = ModePage
 	}
-	return ModeConfig, true, nil
+	return change, nil
 }
