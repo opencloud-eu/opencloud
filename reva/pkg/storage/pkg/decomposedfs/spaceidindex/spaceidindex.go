@@ -112,8 +112,15 @@ func (i *Index) AddAll(index string, m map[string]string) error {
 	return i.updateIndex(index, m, []string{})
 }
 
-// Remove removes an entry from the index
+// Remove removes an entry from the index. Removing from an index that doesn't exist, or an entry
+// it doesn't have, changes nothing: the index isn't created or rewritten for it.
 func (i *Index) Remove(index, key string) error {
+	// checked before taking the lock, whose lock file would otherwise be created next to an index
+	// that isn't there. A concurrent Add of another entry that creates the index in between
+	// doesn't matter: the index doesn't have this entry then either.
+	if _, err := os.Stat(filepath.Join(i.root, i.name, index+".mpk")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return i.updateIndex(index, map[string]string{}, []string{key})
 }
 
@@ -159,8 +166,15 @@ func (i *Index) updateIndex(index string, addLinks map[string]string, removeLink
 	for key, val := range addLinks {
 		links[key] = val
 	}
+	changed := len(addLinks) > 0
 	for _, key := range removeLinks {
-		delete(links, key)
+		if _, ok := links[key]; ok {
+			delete(links, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
 	}
 
 	// Write new metadata to a temporary file next to the index, fsync it and rename it over the index

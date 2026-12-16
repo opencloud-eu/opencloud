@@ -212,8 +212,10 @@ func (fs *Decomposedfs) revisionCleanupRoot(ctx context.Context, spaceID, path s
 // allSpaceIDs lists the ids of all spaces from the space type index, of all space types,
 // without permission checks. It leaves out the indexes of the types "share" and "" (empty),
 // which aren't types of spaces: a grant stored without the type of its space in the context
-// adds the space to one of them (to "share" for a grant on a file or folder below the root),
-// and purging the space doesn't remove it from there. Every space is also in the index of its
+// adds the space to "share" for a grant on a file or folder below the root (and, before
+// https://github.com/opencloud-eu/reva/issues/1159 was fixed, to "" for one on the root),
+// and spaces purged before https://github.com/opencloud-eu/reva/issues/1159 was fixed are
+// still in them. Every space is also in the index of its
 // own type, which CreateStorageSpace writes, so no space is missed:
 // https://github.com/opencloud-eu/reva/issues/1158
 // https://github.com/opencloud-eu/reva/issues/1159
