@@ -29,7 +29,7 @@ func SimplifiedLocale(lang string) string {
 }
 
 // FormatString applies text formatting only when needed to parse variables.
-func FormatString(str string, vars ...any) string {
+func FormatString(str string, vars ...interface{}) string {
 	if len(vars) > 0 {
 		return FormatStringWithArgs(str, vars)
 	}
@@ -38,12 +38,12 @@ func FormatString(str string, vars ...any) string {
 }
 
 // FormatStringWithArgs applies text formatting as a proxy for fmt.Sprintf.
-func FormatStringWithArgs(str string, vars []any) string {
+func FormatStringWithArgs(str string, vars []interface{}) string {
 	return fmt.Sprintf(str, vars...)
 }
 
 // Appendf applies text formatting only when needed to parse variables.
-func Appendf(b []byte, str string, vars ...any) []byte {
+func Appendf(b []byte, str string, vars ...interface{}) []byte {
 	if len(vars) > 0 {
 		return fmt.Appendf(b, str, vars...)
 	}
@@ -52,49 +52,50 @@ func Appendf(b []byte, str string, vars ...any) []byte {
 }
 
 // NPrintf support named format
-// NPrintf("%(name)s is Type %(type)s", map[string]any{"name": "Gotext", "type": "struct"})
-func NPrintf(format string, params map[string]any) {
+// NPrintf("%(name)s is Type %(type)s", map[string]interface{}{"name": "Gotext", "type": "struct"})
+func NPrintf(format string, params map[string]interface{}) {
 	f, p := parseSprintf(format, params)
 	fmt.Printf(f, p...)
 }
 
 // Sprintf support named format
 //
-//	Sprintf("%(name)s is Type %(type)s", map[string]any{"name": "Gotext", "type": "struct"})
-func Sprintf(format string, params map[string]any) string {
+//	Sprintf("%(name)s is Type %(type)s", map[string]interface{}{"name": "Gotext", "type": "struct"})
+func Sprintf(format string, params map[string]interface{}) string {
 	f, p := parseSprintf(format, params)
 	return fmt.Sprintf(f, p...)
 }
 
-func parseSprintf(format string, params map[string]any) (string, []any) {
+func parseSprintf(format string, params map[string]interface{}) (string, []interface{}) {
 	f, n := reformatSprintf(format)
-	var p []any
-	if len(n) > 0 {
-		p = make([]any, len(n))
-		for i, v := range n {
-			p[i] = params[v]
-		}
+	var p []interface{}
+	for _, v := range n {
+		p = append(p, params[v])
 	}
 	return f, p
 }
 
 func reformatSprintf(f string) (string, []string) {
-	matches := re.FindAllStringSubmatchIndex(f, -1)
-	ord := make([]string, 0, len(matches))
-	pair := make([]int, 1, 1+2*len(matches))
-	pair[0] = 0
+	m := re.FindAllStringSubmatch(f, -1)
+	i := re.FindAllStringSubmatchIndex(f, -1)
 
-	for _, match := range matches {
-		ord = append(ord, f[match[2]:match[3]])
-		pair = append(pair, match[2]-1, match[3]+1)
+	ord := []string{}
+	for _, v := range m {
+		ord = append(ord, v[1])
+	}
+
+	pair := []int{0}
+	for _, v := range i {
+		pair = append(pair, v[2]-1)
+		pair = append(pair, v[3]+1)
 	}
 	pair = append(pair, len(f))
+	plen := len(pair)
 
-	var out strings.Builder
-	out.Grow(len(f))
-	for n := 0; n < len(pair); n += 2 {
-		out.WriteString(f[pair[n]:pair[n+1]])
+	out := ""
+	for n := 0; n < plen; n += 2 {
+		out += f[pair[n]:pair[n+1]]
 	}
 
-	return out.String(), ord
+	return out, ord
 }

@@ -49,8 +49,11 @@ func (t *Translation) Set(str string) {
 
 // Get returns the string of the translation
 func (t *Translation) Get() string {
-	if tr := t.Trs[0]; tr != "" {
-		return tr
+	// Look for Translation index 0
+	if _, ok := t.Trs[0]; ok {
+		if t.Trs[0] != "" {
+			return t.Trs[0]
+		}
 	}
 
 	// Return untranslated id by default
@@ -65,8 +68,11 @@ func (t *Translation) SetN(n int, str string) {
 
 // GetN returns the string of the plural translation
 func (t *Translation) GetN(n int) string {
-	if tr := t.Trs[n]; tr != "" {
-		return tr
+	// Look for Translation index
+	if _, ok := t.Trs[n]; ok {
+		if t.Trs[n] != "" {
+			return t.Trs[n]
+		}
 	}
 
 	// Return untranslated singular if corresponding
@@ -80,10 +86,12 @@ func (t *Translation) GetN(n int) string {
 
 // IsTranslated reports whether a string is translated
 func (t *Translation) IsTranslated() bool {
-	return t.Trs[0] != ""
+	tr, ok := t.Trs[0]
+	return tr != "" && ok
 }
 
 // IsTranslatedN reports whether a plural string is translated
 func (t *Translation) IsTranslatedN(n int) bool {
-	return t.Trs[n] != ""
+	tr, ok := t.Trs[n]
+	return tr != "" && ok
 }

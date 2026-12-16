@@ -12,11 +12,17 @@ package plurals
 import (
 	"errors"
 	"fmt"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 )
+
+type match struct {
+	openPos  int
+	closePos int
+}
+
+var pat = regexp.MustCompile(`(\?|:|\|\||&&|==|!=|>=|>|<=|<|%|\d+|n|\(|\))`)
 
 type testToken interface {
 	compile(tokens []string) (test test, err error)
@@ -25,30 +31,30 @@ type testToken interface {
 type cmpTestBuilder func(val uint32, flipped bool) test
 type logicTestBuild func(left test, right test) test
 
-func compileTernary(tokens []string, depth int) (expr Expression, err error) {
-	if depth > maxParseDepth {
-		return nil, errors.New("expression nesting is too deep")
-	}
+var ternaryToken ternaryStruct
 
+type ternaryStruct struct{}
+
+func (ternaryStruct) compile(tokens []string) (expr Expression, err error) {
 	main, err := splitTokens(tokens, "?")
 	if err != nil {
-		return nil, err
+		return expr, err
 	}
-	test, err := compileTestDepth(strings.Join(main.Left, ""), depth+1)
+	test, err := compileTest(strings.Join(main.Left, ""))
 	if err != nil {
-		return nil, err
+		return expr, err
 	}
-	actions, err := splitTernaryTokens(main.Right)
+	actions, err := splitTokens(main.Right, ":")
 	if err != nil {
-		return nil, err
+		return expr, err
 	}
-	trueAction, err := compileExpressionDepth(strings.Join(actions.Left, ""), depth+1)
+	trueAction, err := compileExpression(strings.Join(actions.Left, ""))
 	if err != nil {
-		return nil, err
+		return expr, err
 	}
-	falseAction, err := compileExpressionDepth(strings.Join(actions.Right, ""), depth+1)
+	falseAction, err := compileExpression(strings.Join(actions.Right, ""))
 	if err != nil {
-		return nil, err
+		return expr, nil
 	}
 	return ternary{
 		test:      test,
@@ -57,112 +63,60 @@ func compileTernary(tokens []string, depth int) (expr Expression, err error) {
 	}, nil
 }
 
-const maxParseDepth = 1024
-
-func splitTernaryTokens(tokens []string) (s splitted, err error) {
-	depth := 0
-	for index, token := range tokens {
-		switch token {
-		case "?":
-			depth++
-		case ":":
-			if depth == 0 {
-				return splitted{
-					Left:  tokens[:index],
-					Right: tokens[index+1:],
-				}, nil
-			}
-			depth--
-		}
-	}
-	return s, errors.New("':' not found for ternary expression")
-}
-
 var constToken constValStruct
 
 type constValStruct struct{}
 
 func (constValStruct) compile(tokens []string) (expr Expression, err error) {
 	if len(tokens) == 0 {
-		return nil, errors.New("got nothing instead of constant")
+		return expr, errors.New("got nothing instead of constant")
 	}
 	if len(tokens) != 1 {
-		return nil, fmt.Errorf("invalid constant: %s", strings.Join(tokens, ""))
+		return expr, fmt.Errorf("invalid constant: %s", strings.Join(tokens, ""))
 	}
 	i, err := strconv.Atoi(tokens[0])
 	if err != nil {
-		return nil, err
+		return expr, err
 	}
 	return constValue{value: i}, nil
 }
 
-func compileLogicTestDepth(tokens []string, sep string, builder logicTestBuild, depth int) (test test, err error) {
-	if depth > maxParseDepth {
-		return nil, errors.New("expression nesting is too deep")
-	}
+func compileLogicTest(tokens []string, sep string, builder logicTestBuild) (test test, err error) {
 	split, err := splitTokens(tokens, sep)
 	if err != nil {
-		return nil, err
+		return test, err
 	}
-	left, err := compileTestDepth(strings.Join(split.Left, ""), depth+1)
+	left, err := compileTest(strings.Join(split.Left, ""))
 	if err != nil {
-		return nil, err
+		return test, err
 	}
-	right, err := compileTestDepth(strings.Join(split.Right, ""), depth+1)
+	right, err := compileTest(strings.Join(split.Right, ""))
 	if err != nil {
-		return nil, err
+		return test, err
 	}
 	return builder(left, right), nil
 }
 
+var orToken orStruct
+
+type orStruct struct{}
+
+func (orStruct) compile(tokens []string) (test test, err error) {
+	return compileLogicTest(tokens, "||", buildOr)
+}
 func buildOr(left test, right test) test {
 	return or{left: left, right: right}
 }
 
+var andToken andStruct
+
+type andStruct struct{}
+
+func (andStruct) compile(tokens []string) (test test, err error) {
+	return compileLogicTest(tokens, "&&", buildAnd)
+}
 func buildAnd(left test, right test) test {
 	return and{left: left, right: right}
-}
-
-func unwrapSingleGroup(tokens []string) ([]string, error) {
-	for len(tokens) == 1 && strings.HasPrefix(tokens[0], "(") {
-		inner, err := tokenize(tokens[0])
-		if err != nil {
-			return nil, err
-		}
-		if len(inner) == 1 && inner[0] == tokens[0] {
-			break
-		}
-		tokens = inner
-	}
-	return tokens, nil
-}
-
-func isSimpleN(tokens []string) bool {
-	tokens, err := unwrapSingleGroup(tokens)
-	if err != nil || len(tokens) != 1 {
-		return false
-	}
-	return tokens[0] == "n"
-}
-
-func parseLiteralTokens(tokens []string) (uint32, error) {
-	tokens, err := unwrapSingleGroup(tokens)
-	if err != nil {
-		return 0, err
-	}
-	if len(tokens) != 1 {
-		return 0, errors.New("expected a single integer")
-	}
-	return parseUint32(tokens[0])
-}
-
-func containsSimpleN(tokens []string) bool {
-	for _, token := range tokens {
-		if isSimpleN([]string{token}) {
-			return true
-		}
-	}
-	return false
 }
 
 func compileMod(tokens []string) (math math, err error) {
@@ -170,32 +124,32 @@ func compileMod(tokens []string) (math math, err error) {
 	if err != nil {
 		return math, err
 	}
-	if !isSimpleN(split.Left) {
+	if len(split.Left) != 1 || split.Left[0] != "n" {
 		return math, errors.New("modulus operation requires 'n' as left operand")
 	}
-	i, err := parseLiteralTokens(split.Right)
+	if len(split.Right) != 1 {
+		return math, errors.New("modulus operation requires simple integer as right operand")
+	}
+	i, err := parseUint32(split.Right[0])
 	if err != nil {
 		return math, err
 	}
-	if i == 0 {
-		return math, errors.New("modulus operation requires a non-zero integer as right operand")
-	}
-	return mod{value: i}, nil
+	return mod{value: uint32(i)}, nil
 }
 
 func subPipe(modTokens []string, actionTokens []string, builder cmpTestBuilder, flipped bool) (test test, err error) {
 	modifier, err := compileMod(modTokens)
 	if err != nil {
-		return nil, err
+		return test, err
 	}
-	if len(actionTokens) == 0 {
-		return nil, errors.New("can only get modulus of integer")
+	if len(actionTokens) != 1 {
+		return test, errors.New("can only get modulus of integer")
 	}
-	i, err := parseLiteralTokens(actionTokens)
+	i, err := parseUint32(actionTokens[0])
 	if err != nil {
-		return nil, err
+		return test, err
 	}
-	action := builder(i, flipped)
+	action := builder(uint32(i), flipped)
 	return pipe{
 		modifier: modifier,
 		action:   action,
@@ -205,37 +159,30 @@ func subPipe(modTokens []string, actionTokens []string, builder cmpTestBuilder, 
 func compileEquality(tokens []string, sep string, builder cmpTestBuilder) (test test, err error) {
 	split, err := splitTokens(tokens, sep)
 	if err != nil {
-		return nil, err
+		return test, err
 	}
-	left, err := unwrapSingleGroup(split.Left)
-	if err != nil {
-		return nil, err
-	}
-	right, err := unwrapSingleGroup(split.Right)
-	if err != nil {
-		return nil, err
-	}
-	if isSimpleN(left) {
-		i, err := parseLiteralTokens(right)
+	if contains(split.Left, "n") && !contains(split.Left, "%") && len(split.Left) == 1 {
+		i, err := parseUint32(strings.Join(split.Right, ""))
 		if err != nil {
-			return nil, err
+			// Try to compile it as a full expression if it's not a simple integer
+			// but for now we follow the existing pattern of expecting integers here
+			// unless it's a mod operation.
+			return test, err
 		}
 		return builder(i, false), nil
-	}
-	if isSimpleN(right) {
-		i, err := parseLiteralTokens(left)
+	} else if contains(split.Right, "n") && !contains(split.Right, "%") && len(split.Right) == 1 {
+		i, err := parseUint32(strings.Join(split.Left, ""))
 		if err != nil {
-			return nil, err
+			return test, err
 		}
 		return builder(i, true), nil
+	} else if contains(split.Left, "n") && contains(split.Left, "%") {
+		return subPipe(split.Left, split.Right, builder, false)
+	} else if contains(split.Right, "n") && contains(split.Right, "%") {
+		return subPipe(split.Right, split.Left, builder, true)
 	}
-	if containsSimpleN(left) && slices.Contains(left, "%") {
-		return subPipe(left, right, builder, false)
-	}
-	if containsSimpleN(right) && slices.Contains(right, "%") {
-		return subPipe(right, left, builder, true)
-	}
-	return nil, errors.New("equality test must have 'n' as one of the two tests")
+
+	return test, errors.New("equality test must have 'n' as one of the two tests")
 }
 
 var eqToken eqStruct
@@ -310,8 +257,8 @@ type testTokenDef struct {
 }
 
 var precedence = []testTokenDef{
-	{op: "||"},
-	{op: "&&"},
+	{op: "||", token: orToken},
+	{op: "&&", token: andToken},
 	{op: "==", token: eqToken},
 	{op: "!=", token: neqToken},
 	{op: ">=", token: gteToken},
@@ -325,10 +272,20 @@ type splitted struct {
 	Right []string
 }
 
+// Find index of token in list of tokens
+func index(tokens []string, sep string) int {
+	for index, token := range tokens {
+		if token == sep {
+			return index
+		}
+	}
+	return -1
+}
+
 // Split a list of tokens by a token into a splitted struct holding the tokens
 // before and after the token to be split by.
 func splitTokens(tokens []string, sep string) (s splitted, err error) {
-	index := slices.Index(tokens, sep)
+	index := index(tokens, sep)
 	if index == -1 {
 		return s, fmt.Errorf("'%s' not found in ['%s']", sep, strings.Join(tokens, "','"))
 	}
@@ -338,277 +295,161 @@ func splitTokens(tokens []string, sep string) (s splitted, err error) {
 	}, nil
 }
 
-func trimLexicalWhitespace(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
+// Scan a string for parenthesis
+func scan(s string) <-chan match {
+	ch := make(chan match)
+	go func() {
+		depth := 0
+		opener := 0
+		for index, char := range s {
+			switch char {
+			case '(':
+				if depth == 0 {
+					opener = index
+				}
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					ch <- match{
+						openPos:  opener,
+						closePos: index + 1,
+					}
+				}
+			}
+
 		}
-		return r
-	}, s)
+		close(ch)
+	}()
+	return ch
 }
 
-func lexicalToken(s string, index int) (token string, next int, err error) {
-	if index >= len(s) {
-		return "", index, errors.New("unexpected end of expression")
-	}
-
-	switch s[index] {
-	case '?', ':', '%', '(', ')':
-		return s[index : index+1], index + 1, nil
-	case '|':
-		if index+1 >= len(s) || s[index+1] != '|' {
-			return "", index, errors.New("logical OR must use '||'")
-		}
-		return "||", index + 2, nil
-	case '&':
-		if index+1 >= len(s) || s[index+1] != '&' {
-			return "", index, errors.New("logical AND must use '&&'")
-		}
-		return "&&", index + 2, nil
-	case '=':
-		if index+1 >= len(s) || s[index+1] != '=' {
-			return "", index, errors.New("equality must use '=='")
-		}
-		return "==", index + 2, nil
-	case '!':
-		if index+1 >= len(s) || s[index+1] != '=' {
-			return "", index, errors.New("inequality must use '!='")
-		}
-		return "!=", index + 2, nil
-	case '>':
-		if index+1 < len(s) && s[index+1] == '=' {
-			return ">=", index + 2, nil
-		}
-		return ">", index + 1, nil
-	case '<':
-		if index+1 < len(s) && s[index+1] == '=' {
-			return "<=", index + 2, nil
-		}
-		return "<", index + 1, nil
-	case 'n':
-		return "n", index + 1, nil
-	default:
-		if s[index] >= '0' && s[index] <= '9' {
-			next = index + 1
-			for next < len(s) && s[next] >= '0' && s[next] <= '9' {
-				next++
+// Split the string into tokens
+func split(s string) <-chan string {
+	ch := make(chan string)
+	go func() {
+		s = strings.ReplaceAll(s, " ", "")
+		if !strings.Contains(s, "(") {
+			ch <- s
+		} else {
+			last := 0
+			end := len(s)
+			for info := range scan(s) {
+				if last != info.openPos {
+					ch <- s[last:info.openPos]
+				}
+				ch <- s[info.openPos:info.closePos]
+				last = info.closePos
 			}
-			return s[index:next], next, nil
-		}
-		return "", index, fmt.Errorf("invalid character %q in expression", s[index])
-	}
-}
-
-func validateParentheses(s string) error {
-	depth := 0
-	for index := 0; index < len(s); {
-		token, next, err := lexicalToken(s, index)
-		if err != nil {
-			return err
-		}
-		switch token {
-		case "(":
-			depth++
-		case ")":
-			depth--
-			if depth < 0 {
-				return errors.New("unmatched closing parenthesis")
+			if last != end {
+				ch <- s[last:]
 			}
 		}
-		index = next
-	}
-	if depth != 0 {
-		return errors.New("unmatched opening parenthesis")
-	}
-	return nil
-}
-
-func stripRedundantOuterParens(s string) string {
-	if len(s) < 2 || s[0] != '(' {
-		return s
-	}
-
-	leading := 0
-	for leading < len(s) && s[leading] == '(' {
-		leading++
-	}
-
-	openers := make([]int, 0, leading)
-	outer := leading
-	for index := range s {
-		switch s[index] {
-		case '(':
-			openers = append(openers, index)
-		case ')':
-			if len(openers) == 0 {
-				return s
-			}
-			opener := openers[len(openers)-1]
-			openers = openers[:len(openers)-1]
-			if opener < outer && index != len(s)-1-opener {
-				outer = opener
-			}
-		}
-	}
-	if len(openers) != 0 {
-		return s
-	}
-	return s[outer : len(s)-outer]
+		close(ch)
+	}()
+	return ch
 }
 
 // Tokenizes a string into a list of strings, tokens grouped by parenthesis are
 // not split! If the string starts with ( and ends in ), those are stripped.
 func tokenize(s string) ([]string, error) {
-	s = trimLexicalWhitespace(s)
-	if s == "" {
-		return []string{}, nil
-	}
-	if err := validateParentheses(s); err != nil {
-		return nil, err
-	}
-	s = stripRedundantOuterParens(s)
-	if s == "" {
-		return []string{}, nil
-	}
+	/*
+		TODO: Properly detect if the string starts with a ( and ends with a )
+		and that those two form a matching pair.
 
+		Eg: (foo) -> true; (foo)(bar) -> false;
+	*/
+	if len(s) == 0 {
+		return []string{}, nil
+	}
+	if s[0] == '(' && s[len(s)-1] == ')' {
+		s = s[1 : len(s)-1]
+	}
 	ret := []string{}
-	for index := 0; index < len(s); {
-		if s[index] == '(' {
-			start := index
-			depth := 0
-			groupEnd := false
-			for index < len(s) {
-				switch s[index] {
-				case '(':
-					depth++
-				case ')':
-					depth--
-					if depth == 0 {
-						index++
-						ret = append(ret, s[start:index])
-						groupEnd = true
-					}
+	for chunk := range split(s) {
+		if len(chunk) != 0 {
+			if chunk[0] == '(' && chunk[len(chunk)-1] == ')' {
+				ret = append(ret, chunk)
+			} else {
+				// Verify all characters in chunk are matched by our pattern
+				matches := pat.FindAllStringSubmatch(chunk, -1)
+				matchedLen := 0
+				for _, token := range matches {
+					ret = append(ret, token[0])
+					matchedLen += len(token[0])
 				}
-				if groupEnd {
-					break
+				if matchedLen != len(chunk) {
+					return nil, fmt.Errorf("invalid character in expression chunk: %s", chunk)
 				}
-				index++
 			}
-			if depth != 0 {
-				return nil, errors.New("unmatched opening parenthesis")
-			}
-			continue
+		} else {
+			fmt.Printf("Empty chunk in string '%s'\n", s)
 		}
-		token, next, err := lexicalToken(s, index)
-		if err != nil {
-			return nil, err
-		}
-		if token == ")" {
-			return nil, errors.New("unmatched closing parenthesis")
-		}
-		ret = append(ret, token)
-		index = next
 	}
 	return ret, nil
 }
 
 // Compile a string containing a plural form expression to a Expression object.
 func Compile(s string) (expr Expression, err error) {
-	s = trimLexicalWhitespace(s)
-	if s == "" {
-		return nil, errors.New("empty expression")
+	if s == "0" {
+		return constValue{value: 0}, nil
 	}
-	return compileExpressionDepth(s, 0)
+	if !strings.Contains(s, "?") {
+		s += "?1:0"
+	}
+	return compileExpression(s)
 }
 
-// Compiles an expression (ternary, numeric leaf, or test).
-func compileExpressionDepth(s string, depth int) (expr Expression, err error) {
-	if depth > maxParseDepth {
-		return nil, errors.New("expression nesting is too deep")
+// Check if a token is in a slice of strings
+func contains(haystack []string, needle string) bool {
+	for _, s := range haystack {
+		if s == needle {
+			return true
+		}
 	}
+	return false
+}
+
+// Compiles an expression (ternary or constant)
+func compileExpression(s string) (expr Expression, err error) {
 	tokens, err := tokenize(s)
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(tokens, "?") {
-		return compileTernary(tokens, depth)
-	}
-	for _, tokenDef := range precedence {
-		if !slices.Contains(tokens, tokenDef.op) {
-			continue
-		}
-		condition, err := compileTestDepth(s, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		return testValue{condition: condition}, nil
-	}
-	if isSimpleN(tokens) {
-		return variableValue{}, nil
-	}
-	if slices.Contains(tokens, "%") {
-		modifier, err := compileMod(tokens)
-		if err != nil {
-			return nil, err
-		}
-		return mathValue{value: modifier}, nil
+	if contains(tokens, "?") {
+		return ternaryToken.compile(tokens)
 	}
 	return constToken.compile(tokens)
 }
 
 // Compiles a test (comparison)
-func compileTestDepth(s string, depth int) (test test, err error) {
-	if depth > maxParseDepth {
-		return nil, errors.New("expression nesting is too deep")
-	}
+func compileTest(s string) (test test, err error) {
 	tokens, err := tokenize(s)
 	if err != nil {
 		return nil, err
 	}
 	for _, tokenDef := range precedence {
-		if !slices.Contains(tokens, tokenDef.op) {
-			continue
-		}
-		switch tokenDef.op {
-		case "||":
-			return compileLogicTestDepth(tokens, "||", buildOr, depth)
-		case "&&":
-			return compileLogicTestDepth(tokens, "&&", buildAnd, depth)
-		default:
+		if contains(tokens, tokenDef.op) {
 			return tokenDef.token.compile(tokens)
 		}
 	}
-	if slices.Contains(tokens, "%") {
+	if contains(tokens, "%") {
 		m, err := compileMod(tokens)
 		if err != nil {
 			return nil, err
 		}
 		return pipe{
 			modifier: m,
-			action:   notequal{value: 0},
+			action:   equal{value: 0}, // default to testing for 0
 		}, nil
 	}
-	if len(tokens) == 1 && strings.HasPrefix(tokens[0], "(") {
-		inner, err := tokenize(tokens[0])
-		if err != nil {
-			return nil, err
-		}
-		if len(inner) == 1 && inner[0] == tokens[0] {
-			return nil, errors.New("cannot compile parenthesized test")
-		}
-		return compileTestDepth(tokens[0], depth+1)
-	}
 	if len(tokens) == 1 && tokens[0] == "n" {
-		return notequal{value: 0}, nil
+		return equal{value: 1}, nil
 	}
-	if value, err := parseLiteralTokens(tokens); err == nil {
-		return literalTest{value: value}, nil
-	}
-	return nil, errors.New("cannot compile")
+	return test, errors.New("cannot compile")
 }
 
 func parseUint32(s string) (ui uint32, err error) {
-	s = trimLexicalWhitespace(s)
 	i, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
 		return ui, err
