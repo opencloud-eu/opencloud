@@ -189,6 +189,16 @@ func Server(identityBackend identity.Backend, eduBackend identity.EducationBacke
 		return http.Service{}, fmt.Errorf("could not initialize graph service: %w", err)
 	}
 
+	if eventsStream != nil && !options.Config.Events.DisabledConsumer {
+		if g, ok := handle.(svc.Graph); ok {
+			go func() {
+				if err := g.ConsumeBundleEvents(options.Context, eventsStream); err != nil {
+					options.Logger.Error().Err(err).Msg("could not consume bundle events")
+				}
+			}()
+		}
+	}
+
 	if err := micro.RegisterHandler(service.Server(), handle); err != nil {
 		return http.Service{}, fmt.Errorf("could not register graph service handler: %w", err)
 	}

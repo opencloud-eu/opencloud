@@ -76,6 +76,7 @@ func OpenSearchHitToMatch(hit opensearchgoAPI.SearchHit) (*searchMessage.Match, 
 			Video:       mapping.ToProto[searchMessage.Video](resource.Video),
 			MotionPhoto: mapping.ToProto[searchMessage.MotionPhoto](resource.MotionPhoto),
 			LivePhoto:   mapping.ToProto[searchMessage.LivePhoto](resource.LivePhoto),
+			Bundle:      mapping.ToProto[searchMessage.Bundle](resource.Bundle),
 		},
 	}
 

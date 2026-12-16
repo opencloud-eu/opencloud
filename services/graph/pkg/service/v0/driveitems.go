@@ -558,6 +558,7 @@ func (g BaseGraphService) cs3ResourceToDriveItem(res *storageprovider.ResourceIn
 		if t := metadata["tags"]; t != "" {
 			driveItem.LibreGraphTags = tags.New(t).AsSlice()
 		}
+		applyBundleFacet(driveItem, res)
 	}
 
 	driveItem.LockInfo = lockToFacet(res.GetLock())

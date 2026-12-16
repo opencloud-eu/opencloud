@@ -45,6 +45,30 @@ var _ = Describe("Basic", func() {
 			Expect(doc.MimeType).To(Equal(ri.MimeType))
 		})
 
+		It("takes the name and the bundle facet of a bundle from its metadata", func() {
+			ri := &storageProvider.ResourceInfo{
+				Name: "6f1c.json",
+				ArbitraryMetadata: &storageProvider.ArbitraryMetadata{Metadata: map[string]string{
+					content.BundleNameKey:       "Road Trip",
+					content.BundleTypeKey:       "playlist",
+					content.BundleChildCountKey: "2",
+				}},
+			}
+
+			doc, err := basic.Extract(ctx, ri)
+
+			Expect(err).To(BeNil())
+			Expect(doc.Name).To(Equal("Road Trip"))
+			Expect(doc.Bundle).To(Equal(&content.Bundle{Type: "playlist", ChildCount: conversions.ToPointer(int32(2))}))
+		})
+
+		It("adds no bundle facet to other files", func() {
+			doc, err := basic.Extract(ctx, &storageProvider.ResourceInfo{Name: "song.mp3"})
+
+			Expect(err).To(BeNil())
+			Expect(doc.Bundle).To(BeNil())
+		})
+
 		It("adds tags", func() {
 			for _, data := range []struct {
 				tags   string

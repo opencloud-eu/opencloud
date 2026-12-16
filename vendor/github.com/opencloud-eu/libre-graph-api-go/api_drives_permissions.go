@@ -46,6 +46,8 @@ CreateLink Create a sharing link for a DriveItem
 
 You can use the createLink action to share a driveItem via a sharing link.
 
+Sharing links cannot be created for bundles. MS Graph allows them.
+
 The response will be a permission object with the link facet containing the created link details.
 
 ## Link types

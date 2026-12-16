@@ -37,6 +37,7 @@ type Permission struct {
 	// Use this to create a permission with custom actions.
 	LibreGraphPermissionsActions []string `json:"@libre.graph.permissions.actions,omitempty"`
 	Invitation *SharingInvitation `json:"invitation,omitempty"`
+	InheritedFrom *ItemReference `json:"inheritedFrom,omitempty"`
 }
 
 // NewPermission instantiates a new Permission object
@@ -399,6 +400,38 @@ func (o *Permission) SetInvitation(v SharingInvitation) {
 	o.Invitation = &v
 }
 
+// GetInheritedFrom returns the InheritedFrom field value if set, zero value otherwise.
+func (o *Permission) GetInheritedFrom() ItemReference {
+	if o == nil || IsNil(o.InheritedFrom) {
+		var ret ItemReference
+		return ret
+	}
+	return *o.InheritedFrom
+}
+
+// GetInheritedFromOk returns a tuple with the InheritedFrom field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *Permission) GetInheritedFromOk() (*ItemReference, bool) {
+	if o == nil || IsNil(o.InheritedFrom) {
+		return nil, false
+	}
+	return o.InheritedFrom, true
+}
+
+// HasInheritedFrom returns a boolean if a field has been set.
+func (o *Permission) HasInheritedFrom() bool {
+	if o != nil && !IsNil(o.InheritedFrom) {
+		return true
+	}
+
+	return false
+}
+
+// SetInheritedFrom gets a reference to the given ItemReference and assigns it to the InheritedFrom field.
+func (o *Permission) SetInheritedFrom(v ItemReference) {
+	o.InheritedFrom = &v
+}
+
 func (o Permission) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -438,6 +471,9 @@ func (o Permission) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Invitation) {
 		toSerialize["invitation"] = o.Invitation
+	}
+	if !IsNil(o.InheritedFrom) {
+		toSerialize["inheritedFrom"] = o.InheritedFrom
 	}
 	return toSerialize, nil
 }

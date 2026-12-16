@@ -239,6 +239,16 @@ func searchEntityToDriveItem(e *searchmsg.Entity, uid string) *libregraph.DriveI
 	if tags := e.GetTags(); len(tags) > 0 {
 		di.LibreGraphTags = tags
 	}
+	if b := e.GetBundle(); b != nil {
+		di.File = nil
+		di.Bundle = &libregraph.Bundle{LibreGraphType: libregraph.PtrString(b.GetType())}
+		if b.ChildCount != nil {
+			di.Bundle.ChildCount = libregraph.PtrInt32(b.GetChildCount())
+		}
+		if di.ParentReference != nil {
+			di.ParentReference = &libregraph.ItemReference{DriveId: di.ParentReference.DriveId}
+		}
+	}
 	if av := e.GetPermissionsActionsAllowedValues(); len(av) > 0 {
 		di.LibreGraphPermissionsActionsAllowedValues = av
 	}

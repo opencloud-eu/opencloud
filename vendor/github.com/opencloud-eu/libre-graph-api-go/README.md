@@ -83,6 +83,7 @@ Class | Method | HTTP request | Description
 *DriveItemApi* | [**GetDriveItemVersion**](docs/DriveItemApi.md#getdriveitemversion) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id} | Get a version of a DriveItem
 *DriveItemApi* | [**GetDriveItemVersionContent**](docs/DriveItemApi.md#getdriveitemversioncontent) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id}/content | Download the content of a DriveItem version
 *DriveItemApi* | [**ListDriveItemVersions**](docs/DriveItemApi.md#listdriveitemversions) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions | List versions of a DriveItem
+*DriveItemApi* | [**PermanentDeleteDriveItem**](docs/DriveItemApi.md#permanentdeletedriveitem) | **Post** /v1beta1/drives/{drive-id}/items/{item-id}/permanentDelete | Permanently delete a DriveItem
 *DriveItemApi* | [**RestoreDriveItemVersion**](docs/DriveItemApi.md#restoredriveitemversion) | **Post** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id}/restoreVersion | Restore a version of a DriveItem
 *DriveItemApi* | [**UpdateDriveItem**](docs/DriveItemApi.md#updatedriveitem) | **Patch** /v1beta1/drives/{drive-id}/items/{item-id} | Update a DriveItem.
 *DrivesApi* | [**CreateDrive**](docs/DrivesApi.md#createdrive) | **Post** /v1.0/drives | Create a new drive of a specific type
@@ -93,6 +94,11 @@ Class | Method | HTTP request | Description
 *DrivesApi* | [**GetDriveBeta**](docs/DrivesApi.md#getdrivebeta) | **Get** /v1beta1/drives/{drive-id} | Alias for &#39;/v1.0/drives/{drive-id}&#39;, but the drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
 *DrivesApi* | [**UpdateDrive**](docs/DrivesApi.md#updatedrive) | **Patch** /v1.0/drives/{drive-id} | Update the drive
 *DrivesApi* | [**UpdateDriveBeta**](docs/DrivesApi.md#updatedrivebeta) | **Patch** /v1beta1/drives/{drive-id} | Alias for updating a drive with &#39;/v1.0/drives/{drive-id}&#39;, but the updated drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
+*DrivesBundlesApi* | [**AddBundleChild**](docs/DrivesBundlesApi.md#addbundlechild) | **Post** /v1beta1/drives/{drive-id}/bundles/{bundle-id}/children | Add an item to a bundle
+*DrivesBundlesApi* | [**CreateBundle**](docs/DrivesBundlesApi.md#createbundle) | **Post** /v1beta1/drives/{drive-id}/bundles | Create a bundle
+*DrivesBundlesApi* | [**GetBundle**](docs/DrivesBundlesApi.md#getbundle) | **Get** /v1beta1/drives/{drive-id}/bundles/{bundle-id} | Get a bundle
+*DrivesBundlesApi* | [**ListBundles**](docs/DrivesBundlesApi.md#listbundles) | **Get** /v1beta1/drives/{drive-id}/bundles | List the bundles of a drive
+*DrivesBundlesApi* | [**RemoveBundleChild**](docs/DrivesBundlesApi.md#removebundlechild) | **Delete** /v1beta1/drives/{drive-id}/bundles/{bundle-id}/children/{item-id} | Remove an item from a bundle
 *DrivesGetDrivesApi* | [**ListAllDrives**](docs/DrivesGetDrivesApi.md#listalldrives) | **Get** /v1.0/drives | Get all available drives
 *DrivesGetDrivesApi* | [**ListAllDrivesBeta**](docs/DrivesGetDrivesApi.md#listalldrivesbeta) | **Get** /v1beta1/drives | Alias for &#39;/v1.0/drives&#39;, the difference is that grantedtoV2 is used and roles contain unified roles instead of cs3 roles
 *DrivesPermissionsApi* | [**CreateLink**](docs/DrivesPermissionsApi.md#createlink) | **Post** /v1beta1/drives/{drive-id}/items/{item-id}/createLink | Create a sharing link for a DriveItem
@@ -203,6 +209,7 @@ Class | Method | HTTP request | Description
  - [Audio](docs/Audio.md)
  - [BucketAggregationRange](docs/BucketAggregationRange.md)
  - [BucketDefinition](docs/BucketDefinition.md)
+ - [Bundle](docs/Bundle.md)
  - [ClassMemberReference](docs/ClassMemberReference.md)
  - [ClassReference](docs/ClassReference.md)
  - [ClassTeacherReference](docs/ClassTeacherReference.md)
@@ -210,6 +217,7 @@ Class | Method | HTTP request | Description
  - [CollectionOfAppRoleAssignments](docs/CollectionOfAppRoleAssignments.md)
  - [CollectionOfApplications](docs/CollectionOfApplications.md)
  - [CollectionOfClass](docs/CollectionOfClass.md)
+ - [CollectionOfDriveItem](docs/CollectionOfDriveItem.md)
  - [CollectionOfDriveItemVersions](docs/CollectionOfDriveItemVersions.md)
  - [CollectionOfDriveItems](docs/CollectionOfDriveItems.md)
  - [CollectionOfDriveItems1](docs/CollectionOfDriveItems1.md)

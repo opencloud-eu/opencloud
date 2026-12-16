@@ -365,6 +365,18 @@
       ],
       "default": "BUCKET_SORT_BY_UNSPECIFIED"
     },
+    "v0Bundle": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "childCount": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
     "v0Entity": {
       "type": "object",
       "properties": {
@@ -452,6 +464,9 @@
             "type": "string"
           },
           "description": "The effective permission actions of the caller, projected from the space\nroot permission set at query time (the same source as `permissions`), for\nthe driveItem `@libre.graph.permissions.actions.allowedValues` facet."
+        },
+        "bundle": {
+          "$ref": "#/definitions/v0Bundle"
         }
       }
     },

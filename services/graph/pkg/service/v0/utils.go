@@ -380,6 +380,8 @@ func cs3ReceivedSharesToDriveItems(ctx context.Context,
 					remoteItem.File = file
 					driveItem.File = file
 				}
+				applyRemoteBundleFacet(remoteItem, shareStat.GetInfo())
+				applyBundleFacet(driveItem, shareStat.GetInfo())
 			}
 
 			ch <- *driveItem

@@ -66,6 +66,7 @@ type Spaces struct {
 	StorageUsersAddress             string `yaml:"storage_users_address" env:"GRAPH_SPACES_STORAGE_USERS_ADDRESS" desc:"The address of the storage-users service." introductionVersion:"1.0.0"`
 	DefaultLanguage                 string `yaml:"default_language" env:"OC_DEFAULT_LANGUAGE" desc:"The default language used by services and the WebUI. If not defined, English will be used as default. See the documentation for more details." introductionVersion:"1.0.0"`
 	TranslationPath                 string `yaml:"translation_path" env:"OC_TRANSLATION_PATH;GRAPH_TRANSLATION_PATH" desc:"(optional) Set this to a path with custom translations to overwrite the builtin translations. Note that file and folder naming rules apply, see the documentation for more details." introductionVersion:"1.0.0"`
+	Insecure                        bool   `yaml:"insecure" env:"OC_INSECURE;GRAPH_SPACES_INSECURE" desc:"Skip TLS verification when transferring bundle content to and from the storage." introductionVersion:"%%NEXT%%"`
 }
 
 type LDAPMetrics struct {

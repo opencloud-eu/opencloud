@@ -306,7 +306,8 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	if pinnedShare != nil {
 		spaces = grantSpacesOf(spaces, mounted, pinnedShare)
 	}
-	shares, err := s.resolveShares(ctx, spaces, mounted, pinnedShare)
+	visibleShares := s.visibleSharesWithoutMountpoint(ctx, spaces, mounted)
+	shares, err := s.resolveShares(ctx, spaces, mounted, pinnedShare, visibleShares)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +505,7 @@ func getPath(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *pr
 
 // resolveShare answers errSkipSpace for a grant space that cannot be searched.
 // The hits of a folder with several mountpoints are answered in the pinned one.
-func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace, mounts mountpoints, pinned *provider.ResourceId) (sh *share, err error) {
+func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace, mounts mountpoints, pinned *provider.ResourceId, visibleShares map[string]bool) (sh *share, err error) {
 	// the callers run in an errgroup, which does not recover, one failing share must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
@@ -513,13 +514,11 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 		}
 	}()
 
-	if len(mounts) == 0 {
+	// shared bundles are left out of the share jail and have no mountpoint
+	bundle := len(mounts) == 0 && visibleShares[storagespace.FormatResourceID(space.GetRoot())] && s.isBundle(ctx, space.GetRoot())
+	if len(mounts) == 0 && !bundle {
 		s.logger.Warn().Interface("space", space).Msg("could not find mountpoint space for grant space")
 		return nil, errSkipSpace
-	}
-	mountpoint := mounts[len(mounts)-1]
-	if mounts.contain(pinned) {
-		mountpoint = pinned
 	}
 
 	gatewayClient, err := s.gatewaySelector.Next()
@@ -536,6 +535,14 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 	if err != nil {
 		s.logger.Error().Err(err).Str("space", space.GetId().GetOpaqueId()).Msg("failed to get path for grant space root")
 		return nil, errSkipSpace
+	}
+	if bundle {
+		return &share{path: utils.MakeRelativePath(root)}, nil
+	}
+
+	mountpoint := mounts[len(mounts)-1]
+	if mounts.contain(pinned) {
+		mountpoint = pinned
 	}
 	rs, err := gatewayClient.GetReceivedShare(ctx, &collaborationv1beta1.GetReceivedShareRequest{
 		Ref: &collaborationv1beta1.ShareReference{
@@ -559,7 +566,7 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 }
 
 // The shares come by the ID of their grant space.
-func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageSpace, mounted map[string]mountpoints, pinned *provider.ResourceId) (map[string]*share, error) {
+func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageSpace, mounted map[string]mountpoints, pinned *provider.ResourceId, visibleShares map[string]bool) (map[string]*share, error) {
 	var grants []*provider.StorageSpace
 	for _, space := range spaces {
 		if space.GetSpaceType() == _spaceTypeGrant {
@@ -572,7 +579,7 @@ func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageS
 	errg.SetLimit(_spaceWorkers)
 	for i, space := range grants {
 		errg.Go(func() error {
-			sh, err := s.resolveShare(ctx, space, mounted[space.GetId().GetOpaqueId()], pinned)
+			sh, err := s.resolveShare(ctx, space, mounted[space.GetId().GetOpaqueId()], pinned, visibleShares)
 			if err != nil && err != errSkipSpace {
 				return err
 			}
@@ -862,6 +869,7 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	if err != nil {
 		return err
 	}
+	s.indexBundles(session.Ctx(), &rootID, batch)
 	err = unreachable.err()
 	if err != nil {
 		return err
@@ -869,6 +877,88 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	success = true
 
 	return nil
+}
+
+// bundlesFolder must match _bundlesFolder in services/graph/pkg/service/v0/bundles.go.
+const bundlesFolder = ".bundles"
+
+// visibleSharesWithoutMountpoint returns the resources of the grant spaces without a mountpoint that the user
+// accepted and did not hide. Shared bundles are such spaces, they are left out of the share jail.
+func (s *Service) visibleSharesWithoutMountpoint(ctx context.Context, spaces []*provider.StorageSpace, mounted map[string]mountpoints) map[string]bool {
+	if !slices.ContainsFunc(spaces, func(space *provider.StorageSpace) bool {
+		return space.GetSpaceType() == _spaceTypeGrant && len(mounted[space.GetId().GetOpaqueId()]) == 0
+	}) {
+		return nil
+	}
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return nil
+	}
+	res, err := gatewayClient.ListReceivedShares(ctx, &collaborationv1beta1.ListReceivedSharesRequest{
+		Filters: []*collaborationv1beta1.Filter{{
+			Type: collaborationv1beta1.Filter_TYPE_STATE,
+			Term: &collaborationv1beta1.Filter_State{State: collaborationv1beta1.ShareState_SHARE_STATE_ACCEPTED},
+		}},
+	})
+	if err != nil || res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+		s.logger.Error().Err(err).Interface("status", res.GetStatus()).Msg("could not list the received shares")
+		return nil
+	}
+	visible := map[string]bool{}
+	for _, rs := range res.GetShares() {
+		if !rs.GetHidden() {
+			visible[storagespace.FormatResourceID(rs.GetShare().GetResourceId())] = true
+		}
+	}
+	return visible
+}
+
+func (s *Service) isBundle(ctx context.Context, id *provider.ResourceId) bool {
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return false
+	}
+	res, err := gatewayClient.Stat(ctx, &provider.StatRequest{
+		Ref:                   &provider.Reference{ResourceId: id},
+		ArbitraryMetadataKeys: []string{content.BundleNameKey},
+	})
+	return err == nil && res.GetStatus().GetCode() == rpc.Code_CODE_OK && content.IsBundle(res.GetInfo())
+}
+
+// indexBundles indexes the bundles of a space. The walk does not reach them, they live in a hidden container.
+func (s *Service) indexBundles(ctx context.Context, rootID *provider.ResourceId, batch BatchOperator) {
+	ctx = revactx.ContextSetHiddenAccess(ctx)
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		s.logger.Error().Err(err).Msg("could not get gateway client")
+		return
+	}
+	res, err := gatewayClient.ListContainer(ctx, &provider.ListContainerRequest{
+		Ref:                   &provider.Reference{ResourceId: rootID, Path: "./" + bundlesFolder},
+		ArbitraryMetadataKeys: []string{content.BundleNameKey, content.BundleTypeKey, content.BundleChildCountKey},
+	})
+	if err != nil || res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+		return
+	}
+	for _, info := range res.GetInfos() {
+		if content.IsBundle(info) && !s.isBundleIndexed(ctx, info) {
+			s.doUpsertItem(ctx, &provider.Reference{ResourceId: info.GetId()}, batch, nil)
+		}
+	}
+}
+
+// isBundleIndexed compares the metadata too: a bundle gets a new mtime before its new metadata is set.
+func (s *Service) isBundleIndexed(ctx context.Context, info *provider.ResourceInfo) bool {
+	if !s.isIndexed(ctx, info) {
+		return false
+	}
+	r, err := s.engine.Get(ctx, storagespace.FormatResourceID(info.GetId()))
+	if err != nil {
+		return false
+	}
+	want := content.Document{}
+	content.AddBundle(&want, info)
+	return r.Name == want.Name && reflect.DeepEqual(r.Bundle, want.Bundle)
 }
 
 // TrashItem marks the item as deleted.

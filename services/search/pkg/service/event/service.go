@@ -3,6 +3,8 @@ package event
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +73,7 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 			events.SpaceEnabled{},
 			events.LabelAdded{},
 			events.LabelRemoved{},
+			events.ArbitraryMetadataChanged{},
 		},
 		numConsumers: numConsumers,
 	}
@@ -155,6 +158,10 @@ func (s Service) Close() {
 	if s.stopped.CompareAndSwap(false, true) {
 		close(s.stopCh)
 	}
+}
+
+func isBundleKey(key string) bool {
+	return strings.HasPrefix(key, "oc.bundle.")
 }
 
 func getSpaceID(ref *provider.Reference) *provider.StorageSpaceId {
@@ -267,6 +274,10 @@ func (s Service) processEvent(e raw.Event) error {
 		s.index.UpdateMetadata(ev.Ref)
 	case events.LabelRemoved:
 		s.index.UpdateMetadata(ev.Ref)
+	case events.ArbitraryMetadataChanged:
+		if slices.ContainsFunc(ev.ChangedKeys, isBundleKey) {
+			debounce(getSpaceID(ev.Ref), false)
+		}
 	default:
 		s.log.Error().Interface("event", e).Msg("unhandled event type, acknowledged without indexing")
 	}

@@ -114,6 +114,12 @@ message Entity {
 	// root permission set at query time (the same source as `permissions`), for
 	// the driveItem `@libre.graph.permissions.actions.allowedValues` facet.
 	repeated string permissionsActionsAllowedValues = 24;
+	Bundle bundle = 25;
+}
+
+message Bundle {
+	string type = 1;
+	optional int32 childCount = 2;
 }
 
 message Match {
