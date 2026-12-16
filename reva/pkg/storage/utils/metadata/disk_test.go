@@ -41,6 +41,24 @@ var _ = Describe("Disk", func() {
 			_, ok := err.(errtypes.AlreadyExists)
 			Expect(ok).To(BeTrue())
 		})
+
+		It("changes the etag on every write, also of the same content within the same clock tick", func() {
+			// the clock of the file system only moves every few milliseconds, so most of these writes get the same mtime
+			etags := map[string]bool{}
+			var previous string
+			for i := range 100 {
+				res, err := storage.Upload(ctx, metadata.UploadRequest{Path: "f", Content: []byte("same"), IfMatchEtag: previous})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(etags).ToNot(HaveKey(res.Etag), "write %d got the etag of an earlier one", i)
+				etags[res.Etag] = true
+				if previous != "" {
+					// a writer that still holds the etag of the previous content is rejected
+					_, err = storage.Upload(ctx, metadata.UploadRequest{Path: "f", Content: []byte("other"), IfMatchEtag: previous})
+					Expect(err).To(BeAssignableToTypeOf(errtypes.PreconditionFailed("")), "write %d", i)
+				}
+				previous = res.Etag
+			}
+		})
 	})
 
 	Describe("Download", func() {

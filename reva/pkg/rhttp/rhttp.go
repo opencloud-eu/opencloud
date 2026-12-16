@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -69,10 +70,13 @@ func New(m interface{}, l zerolog.Logger, tp trace.TracerProvider) (*Server, err
 
 // Server contains the server info.
 type Server struct {
-	httpServer     *http.Server
-	conf           *config
-	listener       net.Listener
-	svcs           map[string]global.Service // map key is svc Prefix
+	httpServer *http.Server
+	conf       *config
+	listener   net.Listener
+	svcs       map[string]global.Service // map key is svc Prefix
+	// svcsMu guards the swap of svcs in closeServices: Stop and GracefulStop may run at the same time, e.g. when a
+	// graceful stop takes too long
+	svcsMu         sync.Mutex
 	unprotected    []string
 	handlers       map[string]http.Handler
 	middlewares    []*middlewareTriple
@@ -100,19 +104,16 @@ func (c *config) init() {
 	}
 }
 
-// Start starts the server
+// Start starts the server. It closes ln when it returns, also when it fails before serving.
 func (s *Server) Start(ln net.Listener) error {
-	if err := s.registerServices(); err != nil {
-		return err
-	}
-
-	if err := s.registerMiddlewares(); err != nil {
-		return err
-	}
-
-	handler, err := s.getHandler()
+	handler, err := s.prepare()
 	if err != nil {
-		return errors.Wrap(err, "rhttp: error creating http handler")
+		// Serve closes the listener when it returns. Close it here as well, so that a restart of the server can
+		// listen on the same address again, and close the services that were created before the error.
+		// https://github.com/opencloud-eu/reva/issues/1173
+		_ = ln.Close()
+		s.closeServices()
+		return err
 	}
 
 	s.httpServer.Handler = handler
@@ -128,6 +129,9 @@ func (s *Server) Start(ln net.Listener) error {
 	if err == nil || err == http.ErrServerClosed {
 		return nil
 	}
+	// ServeTLS returns without closing the listener when it can't load the certificate. Closing it a second time
+	// after Serve closed it does no harm.
+	_ = ln.Close()
 	return err
 }
 
@@ -144,13 +148,36 @@ func (s *Server) Stop() error {
 // What do we do in case a service cannot be properly closed? Now we just log the error.
 // TODO(labkode): the close should be given a deadline using context.Context.
 func (s *Server) closeServices() {
-	for _, svc := range s.svcs {
+	// forget the services before closing them, so that a Stop at the same time or later doesn't close them again
+	s.svcsMu.Lock()
+	svcs := s.svcs
+	s.svcs = map[string]global.Service{}
+	s.svcsMu.Unlock()
+
+	for _, svc := range svcs {
 		if err := svc.Close(); err != nil {
 			s.log.Error().Err(err).Msgf("error closing service %q", svc.Prefix())
 		} else {
 			s.log.Info().Msgf("service %q correctly closed", svc.Prefix())
 		}
 	}
+}
+
+// prepare creates the services and the middlewares, and returns the handler that serves them.
+func (s *Server) prepare() (http.Handler, error) {
+	if err := s.registerServices(); err != nil {
+		return nil, err
+	}
+
+	if err := s.registerMiddlewares(); err != nil {
+		return nil, err
+	}
+
+	handler, err := s.getHandler()
+	if err != nil {
+		return nil, errors.Wrap(err, "rhttp: error creating http handler")
+	}
+	return handler, nil
 }
 
 // Network return the network type.
