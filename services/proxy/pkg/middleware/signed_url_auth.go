@@ -16,6 +16,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/signedurl"
 	microstore "go-micro.dev/v4/store"
 	"golang.org/x/crypto/pbkdf2"
@@ -256,7 +257,7 @@ func (m SignedURLAuthenticator) authenticate(r *http.Request) AuthenticationResu
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url_jwt").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Str("method", r.Method).
 			Msg("Request method not allowed for signed urls")
 		return Failed()
@@ -272,8 +273,8 @@ func (m SignedURLAuthenticator) authenticate(r *http.Request) AuthenticationResu
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url_jwt").
-			Str("path", r.URL.Path).
-			Str("url", u).
+			Str("path", logsafe.Path(r.URL.Path)).
+			Str("url", logsafe.URL(u)).
 			Msg("Could not verify JWT signature")
 		return FailedWithErr(err)
 	}
@@ -282,7 +283,7 @@ func (m SignedURLAuthenticator) authenticate(r *http.Request) AuthenticationResu
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url_jwt").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("Could not get user by claim")
 		return FailedWithErr(err)
 	}
@@ -291,7 +292,7 @@ func (m SignedURLAuthenticator) authenticate(r *http.Request) AuthenticationResu
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("Could not get user by claim")
 		return FailedWithErr(err)
 	}
@@ -299,7 +300,7 @@ func (m SignedURLAuthenticator) authenticate(r *http.Request) AuthenticationResu
 	r = r.WithContext(ctx)
 	m.Logger.Debug().
 		Str("authenticator", "signed_url").
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("successfully authenticated request")
 	return Succeeded(r)
 }
@@ -312,7 +313,7 @@ func (m SignedURLAuthenticator) authenticateLegacy(r *http.Request) Authenticati
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("Could not get user by claim")
 		return FailedWithErr(err)
 	}
@@ -322,7 +323,7 @@ func (m SignedURLAuthenticator) authenticateLegacy(r *http.Request) Authenticati
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("Could not get user by claim")
 		return FailedWithErr(err)
 	}
@@ -338,14 +339,14 @@ func (m SignedURLAuthenticator) authenticateLegacy(r *http.Request) Authenticati
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "signed_url").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("Could not validate the signed URL")
 		return FailedWithErr(err)
 	}
 
 	m.Logger.Debug().
 		Str("authenticator", "signed_url").
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("successfully authenticated request")
 	return Succeeded(r)
 }

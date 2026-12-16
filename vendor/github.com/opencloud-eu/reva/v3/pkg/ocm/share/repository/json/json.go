@@ -320,7 +320,7 @@ func (m *mgr) getByToken(ctx context.Context, token string) (*ocm.Share, error) 
 			return share, nil
 		}
 	}
-	return nil, errtypes.NotFound(token)
+	return nil, errtypes.NotFound("share with the given token not found")
 }
 
 func (m *mgr) getByID(ctx context.Context, id *ocm.ShareId) (*ocm.Share, error) {

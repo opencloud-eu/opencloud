@@ -8,6 +8,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/checks"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -35,7 +36,7 @@ func AccessLog(logger log.Logger) func(http.Handler) http.Handler {
 				Str("method", r.Method).
 				Str("wopi-action", r.Header.Get("X-WOPI-Override")).
 				Int("status", wrap.Status()).
-				Str("path", r.URL.Path).
+				Str("path", logsafe.Path(r.URL.Path)).
 				Dur("duration", time.Since(start)).
 				Int("bytes", wrap.BytesWritten()).
 				Msg("access-log")

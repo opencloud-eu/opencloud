@@ -6,6 +6,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 )
 
 // BasicAuthenticator is the authenticator responsible for HTTP Basic authentication.
@@ -35,7 +36,7 @@ func (m BasicAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		m.Logger.Error().
 			Err(err).
 			Str("authenticator", "basic").
-			Str("path", r.URL.Path).
+			Str("path", logsafe.Path(r.URL.Path)).
 			Msg("failed to authenticate request")
 		return FailedWithErr(err)
 	}
@@ -56,7 +57,7 @@ func (m BasicAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 	}
 	m.Logger.Debug().
 		Str("authenticator", "basic").
-		Str("path", r.URL.Path).
+		Str("path", logsafe.Path(r.URL.Path)).
 		Msg("successfully authenticated request")
 	return Succeeded(r.WithContext(oidc.NewContext(r.Context(), claims)))
 }

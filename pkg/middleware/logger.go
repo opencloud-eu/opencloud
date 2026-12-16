@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 )
 
 // Logger is a middleware to log http requests. It uses debug level logging and should be used by all services save the proxy (which uses info level logging).
@@ -21,7 +22,7 @@ func Logger(logger log.Logger) func(http.Handler) http.Handler {
 				Str("proto", r.Proto).
 				Str("method", r.Method).
 				Int("status", wrap.Status()).
-				Str("path", r.URL.Path).
+				Str("path", logsafe.Path(r.URL.Path)).
 				Dur("duration", time.Since(start)).
 				Int("bytes", wrap.BytesWritten()).
 				Msg("")
