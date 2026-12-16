@@ -44,6 +44,10 @@
 - perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
 - feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
+### 📦️ Dependencies
+
+- build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2 in the go_modules group across 1 directory [[#1188](https://github.com/opencloud-eu/reva/pull/1188)]
+
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
 ### ❤️ Thanks to all contributors! ❤️
