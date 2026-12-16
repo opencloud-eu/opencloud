@@ -19,5 +19,5 @@ auth_manager = "publicshares"
 gateway_addr = "{{gateway_address}}"
 
 [grpc.services.publicshareprovider.drivers.json]
-file = "/woodpecker/src/reva/publicshares.json"
+file = "{{root}}/publicshares.json"
 gateway_addr = "{{gateway_address}}"
