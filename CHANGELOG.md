@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-15
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-16
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -51,6 +51,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump go.opentelemetry.io/otel/exporters/stdout/stdouttrace from 1.47.0 to 1.48.0 [[#4364](https://github.com/opencloud-eu/opencloud/pull/4364)]
 - build(deps): bump github.com/KimMachineGun/automemlimit from 1.0.1 to 1.0.2 [[#4367](https://github.com/opencloud-eu/opencloud/pull/4367)]
 - build(deps): bump github.com/open-policy-agent/opa from 1.21.1 to 1.23.2 [[#4365](https://github.com/opencloud-eu/opencloud/pull/4365)]
 - build(deps): bump guzzlehttp/guzzle from 8.6.2 to 8.6.4 in /vendor-bin/behat [[#4356](https://github.com/opencloud-eu/opencloud/pull/4356)]
