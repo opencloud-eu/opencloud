@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(upload): keep the tenant of the space owner in the session [[#1162](https://github.com/opencloud-eu/reva/pull/1162)]
 - fix(decomposedfs): remove a purged space from the share and empty type indexes [[#1174](https://github.com/opencloud-eu/reva/pull/1174)]
 - Let walker callers handle directories that can't be listed [[#1052](https://github.com/opencloud-eu/reva/pull/1052)]
 - Hold the node lock while moving a posix node [[#1172](https://github.com/opencloud-eu/reva/pull/1172)]
