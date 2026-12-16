@@ -30,3 +30,30 @@ func TestIndexes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"custom", "personal", "project"}, names)
 }
+
+func TestRemoveChangesNothingWithoutTheEntry(t *testing.T) {
+	i := New(t.TempDir(), "by-type")
+	require.NoError(t, i.Init())
+
+	// an index that doesn't exist isn't created, nor its lock file
+	require.NoError(t, i.Remove("share", "s1"))
+	entries, err := os.ReadDir(filepath.Join(i.root, i.name))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	// an index without the entry isn't rewritten
+	require.NoError(t, i.Add("project", "p1", "../../spaces/p1"))
+	indexPath := filepath.Join(i.root, i.name, "project.mpk")
+	before, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	require.NoError(t, i.Remove("project", "p2"))
+	after, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	// renameio replaces the file on every write, so a rewrite would show as another inode
+	require.True(t, os.SameFile(before, after))
+
+	require.NoError(t, i.Remove("project", "p1"))
+	m, err := i.Load("project")
+	require.NoError(t, err)
+	require.Empty(t, m)
+}

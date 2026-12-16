@@ -368,6 +368,72 @@ var _ = Describe("Spaces", func() {
 				Expect(load("by-group-id", groupGrantee)).ToNot(HaveKey(spaceID))
 				Expect(load("by-mail", guestFilename)).ToNot(HaveKey(spaceID))
 			})
+			// https://github.com/opencloud-eu/reva/issues/1159
+			It("removes the space from the indexes of the pseudo types share and empty", func() {
+				_, spaceID, _, err := storagespace.SplitID(delReq.Id.GetOpaqueId())
+				Expect(err).ToNot(HaveOccurred())
+				// the entries a share below the root and a grant on the root without a space type
+				// leave, the latter only in installations from before it was skipped
+				target := "../../../spaces/" + spaceID
+				typeIdx := spaceidindex.New(filepath.Join(env.Root, "indexes"), "by-type")
+				Expect(typeIdx.Init()).To(Succeed())
+				Expect(typeIdx.Add("share", spaceID, target)).To(Succeed())
+				Expect(typeIdx.Add("", spaceID, target)).To(Succeed())
+				Expect(typeIdx.Add("share", "other-space", "../../../spaces/other-space")).To(Succeed())
+				// load via a fresh index instance each time: spaceidindex caches by mtime
+				load := func(spaceType string) map[string]string {
+					idx := spaceidindex.New(filepath.Join(env.Root, "indexes"), "by-type")
+					Expect(idx.Init()).To(Succeed())
+					m, lerr := idx.Load(spaceType)
+					Expect(lerr).ToNot(HaveOccurred())
+					return m
+				}
+				Expect(load("share")).To(HaveKey(spaceID))
+				Expect(load("")).To(HaveKey(spaceID))
+
+				ctx := ctxpkg.ContextSetUser(context.Background(), env.DeleteAllSpacesUser)
+				Expect(env.Fs.DeleteStorageSpace(ctx, delReq)).Error().To(Succeed())
+
+				Expect(load("project")).ToNot(HaveKey(spaceID))
+				Expect(load("share")).ToNot(HaveKey(spaceID))
+				Expect(load("share")).To(HaveKey("other-space"))
+				Expect(load("")).ToNot(HaveKey(spaceID))
+			})
+			// the index of the empty type isn't created for a space that was never in it
+			It("doesn't create the index of the empty type", func() {
+				ctx := ctxpkg.ContextSetUser(context.Background(), env.DeleteAllSpacesUser)
+				Expect(env.Fs.DeleteStorageSpace(ctx, delReq)).Error().To(Succeed())
+
+				Expect(filepath.Join(env.Root, "indexes", "by-type", ".mpk")).ToNot(BeAnExistingFile())
+				Expect(filepath.Join(env.Root, "indexes", "by-type", ".mpk.mlock")).ToNot(BeAnExistingFile())
+			})
+			// https://github.com/opencloud-eu/reva/issues/1159
+			It("doesn't add a grant on the root without a space type to the index of the empty type", func() {
+				resp, err := env.Fs.CreateStorageSpace(env.Ctx, &provider.CreateStorageSpaceRequest{Name: "Updated Member", Type: "project"})
+				Expect(err).ToNot(HaveOccurred())
+				_, spaceID, _, err := storagespace.SplitID(resp.StorageSpace.GetId().GetOpaqueId())
+				Expect(err).ToNot(HaveOccurred())
+				grantee := helpers.User0ID
+
+				// like the gateway's UpdateShare when the request has no space type: spacegrant
+				// is set, so the storage provider puts an empty space type into the context
+				ctx := storageprovider.WithSpaceType(env.Ctx, "")
+				Expect(env.Fs.AddGrant(ctx, &provider.Reference{ResourceId: resp.StorageSpace.GetRoot()}, &provider.Grant{
+					Grantee:     &provider.Grantee{Type: provider.GranteeType_GRANTEE_TYPE_USER, Id: &provider.Grantee_UserId{UserId: &userv1beta1.UserId{OpaqueId: grantee}}},
+					Permissions: &provider.ResourcePermissions{Stat: true},
+					Creator:     &userv1beta1.UserId{OpaqueId: helpers.OwnerID},
+				})).To(Succeed())
+
+				Expect(filepath.Join(env.Root, "indexes", "by-type", ".mpk")).ToNot(BeAnExistingFile())
+				// the space grant still reaches the index of its member, and the space stays in
+				// the index of its own type
+				userIdx := spaceidindex.New(filepath.Join(env.Root, "indexes"), "by-user-id")
+				Expect(userIdx.Init()).To(Succeed())
+				Expect(userIdx.Load(grantee)).To(HaveKey(spaceID))
+				typeIdx := spaceidindex.New(filepath.Join(env.Root, "indexes"), "by-type")
+				Expect(typeIdx.Init()).To(Succeed())
+				Expect(typeIdx.Load("project")).To(HaveKey(spaceID))
+			})
 			// https://github.com/opencloud-eu/opencloud/issues/1865
 			It("deletes the blobs of the nodes in the space", func() {
 				_, spaceID, _, err := storagespace.SplitID(delReq.Id.GetOpaqueId())
