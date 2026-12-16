@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -21,6 +22,14 @@ import (
 type ServiceOptions struct {
 	themeFS         *fsx.FallbackFS
 	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	onChange        func(ctx context.Context)
+}
+
+// WithOnChange sets a function that is called after the theme has changed, e.g. to tell the open
+// web clients. It runs in its own goroutine, after the response has been sent.
+func (o ServiceOptions) WithOnChange(f func(ctx context.Context)) ServiceOptions {
+	o.onChange = f
+	return o
 }
 
 // WithThemeFS sets the theme filesystem.
@@ -52,6 +61,15 @@ func (o ServiceOptions) validate() error {
 type Service struct {
 	themeFS         *fsx.FallbackFS
 	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	onChange        func(ctx context.Context)
+}
+
+// changed calls the onChange function, if any, without delaying the response.
+func (s Service) changed(r *http.Request) {
+	if s.onChange == nil {
+		return
+	}
+	go s.onChange(context.WithoutCancel(r.Context()))
 }
 
 // NewService initializes a new Service.
@@ -152,6 +170,7 @@ func (s Service) LogoUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.changed(r)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -191,5 +210,6 @@ func (s Service) LogoReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.changed(r)
 	w.WriteHeader(http.StatusOK)
 }

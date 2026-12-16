@@ -3,6 +3,7 @@ package defaults
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/config"
@@ -88,6 +89,20 @@ func DefaultConfig() *config.Config {
 		Store: config.Store{
 			Nodes:    []string{"127.0.0.1:9233"},
 			Database: "web",
+		},
+		Events: config.Events{
+			Endpoint:  "127.0.0.1:9233",
+			Cluster:   "opencloud-cluster",
+			EnableTLS: false,
+		},
+		ClientReload: config.ClientReload{
+			OnChange:     true,
+			Delay:        time.Minute,
+			ConfigSpread: 30 * time.Second,
+			PageSpread:   time.Minute,
+			ConfigRate:   300,
+			PageRate:     50,
+			MaxSpread:    30 * time.Minute,
 		},
 		Web: config.Web{
 			ThemeServer: "https://localhost:9200",

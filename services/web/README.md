@@ -186,6 +186,87 @@ To provide files that are stored somewhere else, mount them into the asset direc
 
 A missing asset directory is fine: the built-in assets are used, and the logo upload creates the themes directory. If a configured path can't be used as a directory, e.g. because it is a file or not readable, the web service doesn't start.
 
+## Updating Web Clients
+
+The web client loads `config.json` and its theme once, when the page loads. The web service tells web clients about changes with a `client-reload` event, which goes through the event bus to the `sse` service and from there to every open SSE connection (see the `sse` service). The event is `events.BroadcastSSE` of reva; its message is JSON:
+
+```json
+{"id": "<uuid>", "mode": "page", "force": true, "countdown": 120, "spread": 300, "announcement": null}
+```
+
+| Mode | Sent when | The web client |
+|---|---|---|
+| `announcement` | The announcement is saved (`PUT /announcement`) | Shows `announcement` from the event, or removes the banner for `null`. No request. |
+| `theme` | A logo is uploaded or reset (`/branding/logo`) | Loads `theme.json` again and applies it. |
+| `config` | The service starts with changed options | Loads `config.json` again and applies it. |
+| `page` | The service starts with changed apps, theme, OIDC settings, scripts, styles, translations or a new web client build | Asks the user to reload. With `force`, it reloads after `countdown` seconds, but waits for running uploads. |
+
+`spread` is the longest time in seconds a client waits at random before it acts, so that not all clients do it at once.
+
+`page` events of the check at startup also carry `fingerprint`: the `Page` part of the fingerprint they announce (see below). Every `config.json` has the same value of the running web service in the header `X-Web-Fingerprint`. A web client keeps the value of the first `config.json` it loads with the page and ignores `page` events with that value: it was loaded after the change and already has that state. Events from `opencloud web reload-clients` have no fingerprint, so every client acts on them.
+ The clients also load `config.json` again after their SSE connection was lost and is back. Clients without an SSE connection check `config.json` on focus (at most once a minute) and every five minutes. `config.json` has a weak `ETag`, so these checks usually get a `304` without a body.
+
+### Changes at Startup
+
+At startup, the web service computes a fingerprint of the rendered configuration (without the announcement) and of the version: a hash of the parts the client only applies when the page loads, plus the `index.html` of the core assets, which references the bundle by hashed file names, and a hash of the options. It keeps the fingerprint of the configuration the clients were last told about in its NATS key-value store (`WEB_STORE_*`), under `client-reload.announced`.
+
+The first start with the feature only stores the fingerprint.
+
+#### Several Replicas
+
+Every replica keeps its own entry under `client-reload.replicas.<id>`. The `<id>` is the host name of the replica, in Kubernetes the name of the pod, with characters other than letters, digits, `-` and `_` replaced by `-`, plus a random suffix that is new for every start of the process, e.g. `opencloud-api-7f9c6d-x2kqp-4b3e8f02`. The entry holds the fingerprint, the host name and the start time, e.g. `{"fingerprint": {"page": "…", "config": "…"}, "host": "opencloud-api-7f9c6d-x2kqp", "started": "2026-12-15T09:30:00Z"}`; the replicas only compare the fingerprint. At its start, a replica logs its key and fingerprint with the message "registered the web configuration of this replica". A watch on these keys keeps the entries of all replicas in memory. After `WEB_CLIENT_RELOAD_DELAY`, each replica checks every 10 seconds:
+
+1. Do all replicas with a fresh entry use its fingerprint? If not, it does nothing.
+2. Does its fingerprint differ from `client-reload.announced`? Then it updates `client-reload.announced` with a revision check. Only the replica whose update succeeds sends the event, so it is sent once.
+
+During a rolling update, old and new replicas run side by side, so the event is sent after the update. Clients then can't load the old configuration from an old replica. A rollback is reported like any other change.
+
+The entries are a sign of life, not a report of changes: the configuration of a replica doesn't change while it runs. Every replica rewrites its entry every 10 seconds and deletes it when it shuts down cleanly. A replica that stops without cleaning up, e.g. after a crash, an out-of-memory kill or a failed node, leaves its entry behind. An entry that hasn't been rewritten for 30 seconds, by the time the NATS server stored it, counts as stale: the check ignores it and deletes it, unless it was rewritten in the meantime. Without the renewal, an entry of a dead replica with an old configuration would block every later event. Taking the time of the NATS server makes clock differences between the replicas irrelevant.
+
+#### Timing
+
+| Case | When the event is sent |
+|---|---|
+| One replica starts with a changed configuration | `WEB_CLIENT_RELOAD_DELAY` after its start, plus up to 10 seconds |
+| Rolling update, the old replicas shut down cleanly | Up to 10 seconds after the last old replica is gone, but not before `WEB_CLIENT_RELOAD_DELAY` after the start of the new replica |
+| Rolling update, an old replica crashed | About 20 to 40 seconds after the crash: its entry is stale 30 seconds after its last renewal, and the next check comes up to 10 seconds later |
+| Replicas with different configurations keep running, e.g. a stuck old pod | Not at all, until it is gone |
+| A replica starts with the same configuration, e.g. when scaling out | Never |
+
+The 10 seconds between renewals and checks and the 30 seconds until an entry is stale are constants in the code, not settings. The check also waits for the connection to the event bus, see below.
+
+#### Leftovers in the Store
+
+Every clean shutdown leaves a delete marker for the key of the replica, and a bucket without expiry would keep them forever. At its start, every replica removes the delete markers of replica keys that are older than an hour, key by key. Other keys of the bucket are left alone.
+
+#### Why Not Simpler
+
+A time-to-live per key would remove the entries of dead replicas by itself, but it needs NATS 2.11 or newer and a bucket created with that option. The service registry is not shared between processes when it runs in memory (`MICRO_REGISTRY=memory`), and the Kubernetes API isn't available outside Kubernetes. The NATS key-value store is available in every deployment that runs the web service.
+
+`WEB_CLIENT_RELOAD_ON_CHANGE=false` switches the check at startup off. Events for the announcement and the logo are sent anyway.
+
+### Spread
+
+The spread comes from `WEB_CLIENT_RELOAD_CONFIG_SPREAD` (for `config` and `theme`) and `WEB_CLIENT_RELOAD_PAGE_SPREAD` (for `page`). With `WEB_CLIENT_RELOAD_DYNAMIC_SPREAD=true`, the web service asks the `sse` replicas for their number of open connections right before it sends an event and uses `connections ÷ WEB_CLIENT_RELOAD_CONFIG_RATE` (or `WEB_CLIENT_RELOAD_PAGE_RATE`) seconds, at least the fixed spread and at most `WEB_CLIENT_RELOAD_MAX_SPREAD`. If no `sse` replica answers within a second, the fixed spread applies. `WEB_CLIENT_RELOAD_MAX_SPREAD` of `0` or above 24 hours means 30 minutes, and no event has a spread above 24 hours. Answers with a negative or implausibly high count are ignored.
+
+As a rule of thumb, the spread should be the number of web clients divided by the number of requests per second the installation can handle: `config.json` requests for `config` and `theme`, complete page loads for `page`. After a new version, each client also downloads the web client again, about 2.5 MB. For example, 10,000 clients at 50 page loads per second need a page spread of 200 seconds, and the new version then needs about 125 MB/s.
+
+### Event Bus and Trust
+
+The web service connects to the event bus with the `OC_EVENTS_*` settings, in the background, so that it serves the web client meanwhile. Connecting retries for up to 15 minutes. Until then, the announcement and logo handlers log that they couldn't tell the clients, and the check at startup waits. If the connection fails for good, the web service logs an error and sends no events until it is restarted.
+
+The events carry no user data, and a disabled announcement is never sent. Anyone with access to the event bus or to the NATS key-value store of the web service can send events to all web clients, e.g. force a reload, or influence the check at startup through the keys `client-reload.*`. That's the same trust as for the other events, which can already go to any user. The web client accepts a spread of at most 24 hours and a countdown of at most one hour.
+
+### Command
+
+`opencloud web reload-clients` sends an event by hand, e.g. after changing theme files on disk:
+
+```bash
+opencloud web reload-clients --mode=config|theme|page [--force] [--countdown 60s] [--spread 2m]
+```
+
+Without `--spread`, the configured spread applies, computed dynamically if enabled, and the command prints it. Its `page` events reach every client, also those that loaded the page a moment ago.
+
 ## Miscellaneous
 
-Please note that OpenCloud, in particular the web service, needs a restart to load new applications or changes to the `apps.yaml` file.
+Please note that OpenCloud, in particular the web service, needs a restart to load new applications or changes to the `apps.yaml` file. After the restart, the web clients are asked to reload the page, see [Updating Web Clients](#updating-web-clients).

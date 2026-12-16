@@ -13,6 +13,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/services/web/pkg/clientreload"
 )
 
 // _permission is the settings permission required to read and manage the announcement.
@@ -27,6 +28,7 @@ type ServiceOptions struct {
 	logger          log.Logger
 	store           *Store
 	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	publisher       clientreload.Publisher
 }
 
 // WithLogger sets the logger.
@@ -44,6 +46,13 @@ func (o ServiceOptions) WithStore(s *Store) ServiceOptions {
 // WithGatewaySelector sets the gateway selector.
 func (o ServiceOptions) WithGatewaySelector(gws pool.Selectable[gateway.GatewayAPIClient]) ServiceOptions {
 	o.gatewaySelector = gws
+	return o
+}
+
+// WithPublisher sets the publisher that tells the web clients about a changed announcement.
+// Without one, clients only see the change when they load config.json again.
+func (o ServiceOptions) WithPublisher(p clientreload.Publisher) ServiceOptions {
+	o.publisher = p
 	return o
 }
 
@@ -65,6 +74,7 @@ type Service struct {
 	logger          log.Logger
 	store           *Store
 	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
+	publisher       clientreload.Publisher
 }
 
 // NewService initializes a new Service.
@@ -77,6 +87,7 @@ func NewService(options ServiceOptions) (Service, error) {
 		logger:          options.logger,
 		store:           options.store,
 		gatewaySelector: options.gatewaySelector,
+		publisher:       options.publisher,
 	}, nil
 }
 
@@ -188,5 +199,20 @@ func (s Service) Set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyClients(r, body)
+
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// notifyClients tells the web clients about the changed announcement. The change is saved
+// already, so a failure is only logged: clients still get it with the next config.json.
+func (s Service) notifyClients(r *http.Request, a Announcement) {
+	if s.publisher == nil {
+		return
+	}
+
+	ev := clientreload.Event{Mode: clientreload.ModeAnnouncement, Announcement: a.Live()}
+	if err := s.publisher.Publish(r.Context(), ev); err != nil {
+		s.logError(r, err, "could not tell the web clients about the changed announcement")
+	}
 }
