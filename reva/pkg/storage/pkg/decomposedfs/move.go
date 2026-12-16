@@ -191,21 +191,28 @@ func (fs *Decomposedfs) checkMovableAcrossSpaces(ctx context.Context, n, target 
 		return err
 	}
 
-	var size uint64
-	if n.IsDir(ctx) {
-		treeSize, err := n.GetTreeSize(ctx)
-		if err != nil {
+	size, err := nodeSize(ctx, n)
+	if err != nil {
+		return err
+	}
+	var replacedSize uint64
+	if target.Exists {
+		if replacedSize, err = nodeSize(ctx, target); err != nil {
 			return err
 		}
-		size = treeSize
-	} else {
-		size = uint64(n.Blobsize)
 	}
 	if target.SpaceRoot == nil {
 		if err := target.FindStorageSpaceRoot(ctx); err != nil {
 			return err
 		}
 	}
-	_, err := node.CheckQuota(ctx, target.SpaceRoot, false, 0, size)
+	_, err = node.CheckSpaceQuota(ctx, target.SpaceRoot, target.Exists, replacedSize, size)
 	return err
+}
+
+func nodeSize(ctx context.Context, n *node.Node) (uint64, error) {
+	if n.IsDir(ctx) {
+		return n.GetTreeSize(ctx)
+	}
+	return uint64(n.Blobsize), nil
 }

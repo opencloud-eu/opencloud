@@ -357,6 +357,17 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				}
 			})
 
+			It("replaces a destination in a space that has enough quota only without it", func() {
+				s = setup()
+				s.upload(s.personal, "src.bin", content(20, 3000))
+				small := s.addSpace(5000)
+				s.upload(small, "moved", content(21, 3000))
+				s.overwrite = true
+				before := s.snapshot()
+				Expect(s.move(s.personal, "src.bin", small, "moved")).To(Succeed())
+				s.expectMovedCompletely(before, s.personal, "src.bin", small, "moved")
+			})
+
 			for _, pr := range []pair{projectToProject, sameSpaceFolder} {
 				It(fmt.Sprintf("keeps the lock of the user on a file moved %s", pr.name), func() {
 					s = setup()
