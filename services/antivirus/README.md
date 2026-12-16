@@ -137,9 +137,13 @@ After a downgrade, the scans still waiting in the queue and the uploads between
 stopping this version and starting the earlier one stay in postprocessing until
 the service is upgraded again, or until they are resumed with
 `opencloud postprocessing resume -s virusscan`. When the service is upgraded
-again, it continues with its `antivirus-pull` consumer, so it scans these
-uploads, and the files the earlier version scanned in the meantime a second
-time. Postprocessing ignores the second outcome of an upload that the storage
+again, it scans the waiting scans, and it continues with its `antivirus-pull`
+consumer, so it scans these uploads, and the files the earlier version scanned
+in the meantime a second time. That only holds for the requests of the last 7
+days: `main-queue` keeps events for 7 days (its MaxAge), so after a downgrade of
+more than 7 days, the uploads of older requests stay in postprocessing, resume
+them with `opencloud postprocessing resume -s virusscan` after the upgrade.
+Postprocessing ignores the second outcome of an upload that the storage
 has finished already, successfully or not.
 
 ### Infected File Handling
