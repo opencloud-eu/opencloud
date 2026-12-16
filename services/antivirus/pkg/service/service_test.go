@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -28,6 +29,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/config/defaults"
+	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/metrics"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/queue"
 	"github.com/opencloud-eu/opencloud/services/antivirus/pkg/scanners"
 )
@@ -46,21 +48,56 @@ func (s fakeScanner) Scan(in scanners.Input) (scanners.Result, error) {
 	return scanners.Result{ScanTime: time.Now()}, nil
 }
 
-func startNATS(t *testing.T) string {
+// natsServer is a NATS server with JetStream that runs until the test ends.
+type natsServer struct {
+	t    *testing.T
+	port int
+	dir  string
+	srv  *server.Server
+}
+
+func runNATS(t *testing.T) *natsServer {
 	t.Helper()
+	n := &natsServer{t: t, port: server.RANDOM_PORT, dir: t.TempDir()}
+	n.start()
+	// a restarted server uses the same port, so that the clients reconnect
+	n.port = n.srv.Addr().(*net.TCPAddr).Port
+	return n
+}
+
+func (n *natsServer) start() {
+	n.t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		Host:      "127.0.0.1",
-		Port:      server.RANDOM_PORT,
+		Port:      n.port,
 		JetStream: true,
-		StoreDir:  t.TempDir(),
+		StoreDir:  n.dir,
 		NoLog:     true,
 		NoSigs:    true,
 	})
-	require.NoError(t, err)
+	require.NoError(n.t, err)
 	go srv.Start()
-	t.Cleanup(srv.Shutdown)
-	require.True(t, srv.ReadyForConnections(10*time.Second))
-	return srv.Addr().String()
+	n.t.Cleanup(srv.Shutdown)
+	require.True(n.t, srv.ReadyForConnections(10*time.Second))
+	n.srv = srv
+}
+
+// restart stops the server and starts it again with its state. The clients
+// reconnect after their reconnect wait of two seconds.
+func (n *natsServer) restart() {
+	n.t.Helper()
+	n.srv.Shutdown()
+	n.srv.WaitForShutdown()
+	n.start()
+}
+
+func (n *natsServer) endpoint() string {
+	return n.srv.Addr().String()
+}
+
+func startNATS(t *testing.T) string {
+	t.Helper()
+	return runNATS(t).endpoint()
 }
 
 // fileServer serves the path of a request as the content of the file.
@@ -83,7 +120,30 @@ func newTestService(t *testing.T, endpoint string) (Antivirus, fakeScanner) {
 	require.NoError(t, err)
 	scanner := fakeScanner{scanned: make(chan string, 10)}
 	av.scanner = scanner
+	// notice a deleted consumer of the scan requests quickly
+	av.pullExpiry = 2 * time.Second
 	return av, scanner
+}
+
+// runService runs the service until the test ends, and returns the channel
+// that receives the error of Run.
+func runService(t *testing.T, av Antivirus) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- av.Run() }()
+	t.Cleanup(av.Close)
+	return done
+}
+
+func waitForError(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(15 * time.Second):
+		t.Fatal("the service kept running")
+		return nil
+	}
 }
 
 // startService runs the service until the test ends, and checks that it stops
@@ -146,6 +206,15 @@ func waitForStoppedPulls(t *testing.T, js jetstream.JetStream) {
 		}
 		return true
 	}, 10*time.Second, 10*time.Millisecond, "NATS dropped the pulls of the stopped instance")
+}
+
+// waitForPull waits until the service waits for scan requests.
+func waitForPull(t *testing.T, js jetstream.JetStream) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		c, err := js.Consumer(t.Context(), events.MainQueueName, consumerName)
+		return err == nil && c.CachedInfo().NumWaiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "the service waits for scan requests")
 }
 
 func waitForLegacyConsumerDeleted(t *testing.T, js jetstream.JetStream) {
@@ -356,20 +425,78 @@ func TestRunScansTheRequestsThatWaitedDuringADowngrade(t *testing.T) {
 }
 
 func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
+	t.Run("consumer deleted while a pull waits", func(t *testing.T) {
+		endpoint := startNATS(t)
+		js := jetStream(t, endpoint)
+		av, _ := newTestService(t, endpoint)
+		done := runService(t, av)
+		waitForPull(t, js)
+
+		require.NoError(t, js.DeleteConsumer(t.Context(), events.MainQueueName, consumerName))
+		assert.Error(t, waitForError(t, done), "the service is restarted and creates the consumer again")
+	})
+
+	t.Run("consumer deleted while the service is disconnected", func(t *testing.T) {
+		nats := runNATS(t)
+		endpoint := nats.endpoint()
+		av, _ := newTestService(t, endpoint)
+		done := runService(t, av)
+		waitForPull(t, jetStream(t, endpoint))
+
+		// The service reconnects after its reconnect wait, the consumer is
+		// deleted before. No pull of the service waits at the server then, so
+		// NATS doesn't tell it.
+		nats.restart()
+		js := jetStream(t, endpoint)
+		require.NoError(t, js.DeleteConsumer(t.Context(), events.MainQueueName, consumerName))
+		assert.ErrorIs(t, waitForError(t, done), jetstream.ErrConsumerNotFound, "the service is restarted and creates the consumer again")
+	})
+}
+
+func TestConsumeFailsWhenTheConsumerIsDeletedBeforeTheFirstPull(t *testing.T) {
 	endpoint := startNATS(t)
 	js := jetStream(t, endpoint)
+	mainQueue, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: events.MainQueueName})
+	require.NoError(t, err)
+	consumer, err := mainQueue.CreateConsumer(t.Context(), jetstream.ConsumerConfig{Durable: consumerName, AckPolicy: jetstream.AckExplicitPolicy})
+	require.NoError(t, err)
+	scans, err := queue.New(t.Context(), js, queue.Options{MaxHighScans: 1}, log.NopLogger(), metrics.New())
+	require.NoError(t, err)
 	av, _ := newTestService(t, endpoint)
-	done := make(chan error, 1)
-	go func() { done <- av.Run() }()
-	t.Cleanup(av.Close)
-	waitForConsumer(t, js, consumerName)
 
-	require.NoError(t, js.DeleteConsumer(t.Context(), events.MainQueueName, consumerName))
+	require.NoError(t, mainQueue.DeleteConsumer(t.Context(), consumerName))
+	requests, err := consumer.Messages(jetstream.PullExpiry(av.pullExpiry))
+	require.NoError(t, err, "the iterator doesn't check that the consumer exists")
+	t.Cleanup(requests.Stop)
+	done := make(chan error, 1)
+	go func() { done <- av.consume(t.Context(), scans, consumer, requests) }()
 	select {
 	case err := <-done:
-		assert.Error(t, err, "the service is restarted and creates the consumer again")
-	case <-time.After(10 * time.Second):
-		t.Fatal("the service did not notice the deleted consumer")
+		assert.ErrorIs(t, err, jetstream.ErrConsumerNotFound)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the deleted consumer was not noticed")
+	}
+}
+
+func TestRunKeepsScanningWhenNATSRestarts(t *testing.T) {
+	nats := runNATS(t)
+	endpoint := nats.endpoint()
+	files := fileServer(t)
+	av, scanner := newTestService(t, endpoint)
+	done := runService(t, av)
+	waitForPull(t, jetStream(t, endpoint))
+	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
+	require.NoError(t, err)
+
+	nats.restart()
+	require.Eventually(t, func() bool {
+		return events.Publish(t.Context(), bus, scanRequest("after-restart", files.URL)) == nil
+	}, 15*time.Second, 100*time.Millisecond, "the test reconnects")
+	assert.Equal(t, "/after-restart", waitScanned(t, scanner))
+	select {
+	case err := <-done:
+		t.Fatalf("the service stopped: %v", err)
+	default:
 	}
 }
 

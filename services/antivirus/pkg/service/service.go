@@ -58,6 +58,7 @@ func NewAntivirus(cfg *config.Config, logger log.Logger, tracerProvider trace.Tr
 		tracerProvider: tracerProvider,
 		scanner:        scanner,
 		client:         rhttp.GetHTTPClient(rhttp.Insecure(true)),
+		pullExpiry:     jetstream.DefaultExpires,
 		stopCh:         make(chan struct{}, 1),
 		stopped:        new(atomic.Bool),
 	}
@@ -107,9 +108,13 @@ type Antivirus struct {
 	largeScanSize  uint64
 	tracerProvider trace.TracerProvider
 
-	client  *http.Client
-	stopCh  chan struct{}
-	stopped *atomic.Bool
+	client *http.Client
+	// pullExpiry is how long a pull for scan requests waits at the server.
+	// Without an answer from the server for that long, the service checks
+	// whether antivirus-pull still exists.
+	pullExpiry time.Duration
+	stopCh     chan struct{}
+	stopped    *atomic.Bool
 }
 
 const (
@@ -204,7 +209,7 @@ func (av Antivirus) Run() error {
 	if err := deleteLegacyConsumer(ctx, mainQueue, retryDelay); err != nil {
 		return startErr(err)
 	}
-	requests, err := consumer.Messages(jetstream.PullMaxMessages(bufferedRequests))
+	requests, err := consumer.Messages(jetstream.PullMaxMessages(bufferedRequests), jetstream.PullExpiry(av.pullExpiry))
 	if err != nil {
 		return startErr(err)
 	}
@@ -215,7 +220,7 @@ func (av Antivirus) Run() error {
 	var wg sync.WaitGroup
 	var consumeErr error
 	wg.Go(func() {
-		consumeErr = av.consume(ctx, scans, requests)
+		consumeErr = av.consume(ctx, scans, consumer, requests)
 		cancel()
 	})
 
@@ -304,10 +309,10 @@ func (av Antivirus) Close() {
 	}
 }
 
-// consume queues the scan requests until ctx is done. It returns an error when
-// the requests can't be read or queued anymore, e.g. because the consumer or
-// the scan queue was deleted.
-func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, requests jetstream.MessagesContext) error {
+// consume queues the scan requests that the iterator reads from the consumer
+// until ctx is done. It returns an error when the requests can't be read or
+// queued anymore, e.g. because the consumer or the scan queue was deleted.
+func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, consumer jetstream.Consumer, requests jetstream.MessagesContext) error {
 	for {
 		msg, err := requests.Next(jetstream.NextContext(ctx))
 		select {
@@ -319,6 +324,14 @@ func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, requests je
 		case errors.Is(err, jetstream.ErrMsgIteratorClosed):
 			return fmt.Errorf("cannot read the scan requests: %w", err)
 		case err != nil:
+			// NATS only tells the pulls waiting at the server that the
+			// consumer was deleted, e.g. not while the service was
+			// disconnected. Later pulls get no answer at all.
+			if errors.Is(err, jetstream.ErrNoHeartbeat) {
+				if _, infoErr := consumer.Info(ctx); errors.Is(infoErr, jetstream.ErrConsumerNotFound) || errors.Is(infoErr, jetstream.ErrStreamNotFound) {
+					return fmt.Errorf("cannot read the scan requests: %w", infoErr)
+				}
+			}
 			// a terminal error closes the iterator, the next call reports it
 			av.log.Error().Err(err).Msg("cannot read the scan requests")
 			continue
