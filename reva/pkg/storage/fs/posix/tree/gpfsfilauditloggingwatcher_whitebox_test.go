@@ -83,7 +83,7 @@ var _ = Describe("GpfsFileAuditLoggingWatcher", func() {
 		done = make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Watch(ctx, logPath)
+			w.Watch(ctx, logPath, func() {})
 		}()
 		DeferCleanup(func() {
 			cancel()

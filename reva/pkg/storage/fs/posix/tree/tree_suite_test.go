@@ -1,9 +1,7 @@
 package tree_test
 
 import (
-	"log"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +10,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
-	"github.com/shirou/gopsutil/process"
 )
 
 // watchTimeoutEnv names the environment variable that sets watchTimeout, as a Go
@@ -38,28 +35,7 @@ var _ = SynchronizedBeforeSuite(func() {
 	})
 	Expect(err).ToNot(HaveOccurred())
 
-	Eventually(func() bool {
-		// Get all running processes
-		processes, err := process.Processes()
-		if err != nil {
-			panic("could not get processes: " + err.Error())
-		}
-
-		// Search for the process named "inotifywait"
-		for _, p := range processes {
-			name, err := p.Name()
-			if err != nil {
-				log.Println(err)
-				continue
-			}
-
-			if strings.Contains(name, "inotifywait") {
-				return true
-			}
-		}
-		return false
-	}).WithTimeout(watchTimeout).Should(BeTrue())
-
+	// NewTestEnv waited for the watcher to set up its watches: check that it picks up a change
 	// create a directory in the space root and wait for it to be assimilated
 	Eventually(func(g Gomega) {
 		probe, err := generateRandomString(10)

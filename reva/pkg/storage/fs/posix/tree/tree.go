@@ -29,6 +29,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -88,8 +89,11 @@ type Blobstore interface {
 
 // Watcher picks up changes on disk and scans them through the tree.
 type Watcher interface {
-	// Watch watches path until ctx is done, and returns then.
-	Watch(ctx context.Context, path string)
+	// Watch watches path until ctx is done, and returns then. It calls watching as soon as it picks up every change
+	// from then on, e.g. once all its watches are set up: changes made before may be missed. watching may be called
+	// more than once, and is not called if the watcher fails before it gets that far. A watcher that connects lazily,
+	// e.g. to Kafka, may call it before it knows whether it can connect.
+	Watch(ctx context.Context, path string, watching func())
 }
 
 type IDResolver interface {
@@ -140,6 +144,8 @@ type Tree struct {
 	cancel context.CancelFunc
 	// watcherDone is closed when the watcher has returned, nil without a watcher
 	watcherDone chan struct{}
+	// watching is closed when the watcher picks up every change, see Watcher and WaitUntilWatching
+	watching chan struct{}
 }
 
 // PermissionCheckFunc defined a function used to check resource permissions
@@ -245,9 +251,11 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 			log.Warn().Msg("'scan_debounce_delay' is set to 0. This is not recommended for production setups.")
 		}
 		t.watcherDone = make(chan struct{})
+		t.watching = make(chan struct{})
+		watching := sync.OnceFunc(func() { close(t.watching) })
 		go func() {
 			defer close(t.watcherDone)
-			t.watcher.Watch(t.ctx, watchPath)
+			t.watcher.Watch(t.ctx, watchPath, watching)
 		}()
 		go t.workScanQueue()
 	}
@@ -844,6 +852,31 @@ func (t *Tree) Shutdown(ctx context.Context) error {
 	select {
 	case <-t.watcherDone:
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// WaitUntilWatching waits until the watcher picks up every change on disk, e.g. once inotifywait has set up its
+// watches, at most until ctx is done. Changes made before may be missed: inotifywait never watches a directory that is
+// created while it sets up its watches. It returns an error if the watcher stops before, and nil without a watcher.
+//
+// New does not wait for the watcher, as setting up the watches takes a while on a big tree.
+func (t *Tree) WaitUntilWatching(ctx context.Context) error {
+	if t.watcherDone == nil {
+		return nil
+	}
+	select {
+	case <-t.watching:
+		return nil
+	case <-t.watcherDone:
+		// the watcher may have been watching before it stopped
+		select {
+		case <-t.watching:
+			return nil
+		default:
+			return errors.New("the watcher stopped before it was watching")
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
