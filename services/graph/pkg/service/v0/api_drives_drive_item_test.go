@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	cs3rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
@@ -23,6 +25,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
 
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
@@ -491,6 +494,18 @@ var _ = Describe("DrivesDriveItemService", func() {
 			}
 		})
 
+		It("refuses the share jail root as parent", func() {
+			jailRoot := &storageprovider.ResourceId{
+				StorageId: utils.ShareStorageProviderID,
+				SpaceId:   utils.ShareStorageSpaceID,
+				OpaqueId:  utils.ShareStorageSpaceID,
+			}
+
+			// no gateway expectations: with replace the mounted share would be deleted
+			_, err := drivesDriveItemService.CreateChild(context.Background(), jailRoot, "MyShare", false, true)
+			Expect(err).To(MatchError(svc.ErrCreateInShareJail))
+		})
+
 		It("creates a folder", func() {
 			gatewayClient.
 				EXPECT().
@@ -590,16 +605,49 @@ var _ = Describe("DrivesDriveItemService", func() {
 		statResponse := func(code *cs3rpc.Status) *storageprovider.StatResponse {
 			res := &storageprovider.StatResponse{Status: code}
 			if code.GetCode() == cs3rpc.Code_CODE_OK {
-				res.Info = &storageprovider.ResourceInfo{Id: pathID}
+				res.Info = &storageprovider.ResourceInfo{Id: pathID, Type: storageprovider.ResourceType_RESOURCE_TYPE_CONTAINER}
 			}
 			return res
 		}
 
+		// expectStats answers Stat by path: the paths in existing are folders, everything else is missing
+		expectStats := func(existing *[]string) {
+			gatewayClient.
+				EXPECT().
+				Stat(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, request *storageprovider.StatRequest, _ ...grpc.CallOption) (*storageprovider.StatResponse, error) {
+					if slices.Contains(*existing, request.GetRef().GetPath()) {
+						return statResponse(status.NewOK(ctx)), nil
+					}
+					return statResponse(status.NewNotFound(ctx, "missing")), nil
+				})
+		}
+
 		It("rejects invalid path segments", func() {
-			for _, relPath := range []string{"", ".", "..", "a/../b", "a//b"} {
+			for _, relPath := range []string{".", "..", "a/../b", "a//b"} {
 				_, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, relPath, false)
 				Expect(err).To(MatchError(svc.ErrInvalidItemName))
 			}
+		})
+
+		It("limits the depth of the path only when creating missing folders", func() {
+			path := func(depth int) string {
+				return strings.Repeat("/a", depth)
+			}
+
+			_, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, path(21), true)
+			Expect(err).To(MatchError(svc.ErrParentPathTooDeep))
+
+			gatewayClient.
+				EXPECT().
+				Stat(mock.Anything, mock.Anything, mock.Anything).
+				Return(statResponse(status.NewOK(context.Background())), nil).
+				Twice()
+
+			_, err = drivesDriveItemService.ResolvePath(context.Background(), parentID, path(20), true)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = drivesDriveItemService.ResolvePath(context.Background(), parentID, path(21), false)
+			Expect(err).ToNot(HaveOccurred())
 		})
 
 		It("returns the id without creating anything when the path exists", func() {
@@ -615,6 +663,35 @@ var _ = Describe("DrivesDriveItemService", func() {
 			id, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/a/b", true)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(id.GetOpaqueId()).To(Equal("3"))
+		})
+
+		It("checks the parent itself for an empty path", func() {
+			gatewayClient.
+				EXPECT().
+				Stat(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, request *storageprovider.StatRequest, _ ...grpc.CallOption) (*storageprovider.StatResponse, error) {
+					Expect(request.GetRef().GetPath()).To(Equal("."))
+					return statResponse(status.NewOK(ctx)), nil
+				}).
+				Once()
+
+			id, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "", false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(id.GetOpaqueId()).To(Equal("3"))
+		})
+
+		It("fails when the path is a file", func() {
+			gatewayClient.
+				EXPECT().
+				Stat(mock.Anything, mock.Anything, mock.Anything).
+				Return(&storageprovider.StatResponse{
+					Status: status.NewOK(context.Background()),
+					Info:   &storageprovider.ResourceInfo{Id: pathID, Type: storageprovider.ResourceType_RESOURCE_TYPE_FILE},
+				}, nil).
+				Once()
+
+			_, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/report.txt", true)
+			Expect(err).To(MatchError(svc.ErrParentNotAFolder))
 		})
 
 		It("returns ErrPathNotFound for a missing path without createMissing", func() {
@@ -639,45 +716,77 @@ var _ = Describe("DrivesDriveItemService", func() {
 			Expect(err).To(MatchError(svc.ErrPathNotFound))
 		})
 
-		It("creates the folders along a missing path, reusing existing ones", func() {
-			gatewayClient.
-				EXPECT().
-				Stat(mock.Anything, mock.Anything, mock.Anything).
-				Return(statResponse(status.NewNotFound(context.Background(), "missing")), nil).
-				Once()
+		It("creates only the missing folders of a path", func() {
+			existing := []string{".", "./a"}
+			expectStats(&existing)
 			gatewayClient.
 				EXPECT().
 				CreateContainer(mock.Anything, mock.Anything, mock.Anything).
 				RunAndReturn(func(ctx context.Context, request *storageprovider.CreateContainerRequest, _ ...grpc.CallOption) (*storageprovider.CreateContainerResponse, error) {
-					switch request.GetRef().GetPath() {
-					case "./a":
-						// exists already, reused
-						return &storageprovider.CreateContainerResponse{Status: status.NewAlreadyExists(ctx, nil, "exists")}, nil
-					case "./a/b":
-						return &storageprovider.CreateContainerResponse{Status: status.NewOK(ctx)}, nil
-					default:
-						Fail("unexpected CreateContainer path " + request.GetRef().GetPath())
-						return nil, nil
-					}
+					existing = append(existing, request.GetRef().GetPath())
+					return &storageprovider.CreateContainerResponse{Status: status.NewOK(ctx)}, nil
 				}).
 				Times(2)
+
+			id, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/a/b/c", true)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(id.GetOpaqueId()).To(Equal("3"))
+			Expect(existing).To(Equal([]string{".", "./a", "./a/b", "./a/b/c"}))
+		})
+
+		It("reuses a folder that was created concurrently", func() {
+			existing := []string{"."}
+			expectStats(&existing)
 			gatewayClient.
 				EXPECT().
-				Stat(mock.Anything, mock.Anything, mock.Anything).
-				Return(statResponse(status.NewOK(context.Background())), nil).
+				CreateContainer(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, request *storageprovider.CreateContainerRequest, _ ...grpc.CallOption) (*storageprovider.CreateContainerResponse, error) {
+					existing = append(existing, request.GetRef().GetPath())
+					return &storageprovider.CreateContainerResponse{Status: status.NewAlreadyExists(ctx, nil, "exists")}, nil
+				}).
 				Once()
 
-			id, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/a/b", true)
+			id, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/a", true)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(id.GetOpaqueId()).To(Equal("3"))
 		})
 
-		It("fails when folder creation is denied", func() {
+		It("fails when a folder of the path is a file", func() {
 			gatewayClient.
 				EXPECT().
 				Stat(mock.Anything, mock.Anything, mock.Anything).
-				Return(statResponse(status.NewNotFound(context.Background(), "missing")), nil).
-				Once()
+				RunAndReturn(func(ctx context.Context, request *storageprovider.StatRequest, _ ...grpc.CallOption) (*storageprovider.StatResponse, error) {
+					if request.GetRef().GetPath() == "./report.txt" {
+						return &storageprovider.StatResponse{
+							Status: status.NewOK(ctx),
+							Info:   &storageprovider.ResourceInfo{Id: pathID, Type: storageprovider.ResourceType_RESOURCE_TYPE_FILE},
+						}, nil
+					}
+					return statResponse(status.NewNotFound(ctx, "missing")), nil
+				})
+
+			// no CreateContainer expectations: nothing is created below a file
+			_, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/report.txt/sub", true)
+			Expect(err).To(MatchError(svc.ErrParentNotAFolder))
+		})
+
+		It("does not create folders in the share jail root", func() {
+			jailRoot := &storageprovider.ResourceId{
+				StorageId: utils.ShareStorageProviderID,
+				SpaceId:   utils.ShareStorageSpaceID,
+				OpaqueId:  utils.ShareStorageSpaceID,
+			}
+			existing := []string{"."}
+			expectStats(&existing)
+
+			// no CreateContainer expectations
+			_, err := drivesDriveItemService.ResolvePath(context.Background(), jailRoot, "/a/b", true)
+			Expect(err).To(MatchError(svc.ErrCreateInShareJail))
+		})
+
+		It("fails when folder creation is denied", func() {
+			existing := []string{"."}
+			expectStats(&existing)
 			gatewayClient.
 				EXPECT().
 				CreateContainer(mock.Anything, mock.Anything, mock.Anything).
@@ -685,9 +794,7 @@ var _ = Describe("DrivesDriveItemService", func() {
 				Once()
 
 			_, err := drivesDriveItemService.ResolvePath(context.Background(), parentID, "/a", true)
-			var lgErr errorcode.Error
-			Expect(errors.As(err, &lgErr)).To(BeTrue())
-			Expect(lgErr.GetCode()).To(Equal(errorcode.AccessDenied))
+			Expect(errorcode.IsErrorCode(err, errorcode.AccessDenied)).To(BeTrue())
 		})
 	})
 })
@@ -715,6 +822,17 @@ var _ = Describe("DrivesDriveItemApi", func() {
 
 		rCTX = chi.NewRouteContext()
 	})
+
+	// expectParentCheck lets the parent of a request without a colon path pass as an existing folder
+	expectParentCheck := func() {
+		drivesDriveItemProvider.
+			EXPECT().
+			ResolvePath(mock.Anything, mock.Anything, "", false).
+			RunAndReturn(func(_ context.Context, parentID *storageprovider.ResourceId, _ string, _ bool) (*storageprovider.ResourceId, error) {
+				return parentID, nil
+			}).
+			Once()
+	}
 
 	failOnInvalidDriveIDOrItemID := func(handler http.HandlerFunc) {
 		It("fails on invalid itemID or driveID", func() {
@@ -1478,6 +1596,7 @@ var _ = Describe("DrivesDriveItemApi", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
+			expectParentCheck()
 			drivesDriveItemProvider.
 				EXPECT().
 				CreateChild(mock.Anything, mock.MatchedBy(func(id *storageprovider.ResourceId) bool {
@@ -1512,6 +1631,7 @@ var _ = Describe("DrivesDriveItemApi", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
+			expectParentCheck()
 			drivesDriveItemProvider.
 				EXPECT().
 				CreateChild(mock.Anything, mock.Anything, "file.txt", false, true).
@@ -1576,6 +1696,7 @@ var _ = Describe("DrivesDriveItemApi", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
+			expectParentCheck()
 			drivesDriveItemProvider.
 				EXPECT().
 				CreateChild(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -1603,6 +1724,7 @@ var _ = Describe("DrivesDriveItemApi", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
+			expectParentCheck()
 			drivesDriveItemProvider.
 				EXPECT().
 				CreateChild(mock.Anything, mock.MatchedBy(func(id *storageprovider.ResourceId) bool {
@@ -1708,6 +1830,32 @@ var _ = Describe("DrivesDriveItemApi", func() {
 			// no ResolvePath / CreateChild expectations: the provider must not be called
 			drivesDriveItemApi.CreateChildDriveItem(w, r)
 			Expect(w.Code).To(Equal(http.StatusBadRequest))
+		})
+
+		It("does not create parent folders when the name is invalid", func() {
+			rCTX.URLParams.Add("driveID", "1$2")
+			rCTX.URLParams.Add("itemID", "1$2!2")
+
+			for _, driveItem := range []libregraph.DriveItem{
+				{Folder: &libregraph.Folder{}},
+				{Name: conversions.ToPointer("x/y"), Folder: &libregraph.Folder{}},
+			} {
+				w := httptest.NewRecorder()
+
+				driveItemJson, err := json.Marshal(driveItem)
+				Expect(err).ToNot(HaveOccurred())
+
+				ctx := context.WithValue(context.Background(), chi.RouteCtxKey, rCTX)
+				ctx = context.WithValue(ctx, graphm.ParentPathContextKey, "/a/b")
+				r := httptest.NewRequest(http.MethodPost, "/?%40libre.graph.missingParentsBehavior=create", bytes.NewBuffer(driveItemJson)).WithContext(ctx)
+
+				// no ResolvePath / CreateChild expectations: the provider must not be called
+				drivesDriveItemApi.CreateChildDriveItem(w, r)
+				Expect(w.Code).To(Equal(http.StatusBadRequest))
+
+				jsonData := gjson.Get(w.Body.String(), "error")
+				Expect(jsonData.Get("code").String() + ": " + jsonData.Get("message").String()).To(Equal(svc.ErrInvalidItemName.Error()))
+			}
 		})
 	})
 })
