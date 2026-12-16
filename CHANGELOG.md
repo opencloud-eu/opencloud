@@ -4,11 +4,25 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+
+### 🔒 Security
+
+- fix(docker): use alpine 3.25, apk upgrade, drop imagemagick [[#4376](https://github.com/opencloud-eu/opencloud/pull/4376)]
 
 ### ✨ Features
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
+
+### 📈 Enhancement
+
+- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
+- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ### ✅ Tests
 
@@ -40,17 +54,15 @@
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
 
-### 📈 Enhancement
-
-- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
-- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
-- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
 ### 📦️ Dependencies
 
+- build(deps): bump the go-dependencies group with 19 updates [[#4388](https://github.com/opencloud-eu/opencloud/pull/4388)]
+- build(deps): bump go.etcd.io/bbolt from 1.5.0 to 1.5.1 [[#4384](https://github.com/opencloud-eu/opencloud/pull/4384)]
+- build(deps): bump go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc from 0.23.0 to 0.24.0 [[#4383](https://github.com/opencloud-eu/opencloud/pull/4383)]
+- build(deps): bump golang.org/x/crypto from 0.59.0 to 0.61.0 [[#4382](https://github.com/opencloud-eu/opencloud/pull/4382)]
+- build(deps): bump github.com/blevesearch/bleve/v2 from 2.6.1 to 2.6.4 [[#4381](https://github.com/opencloud-eu/opencloud/pull/4381)]
+- build(deps): bump go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc from 0.72.0 to 0.73.0 [[#4378](https://github.com/opencloud-eu/opencloud/pull/4378)]
+- build(deps): bump github.com/tidwall/gjson from 1.20.0 to 1.21.3 [[#4377](https://github.com/opencloud-eu/opencloud/pull/4377)]
 - build(deps): bump github.com/tus/tusd/v2 from 2.10.0 to 2.10.4 [[#4379](https://github.com/opencloud-eu/opencloud/pull/4379)]
 - build(deps): bump go.opentelemetry.io/otel/exporters/stdout/stdouttrace from 1.47.0 to 1.48.0 [[#4364](https://github.com/opencloud-eu/opencloud/pull/4364)]
 - build(deps): bump github.com/KimMachineGun/automemlimit from 1.0.1 to 1.0.2 [[#4367](https://github.com/opencloud-eu/opencloud/pull/4367)]
