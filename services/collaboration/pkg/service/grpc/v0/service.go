@@ -106,9 +106,10 @@ func (s *Service) OpenInApp(
 	// Collabora lets a user join the document that is open already, in the session of the user
 	// who saved it. A session that edits the document holds the lock of the file, with the name
 	// of this app. Otherwise the document is loaded through GetFile, which fails until then.
+	processing := utils.ReadPlainFromOpaque(req.GetResourceInfo().GetOpaque(), "status") == "processing"
 	lock := req.GetResourceInfo().GetLock()
-	if utils.ReadPlainFromOpaque(req.GetResourceInfo().GetOpaque(), "status") == "processing" &&
-		(strings.ToLower(s.config.App.Product) != "collabora" || lock.GetAppName() == "" || lock.GetAppName() != s.config.App.Name) {
+	if processing && (strings.ToLower(s.config.App.Product) != "collabora" ||
+		lock.GetAppName() == "" || lock.GetAppName() != s.config.App.Name) {
 		logger.Debug().Msg("OpenInApp: the file is still being processed")
 		return &appproviderv1beta1.OpenInAppResponse{
 			Status: &rpcv1beta1.Status{
@@ -118,11 +119,18 @@ func (s *Service) OpenInApp(
 		}, nil
 	}
 
+	// read-only, as CheckFileInfo reports a file in processing: the session must not save the
+	// document before its new version finished processing
+	viewMode := req.GetViewMode()
+	if processing && viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+		viewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+	}
+
 	// get the file extension to use the right wopi app url
 	fileExt := path.Ext(req.GetResourceInfo().GetPath())
 
 	// get the appURL we need to use
-	appURL := s.getAppUrl(fileExt, req.GetViewMode())
+	appURL := s.getAppUrl(fileExt, viewMode)
 	if appURL == "" {
 		logger.Error().Str("FileExtension", fileExt).Msg("OpenInApp: neither edit nor view app URL found")
 		return nil, errors.New("neither edit nor view app URL found for " + fileExt)
@@ -145,7 +153,7 @@ func (s *Service) OpenInApp(
 		AccessToken:   req.GetAccessToken(), // it will be encrypted
 		ViewOnlyToken: utils.ReadPlainFromOpaque(req.GetOpaque(), "viewOnlyToken"),
 		FileReference: &providerFileRef,
-		ViewMode:      req.GetViewMode(),
+		ViewMode:      viewMode,
 	}
 
 	if templateID := utils.ReadPlainFromOpaque(req.GetOpaque(), "template"); templateID != "" {
