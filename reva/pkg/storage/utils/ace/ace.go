@@ -39,6 +39,7 @@ const (
 	UserAcePrefix  = "u:"
 	GroupAcePrefix = "g:"
 	MailAcePrefix  = "m:"
+	NodeAcePrefix  = "n:"
 )
 
 /*
@@ -222,6 +223,39 @@ func FromGrant(g *provider.Grant) *ACE {
 	return e
 }
 
+// NodeAce returns an ACE that lets everyone who may stat the target node use the given permissions on the node carrying the ACE.
+func NodeAce(target string, permissions *provider.ResourcePermissions, creator *userpb.UserId) *ACE {
+	return &ACE{
+		_type:       "A",
+		principal:   NodeAcePrefix + target,
+		permissions: getACEPerm(permissions),
+		creator:     userIDToString(creator),
+	}
+}
+
+// IsNodeAce reports whether the ACE is a node grant.
+func (e *ACE) IsNodeAce() bool {
+	return strings.HasPrefix(e.principal, NodeAcePrefix)
+}
+
+// NodeTarget returns the target of a node grant.
+func (e *ACE) NodeTarget() string {
+	return strings.TrimPrefix(e.principal, NodeAcePrefix)
+}
+
+// Permissions returns the permission set of the ACE.
+func (e *ACE) Permissions() *provider.ResourcePermissions {
+	if e._type != "A" {
+		return &provider.ResourcePermissions{}
+	}
+	return e.grantPermissionSet()
+}
+
+// Creator returns the id of the user who created the ACE.
+func (e *ACE) Creator() *userpb.UserId {
+	return userIDFromString(e.creator)
+}
+
 func UserAce(id *userpb.UserId) string {
 	filename := utils.NewFSSafeUserID(id).SafeFilename()
 	switch id.GetType() {
@@ -282,7 +316,7 @@ func Unmarshal(principal string, v []byte) (e *ACE, err error) {
 				return nil, fmt.Errorf("inconsistent ace: expected group")
 			}
 		} else {
-			if !strings.HasPrefix(principal, UserAcePrefix) && !strings.HasPrefix(principal, MailAcePrefix) {
+			if !strings.HasPrefix(principal, UserAcePrefix) && !strings.HasPrefix(principal, MailAcePrefix) && !strings.HasPrefix(principal, NodeAcePrefix) {
 				return nil, fmt.Errorf("inconsistent ace: expected user")
 			}
 			if strings.HasPrefix(principal, MailAcePrefix) {

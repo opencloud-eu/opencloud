@@ -36,6 +36,7 @@ const (
 	deleteStorageSpaceResultSlotKey
 	itemSlotKey
 	metadataResultSlotKey
+	nodeGrantsSlotKey
 )
 
 // --- space owner ---
@@ -245,6 +246,42 @@ func ContextSetMetadataResult(ctx context.Context, r *storage.MetadataResult) {
 func ContextGetMetadataResult(ctx context.Context) *storage.MetadataResult {
 	if slot, ok := ctx.Value(metadataResultSlotKey).(*metadataResultSlot); ok {
 		return slot.result
+	}
+	return nil
+}
+
+// --- node grants ---
+
+// NodeGrant is a node grant on an item that a trash, restore or purge affected.
+type NodeGrant struct {
+	Item   *provider.ResourceId
+	Target string
+}
+
+type nodeGrantsSlot struct {
+	grants []NodeGrant
+}
+
+// ContextRegisterNodeGrantsSlot installs an empty slot in ctx so that the storage driver can report the node grants
+// a trash, restore or purge affected, and the events middleware can publish them.
+func ContextRegisterNodeGrantsSlot(ctx context.Context) context.Context {
+	if ctx.Value(nodeGrantsSlotKey) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, nodeGrantsSlotKey, &nodeGrantsSlot{})
+}
+
+// ContextSetNodeGrants writes the node grants into the slot. Does nothing if no slot was registered.
+func ContextSetNodeGrants(ctx context.Context, grants []NodeGrant) {
+	if slot, ok := ctx.Value(nodeGrantsSlotKey).(*nodeGrantsSlot); ok {
+		slot.grants = grants
+	}
+}
+
+// ContextGetNodeGrants returns the node grants written by the storage driver.
+func ContextGetNodeGrants(ctx context.Context) []NodeGrant {
+	if slot, ok := ctx.Value(nodeGrantsSlotKey).(*nodeGrantsSlot); ok {
+		return slot.grants
 	}
 	return nil
 }

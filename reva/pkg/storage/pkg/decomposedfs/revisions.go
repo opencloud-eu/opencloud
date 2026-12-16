@@ -55,6 +55,9 @@ func (fs *Decomposedfs) ListRevisions(ctx context.Context, ref *provider.Referen
 	if err != nil {
 		return nil, err
 	}
+	if err := checkHiddenContent(ctx, n); err != nil {
+		return nil, err
+	}
 	if !n.Exists {
 		return nil, errtypes.NotFound(filepath.Join(n.ParentID, n.Name))
 	}
@@ -94,6 +97,9 @@ func (fs *Decomposedfs) DownloadRevision(ctx context.Context, ref *provider.Refe
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := checkHiddenContent(ctx, n); err != nil {
+		return nil, nil, err
+	}
 	if !n.Exists {
 		return nil, nil, errtypes.NotFound(filepath.Join(n.ParentID, n.Name))
 	}
@@ -130,6 +136,9 @@ func (fs *Decomposedfs) RestoreRevision(ctx context.Context, ref *provider.Refer
 	// check if the node is available and has not been deleted
 	n, err := node.ReadNode(ctx, fs.lu, spaceID, kp[0], "", false, nil, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkHiddenContent(ctx, n); err != nil {
 		return nil, err
 	}
 	if !n.Exists {

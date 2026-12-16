@@ -235,6 +235,9 @@ func (lu *Lookup) NodeFromResource(ctx context.Context, ref *provider.Reference)
 				n.SpaceID = ref.ResourceId.SpaceId
 			}
 		}
+		if err := node.CheckHiddenAccess(ctx, n, ref.GetPath() == "" || ref.GetPath() == "."); err != nil {
+			return nil, err
+		}
 		return n, nil
 	}
 

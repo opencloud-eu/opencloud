@@ -33,6 +33,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
@@ -559,6 +560,7 @@ func (t *Tree) RestoreRecycleItemFunc(ctx context.Context, spaceid, key, trashPa
 	}
 
 	if targetNode == nil {
+		ctx = ctxpkg.ContextAllowHidden(ctx)
 		targetNode, err = t.lookup.NodeFromResource(ctx, targetRef)
 		if err != nil {
 			return nil, nil, nil, err

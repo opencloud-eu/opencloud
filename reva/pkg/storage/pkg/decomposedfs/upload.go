@@ -22,10 +22,13 @@ import (
 	"context"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 )
 
 // IsOrphaned reports whether the referenced resource exists but its metadata is unreadable.
 func (fs *Decomposedfs) IsOrphaned(ctx context.Context, ref *provider.Reference) bool {
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	_, err := fs.lu.NodeFromResource(ctx, ref)
 	return err != nil
 }

@@ -154,6 +154,7 @@ func (p *Permissions) assemblePermissions(ctx context.Context, n *Node, failOnTr
 				return np, nil
 			}
 			AddPermissions(ap, np)
+			AddPermissions(ap, p.nodeGrantPermissions(ctx, cn))
 		} else {
 			if cn.Exists && !metadata.IsNotExist(err) {
 				// We cannot tell whether the grants of this node contain a denial, so

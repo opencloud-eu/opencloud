@@ -16,6 +16,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
@@ -187,6 +188,7 @@ func (fs *Decomposedfs) revisionCleanupRoot(ctx context.Context, spaceID, path s
 	if path == "" {
 		n, err = fs.lu.NodeFromSpaceID(ctx, spaceID)
 	} else {
+		ctx = ctxpkg.ContextAllowHidden(ctx)
 		n, err = fs.lu.NodeFromResource(ctx, &provider.Reference{
 			ResourceId: &provider.ResourceId{SpaceId: spaceID, OpaqueId: spaceID},
 			Path:       "./" + strings.TrimLeft(path, "/"),

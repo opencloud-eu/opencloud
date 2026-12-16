@@ -47,6 +47,10 @@ func NewUnary() grpc.UnaryServerInterceptor {
 					ctx = metadata.AppendToOutgoingContext(ctx, ctxpkg.InitiatorHeader, initiatorID)
 				}
 			}
+
+			if val, ok := md[ctxpkg.HiddenAccessHeader]; ok && len(val) > 0 && val[0] == "1" {
+				ctx = ctxpkg.ContextSetHiddenAccess(ctx)
+			}
 		}
 
 		return handler(ctx, req)
@@ -76,6 +80,10 @@ func NewStream() grpc.StreamServerInterceptor {
 					ctx = ctxpkg.ContextSetInitiator(ctx, initiatorID)
 					ctx = metadata.AppendToOutgoingContext(ctx, ctxpkg.InitiatorHeader, initiatorID)
 				}
+			}
+
+			if val, ok := md[ctxpkg.HiddenAccessHeader]; ok && len(val) > 0 && val[0] == "1" {
+				ctx = ctxpkg.ContextSetHiddenAccess(ctx)
 			}
 		}
 

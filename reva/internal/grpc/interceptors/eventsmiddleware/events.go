@@ -91,6 +91,7 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Cl
 		// Register a slot for typed DeleteStorageSpace results
 		ctx = storagespace.ContextRegisterDeleteStorageSpaceResultSlot(ctx)
 		ctx = storagespace.ContextRegisterMetadataResultSlot(ctx)
+		ctx = storagespace.ContextRegisterNodeGrantsSlot(ctx)
 
 		// only with audit on, the drivers look up more for the slot
 		itemSlot := &storagespace.ItemSlot{}
@@ -187,21 +188,29 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Cl
 			}
 		case *provider.DeleteResponse:
 			if isSuccess(v) {
-				ev = ItemTrashed(v, req.(*provider.DeleteRequest), storagespace.ContextGetDeleteResult(ctx), executant)
+				e := ItemTrashed(v, req.(*provider.DeleteRequest), storagespace.ContextGetDeleteResult(ctx), executant)
+				e.NodeGrants = nodeGrants(ctx, req.(*provider.DeleteRequest).GetRef().GetResourceId().GetStorageId())
+				ev = e
 			}
 		case *provider.PurgeRecycleResponse:
 			if isSuccess(v) {
 				id := req.(*provider.PurgeRecycleRequest).GetRef().GetResourceId()
 				if id != nil && id.OpaqueId == id.SpaceId && req.(*provider.PurgeRecycleRequest).Key == "" {
 					// this is a purge of the whole trashbin, NOT the whole space
-					ev = TrashbinPurged(v, req.(*provider.PurgeRecycleRequest), executant)
+					e := TrashbinPurged(v, req.(*provider.PurgeRecycleRequest), executant)
+					e.NodeGrants = nodeGrants(ctx, req.(*provider.PurgeRecycleRequest).GetRef().GetResourceId().GetStorageId())
+					ev = e
 				} else {
-					ev = ItemPurged(v, req.(*provider.PurgeRecycleRequest), executant)
+					e := ItemPurged(v, req.(*provider.PurgeRecycleRequest), executant)
+					e.NodeGrants = nodeGrants(ctx, req.(*provider.PurgeRecycleRequest).GetRef().GetResourceId().GetStorageId())
+					ev = e
 				}
 			}
 		case *provider.RestoreRecycleItemResponse:
 			if isSuccess(v) {
-				ev = ItemRestored(v, req.(*provider.RestoreRecycleItemRequest), spaceOwnerID, executant)
+				e := ItemRestored(v, req.(*provider.RestoreRecycleItemRequest), spaceOwnerID, executant)
+				e.NodeGrants = nodeGrants(ctx, req.(*provider.RestoreRecycleItemRequest).GetRef().GetResourceId().GetStorageId())
+				ev = e
 			}
 		case *provider.RestoreFileVersionResponse:
 			if isSuccess(v) {
@@ -322,4 +331,20 @@ func publisherFromConfig(m map[string]interface{}) (events.Publisher, error) {
 		name, _ := m["name"].(string)
 		return stream.NatsFromConfig(name, false, cfg)
 	}
+}
+
+func nodeGrants(ctx context.Context, storageID string) []events.NodeGrant {
+	grants := storagespace.ContextGetNodeGrants(ctx)
+	if len(grants) == 0 {
+		return nil
+	}
+	evs := make([]events.NodeGrant, 0, len(grants))
+	for _, g := range grants {
+		item := &provider.ResourceId{StorageId: g.Item.GetStorageId(), SpaceId: g.Item.GetSpaceId(), OpaqueId: g.Item.GetOpaqueId()}
+		if item.StorageId == "" {
+			item.StorageId = storageID
+		}
+		evs = append(evs, events.NodeGrant{Item: item, Target: g.Target})
+	}
+	return evs
 }

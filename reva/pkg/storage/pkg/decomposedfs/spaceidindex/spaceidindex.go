@@ -124,7 +124,29 @@ func (i *Index) Remove(index, key string) error {
 	return i.updateIndex(index, map[string]string{}, []string{key})
 }
 
-func (i *Index) updateIndex(index string, addLinks map[string]string, removeLinks []string) (err error) {
+// Update changes the entries of an index with change, which runs while the index is locked for writing.
+// The index is only written if change reports a change.
+func (i *Index) Update(index string, change func(links map[string]string) bool) error {
+	return i.update(index, change)
+}
+
+func (i *Index) updateIndex(index string, addLinks map[string]string, removeLinks []string) error {
+	return i.update(index, func(links map[string]string) bool {
+		for key, val := range addLinks {
+			links[key] = val
+		}
+		changed := len(addLinks) > 0
+		for _, key := range removeLinks {
+			if _, ok := links[key]; ok {
+				delete(links, key)
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (i *Index) update(index string, change func(links map[string]string) bool) (err error) {
 	indexPath := filepath.Join(i.root, i.name, index+".mpk")
 
 	unlock := lockIndex(indexPath)
@@ -162,18 +184,7 @@ func (i *Index) updateIndex(index string, addLinks map[string]string, removeLink
 		}
 	}
 
-	// set new metadata
-	for key, val := range addLinks {
-		links[key] = val
-	}
-	changed := len(addLinks) > 0
-	for _, key := range removeLinks {
-		if _, ok := links[key]; ok {
-			delete(links, key)
-			changed = true
-		}
-	}
-	if !changed {
+	if !change(links) {
 		return nil
 	}
 

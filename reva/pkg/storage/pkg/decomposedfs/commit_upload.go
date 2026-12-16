@@ -28,6 +28,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
@@ -37,6 +38,7 @@ import (
 
 // MarkProcessing toggles the processing marker on a resource for a single upload session.
 func (fs *Decomposedfs) MarkProcessing(ctx context.Context, ref *provider.Reference, processing bool, sessionID string) error {
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	resolved, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		return err
@@ -94,6 +96,7 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 		return errtypes.BadRequest("Decomposedfs: sessionID is empty")
 	}
 
+	ctx = ctxpkg.ContextAllowHidden(ctx)
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		appctx.GetLogger(ctx).Error().Err(err).Msg("CommitUpload: unexpected NodeFromResource failure")

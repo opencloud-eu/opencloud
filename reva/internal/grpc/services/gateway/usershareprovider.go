@@ -38,10 +38,18 @@ import (
 
 // TODO(labkode): add multi-phase commit logic when commit share or commit ref is enabled.
 func (s *svc) CreateShare(ctx context.Context, req *collaboration.CreateShareRequest) (*collaboration.CreateShareResponse, error) {
+	if utils.ReadPlainFromOpaque(req.GetOpaque(), "nodegrant") != "" {
+		st, err := s.addGrant(ctx, req.GetResourceInfo().GetId(), nil, req.GetGrant().GetPermissions().GetPermissions(), nil, req.GetOpaque())
+		return &collaboration.CreateShareResponse{Status: st}, err
+	}
 	return s.addShare(ctx, req)
 }
 
 func (s *svc) RemoveShare(ctx context.Context, req *collaboration.RemoveShareRequest) (*collaboration.RemoveShareResponse, error) {
+	if utils.ReadPlainFromOpaque(req.GetOpaque(), "nodegrant") != "" {
+		st, err := s.removeGrant(ctx, req.GetRef().GetKey().GetResourceId(), nil, nil, req.GetOpaque())
+		return &collaboration.RemoveShareResponse{Status: st}, err
+	}
 	return s.removeShare(ctx, req)
 }
 
