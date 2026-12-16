@@ -1356,9 +1356,12 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 
 	infoMap[fileinfo.KeyReadOnly] = viewMode != appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE
 
-	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void
+	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void.
+	// While the file is in processing, the Edit button would only open it read-only again.
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
-		infoMap[fileinfo.KeyEditModePostMessage] = true
+		if !processing {
+			infoMap[fileinfo.KeyEditModePostMessage] = true
+		}
 
 		// whole seconds, the same time linkaccess answers with
 		if mtime := statRes.GetInfo().GetMtime(); mtime != nil {
@@ -1394,10 +1397,12 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 		}
 	}
 
-	// the document must not leave the app before the new version finished processing
+	// the document must not leave the app before the new version finished processing: no
+	// export, print, download (see below) or Save As
 	if processing {
 		infoMap[fileinfo.KeyDisableExport] = true // only for collabora
 		infoMap[fileinfo.KeyDisablePrint] = true
+		infoMap[fileinfo.KeyUserCanNotWriteRelative] = true
 	}
 
 	if !isPublicShare && !isAnonymousUser {

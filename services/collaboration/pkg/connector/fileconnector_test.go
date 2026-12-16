@@ -2130,6 +2130,9 @@ var _ = Describe("FileConnector", func() {
 			Expect(body.DisableExport).To(BeTrue())
 			Expect(body.DisablePrint).To(BeTrue())
 			Expect(body.DownloadURL).To(BeEmpty())
+			Expect(body.UserCanNotWriteRelative).To(BeTrue())
+			// the Edit button would only open it read-only again
+			Expect(body.EditModePostMessage).To(BeFalse())
 		})
 
 		statFileInProcessing := func(ctx context.Context) {
@@ -2175,6 +2178,7 @@ var _ = Describe("FileConnector", func() {
 				Expect(body).To(HaveKeyWithValue("UserCanWrite", false))
 				Expect(body).To(HaveKeyWithValue("UserCanRename", false))
 				Expect(body).To(HaveKeyWithValue("DisablePrint", true))
+				Expect(body).To(HaveKeyWithValue("UserCanNotWriteRelative", true))
 				Expect(body).ToNot(HaveKey("DownloadUrl"))
 			},
 			Entry("OnlyOffice", "OnlyOffice"),
@@ -2204,6 +2208,8 @@ var _ = Describe("FileConnector", func() {
 				Expect(body.DisableExport).To(BeTrue())
 				Expect(body.DisablePrint).To(BeTrue())
 				Expect(body.DownloadURL).To(BeEmpty())
+				Expect(body.UserCanNotWriteRelative).To(BeTrue())
+				Expect(body.EditModePostMessage).To(BeFalse())
 				// the view mode stays as it is
 				Expect(body.DisableCopy).To(Equal(viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY))
 				Expect(body.IsUserLocked).To(Equal(viewOnlyToken != ""))
