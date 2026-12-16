@@ -28,7 +28,13 @@ steps:
         from_secret: ci_http_proxy
     commands:
       - apt-get update -qq && apt-get install -y inotify-tools
-      - make test
+      # Run the tests as a regular user, as OpenCloud runs in production (uid 1000
+      # in its container image): root bypasses file permissions, so tests that
+      # depend on them can pass as root and fail for everyone else, and some
+      # tests skip themselves as root.
+      - useradd --create-home --uid 1000 tester
+      - chown -R tester:tester /go
+      - setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester make test
       # mocks and generated code are not part of the coverage
       - grep -v -E '/mocks/|/cs3mocks/|\.pb\.go:' coverage.out > coverage.codacy.out
 

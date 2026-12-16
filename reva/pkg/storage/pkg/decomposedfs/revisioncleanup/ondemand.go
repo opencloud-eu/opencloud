@@ -133,7 +133,8 @@ type RunOptions struct {
 // queue (queue full policy "drop") are reported as skipped. That Service leaves the metrics
 // of the storage driver's queue and workers alone; the deleted revisions are counted.
 //
-// It returns an error if a cleanup could not be run at all, or ctx's error if it ends. Errors
+// It returns an error if a cleanup could not be run at all, or ctx's error if it ends before Run
+// returns, also during the last cleanups, when no file is left out. Errors
 // with single files or folders are only reported. When ctx ends, Run stops gracefully: it
 // finishes the cleanups that are running, reports the files that are still queued as skipped,
 // and doesn't look at the remaining ones.
@@ -189,7 +190,14 @@ func Run(ctx context.Context, lu node.PathLookup, w Walker, roots []*node.Node, 
 			return err
 		}
 	}
-	return s.Wait(ctx)
+	if err := s.Wait(ctx); err != nil {
+		return err
+	}
+	// ctx can also end during the last cleanups, after the walk. Then nothing may be left out,
+	// but the run was stopped all the same, and says so in both modes: in synchronous mode, the
+	// walk has no file left to notice it, and in asynchronous mode, Wait sees an idle Service
+	// and the end of ctx at once, and returns either.
+	return ctx.Err()
 }
 
 // walkScoped walks root, see walk, switched to the group of its space if w is a SpaceScoper,

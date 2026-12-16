@@ -579,6 +579,25 @@ var _ = Describe("On-demand revision cleanup", func() {
 			Expect(w.errs[0]).ToNot(HaveOccurred(), "the context of the file's cleanup ended")
 		})
 
+		DescribeTable("reports a context that ended during the last cleanup",
+			func(async revisioncleanup.AsyncOptions) {
+				// a single file: the walk is done before its cleanup ends the context, and no file
+				// is left out
+				roots = []*node.Node{file1}
+				w := &stoppingTree{Tree: env.Tree, onList: func(context.Context) error {
+					cancel()
+					return nil
+				}}
+
+				Expect(run(w, async)).To(MatchError(context.Canceled))
+				Expect(w.errs).To(HaveLen(1))
+				Expect(resultOf(file1).Skipped).To(BeEmpty())
+				Expect(revisionCount(file1)).To(BeZero())
+			},
+			Entry("synchronously", revisioncleanup.AsyncOptions{}),
+			Entry("in the background", revisioncleanup.AsyncOptions{Enabled: true, Workers: 1, QueueSize: 1}),
+		)
+
 		It("doesn't report a folder whose listing was stopped as an error", func() {
 			w := &stoppingTree{Tree: env.Tree, onList: func(context.Context) error { return nil },
 				onListFolder: func(ctx context.Context) error {
