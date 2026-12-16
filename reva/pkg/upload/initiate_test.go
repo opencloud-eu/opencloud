@@ -45,7 +45,7 @@ var _ = Describe("InitiateUpload", func() {
 			Path:          "/Shares/project/report.docx",
 			Size:          10,
 			PermissionSet: &provider.ResourcePermissions{InitiateFileUpload: true},
-			Owner:         &userpb.UserId{OpaqueId: "owner-1", Idp: "idp.example.com"},
+			Owner:         &userpb.UserId{OpaqueId: "owner-1", Idp: "idp.example.com", TenantId: "tenant-1"},
 		}
 	}
 
@@ -172,6 +172,7 @@ var _ = Describe("InitiateUpload", func() {
 			Expect(s.NodeParentID()).To(Equal(parentID))
 			Expect(s.Dir()).To(Equal("/Shares/project"))
 			Expect(s.SpaceOwner().GetOpaqueId()).To(Equal("owner-1"))
+			Expect(s.SpaceOwner().GetTenantId()).To(Equal("tenant-1"))
 		})
 
 		It("does not look up the parent", func() {

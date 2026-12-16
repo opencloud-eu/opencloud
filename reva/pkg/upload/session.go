@@ -267,6 +267,7 @@ func (s *FileSession) SpaceOwner() *userpb.UserId {
 		OpaqueId: s.info.Storage["SpaceOwnerOrManager"],
 		Idp:      s.info.Storage["SpaceOwnerIdp"],
 		Type:     utils.UserTypeMap(s.info.Storage["SpaceOwnerType"]),
+		TenantId: s.info.Storage["SpaceOwnerTenantId"],
 	}
 }
 
