@@ -346,14 +346,26 @@ var _ = Describe("InitiateUpload", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		// A deferred size is not known yet, so there is nothing to check it against.
-		It("skips the check for an upload of unknown size", func() {
-			fs.quota = 0
-
-			_, err := c.InitiateUpload(ctx, newRef, -1, nil)
-
-			Expect(err).ToNot(HaveOccurred())
-			Expect(fs.calls).ToNot(ContainElement("GetQuota"))
+		It("stops a deferred PUT as soon as it exceeds quota", func() {
+			fs.quota = 5
+			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
+			Expect(err).NotTo(HaveOccurred())
+			bin := session(ids).BinPath()
+			data := strings.NewReader(body)
+			_, err = c.Upload(ctx, Request{Ref: &provider.Reference{Path: ids["simple"]}, Body: io.NopCloser(data), Length: -1}, nil)
+			Expect(err).To(MatchError(errtypes.InsufficientStorage("quota exceeded")))
+			Expect(data.Len()).To(Equal(len(body) - 6))
+			Expect(bin).NotTo(BeAnExistingFile())
+			Expect(fs.calls).NotTo(ContainElement(HavePrefix("PrepareUpload(")))
+		})
+		It("allows a deferred overwrite exactly at quota", func() {
+			fs.tree[newRef.Path] = existingFile()
+			fs.quota = uint64(bodyLen) - existingFile().Size
+			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = c.Upload(ctx, Request{Ref: &provider.Reference{Path: ids["simple"]}, Body: io.NopCloser(strings.NewReader(body)), Length: -1}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fs.prepareInfo.Size).To(Equal(bodyLen))
 		})
 	})
 

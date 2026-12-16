@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,6 +190,9 @@ func (c *coordinator) populateSession(ctx context.Context, session Session, t *u
 
 	session.SetSize(uploadLength)
 	session.SetSizeIsDeferred(uploadLength == -1)
+	if uploadLength == -1 && t.limit < math.MaxInt64 {
+		session.SetStorageValue(StorageKeyUploadLimit, strconv.FormatInt(t.limit, 10))
+	}
 
 	return c.applyRequestMetadata(session, metadata)
 }
@@ -265,13 +270,35 @@ func (c *coordinator) Upload(ctx context.Context, req Request, uff FinishedFunc)
 	}
 
 	deferred := session.Size() == -1
-	size, err := session.WriteChunk(ctx, 0, req.Body)
+	var src io.Reader = req.Body
+	limit := int64(math.MaxInt64)
+	// A deferred PUT has no declared size to check at initiation. Apply the
+	// quota budget saved then while streaming into the staging file.
+	if deferred {
+		info, err := session.GetInfo(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if value := info.Storage[string(StorageKeyUploadLimit)]; value != "" {
+			limit, err = strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			// Read one byte beyond the budget to distinguish overflow from exact EOF.
+			src = io.LimitReader(src, limit+1)
+		}
+	}
+	size, err := session.WriteChunk(ctx, 0, src)
 	if err != nil {
 		// A competing writer still owns the session on a lock or offset conflict.
 		if deferred && !errors.Is(err, tusd.ErrFileLocked) && !errors.Is(err, tusd.ErrMismatchOffset) {
 			session.Cleanup(ctx, true, true)
 		}
 		return nil, err
+	}
+	if size > limit {
+		session.Cleanup(ctx, true, true)
+		return nil, errtypes.InsufficientStorage("quota exceeded")
 	}
 	if (req.Length >= 0 && size != req.Length) || (!deferred && size != session.Size()) {
 		if deferred {
@@ -766,6 +793,7 @@ func (c *coordinator) publishUploadReady(ctx context.Context, session Session, r
 
 // uploadTarget is what an upload needs to know about its destination
 type uploadTarget struct {
+	limit int64
 	// exists distinguishes an overwrite from a new file.
 	exists bool
 	// chunkName is set for legacy chunking-v1 uploads only.
@@ -803,8 +831,9 @@ func (c *coordinator) resolveTarget(ctx context.Context, ref *provider.Reference
 		return nil, err
 	}
 
-	if err := c.checkQuota(ctx, ref, uploadLength, existing); err != nil {
-		return nil, err
+	t.limit = c.uploadLimit(ctx, ref, existing)
+	if uploadLength > t.limit {
+		return nil, errtypes.InsufficientStorage("quota exceeded")
 	}
 
 	if t.exists {
@@ -824,31 +853,19 @@ func (c *coordinator) resolveTarget(ctx context.Context, ref *provider.Reference
 	return t, nil
 }
 
-// checkQuota rejects an upload that would not fit in the space, counting only
-// the bytes it adds.
-func (c *coordinator) checkQuota(ctx context.Context, ref *provider.Reference, uploadLength int64, existing *provider.ResourceInfo) error {
-	if uploadLength < 0 {
-		return nil
-	}
+// uploadLimit bounds staging. PrepareUpload checks the actual size against
+// the current quota again, since other uploads can consume space meanwhile.
+func (c *coordinator) uploadLimit(ctx context.Context, ref *provider.Reference, existing *provider.ResourceInfo) int64 {
 	spaceRef := &provider.Reference{ResourceId: &provider.ResourceId{
 		StorageId: ref.GetResourceId().GetStorageId(),
 		SpaceId:   ref.GetResourceId().GetSpaceId(),
 	}}
 	_, _, remaining, err := c.fs.GetQuota(ctx, spaceRef)
-	if err != nil {
-		return nil
+	// Unlimited spaces report MaxUint64. Only the net growth counts on overwrite.
+	if err != nil || remaining >= math.MaxInt64 || existing.GetSize() >= math.MaxInt64-remaining {
+		return math.MaxInt64
 	}
-
-	netRequired := uint64(uploadLength)
-	if existingSize := existing.GetSize(); existingSize < netRequired {
-		netRequired -= existingSize
-	} else {
-		netRequired = 0
-	}
-	if remaining < netRequired {
-		return errtypes.InsufficientStorage("quota exceeded")
-	}
-	return nil
+	return int64(remaining + existing.GetSize())
 }
 
 // describeExisting fills in the target from the file being overwritten.
