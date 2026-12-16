@@ -19,7 +19,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
-	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/demo"
+	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
 )
 
 // testService counts how often it is closed.
@@ -62,6 +62,12 @@ func (s *blockingService) UnprotectedEndpoints() []string {
 }
 
 var blocking *blockingService
+
+// authInterceptorConf configures the auth interceptor, which every started server sets up, with a token manager.
+var authInterceptorConf = map[string]interface{}{
+	"token_manager":  "jwt",
+	"token_managers": map[string]interface{}{"jwt": map[string]interface{}{"secret": "rgrpc-test-secret"}},
+}
 
 func init() {
 	rgrpc.Register("rgrpc-test-blocking", func(map[string]interface{}, *grpc.Server, *zerolog.Logger) (rgrpc.Service, error) {
@@ -142,7 +148,7 @@ var _ = Describe("Server", func() {
 		It("closes its services once when it is stopped gracefully", func() {
 			s := newServer(map[string]interface{}{
 				"services":     map[string]interface{}{"rgrpc-test-ok": map[string]interface{}{}},
-				"interceptors": map[string]interface{}{"auth": map[string]interface{}{"token_manager": "demo"}},
+				"interceptors": map[string]interface{}{"auth": authInterceptorConf},
 			})
 			done := make(chan error, 1)
 			go func() { done <- s.Start(ln) }()
@@ -170,7 +176,7 @@ var _ = Describe("Server", func() {
 			blocking = &blockingService{health: &blockingHealth{called: make(chan struct{})}}
 			s := newServer(map[string]interface{}{
 				"services":     map[string]interface{}{"rgrpc-test-blocking": map[string]interface{}{}},
-				"interceptors": map[string]interface{}{"auth": map[string]interface{}{"token_manager": "demo"}},
+				"interceptors": map[string]interface{}{"auth": authInterceptorConf},
 			})
 			done := make(chan error, 1)
 			go func() { done <- s.Start(ln) }()
