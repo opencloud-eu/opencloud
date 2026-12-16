@@ -81,6 +81,30 @@ var _ = Describe("Revisions", func() {
 		})
 	})
 
+	Describe("CreateRevision", func() {
+		// https://github.com/opencloud-eu/reva/issues/1154
+		It("gives a revision renamed to make room its name back when it fails", func() {
+			env := non_watching_env
+			rev := revisionNode(keys[0])
+			version := strings.TrimPrefix(keys[0], n.ID+node.RevisionIDDelimiter)
+			content, err := os.ReadFile(rev.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(n.InternalPath(), []byte("the current content"), 0600)).To(Succeed())
+			// The metadata of the new revision can't be written with a directory in place of its lock
+			// file, which is the one of the revision renamed to make room: renaming a revision leaves
+			// its lock file in place.
+			lockPath := env.Lookup.MetadataBackend().LockfilePath(rev)
+			Expect(os.RemoveAll(lockPath)).To(Succeed())
+			Expect(os.Mkdir(lockPath, 0700)).To(Succeed())
+
+			_, err = env.Tree.CreateRevision(env.Ctx, n, version)
+			Expect(err).To(HaveOccurred())
+
+			Expect(listKeys()).To(ConsistOf(keys))
+			Expect(os.ReadFile(rev.InternalPath())).To(Equal(content))
+		})
+	})
+
 	Describe("revisioncleanup.PurgeRevisionUnchecked", func() {
 		It("removes the revision and its metadata", func() {
 			rn := revisionNode(keys[0])

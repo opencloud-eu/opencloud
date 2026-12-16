@@ -53,6 +53,8 @@ import (
 func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string) (_ string, err error) {
 	versionNode := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+version, tp.lookup)
 	versionPath := versionNode.InternalPath()
+	// the revision renamed below to make room for the new one, if one has its name
+	var displaced *node.BaseNode
 
 	err = os.MkdirAll(filepath.Dir(versionPath), 0700)
 	if err != nil {
@@ -102,13 +104,19 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 			newPath := versionPath + "." + strconv.Itoa(highest+1)
 			err = os.Rename(versionPath, newPath)
 			if err != nil {
+				// the metadata was renamed already
+				if rerr := tp.lookup.MetadataBackend().Rename(oldNode, versionNode); rerr != nil {
+					appctx.GetLogger(ctx).Error().Err(rerr).Str("revision", oldNode.ID).Msg("could not give the metadata of a revision its name back")
+				}
 				return "", err
 			}
 
 			vf, err = os.OpenFile(versionPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 			if err != nil {
+				tp.renameRevisionBack(ctx, oldNode, versionNode)
 				return "", err
 			}
+			displaced = oldNode
 		} else {
 			return "", err
 		}
@@ -117,10 +125,13 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 	// A revision that couldn't be completed holds part of the content, or none of its metadata:
 	// remove it, or every failed attempt would leave one behind, and the next one would rename it to
 	// make room (https://github.com/opencloud-eu/reva/issues/1154). A revision that was renamed above
-	// to make room keeps its new name.
+	// to make room gets its name back, under which it was listed and can be restored.
 	defer func() {
 		if err != nil {
 			tp.removeIncompleteRevision(ctx, versionNode)
+			if displaced != nil {
+				tp.renameRevisionBack(ctx, displaced, versionNode)
+			}
 		}
 	}()
 	defer vf.Close()
@@ -142,6 +153,21 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 	}
 
 	return versionPath, nil
+}
+
+// renameRevisionBack gives a revision that CreateRevision renamed to make room for a new one,
+// displaced, its name back, the one of revisionNode, after creating the new one failed. Its metadata
+// first, as CreateRevision renames them. It only logs what it can't rename: the error of
+// CreateRevision is the one to return.
+func (tp *Tree) renameRevisionBack(ctx context.Context, displaced, revisionNode *node.BaseNode) {
+	log := appctx.GetLogger(ctx)
+	if err := tp.lookup.MetadataBackend().Rename(displaced, revisionNode); err != nil {
+		log.Error().Err(err).Str("revision", displaced.ID).Msg("could not give the metadata of a revision its name back")
+		return
+	}
+	if err := os.Rename(displaced.InternalPath(), revisionNode.InternalPath()); err != nil {
+		log.Error().Err(err).Str("revision", displaced.ID).Msg("could not give a revision its name back")
+	}
 }
 
 // removeIncompleteRevision removes the files of a revision CreateRevision couldn't complete. It
