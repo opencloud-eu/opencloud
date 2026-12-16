@@ -57,8 +57,14 @@ type TestSuite struct {
 	PathToCompiledTest string
 	CompilationError   error
 
+	// GoTestEntrypoint is the name of the Test function that calls RunSpecs, when the CLI could determine it at compile time
+	GoTestEntrypoint string
+
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+
+	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
+	ReportOfVanishedPrimaryProc *types.Report
 }
 
 func (ts TestSuite) AbsPath() string {
@@ -164,8 +170,7 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 		suites = suitesInDir(".", cliConfig.Recurse)
 	}
 
-	if cliConfig.SkipPackage != "" {
-		skipFilters := strings.Split(cliConfig.SkipPackage, ",")
+	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
 		for idx := range suites {
 			for _, skipFilter := range skipFilters {
 				if strings.Contains(suites[idx].Path, skipFilter) {
@@ -177,6 +182,18 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 	}
 
 	return suites
+}
+
+// SplitSkipPackage splits a --skip-package value on commas, trimming each entry and dropping empty ones:
+// an empty filter would match every package.
+func SplitSkipPackage(value string) []string {
+	var filters []string
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			filters = append(filters, entry)
+		}
+	}
+	return filters
 }
 
 func precompiledTestSuite(path string) (TestSuite, error) {

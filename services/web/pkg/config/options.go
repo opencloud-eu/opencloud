@@ -72,6 +72,8 @@ type ConcurrentRequests struct {
 	ResourceBatchActions int                       `json:"resourceBatchActions,omitempty" yaml:"resourceBatchActions" env:"WEB_OPTION_CONCURRENT_REQUESTS_RESOURCE_BATCH_ACTIONS" desc:"Defines the maximum number of concurrent requests per file/folder/space batch action. Defaults to 4." introductionVersion:"1.0.0"`
 	SSE                  int                       `json:"sse,omitempty" yaml:"sse" env:"WEB_OPTION_CONCURRENT_REQUESTS_SSE" desc:"Defines the maximum number of concurrent requests in SSE event handlers. Defaults to 4." introductionVersion:"1.0.0"`
 	Shares               *ConcurrentRequestsShares `json:"shares,omitempty" yaml:"shares"`
+	Avatars              int                       `json:"avatars,omitempty" yaml:"avatars" env:"WEB_OPTION_CONCURRENT_REQUESTS_AVATARS" desc:"Defines the maximum number of concurrent requests when loading user avatars. Defaults to 4." introductionVersion:"%%NEXT%%"`
+	FolderTree           int                       `json:"folderTree,omitempty" yaml:"folderTree" env:"WEB_OPTION_CONCURRENT_REQUESTS_FOLDER_TREE" desc:"Defines the maximum number of concurrent requests when loading the folders of the folder trees in the sidebar. Defaults to 4." introductionVersion:"%%NEXT%%"`
 }
 
 // ConcurrentRequestsShares are the Shares options inside the ConcurrentRequests options

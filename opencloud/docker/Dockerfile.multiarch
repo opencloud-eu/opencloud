@@ -16,13 +16,14 @@ RUN --mount=type=bind,target=/build,rw \
         VERSION="${VERSION}" EDITION="${EDITION}" \
         ${STRING:+STRING="${STRING}"}
 
-FROM alpine:3.24
+FROM alpine:3.25
 ARG VERSION
 ARG REVISION
 ARG TARGETOS
 ARG TARGETARCH
 
-RUN apk add --no-cache attr bash ca-certificates curl imagemagick \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache attr bash ca-certificates curl \
                        inotify-tools libc6-compat mailcap tree patch && \
     echo 'hosts: files dns' >| /etc/nsswitch.conf
 
