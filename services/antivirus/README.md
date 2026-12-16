@@ -139,8 +139,8 @@ the service is upgraded again, or until they are resumed with
 `opencloud postprocessing resume -s virusscan`. When the service is upgraded
 again, it continues with its `antivirus-pull` consumer, so it scans these
 uploads, and the files the earlier version scanned in the meantime a second
-time. Postprocessing ignores the second outcome of an upload that is finished
-already.
+time. Postprocessing ignores the second outcome of an upload that the storage
+has finished already, successfully or not.
 
 ### Infected File Handling
 
