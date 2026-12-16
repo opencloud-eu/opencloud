@@ -101,7 +101,7 @@ func (h *VersionsHandler) Handler(s *svc, rid *provider.ResourceId) http.Handler
 					},
 					Path: utils.MakeRelativePath(r.URL.Path),
 				}
-				s.handleVersionGet(ctx, w, r, ref, *log)
+				s.handleVersionGet(ctx, w, r, rid, key, ref, *log)
 				return
 			}
 		}

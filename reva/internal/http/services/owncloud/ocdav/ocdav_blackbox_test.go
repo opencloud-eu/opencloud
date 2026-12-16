@@ -1420,6 +1420,7 @@ var _ = Describe("ocdav", func() {
 			var (
 				downloadStatus int
 				downloadSvr    *httptest.Server
+				fileID         string
 			)
 
 			BeforeEach(func() {
@@ -1437,6 +1438,12 @@ var _ = Describe("ocdav", func() {
 				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
 				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
 				mockStatOK(mockReference(revision, ""), info)
+				client.On("ListFileVersions", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.ListFileVersionsRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "file"
+				})).Return(&cs3storageprovider.ListFileVersionsResponse{
+					Status:   status.NewOK(ctx),
+					Versions: []*cs3storageprovider.FileVersion{{Key: revision}},
+				}, nil)
 				client.On("InitiateFileDownload", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.InitiateFileDownloadRequest) bool {
 					return req.GetRef().GetResourceId().GetOpaqueId() == revision
 				})).Return(&cs3gateway.InitiateFileDownloadResponse{
@@ -1445,7 +1452,7 @@ var _ = Describe("ocdav", func() {
 				}, nil)
 
 				rr = httptest.NewRecorder()
-				fileID := storagespace.FormatResourceID(&cs3storageprovider.ResourceId{StorageId: "provider-1", SpaceId: "userspace", OpaqueId: "file"})
+				fileID = storagespace.FormatResourceID(&cs3storageprovider.ResourceId{StorageId: "provider-1", SpaceId: "userspace", OpaqueId: "file"})
 				req, err = http.NewRequest(http.MethodGet, basePath+"/"+fileID+"/v/"+revision, nil)
 				Expect(err).ToNot(HaveOccurred())
 				req = req.WithContext(ctx)
@@ -1468,8 +1475,21 @@ var _ = Describe("ocdav", func() {
 				Expect(rr.Body.String()).To(BeEmpty())
 			})
 
-			It("is not served below the version while the current version is in processing", func() {
-				req.URL.Path += "/sub"
+			It("answers 425 for a key that is no version of the file while it is in processing", func() {
+				// the file itself, by its id
+				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
+				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+				mockStatOK(mockReference("file", ""), info)
+				client.On("InitiateFileDownload", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.InitiateFileDownloadRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "file"
+				})).Return(&cs3gateway.InitiateFileDownloadResponse{
+					Status:    status.NewOK(ctx),
+					Protocols: []*cs3gateway.FileDownloadProtocol{{Protocol: "spaces", DownloadEndpoint: downloadSvr.URL}},
+				}, nil)
+				req, err = http.NewRequest(http.MethodGet, basePath+"/"+fileID+"/v/file", nil)
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+
 				handler.Handler().ServeHTTP(rr, req)
 				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
 				client.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
