@@ -51,13 +51,14 @@ const (
 	// StreamName is the name of the JetStream stream that holds the queued scans.
 	StreamName = "antivirus-queue"
 
-	subjectPrefix = "antivirus.queue"
-	// duplicateWindow is how long the queue remembers the ID of a queued scan
+	// DuplicateWindow is how long the queue remembers the ID of a queued scan
 	// request and drops a redelivery of it, see Job.ID. It is much longer
 	// than the ack wait of the scan requests, as a redelivered request can
 	// wait behind other requests before it is queued.
-	duplicateWindow = 30 * time.Minute
-	defaultAckWait  = time.Minute
+	DuplicateWindow = 30 * time.Minute
+
+	subjectPrefix  = "antivirus.queue"
+	defaultAckWait = time.Minute
 	// a worker extends the lease of its scan this many times per ack wait
 	heartbeatsPerAckWait = 3
 	// idleWait is how long an idle worker waits for a high-priority scan before
@@ -148,7 +149,7 @@ func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.L
 		Retention:   jetstream.WorkQueuePolicy,
 		Storage:     jetstream.FileStorage,
 		Replicas:    max(opts.Replicas, 1),
-		Duplicates:  duplicateWindow,
+		Duplicates:  DuplicateWindow,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create the scan queue: %w", err)

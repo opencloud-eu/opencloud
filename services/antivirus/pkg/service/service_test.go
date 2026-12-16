@@ -493,7 +493,7 @@ func TestScanRequestConsumerStart(t *testing.T) {
 			check: func(t *testing.T, cfg jetstream.ConsumerConfig) {
 				assert.Equal(t, jetstream.DeliverByStartTimePolicy, cfg.DeliverPolicy)
 				require.NotNil(t, cfg.OptStartTime)
-				assert.True(t, lastQueued.Add(-2*requestAckWait).Equal(*cfg.OptStartTime), cfg.OptStartTime)
+				assert.True(t, lastQueued.Add(-queue.DuplicateWindow).Equal(*cfg.OptStartTime), cfg.OptStartTime)
 			},
 		},
 		{

@@ -105,8 +105,8 @@ and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
 
 The service reads the scan requests from `main-queue` with the `antivirus-pull`
 consumer. If it is deleted, the service stops with an error and creates it
-again when it is restarted. The new consumer starts shortly before the last scan
-the service queued, or with the oldest event in `main-queue` if it never queued
+again when it is restarted. The new consumer starts 30 minutes before the last
+scan the service queued, or with the oldest event in `main-queue` if it never queued
 a scan, so the requests published in between are scanned, and a few others can
 be scanned a second time.
 

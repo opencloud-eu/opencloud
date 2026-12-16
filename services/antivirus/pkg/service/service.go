@@ -274,12 +274,12 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream, lastQu
 		return nil, err
 	case !lastQueued.IsZero():
 		// The consumer was deleted, e.g. by an administrator, and where it
-		// stood is lost. While the service keeps up, a request is queued
-		// within an ack wait after it was published, so the requests
-		// published until shortly before the last scan was queued are queued
-		// already. The queue drops the ones read again as duplicates, unless
-		// they were queued before its duplicate window.
-		start := lastQueued.Add(-2 * requestAckWait)
+		// stood is lost. It starts a duplicate window before the last scan
+		// was queued, so that no request is skipped that was published before
+		// that scan but not queued yet. The queue drops the requests it
+		// queued within its duplicate window, older ones are scanned a second
+		// time.
+		start := lastQueued.Add(-queue.DuplicateWindow)
 		cfg.DeliverPolicy = jetstream.DeliverByStartTimePolicy
 		cfg.OptStartTime = &start
 	default:
