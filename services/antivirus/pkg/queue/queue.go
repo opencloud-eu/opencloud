@@ -53,9 +53,9 @@ const (
 
 	subjectPrefix = "antivirus.queue"
 	// duplicateWindow is how long the queue remembers the ID of a queued scan
-	// request and drops a redelivery of it. It is much longer than the ack
-	// wait of the scan requests, as a redelivered request can wait behind
-	// other requests before it is queued.
+	// request and drops a redelivery of it, see Job.ID. It is much longer
+	// than the ack wait of the scan requests, as a redelivered request can
+	// wait behind other requests before it is queued.
 	duplicateWindow = 30 * time.Minute
 	defaultAckWait  = time.Minute
 	// a worker extends the lease of its scan this many times per ack wait
@@ -80,8 +80,12 @@ var ErrUnavailable = errors.New("the scan queue is unavailable")
 
 // Job is a queued scan request.
 type Job struct {
-	// ID is the ID of the event the job was created from. A job is only queued
-	// once per ID, so a redelivered event doesn't cause a second scan.
+	// ID is the ID of the event the job was created from. Within the duplicate
+	// window, a job is only queued once per ID, so a redelivered event doesn't
+	// cause a second scan. NATS forgets the IDs of finished scans when it
+	// restarts, as it rebuilds its duplicate map only from the messages still
+	// in the stream, so a redelivery after a restart of NATS can be scanned a
+	// second time.
 	ID          string                         `json:"id"`
 	TraceParent string                         `json:"traceparent,omitempty"`
 	InitiatorID string                         `json:"initiatorid,omitempty"`

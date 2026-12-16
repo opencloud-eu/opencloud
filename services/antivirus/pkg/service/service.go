@@ -361,8 +361,9 @@ func (av Antivirus) consume(ctx context.Context, scans *queue.Queue, consumer je
 
 // enqueue moves a virus scan request from the main event queue into the scan
 // queue. The event is only acknowledged once the scan is queued, and queuing
-// a redelivered event again has no effect. It returns an error when the scan
-// queue can't be used anymore.
+// a redelivered event again has no effect within the duplicate window of the
+// queue, unless NATS restarted after the scan was finished, see queue.Job. It
+// returns an error when the scan queue can't be used anymore.
 func (av Antivirus) enqueue(ctx context.Context, scans *queue.Queue, msg jetstream.Msg) error {
 	job, ok, err := scanJob(msg.Data())
 	switch {
