@@ -285,17 +285,26 @@ func (c *Coordinator) waitFor(ctx context.Context, revision uint64) error {
 // changed configuration. It returns false while the running replicas use different
 // configurations, when nothing has changed, or when another replica sends the event.
 func (c *Coordinator) Check(ctx context.Context) (Mode, bool, error) {
+	change, err := c.check(ctx)
+	if err != nil || change == nil {
+		return "", false, err
+	}
+	return change.Mode, true, nil
+}
+
+// check is Check, but returns the change, so that it can be reverted if the event can't be sent.
+func (c *Coordinator) check(ctx context.Context) (*Change, error) {
 	revision, err := c.Register(ctx)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	if err := c.waitFor(ctx, revision); err != nil {
-		return "", false, err
+		return nil, err
 	}
 	if !c.converged(ctx) {
-		return "", false, nil
+		return nil, nil
 	}
-	return Changed(ctx, c.opts.KV, c.opts.Fingerprint)
+	return Announce(ctx, c.opts.KV, c.opts.Fingerprint)
 }
 
 // converged reports whether all running replicas use the fingerprint of this replica. Entries
@@ -309,8 +318,16 @@ func (c *Coordinator) converged(ctx context.Context) bool {
 	converged := true
 
 	c.mu.Lock()
+	// without its own entry, this replica can't know if the others agree with it
+	own, isRegistered := c.entries[c.replicaKey()]
+	if !isRegistered {
+		c.mu.Unlock()
+		return false
+	}
 	for key, entry := range c.entries {
-		if time.Since(entry.created) > c.opts.StaleAfter {
+		// the own entry was just renewed: comparing with its time, which the NATS server set,
+		// keeps the local clock out of it
+		if own.created.Sub(entry.created) > c.opts.StaleAfter {
 			stale = append(stale, staleEntry{key: key, revision: entry.revision})
 			continue
 		}
@@ -318,18 +335,19 @@ func (c *Coordinator) converged(ctx context.Context) bool {
 			converged = false
 		}
 	}
-	_, isRegistered := c.entries[c.replicaKey()]
 	c.mu.Unlock()
 
 	for _, s := range stale {
 		// only delete the entry if its replica hasn't renewed it in the meantime
 		if err := c.opts.KV.Delete(ctx, s.key, jetstream.LastRevision(s.revision)); err != nil {
+			// e.g. renewed after all: the replica may be alive with another configuration, so
+			// don't count on agreement before the next check
 			c.opts.Logger.Debug().Err(err).Str("key", s.key).Msg("could not remove the entry of a stopped replica")
+			converged = false
 		}
 	}
 
-	// without its own entry, this replica can't know if the others agree with it
-	return converged && isRegistered
+	return converged
 }
 
 // Seconds returns the duration in whole seconds, as used for the spread of an event.
@@ -379,14 +397,15 @@ func (c *Coordinator) Run(ctx context.Context) {
 			continue
 		}
 
-		mode, changed, err := c.Check(ctx)
+		change, err := c.check(ctx)
 		if err != nil {
 			logger.Error().Err(err).Msg("could not check whether the web configuration has changed")
 			continue
 		}
-		if !changed {
+		if change == nil {
 			continue
 		}
+		mode := change.Mode
 
 		logger.Info().Str("mode", string(mode)).Msg("the web configuration has changed, telling the web clients")
 		ev := c.opts.Spread.Event(ctx, mode)
@@ -395,7 +414,11 @@ func (c *Coordinator) Run(ctx context.Context) {
 			ev.Fingerprint = c.opts.Fingerprint.Page
 		}
 		if err := c.opts.Publisher.Publish(ctx, ev); err != nil {
-			logger.Error().Err(err).Str("mode", string(mode)).Msg("could not tell the web clients about the changed configuration")
+			logger.Error().Err(err).Str("mode", string(mode)).Msg("could not tell the web clients about the changed configuration, retrying with the next check")
+			// otherwise the change counts as announced and is never sent
+			if err := change.Revert(ctx, c.opts.KV); err != nil {
+				logger.Error().Err(err).Msg("could not undo the stored fingerprint, the web clients won't be told about this change")
+			}
 		}
 	}
 }

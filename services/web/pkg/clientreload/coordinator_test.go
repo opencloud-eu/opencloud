@@ -6,6 +6,7 @@ package clientreload_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -40,6 +41,33 @@ func (p *recordingPublisher) modes() []clientreload.Mode {
 		modes = append(modes, ev.Mode)
 	}
 	return modes
+}
+
+// refusingDeleteKV is a key-value store whose deletes fail, e.g. because the entry was renewed.
+type refusingDeleteKV struct {
+	jetstream.KeyValue
+}
+
+func (refusingDeleteKV) Delete(context.Context, string, ...jetstream.KVDeleteOpt) error {
+	return errors.New("delete refused")
+}
+
+// flakyPublisher fails the first publishes, then records the events.
+type flakyPublisher struct {
+	recordingPublisher
+	failMu   sync.Mutex
+	failures int
+}
+
+func (p *flakyPublisher) Publish(ctx context.Context, ev clientreload.Event) error {
+	p.failMu.Lock()
+	if p.failures > 0 {
+		p.failures--
+		p.failMu.Unlock()
+		return errors.New("event bus down")
+	}
+	p.failMu.Unlock()
+	return p.recordingPublisher.Publish(ctx, ev)
 }
 
 var _ = Describe("Coordinator", func() {
@@ -335,7 +363,51 @@ var _ = Describe("Coordinator", func() {
 		})
 	})
 
+	It("doesn't count on agreement when a stale entry can't be removed", func() {
+		announce(v1)
+		// an old replica that crashed
+		Expect(replica(v1)).ToNot(BeNil())
+
+		c := clientreload.NewCoordinator(clientreload.CoordinatorOptions{
+			KV:          refusingDeleteKV{kv},
+			Publisher:   &recordingPublisher{},
+			Logger:      log.NopLogger(),
+			Fingerprint: v2,
+			StaleAfter:  100 * time.Millisecond,
+		})
+		start(c)
+		time.Sleep(200 * time.Millisecond)
+
+		// the old entry is stale, but it could have been renewed: no event in this round
+		_, changed := check(c)
+		Expect(changed).To(BeFalse())
+	})
+
 	Describe("Run", func() {
+		It("sends the event again when sending failed", func() {
+			announce(v1)
+			pub := &flakyPublisher{failures: 2}
+			runCtx, cancel := context.WithCancel(ctx)
+			DeferCleanup(cancel)
+			go clientreload.NewCoordinator(clientreload.CoordinatorOptions{
+				KV:          kv,
+				Publisher:   pub,
+				Logger:      log.NopLogger(),
+				Fingerprint: v2,
+				Interval:    10 * time.Millisecond,
+			}).Run(runCtx)
+
+			// the stored fingerprint is put back after each failure, so the next check retries
+			Eventually(pub.modes, 5*time.Second).Should(Equal([]clientreload.Mode{clientreload.ModePage}))
+			Consistently(pub.modes, 100*time.Millisecond).Should(HaveLen(1))
+
+			entry, err := kv.Get(ctx, "client-reload.announced")
+			Expect(err).ToNot(HaveOccurred())
+			var announced clientreload.Fingerprint
+			Expect(json.Unmarshal(entry.Value(), &announced)).To(Succeed())
+			Expect(announced).To(Equal(v2))
+		})
+
 		It("sends the event once after the delay and unregisters when it stops", func() {
 			announce(v1)
 			pub := &recordingPublisher{}
