@@ -6,16 +6,9 @@
 
 @MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
 
-### ✅ Tests
-
-- test(posix): wait for the content of '.CURRENT' before guessing a revision name [[#1166](https://github.com/opencloud-eu/reva/pull/1166)]
-- test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
-- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
-- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
-- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
-
 ### 🐛 Bug Fixes
 
+- fix(posix): restore revisions atomically [[#1144](https://github.com/opencloud-eu/reva/pull/1144)]
 - fix(upload): keep the tenant of the space owner in the session [[#1162](https://github.com/opencloud-eu/reva/pull/1162)]
 - fix(decomposedfs): remove a purged space from the share and empty type indexes [[#1174](https://github.com/opencloud-eu/reva/pull/1174)]
 - Let walker callers handle directories that can't be listed [[#1052](https://github.com/opencloud-eu/reva/pull/1052)]
@@ -37,6 +30,14 @@
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
 - fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
+### ✅ Tests
+
+- test(posix): wait for the content of '.CURRENT' before guessing a revision name [[#1166](https://github.com/opencloud-eu/reva/pull/1166)]
+- test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
+- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
 
 ### 📈 Enhancement
 
