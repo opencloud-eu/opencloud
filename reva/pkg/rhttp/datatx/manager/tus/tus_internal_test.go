@@ -18,6 +18,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/net"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/storage"
+	"github.com/opencloud-eu/reva/v3/pkg/upload"
 )
 
 // fakeResolver implements storage.UploadSessionResolver. Embedding storage.FS satisfies the
@@ -70,7 +71,7 @@ var _ = Describe("preFinishResponseCallback", func() {
 
 	hook := tusd.HookEvent{
 		Context: context.Background(),
-		Upload:  tusd.FileInfo{ID: "upload-1", Storage: map[string]string{"NodeId": "node-1"}},
+		Upload:  tusd.FileInfo{ID: "upload-1", Storage: map[string]string{string(upload.StorageKeyNodeID): "node-1"}},
 	}
 
 	It("resolves the finished upload and sets etag and permissions", func() {
@@ -142,7 +143,7 @@ var _ = Describe("fileID", func() {
 	info := func(nodeExists string) tusd.FileInfo {
 		return tusd.FileInfo{
 			MetaData: tusd.MetaData{"providerID": "provider"},
-			Storage:  map[string]string{"SpaceRoot": "space", "NodeId": "node", "NodeExists": nodeExists},
+			Storage:  map[string]string{string(upload.StorageKeySpaceRoot): "space", string(upload.StorageKeyNodeID): "node", string(upload.StorageKeyNodeExists): nodeExists},
 		}
 	}
 

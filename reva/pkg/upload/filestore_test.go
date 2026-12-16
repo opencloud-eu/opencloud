@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
+
+	"github.com/opencloud-eu/reva/v3/pkg/audit"
 )
 
 func nopLog() *zerolog.Logger {
@@ -68,7 +71,7 @@ var _ = Describe("FileStore", func() {
 			info, err := fs.New(ctx).GetInfo(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			// Deliberately OcisStore's value, for a rolling deploy to stay readable.
-			Expect(info.Storage["Type"]).To(Equal("OCISStore"))
+			Expect(info.Storage[string(StorageKeyType)]).To(Equal("OCISStore"))
 		})
 
 		It("initialises the metadata map", func() {
@@ -94,7 +97,99 @@ var _ = Describe("FileStore", func() {
 
 			info, err := got.GetInfo(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(info.Storage["Type"]).To(Equal("OCISStore"))
+			Expect(info.Storage[string(StorageKeyType)]).To(Equal("OCISStore"))
+		})
+
+		// The keys are the on-disk format of the .info files, written by earlier
+		// releases too: they are spelled out here instead of using the constants,
+		// so that a renamed constant value fails this spec.
+		It("reads every storage key of an info file in the on-disk format", func() {
+			const id = "6f1c7d2e-0000-4000-8000-000000000001"
+			info := `{
+				"ID": "` + id + `",
+				"Size": 11,
+				"MetaData": {"providerID": "provider-1"},
+				"Storage": {
+					"Type": "OCISStore",
+					"NodeName": "report.txt",
+					"Dir": "/projects/q4",
+					"Chunk": "report.txt-chunking-42-3-0",
+					"SpaceRoot": "space-1",
+					"SpaceGid": "1000",
+					"NodeId": "node-1",
+					"NodeParentId": "parent-1",
+					"NodeExists": "true",
+					"SpaceOwnerOrManager": "owner-1",
+					"SpaceOwnerIdp": "https://idp.example.com",
+					"SpaceOwnerType": "secondary",
+					"SpaceOwnerTenantId": "tenant-owner",
+					"Idp": "https://idp.example.org",
+					"UserId": "user-1",
+					"UserTenantId": "tenant-user",
+					"UserType": "primary",
+					"UserName": "einstein",
+					"UserDisplayName": "Albert Einstein",
+					"UserOpaque": "{\"map\":{\"k\":{\"decoder\":\"plain\",\"value\":\"dg==\"}}}",
+					"UserGroups": "[\"physics\",\"sailing\"]",
+					"AuditRequest": "am=oidc&cid=web&ip=192.0.2.1&sid=session-1&ua=curl",
+					"AuditPublicShareID": "share-1"
+				}
+			}`
+			Expect(os.WriteFile(filepath.Join(uploadDir, id+".info"), []byte(info), 0600)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(uploadDir, id), nil, 0600)).To(Succeed())
+
+			got, err := fs.Get(ctx, id)
+			Expect(err).ToNot(HaveOccurred())
+			s := got.(*FileSession)
+
+			gotInfo, err := s.GetInfo(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(gotInfo.Storage["Type"]).To(Equal("OCISStore"))
+
+			Expect(s.Filename()).To(Equal("report.txt"))
+			Expect(s.Dir()).To(Equal("/projects/q4"))
+			Expect(s.Chunk()).To(Equal("report.txt-chunking-42-3-0"))
+			Expect(s.SpaceID()).To(Equal("space-1"))
+			Expect(s.SpaceGid()).To(Equal("1000"))
+			Expect(s.NodeID()).To(Equal("node-1"))
+			Expect(s.NodeParentID()).To(Equal("parent-1"))
+			Expect(s.NodeExists()).To(BeTrue())
+			Expect(s.Metadata()).To(HaveKeyWithValue("nodeExists", "true"))
+
+			ref := s.Reference()
+			Expect(ref.GetResourceId().GetSpaceId()).To(Equal("space-1"))
+			Expect(ref.GetResourceId().GetOpaqueId()).To(Equal("node-1"))
+
+			owner := s.SpaceOwner()
+			Expect(owner.GetOpaqueId()).To(Equal("owner-1"))
+			Expect(owner.GetIdp()).To(Equal("https://idp.example.com"))
+			Expect(owner.GetType()).To(Equal(userpb.UserType_USER_TYPE_SECONDARY))
+			Expect(owner.GetTenantId()).To(Equal("tenant-owner"))
+
+			executant := s.Executant()
+			Expect(executant.GetOpaqueId()).To(Equal("user-1"))
+			Expect(executant.GetIdp()).To(Equal("https://idp.example.org"))
+			Expect(executant.GetType()).To(Equal(userpb.UserType_USER_TYPE_PRIMARY))
+			Expect(executant.GetTenantId()).To(Equal("tenant-user"))
+
+			user := s.ExecutantUser()
+			Expect(user.GetId().GetOpaqueId()).To(Equal("user-1"))
+			Expect(user.GetId().GetTenantId()).To(Equal("tenant-user"))
+			Expect(user.GetUsername()).To(Equal("einstein"))
+			Expect(user.GetDisplayName()).To(Equal("Albert Einstein"))
+			Expect(user.GetOpaque().GetMap()).To(HaveKey("k"))
+			Expect(user.GetOpaque().GetMap()["k"].GetValue()).To(Equal([]byte("v")))
+			Expect(user.GetGroups()).To(Equal([]string{"physics", "sailing"}))
+
+			rc, publicShareID := s.AuditOrigin()
+			Expect(rc).To(Equal(audit.RequestContext{
+				ClientAddress: "192.0.2.1",
+				SessionID:     "session-1",
+				AuthMethod:    "oidc",
+				ClientID:      "web",
+				UserAgent:     "curl",
+			}))
+			Expect(publicShareID).To(Equal("share-1"))
 		})
 
 		It("takes the offset from the staged binary size", func() {

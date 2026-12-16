@@ -275,13 +275,13 @@ func setHeaders(coord upload.Coordinator, createsNode bool, w http.ResponseWrite
 // a new file's id is only valid once the upload commits, unless the driver creates the
 // file under the id minted at initiate.
 func fileID(info tusd.FileInfo, createsNode bool) string {
-	if info.Storage["NodeExists"] != "true" && !createsNode {
+	if info.Storage[string(upload.StorageKeyNodeExists)] != "true" && !createsNode {
 		return ""
 	}
 	return storagespace.FormatResourceID(&provider.ResourceId{
 		StorageId: info.MetaData["providerID"],
-		SpaceId:   info.Storage["SpaceRoot"],
-		OpaqueId:  info.Storage["NodeId"],
+		SpaceId:   info.Storage[string(upload.StorageKeySpaceRoot)],
+		OpaqueId:  info.Storage[string(upload.StorageKeyNodeID)],
 	})
 }
 

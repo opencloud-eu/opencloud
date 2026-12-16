@@ -300,7 +300,7 @@ var _ = Describe("coordinator events", func() {
 		It("filters on whether the node is orphaned when the driver can answer it", func() {
 			healthy := stagedSession(ctx, store, true)
 			broken := stagedSession(ctx, store, true)
-			broken.SetStorageValue("NodeId", "orphaned-node")
+			broken.SetStorageValue(StorageKeyNodeID, "orphaned-node")
 			Expect(broken.Persist(ctx)).To(Succeed())
 			c = NewCoordinator(&fakeOrphanFS{
 				fakeFS:   fs,
