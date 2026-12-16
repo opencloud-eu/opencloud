@@ -76,11 +76,12 @@ settings no scan is that large. The setting takes effect when
 `ANTIVIRUS_MAX_SCAN_SIZE` is raised or set to 0, set it to 0 as well to scan
 large files in the high-priority lane.
 
-The scans in the low-priority lane are done in the order of their upload. While
-other users keep the high-priority lane busy, the low-priority lane gets every
-tenth scan the workers that take low-priority scans start, so bulk uploads are
-scanned more slowly, but they are scanned. A queued scan stays in the queue
-until it is done, it doesn't expire. A running scan is not interrupted.
+The scans in the low-priority lane are done in the order in which they were
+queued, a retried scan goes back to its place in that order. While other users
+keep the high-priority lane busy, the low-priority lane gets every tenth scan the
+workers that take low-priority scans start, so bulk uploads are scanned more
+slowly, but they are scanned. A queued scan stays in the queue until it is done,
+it doesn't expire. A running scan is not interrupted.
 
 `ANTIVIRUS_HIGH_PRIORITY_RESERVED_WORKERS` workers (1 by default) never take a
 scan from the low-priority lane, so a high-priority scan doesn't wait for a long
@@ -88,8 +89,8 @@ running bulk scan. They stay idle while only low-priority scans are queued, set
 the value to 0 to use all workers for them. At least one worker always takes
 low-priority scans.
 
-Set `ANTIVIRUS_PRIORITY_ENABLED=false` to scan the files in the order of their
-upload.
+Set `ANTIVIRUS_PRIORITY_ENABLED=false` to scan the files in the order in which
+their scans were queued.
 
 The queue is the `antivirus-queue` stream in NATS JetStream, shared by all
 instances of the antivirus service. With several instances, a user can get a few
@@ -109,9 +110,13 @@ the service queued, or with the oldest event in `main-queue` if it never queued
 a scan, so the requests published in between are scanned, and a few others can
 be scanned a second time.
 
-The NATS user of the service needs the permissions to create and update the
-`antivirus-queue` stream and its consumers, to create and delete consumers of
-the `main-queue` stream, and to publish to `antivirus.queue.>`.
+The NATS user of the service needs the permissions to read the info of the
+`main-queue` and `antivirus-queue` streams and of their consumers, to create and
+update both streams (the service sets the MaxAge of `main-queue` if it has
+none), to create the consumers of both streams and to delete the `antivirus`
+consumer of `main-queue`, to pull messages from the consumers
+(`$JS.API.CONSUMER.MSG.NEXT.>`), to acknowledge messages (`$JS.ACK.>`), and to
+publish to `main-queue` and `antivirus.queue.>`.
 
 Earlier versions read the scan requests with the `antivirus` consumer, the new
 version uses the `antivirus-pull` consumer. When it creates it, it starts after
