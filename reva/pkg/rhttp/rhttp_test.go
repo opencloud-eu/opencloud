@@ -19,7 +19,7 @@ import (
 
 	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/token/strategy/header"
 	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/tokenwriter/strategy/header"
-	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/demo"
+	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
 )
 
 // testService counts how often it is closed.
@@ -97,9 +97,12 @@ var _ = Describe("Server", func() {
 		It("closes the listener, so that the address can be listened on again", func() {
 			missing := filepath.Join(GinkgoT().TempDir(), "missing.pem")
 			s := newServer(map[string]interface{}{
-				"certfile":    missing,
-				"keyfile":     missing,
-				"middlewares": map[string]interface{}{"auth": map[string]interface{}{"token_manager": "demo"}},
+				"certfile": missing,
+				"keyfile":  missing,
+				"middlewares": map[string]interface{}{"auth": map[string]interface{}{
+					"token_manager":  "jwt",
+					"token_managers": map[string]interface{}{"jwt": map[string]interface{}{"secret": "rhttp-test-secret"}},
+				}},
 			})
 			Expect(s.Start(ln)).To(MatchError(fs.ErrNotExist))
 
