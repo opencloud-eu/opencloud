@@ -257,6 +257,22 @@ func TestWithoutPriorityEveryScanUsesTheHighLane(t *testing.T) {
 	}
 }
 
+func TestLastQueued(t *testing.T) {
+	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 10})
+	assert.Zero(t, q.LastQueued(), "the new stream never had a scan")
+
+	enqueue(t, q, scanJob("job", "u"), 1)
+	var r recorder
+	run(t, q, 1, 0, r.handle)
+	require.Eventually(t, func() bool { return queuedMessages(t, q) == 0 }, 5*time.Second, 10*time.Millisecond)
+
+	again, err := New(t.Context(), q.js, Options{Prioritize: true, MaxHighScans: 10}, log.NopLogger(), metrics.New())
+	require.NoError(t, err)
+	info, err := q.stream.Info(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, info.State.LastTime, again.LastQueued(), "the stream remembers the last scan when it is empty")
+}
+
 func TestRedeliveredEventIsQueuedOnce(t *testing.T) {
 	q := newTestQueue(t, Options{Prioritize: true, MaxHighScans: 10})
 	enqueue(t, q, scanJob("event-id", "u"), 1)

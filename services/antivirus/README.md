@@ -102,6 +102,13 @@ scans that waited in the stream with
 `opencloud_antivirus_scans_queued_total`, `opencloud_antivirus_scans_waiting`
 and `opencloud_antivirus_scan_wait_seconds` show the scans per lane.
 
+The service reads the scan requests from `main-queue` with the `antivirus-pull`
+consumer. If it is deleted, the service stops with an error and creates it
+again when it is restarted. The new consumer starts shortly before the last scan
+the service queued, or with the oldest event in `main-queue` if it never queued
+a scan, so the requests published in between are scanned, and a few others can
+be scanned a second time.
+
 The NATS user of the service needs the permissions to create and update the
 `antivirus-queue` stream and its consumers, to create and delete consumers of
 the `main-queue` stream, and to publish to `antivirus.queue.>`.

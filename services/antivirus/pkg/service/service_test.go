@@ -424,6 +424,116 @@ func TestRunScansTheRequestsThatWaitedDuringADowngrade(t *testing.T) {
 	waitForLegacyConsumerDeleted(t, js)
 }
 
+func TestRunScansTheRequestsPublishedWhileTheConsumerWasMissing(t *testing.T) {
+	endpoint := startNATS(t)
+	files := fileServer(t)
+	js := jetStream(t, endpoint)
+	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
+	require.NoError(t, err)
+
+	av, scanner := newTestService(t, endpoint)
+	done := runService(t, av)
+	waitForPull(t, js)
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("before", files.URL)))
+	assert.Equal(t, "/before", waitScanned(t, scanner))
+
+	// an administrator deletes antivirus-pull, the service is restarted
+	require.NoError(t, js.DeleteConsumer(t.Context(), events.MainQueueName, consumerName))
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("in-between", files.URL)))
+	require.Error(t, waitForError(t, done))
+	waitForStoppedPulls(t, js)
+
+	scanner = startService(t, endpoint)
+	assert.Equal(t, "/in-between", waitScanned(t, scanner))
+	select {
+	case body := <-scanner.scanned:
+		t.Fatalf("%s was scanned a second time", body)
+	case <-time.After(time.Second):
+	}
+}
+
+func TestRunScansTheRequestsPublishedBeforeTheFirstStart(t *testing.T) {
+	endpoint := startNATS(t)
+	files := fileServer(t)
+	bus, err := stream.NatsFromConfig("antivirus-test", false, stream.NatsConfig{Endpoint: endpoint})
+	require.NoError(t, err)
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("early", files.URL)))
+
+	scanner := startService(t, endpoint)
+	assert.Equal(t, "/early", waitScanned(t, scanner))
+}
+
+func TestScanRequestConsumerStart(t *testing.T) {
+	lastQueued := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	tests := []struct {
+		name       string
+		setup      func(t *testing.T, mainQueue jetstream.Stream)
+		lastQueued time.Time
+		check      func(t *testing.T, cfg jetstream.ConsumerConfig)
+	}{
+		{
+			name: "after the consumer of earlier versions",
+			setup: func(t *testing.T, mainQueue jetstream.Stream) {
+				_, err := mainQueue.CreatePushConsumer(t.Context(), jetstream.ConsumerConfig{
+					Durable:        legacyConsumerName,
+					DeliverSubject: "deliver." + legacyConsumerName,
+					AckPolicy:      jetstream.AckExplicitPolicy,
+				})
+				require.NoError(t, err)
+			},
+			lastQueued: lastQueued,
+			check: func(t *testing.T, cfg jetstream.ConsumerConfig) {
+				assert.Equal(t, jetstream.DeliverByStartSequencePolicy, cfg.DeliverPolicy)
+				assert.Equal(t, uint64(1), cfg.OptStartSeq)
+			},
+		},
+		{
+			name:       "shortly before the last queued scan",
+			lastQueued: lastQueued,
+			check: func(t *testing.T, cfg jetstream.ConsumerConfig) {
+				assert.Equal(t, jetstream.DeliverByStartTimePolicy, cfg.DeliverPolicy)
+				require.NotNil(t, cfg.OptStartTime)
+				assert.True(t, lastQueued.Add(-2*requestAckWait).Equal(*cfg.OptStartTime), cfg.OptStartTime)
+			},
+		},
+		{
+			name: "with the oldest request if no scan was ever queued",
+			check: func(t *testing.T, cfg jetstream.ConsumerConfig) {
+				assert.Equal(t, jetstream.DeliverAllPolicy, cfg.DeliverPolicy)
+			},
+		},
+		{
+			name: "where the existing consumer stands",
+			setup: func(t *testing.T, mainQueue jetstream.Stream) {
+				_, err := mainQueue.CreateConsumer(t.Context(), jetstream.ConsumerConfig{
+					Durable:       consumerName,
+					DeliverPolicy: jetstream.DeliverNewPolicy,
+					AckPolicy:     jetstream.AckExplicitPolicy,
+				})
+				require.NoError(t, err)
+			},
+			lastQueued: lastQueued,
+			check: func(t *testing.T, cfg jetstream.ConsumerConfig) {
+				assert.Equal(t, jetstream.DeliverNewPolicy, cfg.DeliverPolicy)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			js := jetStream(t, startNATS(t))
+			mainQueue, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: events.MainQueueName})
+			require.NoError(t, err)
+			if tt.setup != nil {
+				tt.setup(t, mainQueue)
+			}
+
+			c, err := scanRequestConsumer(t.Context(), mainQueue, tt.lastQueued)
+			require.NoError(t, err)
+			tt.check(t, c.CachedInfo().Config)
+		})
+	}
+}
+
 func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
 	t.Run("consumer deleted while a pull waits", func(t *testing.T) {
 		endpoint := startNATS(t)

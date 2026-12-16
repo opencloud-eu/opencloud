@@ -200,7 +200,7 @@ func (av Antivirus) Run() error {
 	if err != nil {
 		return startErr(err)
 	}
-	consumer, err := scanRequestConsumer(ctx, mainQueue)
+	consumer, err := scanRequestConsumer(ctx, mainQueue, scans.LastQueued())
 	if err != nil {
 		return startErr(fmt.Errorf("create the consumer of the scan requests: %w", err))
 	}
@@ -234,10 +234,12 @@ func (av Antivirus) Run() error {
 }
 
 // scanRequestConsumer returns the consumer of the scan requests in the main
-// event queue. It starts after the requests the consumer of earlier versions
-// acknowledged, so that the requests waiting for an earlier version are
-// scanned too.
-func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetstream.Consumer, error) {
+// event queue. A new one starts after the requests the consumer of earlier
+// versions acknowledged, so that the requests waiting for an earlier version
+// are scanned too. Without that consumer, it starts shortly before lastQueued,
+// when the last scan was queued, or with the oldest request if no scan was
+// ever queued.
+func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream, lastQueued time.Time) (jetstream.Consumer, error) {
 	c, err := mainQueue.Consumer(ctx, consumerName)
 	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
 		// An existing consumer is kept, also when instances of an earlier
@@ -252,11 +254,10 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 	}
 
 	cfg := jetstream.ConsumerConfig{
-		Durable:       consumerName,
-		Description:   "Virus scan requests for the antivirus service",
-		DeliverPolicy: jetstream.DeliverNewPolicy,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       requestAckWait,
+		Durable:     consumerName,
+		Description: "Virus scan requests for the antivirus service",
+		AckPolicy:   jetstream.AckExplicitPolicy,
+		AckWait:     requestAckWait,
 	}
 	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)
 	switch {
@@ -271,6 +272,22 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		cfg.OptStartSeq = legacy.CachedInfo().AckFloor.Stream + 1
 	case !errors.Is(err, jetstream.ErrConsumerNotFound):
 		return nil, err
+	case !lastQueued.IsZero():
+		// The consumer was deleted, e.g. by an administrator, and where it
+		// stood is lost. While the service keeps up, a request is queued
+		// within an ack wait after it was published, so the requests
+		// published until shortly before the last scan was queued are queued
+		// already. The queue drops the ones read again as duplicates, unless
+		// they were queued before its duplicate window.
+		start := lastQueued.Add(-2 * requestAckWait)
+		cfg.DeliverPolicy = jetstream.DeliverByStartTimePolicy
+		cfg.OptStartTime = &start
+	default:
+		// A new installation, or NATS lost its state: the requests published
+		// before the service started for the first time wait in the main
+		// event queue, which keeps events for 7 days. The other events are
+		// skipped.
+		cfg.DeliverPolicy = jetstream.DeliverAllPolicy
 	}
 
 	c, err = mainQueue.CreateConsumer(ctx, cfg)

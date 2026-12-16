@@ -126,6 +126,8 @@ type Queue struct {
 	// started counts the scans started by the workers that take low-priority
 	// scans.
 	started atomic.Uint64
+	// lastQueued is when the last scan was queued before New.
+	lastQueued time.Time
 }
 
 // New creates or updates the stream and the consumers of the queue.
@@ -156,7 +158,18 @@ func New(ctx context.Context, js jetstream.JetStream, opts Options, logger log.L
 	if err != nil {
 		return nil, err
 	}
-	return &Queue{js: js, stream: stream, high: high, low: low, opts: opts, log: logger, metrics: m}, nil
+	q := &Queue{js: js, stream: stream, high: high, low: low, opts: opts, log: logger, metrics: m}
+	// the stream keeps the time of its last message also when it is empty
+	if state := stream.CachedInfo().State; state.LastSeq > 0 {
+		q.lastQueued = state.LastTime
+	}
+	return q, nil
+}
+
+// LastQueued returns when the last scan was queued before New, or the zero
+// time if no scan was ever queued, e.g. because New created the stream.
+func (q *Queue) LastQueued() time.Time {
+	return q.lastQueued
 }
 
 // Enqueue queues a scan that reads scanSize bytes and returns its priority.
