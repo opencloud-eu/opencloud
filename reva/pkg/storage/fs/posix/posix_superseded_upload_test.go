@@ -122,6 +122,28 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 		return contents
 	}
 
+	allowVersions := func() {
+		env.Permissions.ExpectedCalls = nil
+		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+			Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true,
+		}, nil)
+	}
+
+	// revisionOf returns the key of the revision that holds the upload sessionID
+	revisionOf := func(sessionID string) string {
+		n := current()
+		revisions, err := env.Tree.ListRevisions(env.Ctx, n)
+		Expect(err).ToNot(HaveOccurred())
+		for _, r := range revisions {
+			v, err := env.Lookup.MetadataBackend().Get(env.Ctx, node.NewBaseNode(n.SpaceID, r.Key, env.Lookup), prefixes.BlobIDAttr)
+			if err == nil && string(v) == sessionID {
+				return r.Key
+			}
+		}
+		Fail("no revision holds " + sessionID)
+		return ""
+	}
+
 	Context("with versioning disabled", func() {
 		BeforeEach(func() {
 			setup(map[string]interface{}{"disable_versioning": true}, false)
@@ -205,21 +227,8 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 		})
 
 		It("serves the revision B kept of A only once A finished", func() {
-			env.Permissions.ExpectedCalls = nil
-			env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
-				Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true,
-			}, nil)
-			n := current()
-			revisions, err := env.Tree.ListRevisions(env.Ctx, n)
-			Expect(err).ToNot(HaveOccurred())
-			var key string
-			for _, r := range revisions {
-				v, err := env.Lookup.MetadataBackend().Get(env.Ctx, node.NewBaseNode(n.SpaceID, r.Key, env.Lookup), prefixes.BlobIDAttr)
-				if err == nil && string(v) == "session-a" {
-					key = r.Key
-				}
-			}
-			Expect(key).ToNot(BeEmpty())
+			allowVersions()
+			key := revisionOf("session-a")
 			download := func() ([]byte, error) {
 				_, reader, err := env.Fs.DownloadRevision(env.Ctx, ref, key, func(*provider.ResourceInfo) bool { return true })
 				if err != nil {
@@ -230,7 +239,7 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			}
 
 			// the revision still holds the old content, under the time of A
-			_, err = download()
+			_, err := download()
 			Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
 
 			commit("session-a", contentA)
@@ -245,6 +254,25 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			Expect(os.ReadFile(n.InternalPath())).To(Equal(contentA))
 			Expect(n.IsProcessing(env.Ctx)).To(BeFalse())
 			Expect(revisionContents()).To(Equal([][]byte{oldContent}))
+		})
+
+		It("drops the revision B kept of A when A is rolled back after B finished", func() {
+			allowVersions()
+			keyA := revisionOf("session-a")
+			// B finishing removes the mark from the file, A's revision keeps its own
+			commit("session-b", contentB)
+
+			rollback("session-a")
+
+			// A's revision isn't answered with "too early" forever
+			Expect(os.ReadFile(current().InternalPath())).To(Equal(contentB))
+			Expect(revisionContents()).To(Equal([][]byte{oldContent}))
+			revisions, err := env.Fs.ListRevisions(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(revisions).To(HaveLen(1))
+			Expect(revisions[0].Key).ToNot(Equal(keyA))
+			_, _, err = env.Fs.DownloadRevision(env.Ctx, ref, keyA, func(*provider.ResourceInfo) bool { return false })
+			Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
 		})
 	})
 })

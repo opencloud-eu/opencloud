@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
@@ -299,6 +300,59 @@ var _ = Describe("RollbackUpload", func() {
 
 			commit("session-b", 30)
 			Expect(current().BlobID).To(Equal("session-b"))
+		})
+	})
+
+	Context("a newer upload supersedes one still processing, versioning enabled", func() {
+		var keyA string
+
+		JustBeforeEach(func() {
+			env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Unset()
+			env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+				InitiateFileUpload:   true,
+				InitiateFileDownload: true,
+				Stat:                 true,
+				ListFileVersions:     true,
+			}, nil)
+			env.Blobstore.On("UploadFromReader", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+			Expect(env.Fs.TouchFile(env.Ctx, ref, false, "")).Error().To(Succeed())
+			_, err := env.Fs.PrepareUpload(env.Ctx, ref, "session-init", storage.UploadInfo{Size: 10, MTime: time.Unix(1000, 0)})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(env.Fs.MarkProcessing(env.Ctx, ref, false, "session-init")).To(Succeed())
+
+			_, err = env.Fs.PrepareUpload(env.Ctx, ref, "session-a", storage.UploadInfo{NodeExisted: true, Size: 20, MTime: time.Unix(2000, 0)})
+			Expect(err).ToNot(HaveOccurred())
+			_, err = env.Fs.PrepareUpload(env.Ctx, ref, "session-b", storage.UploadInfo{NodeExisted: true, Size: 30, MTime: time.Unix(3000, 0)})
+			Expect(err).ToNot(HaveOccurred())
+
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			keyA = n.ID + node.RevisionIDDelimiter + time.Unix(2000, 0).UTC().Format(time.RFC3339Nano)
+			Expect(revisionsOf()).To(ContainElement(env.Lookup.VersionPath(n.SpaceID, n.ID, time.Unix(2000, 0).UTC().Format(time.RFC3339Nano))))
+		})
+
+		It("drops A's revision when A is rolled back after B finished", func() {
+			// B finishing removes the mark from the node, A's revision keeps its own
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-b", storage.UploadSource{
+				Body:   io.NopCloser(bytes.NewReader(make([]byte, 30))),
+				Length: 30,
+			})).To(Succeed())
+			Expect(env.Fs.MarkProcessing(env.Ctx, ref, false, "session-b")).To(Succeed())
+
+			Expect(env.Fs.RollbackUpload(env.Ctx, ref, "session-a", storage.RollbackInfo{NodeExisted: true, SizeDiff: 10})).To(Succeed())
+
+			// only the revision of the content before A is left, A's isn't answered with
+			// "too early" forever
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n.BlobID).To(Equal("session-b"))
+			revisions, err := env.Fs.ListRevisions(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(revisions).To(HaveLen(1))
+			Expect(revisions[0].Key).ToNot(Equal(keyA))
+			_, _, err = env.Fs.DownloadRevision(env.Ctx, ref, keyA, func(*provider.ResourceInfo) bool { return false })
+			Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
 		})
 	})
 
