@@ -395,6 +395,23 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				}
 			})
 
+			It("moves a source the user may not delete within its space", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				id := s.snapshot()[s.projectA.GetSpaceId()][srcPath].OpaqueID
+				s.env.SetPermissions(func(_, nodeID, _ string) *provider.ResourcePermissions {
+					if nodeID == id {
+						p := node.OwnerPermissions()
+						p.Delete = false
+						return p
+					}
+					return nil
+				})
+				before := s.snapshot()
+				Expect(s.move(s.projectA, srcPath, s.projectA, "moved")).To(Succeed())
+				s.expectMovedCompletely(before, s.projectA, srcPath, s.projectA, "moved")
+			})
+
 			It("replaces a destination in a space that has enough quota only without it", func() {
 				s = setup()
 				s.upload(s.personal, "src.bin", content(20, 3000))
@@ -803,6 +820,42 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 					return nil
 				})
 				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var denied errtypes.IsPermissionDenied
+					return errors.As(err, &denied)
+				})
+			})
+
+			It("refuses to move a source the user may not delete into another space", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				id := s.snapshot()[s.projectA.GetSpaceId()][srcPath].OpaqueID
+				s.env.SetPermissions(func(_, nodeID, _ string) *provider.ResourcePermissions {
+					if nodeID == id {
+						p := node.OwnerPermissions()
+						p.Delete = false
+						return p
+					}
+					return nil
+				})
+				refused(s, s.projectA, srcPath, s.projectB, "moved", func(err error) bool {
+					var denied errtypes.IsPermissionDenied
+					return errors.As(err, &denied)
+				})
+			})
+
+			It("refuses to move a source out of a folder the user may not delete in into another space", func() {
+				s = setup()
+				treeFixture.build(s, s.projectA)
+				id := s.snapshot()[s.projectA.GetSpaceId()]["src"].OpaqueID
+				s.env.SetPermissions(func(_, nodeID, _ string) *provider.ResourcePermissions {
+					if nodeID == id {
+						p := node.OwnerPermissions()
+						p.Delete = false
+						return p
+					}
+					return nil
+				})
+				refused(s, s.projectA, "src/sub", s.projectB, "moved", func(err error) bool {
 					var denied errtypes.IsPermissionDenied
 					return errors.As(err, &denied)
 				})

@@ -717,6 +717,16 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 	var exclusive []string
 	if crossSpace {
 		exclusive = []string{oldNode.SpaceID}
+		if !orp.Delete {
+			f, _ := storagespace.FormatReference(oldRef)
+			return nil, errtypes.PermissionDenied(f)
+		}
+		parentAllowsDelete := func(parentPerms *provider.ResourcePermissions) bool {
+			return parentPerms.GetDelete()
+		}
+		if err := fs.checkParentPermission(ctx, oldNode, oldRef, parentAllowsDelete); err != nil {
+			return nil, err
+		}
 		if err := fs.checkMovableAcrossSpaces(ctx, oldNode, newNode); err != nil {
 			return nil, err
 		}
