@@ -116,7 +116,8 @@ func (p *Parser) Parse(val string) (newVal string, err error) {
 	}
 
 	// enhance: see https://github.com/gookit/goutil/issues/135
-	if times == 1 && strings.HasPrefix(val, p.VarLeft) && strings.HasSuffix(val, p.VarRight) {
+	if times == 1 && strings.HasPrefix(val, p.VarLeft) && strings.HasSuffix(val, p.VarRight) &&
+		p.closesAtEnd(val) {
 		return p.parseOne(val)
 	}
 
@@ -129,6 +130,29 @@ func (p *Parser) Parse(val string) (newVal string, err error) {
 		return s
 	})
 	return
+}
+
+// closesAtEnd check the var expression that starts at the beginning of val is
+// closed by the last char. a default value may contain balanced braces, eg:
+// `${NAME | {"k":"v"}}`, but in "${NAME}/path/{b}" the expression ends early.
+func (p *Parser) closesAtEnd(val string) bool {
+	if p.VarLeft != VarLeft || p.VarRight != VarRight {
+		return true // custom format, cannot count the braces
+	}
+
+	depth := 0
+	// start at the "{" of the "${"
+	for i := len(VarLeft) - 1; i < len(val); i++ {
+		switch val[i] {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return i == len(val)-1
+			}
+		}
+	}
+	return false
 }
 
 // parse one node expression.

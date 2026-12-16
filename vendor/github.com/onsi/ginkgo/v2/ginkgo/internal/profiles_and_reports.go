@@ -125,6 +125,16 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 		}
 	}
 
+	// Process 1 is the only process that writes a suite's report files, so when it vanishes the CLI writes them
+	for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
+		if suite.ReportOfVanishedPrimaryProc == nil {
+			continue
+		}
+		for _, format := range reportFormats {
+			format.GenerateFunc(*suite.ReportOfVanishedPrimaryProc, AbsPathForGeneratedAsset(format.ReportName, suite, cliConfig, 0))
+		}
+	}
+
 	// Merge reports unless we've been asked to keep them separate
 	if !cliConfig.KeepSeparateReports {
 		for _, format := range reportFormats {
@@ -176,6 +186,9 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	cmd := exec.Command("go", "tool", "cover", "-func", profile)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if coverage, parseErr := recordedStatementCoverage(profile); parseErr == nil {
+			return coverage, nil
+		}
 		return 0, fmt.Errorf("Could not process Coverprofile %s: %s - %s", profile, err.Error(), string(output))
 	}
 	re := regexp.MustCompile(`total:\s*\(statements\)\s*(\d*\.\d*)\%`)
@@ -190,6 +203,26 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	}
 
 	return coverage, nil
+}
+
+func recordedStatementCoverage(profile string) (float64, error) {
+	profiles, err := cover.ParseProfiles(profile)
+	if err != nil {
+		return 0, err
+	}
+	var covered, total int64
+	for _, file := range profiles {
+		for _, block := range file.Blocks {
+			total += int64(block.NumStmt)
+			if block.Count > 0 {
+				covered += int64(block.NumStmt)
+			}
+		}
+	}
+	if total == 0 {
+		return 0, nil
+	}
+	return 100 * float64(covered) / float64(total), nil
 }
 
 func MergeProfiles(profilePaths []string, destination string) error {
