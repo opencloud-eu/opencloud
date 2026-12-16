@@ -2188,8 +2188,8 @@ go-micro.dev/v4/util/ring
 go-micro.dev/v4/util/signal
 go-micro.dev/v4/util/socket
 go-micro.dev/v4/util/tls
-# go.etcd.io/bbolt v1.5.0
-## explicit; go 1.25.0
+# go.etcd.io/bbolt v1.5.1
+## explicit; go 1.26.0
 go.etcd.io/bbolt
 go.etcd.io/bbolt/errors
 go.etcd.io/bbolt/internal/common
