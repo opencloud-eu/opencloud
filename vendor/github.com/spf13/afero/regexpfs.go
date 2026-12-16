@@ -2,7 +2,6 @@ package afero
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"syscall"
 	"time"
@@ -29,7 +28,7 @@ func (r *RegexpFs) matchesName(name string) error {
 	if r.re == nil {
 		return nil
 	}
-	if r.re.MatchString(filepath.Base(name)) {
+	if r.re.MatchString(name) {
 		return nil
 	}
 	return syscall.ENOENT
@@ -117,13 +116,7 @@ func (r *RegexpFs) Remove(name string) error {
 
 func (r *RegexpFs) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
 	if err := r.dirOrMatches(name); err != nil {
-		if flag&os.O_CREATE == 0 || !os.IsNotExist(err) {
-			return nil, err
-		}
-		// A missing file may be created, but its name must still match the filter.
-		if err := r.matchesName(name); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	return r.source.OpenFile(name, flag, perm)
 }
