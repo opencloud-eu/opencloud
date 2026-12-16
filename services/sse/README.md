@@ -22,7 +22,7 @@ Some intermediate proxies drop connections after an idle time with no activity. 
 Other services send events through the event bus:
 
   -   `events.SendSSE` is sent to the listed users, on all their open connections.
-  -   `events.BroadcastSSE` is sent to every user with an open connection. The `web` service uses it to tell the web clients about configuration changes, see the `web` service. A broadcast doesn't wait for a connection whose buffer is full, e.g. because its client stopped reading: that connection misses the event, all others get it.
+  -   `events.BroadcastSSE` is sent to every user with an open connection. The `web` service uses it to tell the web clients about configuration changes, see the `web` service. A broadcast doesn't wait for a connection whose buffer is full, e.g. because its client stopped reading: that connection misses the event, all others get it. Broadcasts are handled one after the other, in the order of the event bus, so that e.g. two quick changes of the announcement can't arrive swapped.
 
 Every replica of the `sse` service consumes all events with its own consumer group and sends them to the connections it holds. So it doesn't matter which replica the proxy connects a client to.
 

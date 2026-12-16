@@ -110,7 +110,8 @@ func Server(opts ...Option) (http.Service, error) {
 }
 
 // respondToConnectionCount answers the requests for the number of open connections until the
-// context of the service is done.
+// context of the service is done. It needs a connection of its own: the event bus is only
+// available through the go-micro events interface, which offers no plain NATS request/reply.
 func respondToConnectionCount(options Options, handle svc.SSE) error {
 	cfg := options.Config.Events
 	nc, err := nats.Connect(
