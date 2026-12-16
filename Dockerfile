@@ -28,7 +28,9 @@ COPY --from=generate /opencloud /opencloud
 WORKDIR /opencloud/opencloud
 RUN make go-generate build
 
-FROM alpine:3.24
+FROM alpine:3
+
+RUN apk update && apk upgrade
 
 RUN apk add --no-cache attr ca-certificates curl mailcap tree && \
 	echo 'hosts: files dns' >| /etc/nsswitch.conf
