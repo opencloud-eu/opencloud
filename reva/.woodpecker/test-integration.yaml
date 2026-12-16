@@ -46,7 +46,13 @@ steps:
         from_secret: ci_http_proxy
     commands:
       - export GOCOVERDIR=$CI_WORKSPACE/covdata && mkdir -p $GOCOVERDIR
-      - cd tests/integration && go test -race ./... -timeout 15m
+      # Run the tests as a regular user, as OpenCloud runs in production (uid 1000
+      # in its container image): root bypasses file permissions, so tests that
+      # depend on them can pass as root and fail for everyone else, and some
+      # tests skip themselves as root.
+      - useradd --create-home --uid 1000 tester
+      - chown -R tester:tester /go
+      - cd tests/integration && setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester go test -race ./... -timeout 15m
       - cd $CI_WORKSPACE && go tool covdata textfmt -i=covdata -o integration.coverage.out
       # mocks and generated code are not part of the coverage
       - grep -v -E '/mocks/|/cs3mocks/|\.pb\.go:' integration.coverage.out > integration.codacy.out
