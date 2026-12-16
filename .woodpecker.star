@@ -75,6 +75,11 @@ PHP_DEPS_DIRS = ["vendor-php", "vendor-bin/behat/vendor"]
 
 # OpenCloud URLs
 OC_SERVER_NAME = "opencloud-server"
+
+# the regular user that runs the opencloud server in the test pipelines and its home
+# directory, see opencloudServer()
+OC_SERVER_USER = "tester"
+OC_SERVER_HOME = "/home/%s" % OC_SERVER_USER
 OC_URL = "https://%s:9200" % OC_SERVER_NAME
 OC_DOMAIN = "%s:9200" % OC_SERVER_NAME
 FED_OC_SERVER_NAME = "federation-opencloud-server"
@@ -1483,7 +1488,10 @@ def localApiTest(suites, storage = "decomposed", extra_environment = {}, with_re
         "OC_WRAPPER_URL": "http://%s:5200" % OC_SERVER_NAME,
         "WITH_REMOTE_PHP": with_remote_php,
         "COLLABORATION_SERVICE_URL": "http://wopi-fakeoffice:9300",
-        "OC_STORAGE_PATH": "$HOME/.opencloud/storage/users",
+        # the tests change the storage through the ocwrapper, in the server's container,
+        # so they need the server's paths, not those of their own home directory
+        "OC_BASE_DATA_PATH": "%s/.opencloud" % OC_SERVER_HOME,
+        "OC_STORAGE_PATH": "%s/.opencloud/storage/users" % OC_SERVER_HOME,
         "USE_BEARER_TOKEN": True,
     }
 
@@ -2532,11 +2540,11 @@ def notifyMatrixCheckSteps(ctx, depends_on):
     return result
 
 def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False):
-    user = "0:0"
     container_name = OC_SERVER_NAME
     environment = {
         "OC_URL": OC_URL,
-        "OC_CONFIG_DIR": "/root/.opencloud/config",  # needed for checking config later
+        "OC_BASE_DATA_PATH": "%s/.opencloud" % OC_SERVER_HOME,  # the api tests get the same path
+        "OC_CONFIG_DIR": "%s/.opencloud/config" % OC_SERVER_HOME,  # needed for checking config later
         "STORAGE_USERS_DRIVER": "%s" % storage,
         "PROXY_ENABLE_BASIC_AUTH": True,
         "WEB_UI_CONFIG_FILE": "%s/%s" % (dirs["base"], dirs["opencloudConfig"]),
@@ -2642,14 +2650,26 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     for item in extra_server_environment:
         environment[item] = extra_server_environment[item]
 
+    # Run the server as a regular user, as OpenCloud runs in production (uid 1000 in its
+    # container image): root bypasses file permissions, so the tests can't catch code
+    # that depends on them. The ocwrapper runs as that user too, so the files that the
+    # tests create in the storage through it belong to the server's user.
+    root_commands = [
+        "adduser -D -u 1000 -h %s %s" % (OC_SERVER_HOME, OC_SERVER_USER),
+    ]
     server_commands = [
+        "%s init --insecure true" % dirs["opencloudBin"],
+        "cat $OC_CONFIG_DIR/opencloud.yaml",
+        "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
         "env | sort",
     ]
     if with_wrapper:
-        server_commands += [
+        root_commands.append(
             "make -C %s build" % dirs["ocWrapper"],
+        )
+        server_commands.append(
             "%s/bin/ocwrapper serve --bin %s --url %s --admin-username admin --admin-password admin" % (dirs["ocWrapper"], dirs["opencloudBin"], environment["OC_URL"]),
-        ]
+        )
     else:
         server_commands.append(
             "%s server" % dirs["opencloudBin"],
@@ -2671,16 +2691,9 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         "image": OC_CI_GOLANG,
         "detach": True,
         "environment": environment,
-        "backend_options": {
-            "docker": {
-                "user": user,
-            },
-        },
-        "commands": [
-            "%s init --insecure true" % dirs["opencloudBin"],
-            "cat $OC_CONFIG_DIR/opencloud.yaml",
-            "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
-        ] + server_commands,
+        "commands": root_commands + [
+            "su %s -c %s" % (OC_SERVER_USER, shell_quote(" && ".join(server_commands))),
+        ],
     }
 
     steps = [
@@ -2694,6 +2707,18 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         steps[1]["depends_on"] = depends_on
 
     return steps
+
+def shell_quote(s):
+    """
+    Quotes a string as one word for the POSIX shell.
+
+    Args:
+        s (str): The string to quote.
+
+    Returns:
+        str: The string in single quotes, each single quote in it as '"'"'.
+    """
+    return "'%s'" % s.replace("'", "'\"'\"'")
 
 def startOpenCloudService(service = None, name = None, environment = {}):
     """
