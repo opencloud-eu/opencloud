@@ -125,7 +125,7 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 	allowVersions := func() {
 		env.Permissions.ExpectedCalls = nil
 		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
-			Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true,
+			Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true, RestoreFileVersion: true,
 		}, nil)
 	}
 
@@ -254,6 +254,17 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			Expect(os.ReadFile(n.InternalPath())).To(Equal(contentA))
 			Expect(n.IsProcessing(env.Ctx)).To(BeFalse())
 			Expect(revisionContents()).To(Equal([][]byte{oldContent}))
+		})
+
+		It("doesn't restore the revision B kept of A before A finished", func() {
+			allowVersions()
+			keyA := revisionOf("session-a")
+			commit("session-b", contentB)
+
+			// the revision still holds the old content, under the time of A
+			_, err := env.Fs.RestoreRevision(env.Ctx, ref, keyA)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+			Expect(os.ReadFile(current().InternalPath())).To(Equal(contentB))
 		})
 
 		It("drops the revision B kept of A when A is rolled back after B finished", func() {

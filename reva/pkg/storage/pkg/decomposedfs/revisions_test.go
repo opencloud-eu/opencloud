@@ -539,7 +539,7 @@ func (t *failingRestoreTree) RestoreRevision(ctx context.Context, source, target
 	return errRestoreFailed
 }
 
-var _ = Describe("DownloadRevision of an upload that is still processing", func() {
+var _ = Describe("a revision of an upload that is still processing", func() {
 	var (
 		env *helpers.DecomposedTestEnv
 		ref *provider.Reference
@@ -556,6 +556,7 @@ var _ = Describe("DownloadRevision of an upload that is still processing", func(
 			InitiateFileUpload:   true,
 			InitiateFileDownload: true,
 			ListFileVersions:     true,
+			RestoreFileVersion:   true,
 		}, nil)
 
 		ref = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/processing-file"}
@@ -599,5 +600,42 @@ var _ = Describe("DownloadRevision of an upload that is still processing", func(
 		Expect(err).ToNot(HaveOccurred())
 		defer reader.Close()
 		Expect(io.ReadAll(reader)).To(Equal([]byte("content of upload-1")))
+	})
+
+	// upload-2 finishes first, so the file is no longer in processing, but the revision is
+	finishUpload2 := func() {
+		env.Blobstore.On("Upload", mock.Anything, "/staged/upload-2", "").Return(nil)
+		env.Blobstore.On("Delete", mock.Anything).Return(nil).Maybe()
+		Expect(env.Fs.CommitUpload(env.Ctx, ref, "upload-2", storage.UploadSource{Path: "/staged/upload-2"})).To(Succeed())
+		Expect(env.Fs.MarkProcessing(env.Ctx, ref, false, "upload-2")).To(Succeed())
+	}
+
+	It("is not restored before the upload finished processing", func() {
+		finishUpload2()
+
+		_, err := env.Fs.RestoreRevision(env.Ctx, ref, key)
+		Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+
+		// the file keeps the content of upload-2, the revision stays for upload-1
+		n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n.BlobID).To(Equal("upload-2"))
+		revisions, err := env.Tree.ListRevisions(env.Ctx, n)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(revisions).To(HaveLen(1))
+		Expect(revisions[0].Key).To(Equal(key))
+	})
+
+	It("is restored once the upload finished processing", func() {
+		finishUpload2()
+		env.Blobstore.On("Upload", mock.Anything, "/staged/upload-1", "").Return(nil)
+		Expect(env.Fs.CommitUpload(env.Ctx, ref, "upload-1", storage.UploadSource{Path: "/staged/upload-1"})).To(Succeed())
+
+		_, err := env.Fs.RestoreRevision(env.Ctx, ref, key)
+		Expect(err).ToNot(HaveOccurred())
+
+		n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n.BlobID).To(Equal("upload-1"))
 	})
 })

@@ -1848,6 +1848,22 @@ func KeptForRollback(ctx context.Context, backend metadata.Backend, revision met
 	return false
 }
 
+// RevisionInProcessing reports whether revision carries the processing mark of an upload. The
+// revision PrepareUpload creates of an upload it supersedes while that is still processing
+// keeps the mark of that upload. It gets the content of the upload only once the upload
+// finished processing, see Decomposedfs.CommitUpload: until then it has no content of its own.
+func RevisionInProcessing(ctx context.Context, backend metadata.Backend, revision metadata.MetadataNode) (bool, error) {
+	status, err := backend.Get(ctx, revision, prefixes.StatusPrefix)
+	switch {
+	case err == nil:
+		return strings.HasPrefix(string(status), ProcessingStatus), nil
+	case metadata.IsAttrUnset(err):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
 // RevertLatestRevision reverts the upload that created the node's latest
 // revision: the revision is restored onto the node and removed. Unlike
 // DeleteRevision it neither purges the node when there is no revision nor
