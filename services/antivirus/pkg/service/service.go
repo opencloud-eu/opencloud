@@ -233,6 +233,19 @@ func (av Antivirus) Run() error {
 // acknowledged, so that the requests waiting for an earlier version are
 // scanned too.
 func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetstream.Consumer, error) {
+	c, err := mainQueue.Consumer(ctx, consumerName)
+	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		// An existing consumer is kept, also when instances of an earlier
+		// version scanned requests it didn't take yet, after a downgrade or
+		// while their consumer couldn't be deleted. Where their consumer
+		// started is unknown: an earlier version creates it at the end of
+		// the stream, so starting after it could skip requests that nobody
+		// scanned. The requests an earlier version scanned are scanned a
+		// second time instead, postprocessing ignores the second outcome of
+		// a finished upload.
+		return c, err
+	}
+
 	cfg := jetstream.ConsumerConfig{
 		Durable:       consumerName,
 		Description:   "Virus scan requests for the antivirus service",
@@ -240,7 +253,6 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       requestAckWait,
 	}
-	var legacyFloor uint64
 	legacy, err := mainQueue.PushConsumer(ctx, legacyConsumerName)
 	switch {
 	case err == nil:
@@ -250,26 +262,8 @@ func scanRequestConsumer(ctx context.Context, mainQueue jetstream.Stream) (jetst
 		// the stop stay in postprocessing until they are resumed. Requests
 		// acknowledged after the ack floor by another instance are scanned a
 		// second time.
-		legacyFloor = legacy.CachedInfo().AckFloor.Stream
 		cfg.DeliverPolicy = jetstream.DeliverByStartSequencePolicy
-		cfg.OptStartSeq = legacyFloor + 1
-	case !errors.Is(err, jetstream.ErrConsumerNotFound):
-		return nil, err
-	}
-
-	c, err := mainQueue.Consumer(ctx, consumerName)
-	switch {
-	case err == nil && c.CachedInfo().AckFloor.Stream >= legacyFloor:
-		return c, nil
-	case err == nil:
-		// Instances of an earlier version scanned requests the consumer
-		// didn't take yet, after a downgrade or while their consumer couldn't
-		// be deleted. NATS can't move an existing consumer, so it is created
-		// again where they stopped. The other instances of this version can't
-		// read the requests anymore then and are restarted.
-		if err := mainQueue.DeleteConsumer(ctx, consumerName); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
-			return nil, err
-		}
+		cfg.OptStartSeq = legacy.CachedInfo().AckFloor.Stream + 1
 	case !errors.Is(err, jetstream.ErrConsumerNotFound):
 		return nil, err
 	}

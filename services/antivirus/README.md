@@ -127,11 +127,13 @@ is started after the upgrade creates the `antivirus` consumer again, and every
 file is scanned a second time while it runs.
 
 After a downgrade, the scans still waiting in the queue and the uploads between
-stopping this version and starting the earlier one stay in postprocessing,
-resume them with `opencloud postprocessing resume -s virusscan`. When the
-service is upgraded again, it creates the `antivirus-pull` consumer again where
-the `antivirus` consumer stopped, so the files the earlier version scanned in
-the meantime aren't scanned a second time.
+stopping this version and starting the earlier one stay in postprocessing until
+the service is upgraded again, or until they are resumed with
+`opencloud postprocessing resume -s virusscan`. When the service is upgraded
+again, it continues with its `antivirus-pull` consumer, so it scans these
+uploads, and the files the earlier version scanned in the meantime a second
+time. Postprocessing ignores the second outcome of an upload that is finished
+already.
 
 ### Infected File Handling
 

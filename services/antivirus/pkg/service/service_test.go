@@ -295,7 +295,7 @@ func TestRunScansTheRequestsWaitingForAnEarlierVersion(t *testing.T) {
 	}
 }
 
-func TestRunDoesNotScanAgainWhatAnEarlierVersionScannedAfterADowngrade(t *testing.T) {
+func TestRunScansTheRequestsThatWaitedDuringADowngrade(t *testing.T) {
 	endpoint := startNATS(t)
 	files := fileServer(t)
 	js := jetStream(t, endpoint)
@@ -311,23 +311,22 @@ func TestRunDoesNotScanAgainWhatAnEarlierVersionScannedAfterADowngrade(t *testin
 	av.Close()
 	require.NoError(t, <-done)
 
-	// after the downgrade, the earlier version scans the first requests
-	old := startEarlierVersion(t, endpoint)
-	for _, id := range []string{"downgraded-1", "downgraded-2", "waiting"} {
+	// Uploads arrive while no version scans. The earlier version creates its
+	// consumer at the end of the stream, so it never receives them, and
+	// scans a later request: its consumer gets ahead of antivirus-pull.
+	for _, id := range []string{"waiting-1", "waiting-2"} {
 		require.NoError(t, events.Publish(t.Context(), bus, scanRequest(id, files.URL)))
 	}
-	old.take()
+	old := startEarlierVersion(t, endpoint)
+	require.NoError(t, events.Publish(t.Context(), bus, scanRequest("downgraded", files.URL)))
 	old.take()
 	old.stop()
 
 	scanner = startService(t, endpoint)
-	assert.Equal(t, "/waiting", waitScanned(t, scanner))
+	assert.ElementsMatch(t, []string{"/waiting-1", "/waiting-2", "/downgraded"},
+		[]string{waitScanned(t, scanner), waitScanned(t, scanner), waitScanned(t, scanner)},
+		"the requests nobody scanned are scanned, the one of the earlier version a second time")
 	waitForLegacyConsumerDeleted(t, js)
-	select {
-	case body := <-scanner.scanned:
-		t.Fatalf("%s was scanned again, although the earlier version scanned it", body)
-	case <-time.After(time.Second):
-	}
 }
 
 func TestRunFailsWhenTheScanRequestsCannotBeRead(t *testing.T) {
