@@ -117,6 +117,9 @@ func NewCoordinatorFromConfig(uploadDir string, driverConf map[string]interface{
 // InitiateUpload resolves the target, then creates and persists the session that
 // bytes are appended to.
 func (c *coordinator) InitiateUpload(ctx context.Context, ref *provider.Reference, uploadLength int64, metadata map[string]string) (map[string]string, error) {
+	if metadata["sizedeferred"] == "true" {
+		uploadLength = -1
+	}
 	t, err := c.resolveTarget(ctx, ref, uploadLength, metadata)
 	if err != nil {
 		return nil, err
@@ -184,6 +187,7 @@ func (c *coordinator) populateSession(ctx context.Context, session Session, t *u
 	session.SetMetadata("initiatorid", initiatorID)
 
 	session.SetSize(uploadLength)
+	session.SetSizeIsDeferred(uploadLength == -1)
 
 	return c.applyRequestMetadata(session, metadata)
 }
@@ -200,9 +204,6 @@ func (c *coordinator) applyRequestMetadata(session Session, metadata map[string]
 	session.SetMetadata("providerID", metadata["providerID"])
 	if v, ok := metadata["expires"]; ok && v != "null" {
 		session.SetMetadata("expires", v)
-	}
-	if _, ok := metadata["sizedeferred"]; ok {
-		session.SetSizeIsDeferred(true)
 	}
 	for _, key := range []string{"if-match", "if-none-match", "if-unmodified-since"} {
 		if v := metadata[key]; v != "" {
@@ -263,12 +264,26 @@ func (c *coordinator) Upload(ctx context.Context, req Request, uff FinishedFunc)
 		session.SetSize(assembledSize)
 	}
 
+	deferred := session.Size() == -1
 	size, err := session.WriteChunk(ctx, 0, req.Body)
 	if err != nil {
+		// A competing writer still owns the session on a lock or offset conflict.
+		if deferred && !errors.Is(err, tusd.ErrFileLocked) && !errors.Is(err, tusd.ErrMismatchOffset) {
+			session.Cleanup(ctx, true, true)
+		}
 		return nil, err
 	}
-	if size != req.Length {
+	if (req.Length >= 0 && size != req.Length) || (!deferred && size != session.Size()) {
+		if deferred {
+			session.Cleanup(ctx, true, true)
+		}
 		return nil, errtypes.PartialContent("coordinator: unexpected end of stream")
+	}
+	// Only a clean EOF gives us the final size. Preparation and postprocessing
+	// must see the measured size, including zero for an empty stream.
+	if deferred {
+		session.SetSize(size)
+		session.SetSizeIsDeferred(false)
 	}
 
 	ri, err := c.finishUpload(ctx, session)

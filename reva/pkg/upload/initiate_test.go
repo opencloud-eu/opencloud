@@ -3,8 +3,11 @@ package upload
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"testing/iotest"
 	"time"
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -393,9 +396,30 @@ var _ = Describe("InitiateUpload", func() {
 			ids, err := c.InitiateUpload(ctx, newRef, 0, map[string]string{"sizedeferred": "true"})
 
 			Expect(err).ToNot(HaveOccurred())
-			info, iErr := store.Get(ctx, ids["simple"])
-			Expect(iErr).To(HaveOccurred()) // finished by the zero-length path
-			Expect(info).To(BeNil())
+			info, err := session(ids).GetInfo(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.SizeIsDeferred).To(BeTrue())
+		})
+
+		DescribeTable("finishes a deferred PUT at the actual size", func(data string) {
+			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = c.Upload(ctx, Request{Ref: &provider.Reference{Path: ids["simple"]}, Body: io.NopCloser(strings.NewReader(data)), Length: -1}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fs.prepareInfo.Size).To(Equal(int64(len(data))))
+			Expect(fs.calls).To(ContainElement(HavePrefix("CommitUpload(")))
+		}, Entry("non-empty", body), Entry("empty", ""))
+
+		It("discards an interrupted deferred overwrite", func() {
+			fs.tree[newRef.Path] = existingFile()
+			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
+			Expect(err).NotTo(HaveOccurred())
+			bin := session(ids).BinPath()
+			stream := io.MultiReader(strings.NewReader(body), iotest.ErrReader(io.ErrUnexpectedEOF))
+			_, err = c.Upload(ctx, Request{Ref: &provider.Reference{Path: ids["simple"]}, Body: io.NopCloser(stream), Length: -1}, nil)
+			Expect(err).To(MatchError(io.ErrUnexpectedEOF))
+			Expect(bin).NotTo(BeAnExistingFile())
+			Expect(fs.calls).NotTo(ContainElement(HavePrefix("PrepareUpload(")))
 		})
 
 		It("stores a checksum the driver can verify against", func() {
