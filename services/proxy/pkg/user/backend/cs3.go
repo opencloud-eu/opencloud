@@ -11,6 +11,7 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	cs3 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	jmespath "github.com/jmespath-community/go-jmespath"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
@@ -257,11 +258,16 @@ func (c cs3backend) UpdateUserIfNeeded(ctx context.Context, user *cs3.User, clai
 	return nil
 }
 
-// SyncGroupMemberships maintains a users group memberships based on an OIDC claim.
-// Memberships are left untouched when no groups claim is configured.
+// SyncGroupMemberships maintains a user's group memberships based on a JMESPath expression.
+// Memberships are left untouched when the groups expression is empty.
 func (c cs3backend) SyncGroupMemberships(ctx context.Context, user *cs3.User, claims map[string]any) error {
 	if c.autoProvisionClaims.Groups == "" {
 		return nil
+	}
+
+	newGroupSet, err := c.groupsFromClaims(claims)
+	if err != nil {
+		return err
 	}
 
 	gatewayClient, err := c.gatewaySelector.Next()
@@ -295,15 +301,6 @@ func (c cs3backend) SyncGroupMemberships(ctx context.Context, user *cs3.User, cl
 	currentGroupSet := make(map[string]struct{})
 	for _, group := range currentGroups {
 		currentGroupSet[group.GetDisplayName()] = struct{}{}
-	}
-
-	newGroupSet := make(map[string]struct{})
-	if groups, ok := claims[c.autoProvisionClaims.Groups].([]any); ok {
-		for _, g := range groups {
-			if group, ok := g.(string); ok {
-				newGroupSet[group] = struct{}{}
-			}
-		}
 	}
 
 	for group := range newGroupSet {
@@ -379,6 +376,27 @@ func (c cs3backend) SyncGroupMemberships(ctx context.Context, user *cs3.User, cl
 		}
 	}
 	return nil
+}
+
+func (c cs3backend) groupsFromClaims(claims map[string]any) (map[string]struct{}, error) {
+	result, err := searchAutoProvisionClaim(c.autoProvisionClaims.Groups, "groups", claims)
+	if err != nil {
+		return nil, err
+	}
+	groups := make(map[string]struct{})
+	switch values := result.(type) {
+	case []any:
+		for _, value := range values {
+			if group, ok := value.(string); ok {
+				groups[group] = struct{}{}
+			}
+		}
+	case []string:
+		for _, group := range values {
+			groups[group] = struct{}{}
+		}
+	}
+	return groups, nil
 }
 
 func (c cs3backend) getLibregraphGroup(ctx context.Context, client *libregraph.APIClient, group string) (*libregraph.Group, error) {
@@ -476,18 +494,30 @@ func (c cs3backend) isAlreadyExists(resp *http.Response) (bool, error) {
 
 func (c cs3backend) libregraphUserFromClaims(claims map[string]any) (libregraph.User, error) {
 	user := libregraph.User{}
-	if dn, ok := claims[c.autoProvisionClaims.DisplayName].(string); ok {
+	displayName, err := searchAutoProvisionClaim(c.autoProvisionClaims.DisplayName, "displayName", claims)
+	if err != nil {
+		return user, err
+	}
+	if dn, ok := displayName.(string); ok {
 		user.SetDisplayName(dn)
 	} else {
 		return user, fmt.Errorf("missing claim '%s' (displayName)", c.autoProvisionClaims.DisplayName)
 	}
-	if username, ok := claims[c.autoProvisionClaims.Username].(string); ok {
+	name, err := searchAutoProvisionClaim(c.autoProvisionClaims.Username, "username", claims)
+	if err != nil {
+		return user, err
+	}
+	if username, ok := name.(string); ok {
 		user.SetOnPremisesSamAccountName(username)
 	} else {
 		return user, fmt.Errorf("missing claim '%s' (username)", c.autoProvisionClaims.Username)
 	}
-	// Email is optional so we don't need an 'else' here
-	if mail, ok := claims[c.autoProvisionClaims.Email].(string); ok {
+	// Email is optional.
+	email, err := searchAutoProvisionClaim(c.autoProvisionClaims.Email, "email", claims)
+	if err != nil {
+		return user, err
+	}
+	if mail, ok := email.(string); ok {
 		user.SetMail(mail)
 	}
 
@@ -502,6 +532,17 @@ func (c cs3backend) libregraphUserFromClaims(claims map[string]any) (libregraph.
 	}
 
 	return user, nil
+}
+
+func searchAutoProvisionClaim(expression, field string, claims map[string]any) (any, error) {
+	if expression == "" {
+		return nil, nil
+	}
+	result, err := jmespath.Search(expression, claims)
+	if err != nil {
+		return nil, fmt.Errorf("evaluating autoprovisioning claim expression %q for %s: %w", expression, field, err)
+	}
+	return result, nil
 }
 
 func (c cs3backend) cs3UserFromLibregraph(_ context.Context, lu *libregraph.User) cs3.User {
