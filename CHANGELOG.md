@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -14,19 +14,9 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
-### 📈 Enhancement
-
-- feat(antivirus): prioritize scans from light uploaders [[#3659](https://github.com/opencloud-eu/opencloud/pull/3659)]
-- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
-- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
-- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
-- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
 ### 🐛 Bug Fixes
 
+- fix(auth-app): answer 201 on token creation and set the content type [[#4281](https://github.com/opencloud-eu/opencloud/pull/4281)]
 - fix(oidc): handle quoted string email_verified values (#4395) [[#4396](https://github.com/opencloud-eu/opencloud/pull/4396)]
 - fix(search): start without a reachable tika [[#4245](https://github.com/opencloud-eu/opencloud/pull/4245)]
 - fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
@@ -49,6 +39,17 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### 📈 Enhancement
+
+- feat(antivirus): prioritize scans from light uploaders [[#3659](https://github.com/opencloud-eu/opencloud/pull/3659)]
+- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
+- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ### 📚 Documentation
 
