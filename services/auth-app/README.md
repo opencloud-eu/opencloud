@@ -62,7 +62,7 @@ The `auth-app` service provides an API to create (POST), list (GET) and delete (
        --header 'accept: application/json'
   ```
 
-  Example output:
+  It answers `201 Created` with the token:
 
   ```bash
   {
