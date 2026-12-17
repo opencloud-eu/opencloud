@@ -812,6 +812,10 @@ type uploadTarget struct {
 func (c *coordinator) resolveTarget(ctx context.Context, ref *provider.Reference, uploadLength int64, metadata map[string]string) (*uploadTarget, error) {
 	t := &uploadTarget{}
 	if chunking.IsChunked(ref.GetPath()) { // check legacy chunking v1
+		// Legacy chunks are staged before the deferred PUT size limit applies.
+		if uploadLength < 0 {
+			return nil, errtypes.BadRequest("coordinator: legacy chunking requires a known chunk length")
+		}
 		var err error
 		ref, t.chunkName, err = rewriteChunkedRef(ref)
 		if err != nil {

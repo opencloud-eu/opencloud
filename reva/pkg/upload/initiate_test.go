@@ -473,6 +473,16 @@ var _ = Describe("InitiateUpload", func() {
 	})
 
 	Context("for a legacy chunked upload", func() {
+		It("rejects a deferred chunk before creating a session", func() {
+			newRef.Path = "/Shares/project/report.docx-chunking-abc-3-0"
+
+			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
+
+			Expect(err).To(BeAssignableToTypeOf(errtypes.BadRequest("")))
+			Expect(ids).To(BeEmpty())
+			Expect(fs.calls).To(BeEmpty())
+		})
+
 		It("resolves the real target behind the chunk path", func() {
 			ids, err := c.InitiateUpload(ctx, &provider.Reference{
 				ResourceId: &provider.ResourceId{StorageId: mountID, SpaceId: spaceID},
