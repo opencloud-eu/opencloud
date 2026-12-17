@@ -17,6 +17,11 @@ func DateValue(t time.Time) float64 {
 	return float64(t.UnixMilli())
 }
 
+// ValueDate is the date behind a DateValue.
+func ValueDate(v float64) time.Time {
+	return time.UnixMilli(int64(v)).UTC()
+}
+
 func add(into, from *searchsvc.Metric) {
 	if from.GetCount() == 0 {
 		return
