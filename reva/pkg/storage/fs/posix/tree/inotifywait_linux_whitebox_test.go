@@ -246,7 +246,18 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 		watching := make(chan struct{})
 		log := zerolog.Nop()
 		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
-		go iw.Watch(GinkgoT().Context(), dir, sync.OnceFunc(func() { close(watching) }))
+		ctx, cancel := context.WithCancel(context.Background())
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			iw.Watch(ctx, dir, sync.OnceFunc(func() { close(watching) }))
+		}()
+		// registered after TempDir, so it runs before dir is removed: a watcher without a tree can't handle the
+		// events of the removal, so Watch has to end first
+		DeferCleanup(func() {
+			cancel()
+			Eventually(watchDone).Should(BeClosed())
+		})
 
 		Eventually(watching).WithTimeout(10 * time.Second).Should(BeClosed())
 		// the inotifywait of the watcher is the one whose command line ends with dir
