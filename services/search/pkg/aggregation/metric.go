@@ -1,12 +1,20 @@
 package aggregation
 
 import (
+	"time"
+
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 )
 
 // Observe adds a field value to the accumulators of m.
 func Observe(m *searchsvc.Metric, v float64) {
 	add(m, &searchsvc.Metric{Sum: v, Count: 1, Min: v, Max: v})
+}
+
+// DateValue is what a metric observes of a date: milliseconds since the Unix
+// epoch, the resolution of a date in OpenSearch.
+func DateValue(t time.Time) float64 {
+	return float64(t.UnixMilli())
 }
 
 func add(into, from *searchsvc.Metric) {
