@@ -104,6 +104,11 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	uploadLength, err := strconv.ParseInt(r.Header.Get(net.HeaderUploadLength), 10, 64)
+	if err != nil || uploadLength < 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if err := ValidateName(filename(meta["filename"]), s.nameValidators); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		b, err := errors.Marshal(http.StatusBadRequest, err.Error(), "", "")
@@ -191,12 +196,6 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 
-	uploadLength, err := strconv.ParseInt(r.Header.Get(net.HeaderUploadLength), 10, 64)
-	if err != nil {
-		log.Debug().Err(err).Msg("wrong request")
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
 	mtime := meta["mtime"]
 	if uploadLength == 0 {
 		opaque := &typespb.Opaque{}

@@ -149,10 +149,11 @@ func (c *coordinator) InitiateUpload(ctx context.Context, ref *provider.Referenc
 		}
 	}
 
-	return map[string]string{
-		"simple": session.ID(),
-		"tus":    session.ID(),
-	}, nil
+	ids := map[string]string{"simple": session.ID()}
+	if uploadLength >= 0 {
+		ids["tus"] = session.ID()
+	}
+	return ids, nil
 }
 
 // populateSession writes the resolved target and the request's metadata into a

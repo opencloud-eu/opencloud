@@ -408,6 +408,8 @@ var _ = Describe("InitiateUpload", func() {
 			ids, err := c.InitiateUpload(ctx, newRef, 0, map[string]string{"sizedeferred": "true"})
 
 			Expect(err).ToNot(HaveOccurred())
+			Expect(ids).To(HaveLen(1))
+			Expect(ids["simple"]).NotTo(BeEmpty())
 			info, err := session(ids).GetInfo(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info.SizeIsDeferred).To(BeTrue())
@@ -416,6 +418,7 @@ var _ = Describe("InitiateUpload", func() {
 		DescribeTable("finishes a deferred PUT at the actual size", func(data string) {
 			ids, err := c.InitiateUpload(ctx, newRef, -1, nil)
 			Expect(err).NotTo(HaveOccurred())
+			Expect(ids).NotTo(HaveKey("tus"))
 			_, err = c.Upload(ctx, Request{Ref: &provider.Reference{Path: ids["simple"]}, Body: io.NopCloser(strings.NewReader(data)), Length: -1}, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fs.prepareInfo.Size).To(Equal(int64(len(data))))

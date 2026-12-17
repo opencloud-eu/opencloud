@@ -186,6 +186,15 @@ func (c *coordinator) GetUpload(ctx context.Context, id string) (tusd.Upload, er
 	if err != nil {
 		return nil, err
 	}
+	// Only simple PUT enforces the staging limit for a deferred upload. Check
+	// every TUS lookup, including a PATCH resuming an already staged prefix.
+	info, err := session.GetInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if info.SizeIsDeferred || info.Size < 0 {
+		return nil, tusd.ErrNotFound
+	}
 	return &tusAdapter{session: session, coord: c}, nil
 }
 

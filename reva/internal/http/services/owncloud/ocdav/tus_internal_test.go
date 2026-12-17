@@ -72,6 +72,16 @@ var _ = Describe("handleTusPost", func() {
 		Expect(string(body)).To(ContainSubstring("must not contain"))
 	})
 
+	DescribeTable("rejects a negative Upload-Length before contacting the gateway", func(length string) {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set(net.HeaderTusResumable, "1.0.0")
+		r.Header.Set(net.HeaderUploadLength, length)
+		rec := httptest.NewRecorder()
+
+		s.handleTusPost(context.Background(), rec, r, map[string]string{"filename": "file.txt"}, &provider.Reference{}, zerolog.Nop())
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	}, Entry("the deferred PUT sentinel", "-1"), Entry("another negative length", "-2"))
+
 	Describe("an empty upload", func() {
 		var (
 			client  *mocks.GatewayAPIClient
