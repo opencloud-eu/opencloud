@@ -238,6 +238,12 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
 		}
+		if pp.Finished {
+			// The storage finished the upload already, e.g. a step reported
+			// a file a second time. Like a resume, this doesn't continue it.
+			pps.log.Debug().Str("UploadID", ev.UploadID).Str("step", string(ev.FinishedStep)).Msg("ignoring a step of a finished upload")
+			return nil
+		}
 		next = pp.NextStep(ev)
 
 		if pp.Status.Outcome == events.PPOutcomeRetry {
