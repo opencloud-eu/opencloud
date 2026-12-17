@@ -8,6 +8,8 @@
 
 ### 🐛 Bug Fixes
 
+- fix(ocdav): take creation-with-upload metadata from the dataprovider [[#1196](https://github.com/opencloud-eu/reva/pull/1196)]
+- fix(ocdav): escape quotes in the Content-Disposition filename [[#1183](https://github.com/opencloud-eu/reva/pull/1183)]
 - test(posix): set up one environment for the watcher race specs [[#1189](https://github.com/opencloud-eu/reva/pull/1189)]
 - fix(revisioncleanup): report a stopped on-demand run also after its last cleanup [[#1192](https://github.com/opencloud-eu/reva/pull/1192)]
 - fix(posix): let the test environment wait for the watcher's watches [[#1182](https://github.com/opencloud-eu/reva/pull/1182)]
