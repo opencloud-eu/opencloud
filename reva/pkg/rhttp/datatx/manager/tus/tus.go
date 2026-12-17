@@ -112,7 +112,7 @@ func (m *manager) Handler(coord upload.Coordinator, fs storage.FS) (http.Handler
 		StoreComposer:         composer,
 		NotifyCompleteUploads: true,
 		Logger:                slog.New(tusdLogger{log: m.log}),
-		// Add the finalized resource's etag and permissions to the last chunk's response
+		// Add the finalized resource's id, etag, mtime and permissions to the last chunk's response
 		// (see preFinishResponseCallback). https://github.com/opencloud-eu/opencloud/issues/2409
 		PreFinishResponseCallback: m.preFinishResponseCallback(coord),
 	}
@@ -214,10 +214,10 @@ func (m *manager) Handler(coord upload.Coordinator, fs storage.FS) (http.Handler
 }
 
 // preFinishResponseCallback returns the tusd callback that runs when an upload completes. Before
-// the final response is written, it looks up the finalized resource and attaches its etag and
-// WebDAV permissions to the response headers, so clients do not need a follow-up PROPFIND after
-// the last chunk. It mirrors the etag and permissions the ocdav gateway already produces for the
-// creation-with-upload path. The upload coordinator resolves the resource as the upload's
+// the final response is written, it looks up the finalized resource and attaches its id, etag,
+// mtime and WebDAV permissions to the response headers, so clients do not need a follow-up
+// PROPFIND after the last chunk. The ocdav gateway passes them on for the creation-with-upload
+// path. The upload coordinator resolves the resource as the upload's
 // executant (the data path's transfer token carries no user identity), so this layer does not
 // reconstruct the user. It is best effort: it logs any lookup failure and still completes the upload (the
 // client falls back to a PROPFIND). https://github.com/opencloud-eu/opencloud/issues/2409
@@ -244,6 +244,18 @@ func (m *manager) preFinishResponseCallback(r any) func(tusd.HookEvent) (tusd.HT
 		}
 
 		resp.Header[net.HeaderOCPermissions] = net.WebDAVPermissions(ctx, ri)
+
+		// a new file may only get its id when the upload is committed
+		if id := ri.GetId(); id.GetOpaqueId() != "" {
+			if id.GetStorageId() == "" {
+				// the storage driver does not know the provider id, the session does
+				id = &provider.ResourceId{StorageId: hook.Upload.MetaData["providerID"], SpaceId: id.GetSpaceId(), OpaqueId: id.GetOpaqueId()}
+			}
+			resp.Header[net.HeaderOCFileID] = storagespace.FormatResourceID(id)
+		}
+		if ri.GetMtime() != nil {
+			resp.Header[net.HeaderLastModified] = net.RFC1123Z(ri.GetMtime())
+		}
 
 		return resp, nil
 	}
