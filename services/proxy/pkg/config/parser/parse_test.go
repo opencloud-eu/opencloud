@@ -152,6 +152,22 @@ func TestValidateClaimExpressions(t *testing.T) {
 			cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = expr
 		}},
 		{envVar: "PROXY_TENANT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.TenantOIDCClaim = expr }},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Username = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.DisplayName = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_EMAIL", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Email = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Groups = expr
+		}},
 	}
 	tests := []struct {
 		name      string
@@ -201,6 +217,20 @@ func TestValidateClaimExpressions(t *testing.T) {
 	t.Run("empty tenant claim", func(t *testing.T) {
 		cfg := validProxyConfig()
 		cfg.TenantOIDCClaim = ""
+		require.NoError(t, parser.Validate(cfg))
+	})
+
+	t.Run("autoprovisioning settings are ignored when disabled", func(t *testing.T) {
+		cfg := validProxyConfig()
+		cfg.AutoProvisionClaims.Groups = `group\.names`
+		require.NoError(t, parser.Validate(cfg))
+	})
+
+	t.Run("empty optional autoprovisioning expressions", func(t *testing.T) {
+		cfg := validProxyConfig()
+		cfg.AutoprovisionAccounts = true
+		cfg.AutoProvisionClaims.Email = ""
+		cfg.AutoProvisionClaims.Groups = ""
 		require.NoError(t, parser.Validate(cfg))
 	})
 }
