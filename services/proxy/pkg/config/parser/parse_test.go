@@ -154,17 +154,25 @@ func TestValidateClaimExpressions(t *testing.T) {
 		{envVar: "PROXY_TENANT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.TenantOIDCClaim = expr }},
 	}
 	tests := []struct {
-		name    string
-		expr    string
-		wantErr bool
+		name      string
+		expr      string
+		wantError string
 	}{
 		{name: "plain", expr: "roles"},
 		{name: "nested", expr: "realm_access.roles"},
 		{name: "quoted", expr: `"sub.roles"`},
 		{name: "quoted with colon", expr: `"cognito:groups"`},
-		{name: "backslash-escaped dot", expr: `sub\.roles`, wantErr: true},
-		{name: "unquoted colon", expr: "cognito:groups", wantErr: true},
-		{name: "unquoted URL", expr: "https://example.com/roles", wantErr: true},
+		{name: "quoted with hyphen", expr: `"x-roles"`},
+		{name: "nested quoted key with hyphen", expr: `resource_access."opencloud-web".roles`},
+		{name: "hyphen in string literal", expr: `items(organization)[?[0] == 'school-a'] | [0][1].roles`},
+		{name: "negative index", expr: `roles[-1]`},
+		{name: "backslash-escaped dot", expr: `sub\.roles`, wantError: "SyntaxError"},
+		{name: "unquoted colon", expr: "cognito:groups", wantError: "SyntaxError"},
+		{name: "unquoted URL", expr: "https://example.com/roles", wantError: "SyntaxError"},
+		{name: "unquoted hyphen", expr: `x-roles`, wantError: "quote claim keys containing hyphens"},
+		{name: "nested unquoted key with hyphen", expr: `resource_access.opencloud-web.roles`, wantError: `resource_access."opencloud-web".roles`},
+		{name: "arithmetic in a function argument", expr: `to_string(a + b)`, wantError: "arithmetic is not supported"},
+		{name: "unary arithmetic", expr: `-value`, wantError: "arithmetic is not supported"},
 	}
 	for _, s := range settings {
 		for _, tt := range tests {
@@ -172,10 +180,10 @@ func TestValidateClaimExpressions(t *testing.T) {
 				cfg := validProxyConfig()
 				s.set(cfg, tt.expr)
 				err := parser.Validate(cfg)
-				if tt.wantErr {
+				if tt.wantError != "" {
 					require.ErrorContains(t, err, s.envVar)
 					require.ErrorContains(t, err, cfg.Service.Name)
-					require.ErrorContains(t, err, "SyntaxError")
+					require.ErrorContains(t, err, tt.wantError)
 				} else {
 					require.NoError(t, err)
 				}

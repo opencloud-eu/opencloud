@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	jmespath "github.com/jmespath-community/go-jmespath"
+	"github.com/jmespath-community/go-jmespath/pkg/parsing"
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
@@ -106,10 +106,26 @@ func Validate(cfg *config.Config) error {
 	return nil
 }
 
-// validateClaimExpression checks that expr is a valid JMESPath expression.
+// validateClaimExpression checks JMESPath syntax and disallows arithmetic in claim expressions.
 func validateClaimExpression(expr, envVar, service string) error {
-	if _, err := jmespath.Compile(expr); err != nil {
+	ast, err := parsing.NewParser().Parse(expr)
+	if err != nil {
 		return fmt.Errorf("invalid JMESPath expression '%s' for %s in service %s (keys with special characters must be quoted, e.g. '\"sub.roles\"'): %w", expr, envVar, service, err)
 	}
+	if hasArithmetic(ast) {
+		return fmt.Errorf("invalid JMESPath expression '%s' for %s in service %s: arithmetic is not supported in claim expressions; quote claim keys containing hyphens, e.g. 'resource_access.\"opencloud-web\".roles'", expr, envVar, service)
+	}
 	return nil
+}
+
+func hasArithmetic(node parsing.ASTNode) bool {
+	if node.NodeType == parsing.ASTArithmeticExpression || node.NodeType == parsing.ASTArithmeticUnaryExpression {
+		return true
+	}
+	for _, child := range node.Children {
+		if hasArithmetic(child) {
+			return true
+		}
+	}
+	return false
 }
