@@ -14,6 +14,10 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
+### 📚 Documentation
+
+- docs(search): say what ctrl+c leaves behind during optimize [[#4155](https://github.com/opencloud-eu/opencloud/pull/4155)]
+
 ### 📈 Enhancement
 
 - feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
