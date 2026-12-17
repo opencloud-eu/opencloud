@@ -713,7 +713,7 @@ def evaluateWorkflowStep(ctx):
             "name": "evaluate-previous-run",
             "image": OC_CI_NODEJS_ALPINE,
             "commands": [
-                "node tests/config/woodpecker/evaluate_pipeline.js previous_pipeline_info.json",
+                "node tests/config/woodpecker/evaluate_pipeline.js",
             ],
         },
     ]

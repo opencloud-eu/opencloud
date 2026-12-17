@@ -5,8 +5,8 @@ const CI_WORKFLOW_NAME = process.env.CI_WORKFLOW_NAME;
 const opencloudBuildWorkflow = "build-opencloud-for-testing";
 const webCacheWorkflows = ["cache-web", "cache-web-pnpm", "cache-browsers"];
 
-// the pipeline info of the previous run, downloaded by the step before
-const INFO_FILE = process.argv[2];
+// the pipeline info of the previous run, downloaded by the step fetch-previous-run
+const INFO_FILE = "previous_pipeline_info.json";
 
 function getWorkflowNames(workflows) {
   const allWorkflows = [];
@@ -45,7 +45,7 @@ function hasFailingE2eTestWorkflow(failedWorkflows) {
 }
 
 function main() {
-  if (!INFO_FILE || !fs.existsSync(INFO_FILE)) {
+  if (!fs.existsSync(INFO_FILE)) {
     console.log("[INFO] No matching previous pipeline found. Continue...");
     process.exit(0);
   }
