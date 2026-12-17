@@ -14,29 +14,9 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
-### 📚 Documentation
-
-- docs(search): say what ctrl+c leaves behind during optimize [[#4155](https://github.com/opencloud-eu/opencloud/pull/4155)]
-
-### 📈 Enhancement
-
-- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
-- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
-- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
-- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
-### ✅ Tests
-
-- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
-- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
-- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
-
 ### 🐛 Bug Fixes
 
+- fix(search): start without a reachable tika [[#4245](https://github.com/opencloud-eu/opencloud/pull/4245)]
 - fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
 - [full-ci] fix(auth-app): skip expired app tokens [[#4322](https://github.com/opencloud-eu/opencloud/pull/4322)]
 - fix(search): log bleve's background errors [[#3782](https://github.com/opencloud-eu/opencloud/pull/3782)]
@@ -57,6 +37,27 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### 📚 Documentation
+
+- docs(search): say what ctrl+c leaves behind during optimize [[#4155](https://github.com/opencloud-eu/opencloud/pull/4155)]
+
+### 📈 Enhancement
+
+- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
+- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
+
+### ✅ Tests
+
+- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 📦️ Dependencies
 
