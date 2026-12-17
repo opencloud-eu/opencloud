@@ -90,6 +90,26 @@ func Validate(cfg *config.Config) error {
 			return err
 		}
 	}
+	if cfg.AutoprovisionAccounts {
+		claims := cfg.AutoProvisionClaims
+		for _, claim := range []struct {
+			expression string
+			envVar     string
+			optional   bool
+		}{
+			{expression: claims.Username, envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME"},
+			{expression: claims.DisplayName, envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME"},
+			{expression: claims.Email, envVar: "PROXY_AUTOPROVISION_CLAIM_EMAIL", optional: true},
+			{expression: claims.Groups, envVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", optional: true},
+		} {
+			if claim.optional && claim.expression == "" {
+				continue
+			}
+			if err := validateClaimExpression(claim.expression, claim.envVar, cfg.Service.Name); err != nil {
+				return err
+			}
+		}
+	}
 
 	if cfg.ServiceAccount.ServiceAccountID == "" {
 		return shared.MissingServiceAccountID(cfg.Service.Name)

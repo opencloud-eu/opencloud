@@ -178,12 +178,12 @@ type RoleMapping struct {
 	ClaimValue string `yaml:"claim_value" desc:"The value of the 'PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM' that matches the role defined in 'role_name'."`
 }
 
-// AutoProvisionClaims defines which claims from the OIDC userinfo response should be used for auto-provisioning user accounts
+// AutoProvisionClaims defines the JMESPath expressions used to extract OIDC claims for autoprovisioning.
 type AutoProvisionClaims struct {
-	Username    string `yaml:"username" env:"PROXY_AUTOPROVISION_CLAIM_USERNAME" desc:"The name of the OIDC claim that holds the username." introductionVersion:"1.0.0"`
-	Email       string `yaml:"email" env:"PROXY_AUTOPROVISION_CLAIM_EMAIL" desc:"The name of the OIDC claim that holds the email." introductionVersion:"1.0.0"`
-	DisplayName string `yaml:"display_name" env:"PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME" desc:"The name of the OIDC claim that holds the display name." introductionVersion:"1.0.0"`
-	Groups      string `yaml:"groups" env:"PROXY_AUTOPROVISION_CLAIM_GROUPS" desc:"The name of the OIDC claim that holds the groups. Group memberships are not synced when it is empty." introductionVersion:"1.0.0"`
+	Username    string `yaml:"username" env:"PROXY_AUTOPROVISION_CLAIM_USERNAME" desc:"A JMESPath expression that extracts the username as a string from the OIDC claims. Defaults to 'preferred_username'." introductionVersion:"1.0.0"`
+	Email       string `yaml:"email" env:"PROXY_AUTOPROVISION_CLAIM_EMAIL" desc:"A JMESPath expression that extracts the email address as a string from the OIDC claims. Defaults to 'email'. An empty expression or a result that is not a string supplies no email address." introductionVersion:"1.0.0"`
+	DisplayName string `yaml:"display_name" env:"PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME" desc:"A JMESPath expression that extracts the display name as a string from the OIDC claims. Defaults to 'name'." introductionVersion:"1.0.0"`
+	Groups      string `yaml:"groups" env:"PROXY_AUTOPROVISION_CLAIM_GROUPS" desc:"A JMESPath expression that extracts an array of group names from the OIDC claims. Defaults to 'groups'. An empty expression disables group syncing. If a configured expression returns no array, the result is treated as an empty group list, which removes existing memberships." introductionVersion:"1.0.0"`
 }
 
 // PolicySelector is the toplevel-configuration for different selectors
