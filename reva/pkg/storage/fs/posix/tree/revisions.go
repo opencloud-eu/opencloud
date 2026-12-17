@@ -523,6 +523,17 @@ func (tp *Tree) restoreInPlace(ctx context.Context, srcNode, targetNode metadata
 	if !os.SameFile(fi, wfi) {
 		return errors.Errorf("the restore of %s was aborted, the file was replaced meanwhile", target)
 	}
+	// Set the new mtime before touching the content: if the restore fails from here on, the target
+	// can be truncated or partially written, and its new mtime tells the caller that the content
+	// was replaced, so that it keeps the revision of what the target had
+	// (https://github.com/opencloud-eu/reva/issues/1154).
+	err = tp.lookup.MetadataBackend().SetMultiple(ctx, targetNode,
+		map[string][]byte{
+			prefixes.MTimeAttr: []byte(mtime.UTC().Format(time.RFC3339Nano)),
+		})
+	if err != nil {
+		return errtypes.InternalError("failed to set mtime attribute on node: " + err.Error())
+	}
 	if err := wf.Truncate(0); err != nil {
 		return err
 	}

@@ -256,7 +256,8 @@ func (fs *Decomposedfs) RestoreRevision(ctx context.Context, ref *provider.Refer
 		// Only while the node still points to the content it had: a restore can fail after it
 		// replaced the content, e.g. on posix when updating the metadata cache fails after the
 		// rename, and the revision then holds the only copy of the replaced content.
-		if fs.contentUnchanged(ctx, n, before) {
+		unchanged, blobID := fs.contentUnchanged(ctx, n, before)
+		if unchanged {
 			if rerr := fs.removeRevisionFiles(ctx, newRevisionNode); rerr != nil {
 				log.Error().Err(rerr).Interface("ref", ref).Str("revision", newRevisionNode.ID).Msg("could not remove the revision of the current content after a failed restore")
 			} else if displaced != nil {
@@ -265,7 +266,12 @@ func (fs *Decomposedfs) RestoreRevision(ctx context.Context, ref *provider.Refer
 				}
 			}
 		} else {
-			fs.keepAfterRestore(ctx, newRevisionNode, restoredBlobID)
+			// Marked with the blob id the node has now, which needn't be the restored one: a
+			// restore in place that failed while writing leaves the node with the blob id it had.
+			if len(blobID) == 0 {
+				blobID = restoredBlobID
+			}
+			fs.keepAfterRestore(ctx, newRevisionNode, blobID)
 		}
 		return nil, err
 	}
@@ -368,18 +374,19 @@ func (fs *Decomposedfs) getRevisionNode(ctx context.Context, ref *provider.Refer
 // contentUnchanged tells whether the node still points to the content it had in before, the
 // attributes read before a restore: the same blob and the same mtime, both of which a restore
 // sets. They are read from disk, not from the metadata cache. When they can't be read, it
-// assumes that the content changed.
-func (fs *Decomposedfs) contentUnchanged(ctx context.Context, n *node.Node, before map[string][]byte) bool {
+// assumes that the content changed. It also returns the blob id the node has now, nil when it
+// can't be read.
+func (fs *Decomposedfs) contentUnchanged(ctx context.Context, n *node.Node, before map[string][]byte) (unchanged bool, blobID []byte) {
 	after, err := fs.lu.MetadataBackend().Reload(ctx, n)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, attr := range []string{prefixes.BlobIDAttr, prefixes.MTimeAttr} {
 		if !bytes.Equal(before[attr], after[attr]) {
-			return false
+			return false, after[prefixes.BlobIDAttr]
 		}
 	}
-	return true
+	return true, after[prefixes.BlobIDAttr]
 }
 
 // revisionRenamedToMakeRoom returns the revision that CreateRevision renamed to make room for a new
@@ -434,19 +441,20 @@ func (fs *Decomposedfs) removeRevisionFiles(ctx context.Context, revisionNode *n
 	return errors.Join(errs...)
 }
 
-// keepAfterRestore marks the revision a restore created of the content it replaced, which holds
-// the blob id the node got back: a restore is a deliberate user action, and the revision cleanup
-// must not drop the content the user just replaced, e.g. because its revision is older than the
-// strategy allows, or as the 'auto' strategy thins out revisions that are close in time. Also
-// after a restore that failed once it had replaced the content: the revision then holds the only
-// copy of the replaced content. Marked on disk, while the node is still locked, so that every
-// cleanup sees it, see node.KeepAfterRestoreAttr. Not marking it doesn't fail the restore: the
-// revision is only protected less.
-func (fs *Decomposedfs) keepAfterRestore(ctx context.Context, revisionNode *node.BaseNode, restoredBlobID []byte) {
-	if len(restoredBlobID) == 0 {
+// keepAfterRestore marks the revision a restore created of the content it replaced, with the blob
+// id of the node after the restore: the cleanup keeps the revision while the node has that blob id.
+// A restore is a deliberate user action, and the revision cleanup must not drop the content the
+// user just replaced, e.g. because its revision is older than the strategy allows, or as the
+// 'auto' strategy thins out revisions that are close in time. Also after a restore that failed
+// once it had replaced the content: the revision then holds the only copy of the replaced
+// content, and is marked with the blob id the node has after the failure. Marked on disk, while
+// the node is still locked, so that every cleanup sees it, see node.KeepAfterRestoreAttr. Not
+// marking it doesn't fail the restore: the revision is only protected less.
+func (fs *Decomposedfs) keepAfterRestore(ctx context.Context, revisionNode *node.BaseNode, blobID []byte) {
+	if len(blobID) == 0 {
 		return
 	}
-	if err := fs.lu.MetadataBackend().Set(ctx, revisionNode, node.KeepAfterRestoreAttr, restoredBlobID); err != nil {
+	if err := fs.lu.MetadataBackend().Set(ctx, revisionNode, node.KeepAfterRestoreAttr, blobID); err != nil {
 		appctx.GetLogger(ctx).Error().Err(err).Str("revision", revisionNode.ID).Msg("could not mark the revision of the replaced content, the revision cleanup may delete it")
 	}
 }
