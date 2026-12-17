@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- test(posix): set up one environment for the watcher race specs [[#1189](https://github.com/opencloud-eu/reva/pull/1189)]
 - fix(revisioncleanup): report a stopped on-demand run also after its last cleanup [[#1192](https://github.com/opencloud-eu/reva/pull/1192)]
 - fix(posix): let the test environment wait for the watcher's watches [[#1182](https://github.com/opencloud-eu/reva/pull/1182)]
 - fix(rgrpc): don't panic when stopping a server whose services failed to start [[#1176](https://github.com/opencloud-eu/reva/pull/1176)]
@@ -37,6 +38,7 @@
 
 ### ✅ Tests
 
+- test(posix): let the Watch spec end its watcher before its directory goes [[#1202](https://github.com/opencloud-eu/reva/pull/1202)]
 - test(rgrpc,rhttp): use the jwt token manager in the server tests [[#1201](https://github.com/opencloud-eu/reva/pull/1201)]
 - test(posix): wait for the content of '.CURRENT' before guessing a revision name [[#1166](https://github.com/opencloud-eu/reva/pull/1166)]
 - test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
