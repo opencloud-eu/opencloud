@@ -569,7 +569,7 @@ func (s *svc) GetHome(ctx context.Context, _ *provider.GetHomeRequest) (*provide
 }
 
 func (s *svc) InitiateFileDownload(ctx context.Context, req *provider.InitiateFileDownloadRequest) (*gateway.InitiateFileDownloadResponse, error) {
-	// TODO(ishank011): enable downloading references spread across storage providers, eg. /eos
+	// TODO(ishank011): enable downloading references spread across storage providers
 	var c provider.ProviderAPIClient
 	var err error
 	c, _, req.Ref, err = s.findAndUnwrap(ctx, req.Ref)
@@ -785,7 +785,7 @@ func (s *svc) TouchFile(ctx context.Context, req *provider.TouchFileRequest) (*p
 }
 
 func (s *svc) Delete(ctx context.Context, req *provider.DeleteRequest) (*provider.DeleteResponse, error) {
-	// TODO(ishank011): enable deleting references spread across storage providers, eg. /eos
+	// TODO(ishank011): enable deleting references spread across storage providers
 	var c provider.ProviderAPIClient
 	var err error
 	c, _, req.Ref, err = s.findAndUnwrap(ctx, req.Ref)
@@ -832,7 +832,7 @@ func (s *svc) Move(ctx context.Context, req *provider.MoveRequest) (*provider.Mo
 }
 
 func (s *svc) SetArbitraryMetadata(ctx context.Context, req *provider.SetArbitraryMetadataRequest) (*provider.SetArbitraryMetadataResponse, error) {
-	// TODO(ishank011): enable for references spread across storage providers, eg. /eos
+	// TODO(ishank011): enable for references spread across storage providers
 	var c provider.ProviderAPIClient
 	var err error
 	c, _, req.Ref, err = s.findAndUnwrap(ctx, req.Ref)
@@ -854,7 +854,7 @@ func (s *svc) SetArbitraryMetadata(ctx context.Context, req *provider.SetArbitra
 }
 
 func (s *svc) UnsetArbitraryMetadata(ctx context.Context, req *provider.UnsetArbitraryMetadataRequest) (*provider.UnsetArbitraryMetadataResponse, error) {
-	// TODO(ishank011): enable for references spread across storage providers, eg. /eos
+	// TODO(ishank011): enable for references spread across storage providers
 	var c provider.ProviderAPIClient
 	var err error
 	c, _, req.Ref, err = s.findAndUnwrap(ctx, req.Ref)
