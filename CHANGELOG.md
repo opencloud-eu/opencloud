@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @fschade, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(oidc): handle quoted string email_verified values (#4395) [[#4396](https://github.com/opencloud-eu/opencloud/pull/4396)]
 - fix(search): start without a reachable tika [[#4245](https://github.com/opencloud-eu/opencloud/pull/4245)]
 - fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
 - [full-ci] fix(auth-app): skip expired app tokens [[#4322](https://github.com/opencloud-eu/opencloud/pull/4322)]
