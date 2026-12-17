@@ -117,6 +117,21 @@ var _ = Describe("Watching tree", func() {
 				}).ProbeEvery(200 * time.Millisecond).Should(Succeed())
 			})
 
+			// https://github.com/opencloud-eu/reva/issues/1207
+			It("handles new files with a newline in their name", func() {
+				Expect(os.WriteFile(root+"/new\nline.txt", nil, 0600)).To(Succeed())
+
+				Eventually(func(g Gomega) {
+					n, err := env.Lookup.NodeFromResource(env.Ctx, &provider.Reference{
+						ResourceId: env.SpaceRootRes,
+						Path:       subtree + "/new\nline.txt",
+					})
+					g.Expect(err).ToNot(HaveOccurred())
+					g.Expect(n.Exists).To(BeTrue())
+					g.Expect(n.ID).ToNot(BeEmpty())
+				}).ProbeEvery(200 * time.Millisecond).Should(Succeed())
+			})
+
 			It("does not ignore .lock files", func() {
 				_, err := os.Create(root + "/Composer.lock")
 				Expect(err).ToNot(HaveOccurred())

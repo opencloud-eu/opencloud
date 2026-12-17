@@ -21,11 +21,12 @@
 package tree
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,11 +103,29 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		return
 	}
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		filename, events, isDir, err := parseInotifywaitLine(scanner.Text())
+	// one reader for the whole output, not one per line: inotifywait quotes a name with a newline as a field that spans
+	// lines, see https://github.com/opencloud-eu/reva/issues/1207
+	records := newInotifywaitReader(stdout)
+	for {
+		record, err := records.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		var parseErr *csv.ParseError
+		if errors.As(err, &parseErr) {
+			// the error has the line and column, the fields read so far would hide the one that failed
+			iw.log.Error().Err(err).Msg("could not parse the output of inotifywait")
+			continue
+		}
 		if err != nil {
-			iw.log.Error().Err(err).Str("line", scanner.Text()).Msg("could not parse the output of inotifywait")
+			if ctx.Err() == nil {
+				iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
+			}
+			break
+		}
+		filename, events, isDir, err := parseInotifywaitRecord(record)
+		if err != nil {
+			iw.log.Error().Err(err).Strs("record", record).Msg("could not parse the output of inotifywait")
 			continue
 		}
 		if iw.tree.Ignorer.IsIgnored(filename) {
@@ -115,9 +134,6 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		for _, e := range events {
 			go iw.handleEvent(filename, e, isDir)
 		}
-	}
-	if err := scanner.Err(); err != nil && ctx.Err() == nil {
-		iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
 	}
 
 	err = cmd.Wait()
@@ -215,13 +231,18 @@ func (iw *InotifyWatcher) handleEvent(filename string, e inotifywaitgo.EVENT, is
 	}
 }
 
-// parseInotifywaitLine parses a line of the CSV output of inotifywait -c, "<watched dir>,<events>,<file>", the way
+// newInotifywaitReader returns a reader of the records of the CSV output of inotifywait -c in r. It leaves checking
+// the number of fields to parseInotifywaitRecord. encoding/csv turns "\r\n" in a quoted field into "\n", so the rare
+// name with that sequence is still read wrong.
+func newInotifywaitReader(r io.Reader) *csv.Reader {
+	records := csv.NewReader(r)
+	records.FieldsPerRecord = -1
+	return records
+}
+
+// parseInotifywaitRecord parses a record of the CSV output of inotifywait -c, "<watched dir>,<events>,<file>", the way
 // inotifywaitgo.WatchPath does.
-func parseInotifywaitLine(line string) (filename string, events []inotifywaitgo.EVENT, isDir bool, err error) {
-	parts, err := csv.NewReader(strings.NewReader(line)).Read()
-	if err != nil {
-		return "", nil, false, err
-	}
+func parseInotifywaitRecord(parts []string) (filename string, events []inotifywaitgo.EVENT, isDir bool, err error) {
 	if len(parts) < 3 {
 		return "", nil, false, fmt.Errorf("expected 3 fields, got %d", len(parts))
 	}
