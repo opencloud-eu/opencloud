@@ -172,8 +172,8 @@ setups this is usually the same claim as `PROXY_AUTOPROVISION_CLAIM_USERNAME`.
   names. `identity.username` now always selects the nested key, even if a literal
   `identity.username` key also exists. To keep selecting the literal key at the top
   level, use `"identity.username"` (also replaces the old `identity\.username`
-  syntax). Quote keys containing hyphens as well: `user-name` is parsed as
-  subtraction, while `"user-name"` selects the claim.
+  syntax). Quote keys containing hyphens as well: `"user-name"` selects the claim.
+  The proxy rejects `user-name` at startup because JMESPath parses it as subtraction.
 * `PROXY_USER_CS3_CLAIM`\
 This is the name of the user attribute in OpenCloud that is used to lookup the user by the
 value of the `PROXY_USER_OIDC_CLAIM`. For auto provisioning setups this usually
@@ -255,13 +255,20 @@ When set to `default`, all users which do not have a role assigned at the time f
 get the role 'user' assigned. (This is also the default behavior if `PROXY_ROLE_ASSIGNMENT_DRIVER`
 is unset.
 
+For OIDC claim expressions, the proxy uses the [JMESPath Community Go implementation](https://github.com/jmespath-community/go-jmespath).
+The [JMESPath Community specification](https://jmespath.site/specification/latest/)
+includes features such as `$` for the root JSON object. Expressions using these
+features may not work in tools that follow the original JMESPath specification.
+
 When `PROXY_ROLE_ASSIGNMENT_DRIVER` is set to `oidc` the role assignment for a user will happen
 based on the values of an OIDC claim of that user. The claim to use is configured via
 `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`, which accepts a JMESPath expression evaluated against
 the token claims. Simple claim names such as `roles` work as-is. Nested claims can be
-accessed with dot notation, e.g. `realm_access.roles`. Claim keys that contain a literal
-dot must use JMESPath quoted identifier syntax, e.g. `"claim.name"`. The proxy checks the
-expression at startup and refuses to start if it is invalid. The claim value may
+accessed with dot notation, e.g. `realm_access.roles`. Double-quote claim keys that
+contain a literal dot or hyphen. For example, when upgrading a Keycloak setup,
+change `resource_access.opencloud-web.roles` to `resource_access."opencloud-web".roles`.
+The proxy validates the expression at startup and rejects arithmetic, including
+unquoted hyphens that JMESPath parses as subtraction. The claim value may
 be a single string or an array of strings. It is also possible to define a mapping of
 claim values to role names defined in OpenCloud via a `yaml` configuration. See the
 following `proxy.yaml` snippet for an example.
