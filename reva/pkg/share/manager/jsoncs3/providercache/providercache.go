@@ -22,9 +22,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +41,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
-	"golang.org/x/exp/maps"
 )
 
 var tracer trace.Tracer
@@ -183,7 +184,7 @@ func (c *Cache) Add(ctx context.Context, storageID, spaceID, shareID string, sha
 		spaces, _ := c.Providers.Load(storageID)
 		space, _ := spaces.Spaces.Load(spaceID)
 
-		log.Info().Interface("shares", maps.Keys(space.Shares)).Str("New share", shareID).Msg("Adding share to space")
+		log.Info().Interface("shares", slices.Collect(maps.Keys(space.Shares))).Str("New share", shareID).Msg("Adding share to space")
 		space.Shares[shareID] = share
 
 		return c.Persist(ctx, storageID, spaceID)

@@ -29,6 +29,15 @@ linters:
           - staticcheck
         path: pkg/utils/utils.go
         text: 'SA1019:'
+      # the OCM services pass on the deprecated fields of the requests
+      - linters:
+          - staticcheck
+        path: internal/grpc/services/ocmcore/ocmcore.go
+        text: 'SA1019:'
+      - linters:
+          - staticcheck
+        path: internal/grpc/services/ocmshareprovider/ocmshareprovider.go
+        text: 'SA1019:'
       - path: tests/*
         source: "."
       - path: _test.go
