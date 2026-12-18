@@ -109,6 +109,13 @@ func (c *ContentConnector) GetFile(ctx context.Context, w http.ResponseWriter) e
 	if err := requestFailed(logger, sResp.GetStatus(), false, err, "GetFile: Stat Request failed"); err != nil {
 		return err
 	}
+	// The app can show a file in processing only if it has the document open already, in the
+	// session of the user who saved it. An earlier version isn't served instead: a session that
+	// joins after processing finished would edit that version and save it over the new one.
+	if isProcessing(sResp.GetInfo()) {
+		logger.Debug().Msg("GetFile: the file is still being processed")
+		return NewConnectorError(http.StatusTooEarly, "GetFile: the file is still being processed")
+	}
 
 	// Initiate download request
 	req := &providerv1beta1.InitiateFileDownloadRequest{
@@ -170,6 +177,11 @@ func (c *ContentConnector) GetFile(ctx context.Context, w http.ResponseWriter) e
 
 	defer httpResp.Body.Close()
 
+	// processing started after the stat
+	if httpResp.StatusCode == http.StatusTooEarly {
+		logger.Debug().Msg("GetFile: the file is still being processed")
+		return NewConnectorError(http.StatusTooEarly, "GetFile: the file is still being processed")
+	}
 	if httpResp.StatusCode != http.StatusOK {
 		logger.Error().
 			Int("HttpCode", httpResp.StatusCode).

@@ -25,6 +25,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/collaboration/mocks"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/helpers"
+	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/middleware"
 	service "github.com/opencloud-eu/opencloud/services/collaboration/pkg/service/grpc/v0"
 )
 
@@ -65,6 +66,15 @@ func MintToken(u *userv1beta1.User, secret string, nowTime time.Time) string {
 	tkn, _ := t.SignedString([]byte(secret))
 
 	return tkn
+}
+
+// lockedBy returns the lock a WOPI session of the app appName holds on the file it edits
+func lockedBy(appName string) *providerv1beta1.Lock {
+	return &providerv1beta1.Lock{
+		LockId:  "lock-id",
+		AppName: appName,
+		Type:    providerv1beta1.LockType_LOCK_TYPE_WRITE,
+	}
 }
 
 var _ = Describe("Discovery", func() {
@@ -320,6 +330,126 @@ var _ = Describe("Discovery", func() {
 			Entry("read only uses the view action", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, "/path/to/file.docx", "/hosting/wopi/word/view"),
 			Entry("view only uses the view action", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, "/path/to/file.docx", "/hosting/wopi/word/view"),
 			Entry("read/write uses the view action when there is no edit action", appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE, "/path/to/file.pdf", "/hosting/wopi/word/view"),
+		)
+		DescribeTable(
+			"File in processing",
+			func(product, appName string, lock *providerv1beta1.Lock, viewMode appproviderv1beta1.ViewMode, expectedCode rpcv1beta1.Code) {
+				ctx := context.Background()
+				nowTime := time.Now()
+
+				cfg.Wopi.WopiSrc = "https://wopi.opencloud.test"
+				cfg.Wopi.Secret = "my_supa_secret"
+				cfg.App.Name = appName
+				cfg.App.Product = product
+
+				myself := &userv1beta1.User{
+					Id: &userv1beta1.UserId{
+						Idp:      "myIdp",
+						OpaqueId: "opaque001",
+						Type:     userv1beta1.UserType_USER_TYPE_PRIMARY,
+					},
+					Username: "username",
+				}
+
+				req := &appproviderv1beta1.OpenInAppRequest{
+					ResourceInfo: &providerv1beta1.ResourceInfo{
+						Id: &providerv1beta1.ResourceId{
+							StorageId: "myStorage",
+							OpaqueId:  "storageOpaque001",
+							SpaceId:   "SpaceA",
+						},
+						Path:   "/path/to/file.docx",
+						Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+						Lock:   lock,
+					},
+					ViewMode:    viewMode,
+					AccessToken: MintToken(myself, cfg.TokenManager.JWTSecret, nowTime),
+				}
+
+				gatewayClient.On("WhoAmI", mock.Anything, mock.Anything).Times(1).Return(&gatewayv1beta1.WhoAmIResponse{
+					Status: status.NewOK(ctx),
+					User:   myself,
+				}, nil)
+
+				resp, err := srv.OpenInApp(ctx, req)
+				Expect(err).To(Succeed())
+				Expect(resp.GetStatus().GetCode()).To(Equal(expectedCode))
+				if expectedCode == rpcv1beta1.Code_CODE_OK {
+					Expect(resp.GetAppUrl().GetAppUrl()).ToNot(BeEmpty())
+				} else {
+					Expect(resp.GetStatus().GetMessage()).To(ContainSubstring("still being processed"))
+					Expect(resp.GetAppUrl()).To(BeNil())
+				}
+			},
+			Entry("Collabora shows it read-only while a session of it edits the file", "Collabora", "Collabora", lockedBy("Collabora"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("the product is matched case-insensitively", "collabora", "Collabora", lockedBy("Collabora"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_OK),
+			Entry("Collabora refuses it while no session edits the file", "Collabora", "Collabora", nil, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora refuses it locked by another app", "Collabora", "Collabora", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora refuses it locked by a client that isn't an app", "Collabora", "Collabora", lockedBy(""), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Collabora without an app name refuses it while no session edits the file", "Collabora", "", nil, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("OnlyOffice refuses it", "OnlyOffice", "OnlyOffice", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("OnlyOffice refuses it in the secure view", "OnlyOffice", "OnlyOffice", lockedBy("OnlyOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("Microsoft refuses it", "Microsoft", "Microsoft", lockedBy("Microsoft"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+			Entry("an unknown product refuses it like Microsoft", "FakeOffice", "FakeOffice", lockedBy("FakeOffice"), appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, rpcv1beta1.Code_CODE_TOO_EARLY),
+		)
+		DescribeTable(
+			"File in processing opened in Collabora",
+			func(viewMode, expectedViewMode appproviderv1beta1.ViewMode, expectedPath string) {
+				ctx := context.Background()
+				nowTime := time.Now()
+
+				cfg.Wopi.WopiSrc = "https://wopi.opencloud.test"
+				cfg.Wopi.Secret = "my_supa_secret"
+				cfg.App.Name = "Collabora"
+				cfg.App.Product = "Collabora"
+
+				myself := &userv1beta1.User{
+					Id: &userv1beta1.UserId{
+						Idp:      "myIdp",
+						OpaqueId: "opaque001",
+						Type:     userv1beta1.UserType_USER_TYPE_PRIMARY,
+					},
+					Username: "username",
+				}
+
+				req := &appproviderv1beta1.OpenInAppRequest{
+					ResourceInfo: &providerv1beta1.ResourceInfo{
+						Id: &providerv1beta1.ResourceId{
+							StorageId: "myStorage",
+							OpaqueId:  "storageOpaque001",
+							SpaceId:   "SpaceA",
+						},
+						Path:   "/path/to/file.docx",
+						Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+						Lock:   lockedBy("Collabora"),
+					},
+					ViewMode:    viewMode,
+					AccessToken: MintToken(myself, cfg.TokenManager.JWTSecret, nowTime),
+				}
+
+				gatewayClient.On("WhoAmI", mock.Anything, mock.Anything).Times(1).Return(&gatewayv1beta1.WhoAmIResponse{
+					Status: status.NewOK(ctx),
+					User:   myself,
+				}, nil)
+
+				resp, err := srv.OpenInApp(ctx, req)
+				Expect(err).To(Succeed())
+				Expect(resp.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK))
+
+				appURL, err := url.Parse(resp.GetAppUrl().GetAppUrl())
+				Expect(err).To(Succeed())
+				Expect(appURL.Path).To(Equal(expectedPath))
+
+				claims := &middleware.Claims{}
+				_, err = jwt.ParseWithClaims(resp.GetAppUrl().GetFormParameters()["access_token"], claims, func(*jwt.Token) (any, error) {
+					return []byte(cfg.Wopi.Secret), nil
+				})
+				Expect(err).To(Succeed())
+				Expect(claims.WopiContext.ViewMode).To(Equal(expectedViewMode))
+			},
+			Entry("a request to edit it opens it read-only", appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, "/hosting/wopi/word/view"),
+			Entry("a request to read it opens it read-only", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, "/hosting/wopi/word/view"),
+			Entry("the secure view stays", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, "/hosting/wopi/word/view"),
 		)
 
 		It("Success with Wopi Proxy", func() {
