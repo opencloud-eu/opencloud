@@ -1,13 +1,15 @@
 # Changelog
 
-## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-17
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-18
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @pbleser-oc, @treee111, @v-scharf
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @dschmidt, @pbleser-oc, @treee111, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- fix(mime): map flac to audio/flac [[#1216](https://github.com/opencloud-eu/reva/pull/1216)]
+- fix(mime): map the opus extension [[#1213](https://github.com/opencloud-eu/reva/pull/1213)]
 - fix(ocdav): take creation-with-upload metadata from the dataprovider [[#1196](https://github.com/opencloud-eu/reva/pull/1196)]
 - fix(ocdav): escape quotes in the Content-Disposition filename [[#1183](https://github.com/opencloud-eu/reva/pull/1183)]
 - test(posix): set up one environment for the watcher race specs [[#1189](https://github.com/opencloud-eu/reva/pull/1189)]
