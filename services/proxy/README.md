@@ -141,26 +141,42 @@ A number of prerequisites must be met for automatic user provisioning to work:
 To enable automatic user provisioning, the following environment variables must
 be set for the proxy service:
 
+The `PROXY_AUTOPROVISION_CLAIM_*` settings are JMESPath expressions evaluated
+against the OIDC claims. Simple claim names such as `email` work as-is. Use dot
+notation for nested claims (for example, `profile.email`). When upgrading, quote
+literal keys containing a dot or hyphen, for example `"profile.email"` or
+`"user-groups"`. When autoprovisioning is enabled, the proxy validates these
+expressions at startup and rejects arithmetic.
+
 * `PROXY_AUTOPROVISION_ACCOUNTS`\
 Set to `true` to enable automatic user provisioning.
 * `PROXY_AUTOPROVISION_CLAIM_USERNAME`\
-The name of an OIDC claim whose value should be used as the username for the
-autoprovsioned user in OpenCloud. Defaults to `preferred_username`.
+An expression that returns the OpenCloud username as a string. Defaults to `preferred_username`.
 Can also be set to e.g. `sub` to guarantee a unique and stable username.
 * `PROXY_AUTOPROVISION_CLAIM_EMAIL`\
-The name of an OIDC claim whose value should be used for the `mail` attribute
-of the autoprovisioned user in OpenCloud. Defaults to `email`.
+An expression that returns the optional email address as a string. Defaults to `email`.
 * `PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME`\
-The name of an OIDC claim whose value should be used for the `displayname`
-attribute of the autoprovisioned user in OpenCloud. Defaults to `name`.
+An expression that returns the display name as a string. Defaults to `name`.
 * `PROXY_AUTOPROVISION_CLAIM_GROUPS`\
-The name of an OIDC claim whose value should be used to maintain a user's group
-membership. The claim value should contain a list of group names the user should
-be a member of. Defaults to `groups`.
+An expression that returns an array of group names, for example `organization.groups[].name`.
+Defaults to `groups`.
 * `PROXY_USER_OIDC_CLAIM`\
-When resolving and authenticated OIDC user, the value of this claims is used to
-lookup the user in the users service. For auto provisioning setups this usually is the
-same claims as set via `PROXY_AUTOPROVISION_CLAIM_USERNAME`.
+When resolving an authenticated OIDC user, this JMESPath expression is evaluated
+against the token claims to extract the user identifier used to look up the user
+in the users service. Simple claim names such as `sub`, `email` or
+`preferred_username` work as-is. Nested claims can be accessed with dot notation,
+e.g. `identity.username`. Claim keys that contain a literal dot must use
+JMESPath quoted identifier syntax, e.g. `"claim.name"`. The proxy checks the
+expression at startup and refuses to start if it is invalid. The same expression
+is used to identify the user during back-channel logout. For autoprovisioning,
+this is usually the same expression as `PROXY_AUTOPROVISION_CLAIM_USERNAME`.
+
+  When upgrading from the old claim lookup, review configurations that use dotted
+  names. `identity.username` now always selects the nested key, even if a literal
+  `identity.username` key also exists. To keep selecting the literal key at the top
+  level, use `"identity.username"` (also replaces the old `identity\.username`
+  syntax). Quote keys containing hyphens as well: `"user-name"` selects the claim.
+  The proxy rejects `user-name` at startup because JMESPath parses it as subtraction.
 * `PROXY_USER_CS3_CLAIM`\
 This is the name of the user attribute in OpenCloud that is used to lookup the user by the
 value of the `PROXY_USER_OIDC_CLAIM`. For auto provisioning setups this usually
@@ -185,10 +201,12 @@ Unless the claim configured via `PROXY_AUTOPROVISION_CLAIM_EMAIL` is the same
 as the one set via `PROXY_USER_OIDC_CLAIM` the proxy will also check if the
 email address has changed and update that as well.
 
-Next, the proxy will check if the user is a member of the groups configured in
-`PROXY_AUTOPROVISION_CLAIM_GROUPS`. It will add the user to the groups listed
-via the OIDC claim that holds the groups defined in the envvar and removes it from
-all other groups that he is currently a member of.
+Next, the proxy syncs group memberships with the group names returned by
+`PROXY_AUTOPROVISION_CLAIM_GROUPS`. It adds the user to groups in the result and
+removes the user from all other groups. It ignores non-string array elements.
+A missing claim or a result that is not an array is treated as an empty group
+list, removing existing memberships. If evaluating the expression returns an
+error, group sync stops before modifying memberships.
 Groups that do not exist in the external IDP yet will be created. Note: This can be a
 somewhat costly operation, especially if the user is a member of a large number of
 groups. If the group memberships of a user are changed in the IDP after the
@@ -245,11 +263,23 @@ When set to `default`, all users which do not have a role assigned at the time f
 get the role 'user' assigned. (This is also the default behavior if `PROXY_ROLE_ASSIGNMENT_DRIVER`
 is unset.
 
+For OIDC claim expressions, the proxy uses the [JMESPath Community Go implementation](https://github.com/jmespath-community/go-jmespath).
+The [JMESPath Community specification](https://jmespath.site/specification/latest/)
+includes features such as `$` for the root JSON object. Expressions using these
+features may not work in tools that follow the original JMESPath specification.
+
 When `PROXY_ROLE_ASSIGNMENT_DRIVER` is set to `oidc` the role assignment for a user will happen
-based on the values of an OpenID Connect Claim of that user. The name of the OpenID Connect Claim to
-be used for the role assignment can be configured via the `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`
-environment variable. It is also possible to define a mapping of claim values to role names defined
-in OpenCloud via a `yaml` configuration. See the following `proxy.yaml` snippet for an example.
+based on the values of an OIDC claim of that user. The claim to use is configured via
+`PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`, which accepts a JMESPath expression evaluated against
+the token claims. Simple claim names such as `roles` work as-is. Nested claims can be
+accessed with dot notation, e.g. `realm_access.roles`. Double-quote claim keys that
+contain a literal dot or hyphen. For example, when upgrading a Keycloak setup,
+change `resource_access.opencloud-web.roles` to `resource_access."opencloud-web".roles`.
+The proxy validates the expression at startup and rejects arithmetic, including
+unquoted hyphens that JMESPath parses as subtraction. The claim value may
+be a single string or an array of strings. It is also possible to define a mapping of
+claim values to role names defined in OpenCloud via a `yaml` configuration. See the
+following `proxy.yaml` snippet for an example.
 
 ```yaml
 role_assignment:

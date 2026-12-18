@@ -49,7 +49,7 @@ func TestBackchannelLogoutIsAudited(t *testing.T) {
 	store := microstore.NewMemoryStore()
 	key, err := bcl.NewKey("subject", "s-1")
 	require.NoError(t, err)
-	claims, err := msgpack.Marshal(bcl.TokenRecord{Claims: map[string]any{"preferred_username": "alice"}})
+	claims, err := msgpack.Marshal(bcl.TokenRecord{Claims: map[string]any{"identity.username": "alice"}})
 	require.NoError(t, err)
 	require.NoError(t, store.Write(&microstore.Record{Key: key, Value: []byte("claims-key")}))
 	require.NoError(t, store.Write(&microstore.Record{Key: "claims-key", Value: claims}))
@@ -68,7 +68,7 @@ func TestBackchannelLogoutIsAudited(t *testing.T) {
 	emitter := &recordingEmitter{}
 	s := &StaticRouteHandler{
 		Logger:          log.NopLogger(),
-		Config:          config.Config{UserOIDCClaim: "preferred_username", UserCS3Claim: "username"},
+		Config:          config.Config{UserOIDCClaim: `"identity.username"`, UserCS3Claim: "username"},
 		OidcClient:      oidcClient,
 		UserInfoCache:   store,
 		LogoutMarkers:   bcl.NewLogoutMarkers(microstore.NewMemoryStore(), time.Hour),
