@@ -1,13 +1,6 @@
-# contrib.go.opencensus.io/exporter/prometheus v0.4.2
-## explicit; go 1.13
-contrib.go.opencensus.io/exporter/prometheus
 # dario.cat/mergo v1.0.2
 ## explicit; go 1.13
 dario.cat/mergo
-# filippo.io/edwards25519 v1.2.0
-## explicit; go 1.24.0
-filippo.io/edwards25519
-filippo.io/edwards25519/field
 # github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4
 ## explicit; go 1.17
 github.com/Azure/go-ansiterm
@@ -306,12 +299,6 @@ github.com/containerd/platforms
 # github.com/coreos/go-oidc/v3 v3.22.0
 ## explicit; go 1.25.0
 github.com/coreos/go-oidc/v3/oidc
-# github.com/coreos/go-semver v0.3.1
-## explicit; go 1.8
-github.com/coreos/go-semver/semver
-# github.com/coreos/go-systemd/v22 v22.7.0
-## explicit; go 1.23
-github.com/coreos/go-systemd/v22/journal
 # github.com/cornelk/hashmap v1.0.8
 ## explicit; go 1.19
 github.com/cornelk/hashmap
@@ -540,19 +527,12 @@ github.com/go-jose/go-jose/v3/jwt
 github.com/go-jose/go-jose/v4
 github.com/go-jose/go-jose/v4/cipher
 github.com/go-jose/go-jose/v4/json
-# github.com/go-kit/log v0.2.1
-## explicit; go 1.17
-github.com/go-kit/log
-github.com/go-kit/log/level
 # github.com/go-ldap/ldap/v3 v3.4.15
 ## explicit; go 1.26.0
 github.com/go-ldap/ldap/v3
 # github.com/go-ldap/ldif v0.0.0-20200320164324-fd88d9b715b3
 ## explicit; go 1.14
 github.com/go-ldap/ldif
-# github.com/go-logfmt/logfmt v0.5.1
-## explicit; go 1.17
-github.com/go-logfmt/logfmt
 # github.com/go-logr/logr v1.4.4
 ## explicit; go 1.18
 github.com/go-logr/logr
@@ -623,9 +603,6 @@ github.com/go-redis/redis/v8/internal/util
 ## explicit; go 1.23.0
 github.com/go-resty/resty/v2
 github.com/go-resty/resty/v2/shellescape
-# github.com/go-sql-driver/mysql v1.10.1
-## explicit; go 1.24.0
-github.com/go-sql-driver/mysql
 # github.com/go-task/slim-sprig v0.0.0-20230315185526-52ccab3ef572
 ## explicit; go 1.13
 github.com/go-task/slim-sprig
@@ -778,25 +755,12 @@ github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule
 github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options
 github.com/grpc-ecosystem/grpc-gateway/v2/runtime
 github.com/grpc-ecosystem/grpc-gateway/v2/utilities
-# github.com/hashicorp/go-hclog v1.6.3
-## explicit; go 1.13
-github.com/hashicorp/go-hclog
-# github.com/hashicorp/go-plugin v1.8.0
-## explicit; go 1.24
-github.com/hashicorp/go-plugin
-github.com/hashicorp/go-plugin/internal/cmdrunner
-github.com/hashicorp/go-plugin/internal/grpcmux
-github.com/hashicorp/go-plugin/internal/plugin
-github.com/hashicorp/go-plugin/runner
 # github.com/hashicorp/golang-lru/v2 v2.0.7
 ## explicit; go 1.18
 github.com/hashicorp/golang-lru/v2
 github.com/hashicorp/golang-lru/v2/expirable
 github.com/hashicorp/golang-lru/v2/internal
 github.com/hashicorp/golang-lru/v2/simplelru
-# github.com/hashicorp/yamux v0.1.2
-## explicit; go 1.20
-github.com/hashicorp/yamux
 # github.com/huandu/xstrings v1.5.0
 ## explicit; go 1.12
 github.com/huandu/xstrings
@@ -1022,9 +986,6 @@ github.com/mattn/go-isatty
 # github.com/mattn/go-runewidth v0.0.24
 ## explicit; go 1.20
 github.com/mattn/go-runewidth
-# github.com/mattn/go-sqlite3 v1.14.49
-## explicit; go 1.21
-github.com/mattn/go-sqlite3
 # github.com/mendsley/gojwk v0.0.0-20141217222730-4d5ec6e58103
 ## explicit
 github.com/mendsley/gojwk
@@ -1183,9 +1144,6 @@ github.com/nxadm/tail/ratelimiter
 github.com/nxadm/tail/util
 github.com/nxadm/tail/watch
 github.com/nxadm/tail/winfile
-# github.com/oklog/run v1.2.0
-## explicit; go 1.20
-github.com/oklog/run
 # github.com/olekukonko/cat v0.0.0-20250911104152-50322a0618f6
 ## explicit; go 1.21
 github.com/olekukonko/cat
@@ -1359,7 +1317,7 @@ github.com/opencloud-eu/icap-client
 # github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
 ## explicit; go 1.23
 github.com/opencloud-eu/libre-graph-api-go
-# github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78
+# github.com/opencloud-eu/reva/v3 v3.1.1-0.20261217090543-161a0a67b909
 ## explicit; go 1.26.0
 github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace
 github.com/opencloud-eu/reva/v3/cmd/revad/runtime
@@ -1379,18 +1337,14 @@ github.com/opencloud-eu/reva/v3/internal/grpc/services/appprovider
 github.com/opencloud-eu/reva/v3/internal/grpc/services/appregistry
 github.com/opencloud-eu/reva/v3/internal/grpc/services/authprovider
 github.com/opencloud-eu/reva/v3/internal/grpc/services/authregistry
-github.com/opencloud-eu/reva/v3/internal/grpc/services/datatx
 github.com/opencloud-eu/reva/v3/internal/grpc/services/gateway
 github.com/opencloud-eu/reva/v3/internal/grpc/services/groupprovider
-github.com/opencloud-eu/reva/v3/internal/grpc/services/helloworld
-github.com/opencloud-eu/reva/v3/internal/grpc/services/helloworld/proto
 github.com/opencloud-eu/reva/v3/internal/grpc/services/loader
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmcore
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocminvitemanager
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmproviderauthorizer
 github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmshareprovider
 github.com/opencloud-eu/reva/v3/internal/grpc/services/permissions
-github.com/opencloud-eu/reva/v3/internal/grpc/services/preferences
 github.com/opencloud-eu/reva/v3/internal/grpc/services/publicshareprovider
 github.com/opencloud-eu/reva/v3/internal/grpc/services/publicstorageprovider
 github.com/opencloud-eu/reva/v3/internal/grpc/services/sharesstorageprovider
@@ -1423,10 +1377,7 @@ github.com/opencloud-eu/reva/v3/internal/http/services/archiver
 github.com/opencloud-eu/reva/v3/internal/http/services/archiver/manager
 github.com/opencloud-eu/reva/v3/internal/http/services/datagateway
 github.com/opencloud-eu/reva/v3/internal/http/services/dataprovider
-github.com/opencloud-eu/reva/v3/internal/http/services/helloworld
 github.com/opencloud-eu/reva/v3/internal/http/services/loader
-github.com/opencloud-eu/reva/v3/internal/http/services/mentix
-github.com/opencloud-eu/reva/v3/internal/http/services/metrics
 github.com/opencloud-eu/reva/v3/internal/http/services/ocmd
 github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav
 github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/config
@@ -1445,12 +1396,8 @@ github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/clo
 github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/cloud/users
 github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/handlers/config
 github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/response
-github.com/opencloud-eu/reva/v3/internal/http/services/preferences
-github.com/opencloud-eu/reva/v3/internal/http/services/prometheus
 github.com/opencloud-eu/reva/v3/internal/http/services/reqres
-github.com/opencloud-eu/reva/v3/internal/http/services/reverseproxy
 github.com/opencloud-eu/reva/v3/internal/http/services/sciencemesh
-github.com/opencloud-eu/reva/v3/internal/http/services/sysinfo
 github.com/opencloud-eu/reva/v3/internal/http/services/wellknown
 github.com/opencloud-eu/reva/v3/pkg/app
 github.com/opencloud-eu/reva/v3/pkg/app/provider/demo
@@ -1458,7 +1405,6 @@ github.com/opencloud-eu/reva/v3/pkg/app/provider/loader
 github.com/opencloud-eu/reva/v3/pkg/app/provider/registry
 github.com/opencloud-eu/reva/v3/pkg/app/provider/wopi
 github.com/opencloud-eu/reva/v3/pkg/app/registry/loader
-github.com/opencloud-eu/reva/v3/pkg/app/registry/micro
 github.com/opencloud-eu/reva/v3/pkg/app/registry/registry
 github.com/opencloud-eu/reva/v3/pkg/app/registry/static
 github.com/opencloud-eu/reva/v3/pkg/appauth
@@ -1470,9 +1416,7 @@ github.com/opencloud-eu/reva/v3/pkg/appctx
 github.com/opencloud-eu/reva/v3/pkg/audit
 github.com/opencloud-eu/reva/v3/pkg/auth
 github.com/opencloud-eu/reva/v3/pkg/auth/manager/appauth
-github.com/opencloud-eu/reva/v3/pkg/auth/manager/demo
 github.com/opencloud-eu/reva/v3/pkg/auth/manager/guestlinks
-github.com/opencloud-eu/reva/v3/pkg/auth/manager/impersonator
 github.com/opencloud-eu/reva/v3/pkg/auth/manager/json
 github.com/opencloud-eu/reva/v3/pkg/auth/manager/ldap
 github.com/opencloud-eu/reva/v3/pkg/auth/manager/loader
@@ -1489,14 +1433,6 @@ github.com/opencloud-eu/reva/v3/pkg/auth/scope
 github.com/opencloud-eu/reva/v3/pkg/bytesize
 github.com/opencloud-eu/reva/v3/pkg/conversions
 github.com/opencloud-eu/reva/v3/pkg/ctx
-github.com/opencloud-eu/reva/v3/pkg/datatx
-github.com/opencloud-eu/reva/v3/pkg/datatx/manager/loader
-github.com/opencloud-eu/reva/v3/pkg/datatx/manager/rclone
-github.com/opencloud-eu/reva/v3/pkg/datatx/manager/registry
-github.com/opencloud-eu/reva/v3/pkg/eosclient
-github.com/opencloud-eu/reva/v3/pkg/eosclient/eosbinary
-github.com/opencloud-eu/reva/v3/pkg/eosclient/eosgrpc
-github.com/opencloud-eu/reva/v3/pkg/eosclient/eosgrpc/eos_grpc
 github.com/opencloud-eu/reva/v3/pkg/errtypes
 github.com/opencloud-eu/reva/v3/pkg/events
 github.com/opencloud-eu/reva/v3/pkg/events/raw
@@ -1509,32 +1445,8 @@ github.com/opencloud-eu/reva/v3/pkg/group/manager/loader
 github.com/opencloud-eu/reva/v3/pkg/group/manager/null
 github.com/opencloud-eu/reva/v3/pkg/group/manager/registry
 github.com/opencloud-eu/reva/v3/pkg/logger
-github.com/opencloud-eu/reva/v3/pkg/mentix
-github.com/opencloud-eu/reva/v3/pkg/mentix/accservice
-github.com/opencloud-eu/reva/v3/pkg/mentix/config
-github.com/opencloud-eu/reva/v3/pkg/mentix/connectors
-github.com/opencloud-eu/reva/v3/pkg/mentix/connectors/gocdb
-github.com/opencloud-eu/reva/v3/pkg/mentix/entity
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters/cs3api
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters/metrics
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters/prometheus
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters/siteloc
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/exporters/webapi
-github.com/opencloud-eu/reva/v3/pkg/mentix/exchangers/importers
-github.com/opencloud-eu/reva/v3/pkg/mentix/meshdata
-github.com/opencloud-eu/reva/v3/pkg/mentix/utils
-github.com/opencloud-eu/reva/v3/pkg/mentix/utils/network
+github.com/opencloud-eu/reva/v3/pkg/logsafe
 github.com/opencloud-eu/reva/v3/pkg/metadatacache
-github.com/opencloud-eu/reva/v3/pkg/metrics
-github.com/opencloud-eu/reva/v3/pkg/metrics/config
-github.com/opencloud-eu/reva/v3/pkg/metrics/driver/dummy
-github.com/opencloud-eu/reva/v3/pkg/metrics/driver/json
-github.com/opencloud-eu/reva/v3/pkg/metrics/driver/loader
-github.com/opencloud-eu/reva/v3/pkg/metrics/driver/registry
-github.com/opencloud-eu/reva/v3/pkg/metrics/driver/xcloud
-github.com/opencloud-eu/reva/v3/pkg/metrics/reader
 github.com/opencloud-eu/reva/v3/pkg/mime
 github.com/opencloud-eu/reva/v3/pkg/ocm/client
 github.com/opencloud-eu/reva/v3/pkg/ocm/invite
@@ -1545,13 +1457,11 @@ github.com/opencloud-eu/reva/v3/pkg/ocm/invite/repository/registry
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/json
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/loader
-github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/mentix
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/open
 github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/registry
 github.com/opencloud-eu/reva/v3/pkg/ocm/share
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/json
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/loader
-github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/nextcloud
 github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/registry
 github.com/opencloud-eu/reva/v3/pkg/ocm/storage/received
 github.com/opencloud-eu/reva/v3/pkg/ocm/user
@@ -1561,11 +1471,6 @@ github.com/opencloud-eu/reva/v3/pkg/permission
 github.com/opencloud-eu/reva/v3/pkg/permission/manager/demo
 github.com/opencloud-eu/reva/v3/pkg/permission/manager/loader
 github.com/opencloud-eu/reva/v3/pkg/permission/manager/registry
-github.com/opencloud-eu/reva/v3/pkg/plugin
-github.com/opencloud-eu/reva/v3/pkg/preferences
-github.com/opencloud-eu/reva/v3/pkg/preferences/loader
-github.com/opencloud-eu/reva/v3/pkg/preferences/memory
-github.com/opencloud-eu/reva/v3/pkg/preferences/registry
 github.com/opencloud-eu/reva/v3/pkg/publicshare
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json/persistence
@@ -1573,7 +1478,6 @@ github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json/persistence/cs3
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json/persistence/file
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json/persistence/memory
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/loader
-github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/memory
 github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/registry
 github.com/opencloud-eu/reva/v3/pkg/registry
 github.com/opencloud-eu/reva/v3/pkg/rgrpc
@@ -1592,9 +1496,6 @@ github.com/opencloud-eu/reva/v3/pkg/rhttp/global
 github.com/opencloud-eu/reva/v3/pkg/rhttp/router
 github.com/opencloud-eu/reva/v3/pkg/sdk/common
 github.com/opencloud-eu/reva/v3/pkg/share
-github.com/opencloud-eu/reva/v3/pkg/share/cache
-github.com/opencloud-eu/reva/v3/pkg/share/cache/warmup/loader
-github.com/opencloud-eu/reva/v3/pkg/share/cache/warmup/registry
 github.com/opencloud-eu/reva/v3/pkg/share/manager/jsoncs3
 github.com/opencloud-eu/reva/v3/pkg/share/manager/jsoncs3/migrations
 github.com/opencloud-eu/reva/v3/pkg/share/manager/jsoncs3/providercache
@@ -1612,17 +1513,7 @@ github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed/blobstore
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3/blobstore
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/eos
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/eosgrpc
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/eosgrpchome
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/eoshome
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/hello
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/loader
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/local
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/localhome
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/nextcloud
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/owncloudsql
-github.com/opencloud-eu/reva/v3/pkg/storage/fs/owncloudsql/filecache
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore
 github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/idcache
@@ -1660,22 +1551,17 @@ github.com/opencloud-eu/reva/v3/pkg/storage/registry/spaces
 github.com/opencloud-eu/reva/v3/pkg/storage/registry/static
 github.com/opencloud-eu/reva/v3/pkg/storage/revisions
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/ace
-github.com/opencloud-eu/reva/v3/pkg/storage/utils/acl
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/chunking
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/downloader
-github.com/opencloud-eu/reva/v3/pkg/storage/utils/eosfs
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/filelocks
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/grants
-github.com/opencloud-eu/reva/v3/pkg/storage/utils/localfs
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/middleware
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates
 github.com/opencloud-eu/reva/v3/pkg/storage/utils/walker
 github.com/opencloud-eu/reva/v3/pkg/storagespace
 github.com/opencloud-eu/reva/v3/pkg/store
-github.com/opencloud-eu/reva/v3/pkg/store/etcd
 github.com/opencloud-eu/reva/v3/pkg/store/memory
-github.com/opencloud-eu/reva/v3/pkg/sysinfo
 github.com/opencloud-eu/reva/v3/pkg/tags
 github.com/opencloud-eu/reva/v3/pkg/tenant
 github.com/opencloud-eu/reva/v3/pkg/tenant/manager/ldap
@@ -1684,7 +1570,6 @@ github.com/opencloud-eu/reva/v3/pkg/tenant/manager/memory
 github.com/opencloud-eu/reva/v3/pkg/tenant/manager/null
 github.com/opencloud-eu/reva/v3/pkg/tenant/manager/registry
 github.com/opencloud-eu/reva/v3/pkg/token
-github.com/opencloud-eu/reva/v3/pkg/token/manager/demo
 github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt
 github.com/opencloud-eu/reva/v3/pkg/token/manager/loader
 github.com/opencloud-eu/reva/v3/pkg/token/manager/registry
@@ -1801,11 +1686,6 @@ github.com/prometheus/common/model
 github.com/prometheus/procfs
 github.com/prometheus/procfs/internal/fs
 github.com/prometheus/procfs/internal/parsers
-# github.com/prometheus/statsd_exporter v0.22.8
-## explicit; go 1.17
-github.com/prometheus/statsd_exporter/pkg/level
-github.com/prometheus/statsd_exporter/pkg/mapper
-github.com/prometheus/statsd_exporter/pkg/mapper/fsm
 # github.com/r3labs/sse/v2 v2.10.0
 ## explicit; go 1.13
 github.com/r3labs/sse/v2
@@ -2192,38 +2072,12 @@ go.etcd.io/bbolt
 go.etcd.io/bbolt/errors
 go.etcd.io/bbolt/internal/common
 go.etcd.io/bbolt/internal/freelist
-# go.etcd.io/etcd/api/v3 v3.7.1
-## explicit; go 1.26
-go.etcd.io/etcd/api/v3/authpb
-go.etcd.io/etcd/api/v3/etcdserverpb
-go.etcd.io/etcd/api/v3/membershippb
-go.etcd.io/etcd/api/v3/mvccpb
-go.etcd.io/etcd/api/v3/v3rpc/rpctypes
-go.etcd.io/etcd/api/v3/version
-go.etcd.io/etcd/api/v3/versionpb
-# go.etcd.io/etcd/client/pkg/v3 v3.7.1
-## explicit; go 1.26
-go.etcd.io/etcd/client/pkg/v3/fileutil
-go.etcd.io/etcd/client/pkg/v3/logutil
-go.etcd.io/etcd/client/pkg/v3/systemd
-go.etcd.io/etcd/client/pkg/v3/tlsutil
-go.etcd.io/etcd/client/pkg/v3/transport
-go.etcd.io/etcd/client/pkg/v3/types
-go.etcd.io/etcd/client/pkg/v3/verify
-# go.etcd.io/etcd/client/v3 v3.7.1
-## explicit; go 1.26
-go.etcd.io/etcd/client/v3
-go.etcd.io/etcd/client/v3/credentials
-go.etcd.io/etcd/client/v3/internal/endpoint
-go.etcd.io/etcd/client/v3/internal/resolver
-go.etcd.io/etcd/client/v3/namespace
 # go.opencensus.io v0.24.0
 ## explicit; go 1.13
 go.opencensus.io
 go.opencensus.io/internal
 go.opencensus.io/internal/tagencoding
 go.opencensus.io/metric/metricdata
-go.opencensus.io/metric/metricexport
 go.opencensus.io/metric/metricproducer
 go.opencensus.io/plugin/ochttp
 go.opencensus.io/plugin/ochttp/propagation/b3
@@ -2349,21 +2203,6 @@ go.opentelemetry.io/proto/otlp/common/v1
 go.opentelemetry.io/proto/otlp/logs/v1
 go.opentelemetry.io/proto/otlp/resource/v1
 go.opentelemetry.io/proto/otlp/trace/v1
-# go.uber.org/multierr v1.11.0
-## explicit; go 1.19
-go.uber.org/multierr
-# go.uber.org/zap v1.28.0
-## explicit; go 1.19
-go.uber.org/zap
-go.uber.org/zap/buffer
-go.uber.org/zap/internal
-go.uber.org/zap/internal/bufferpool
-go.uber.org/zap/internal/color
-go.uber.org/zap/internal/exit
-go.uber.org/zap/internal/pool
-go.uber.org/zap/internal/stacktrace
-go.uber.org/zap/zapcore
-go.uber.org/zap/zapgrpc
 # go.yaml.in/yaml/v2 v2.4.5
 ## explicit; go 1.15
 go.yaml.in/yaml/v2
@@ -2569,7 +2408,6 @@ google.golang.org/grpc/experimental/balancer/weight
 google.golang.org/grpc/experimental/stats
 google.golang.org/grpc/grpclog
 google.golang.org/grpc/grpclog/internal
-google.golang.org/grpc/health
 google.golang.org/grpc/health/grpc_health_v1
 google.golang.org/grpc/internal
 google.golang.org/grpc/internal/backoff
@@ -2612,7 +2450,6 @@ google.golang.org/grpc/reflection/grpc_reflection_v1alpha
 google.golang.org/grpc/reflection/internal
 google.golang.org/grpc/resolver
 google.golang.org/grpc/resolver/dns
-google.golang.org/grpc/resolver/manual
 google.golang.org/grpc/serviceconfig
 google.golang.org/grpc/stats
 google.golang.org/grpc/status

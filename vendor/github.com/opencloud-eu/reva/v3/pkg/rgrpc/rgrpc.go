@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"sync"
 
 	"github.com/go-viper/mapstructure/v2"
 	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware"
@@ -50,23 +51,12 @@ import (
 // UnaryInterceptors is a map of registered unary grpc interceptors.
 var UnaryInterceptors = map[string]NewUnaryInterceptor{}
 
-// StreamInterceptors is a map of registered streaming grpc interceptor
-var StreamInterceptors = map[string]NewStreamInterceptor{}
-
 // NewUnaryInterceptor is the type that unary interceptors need to register.
 type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error)
-
-// NewStreamInterceptor is the type that stream interceptors need to register.
-type NewStreamInterceptor func(m map[string]interface{}) (grpc.StreamServerInterceptor, int, error)
 
 // RegisterUnaryInterceptor registers a new unary interceptor.
 func RegisterUnaryInterceptor(name string, newFunc NewUnaryInterceptor) {
 	UnaryInterceptors[name] = newFunc
-}
-
-// RegisterStreamInterceptor registers a new stream interceptor.
-func RegisterStreamInterceptor(name string, newFunc NewStreamInterceptor) {
-	StreamInterceptors[name] = newFunc
 }
 
 // Services is a map of service name and its new function.
@@ -94,12 +84,6 @@ type unaryInterceptorTriple struct {
 	Interceptor grpc.UnaryServerInterceptor
 }
 
-type streamInterceptorTriple struct {
-	Name        string
-	Priority    int
-	Interceptor grpc.StreamServerInterceptor
-}
-
 type tlsSettings struct {
 	Enabled         bool   `mapstructure:"enabled"`
 	CertificateFile string `mapstructure:"certificate"`
@@ -111,7 +95,6 @@ type config struct {
 	Network          string                            `mapstructure:"network"`
 	Address          string                            `mapstructure:"address"`
 	TLSSettings      tlsSettings                       `mapstructure:"tls_settings"`
-	ShutdownDeadline int                               `mapstructure:"shutdown_deadline"`
 	Services         map[string]map[string]interface{} `mapstructure:"services"`
 	Interceptors     map[string]map[string]interface{} `mapstructure:"interceptors"`
 	EnableReflection bool                              `mapstructure:"enable_reflection"`
@@ -135,6 +118,9 @@ type Server struct {
 	log            zerolog.Logger
 	tracerProvider trace.TracerProvider
 	services       map[string]Service
+	// servicesMu guards the swap of services in cleanupServices: Stop and GracefulStop may run at the same time,
+	// e.g. when a graceful stop takes too long
+	servicesMu sync.Mutex
 }
 
 // NewServer returns a new Server.
@@ -182,9 +168,14 @@ func NewServer(m interface{}, log zerolog.Logger, tp trace.TracerProvider) (*Ser
 	return server, nil
 }
 
-// Start starts the server.
+// Start starts the server. It closes ln when it returns, also when it fails before serving.
 func (s *Server) Start(ln net.Listener) error {
 	if err := s.registerServices(); err != nil {
+		// Serve closes the listener when it returns. Close it here as well, so that a restart of the server can
+		// listen on the same address again, and close the services that were created before the error.
+		// https://github.com/opencloud-eu/reva/issues/1173
+		_ = ln.Close()
+		s.cleanupServices()
 		err = errors.Wrap(err, "unable to register services")
 		return err
 	}
@@ -269,7 +260,13 @@ func (s *Server) registerServices() error {
 
 // TODO(labkode): make closing with deadline.
 func (s *Server) cleanupServices() {
-	for name, svc := range s.services {
+	// forget the services before closing them, so that a Stop at the same time or later doesn't close them again
+	s.servicesMu.Lock()
+	services := s.services
+	s.services = map[string]Service{}
+	s.servicesMu.Unlock()
+
+	for name, svc := range services {
 		if err := svc.Close(); err != nil {
 			s.log.Error().Err(err).Msgf("error closing service %q", name)
 		} else {
@@ -280,14 +277,20 @@ func (s *Server) cleanupServices() {
 
 // Stop stops the server.
 func (s *Server) Stop() error {
-	s.s.Stop()
+	// the gRPC server is only created by Start, and not at all when the services failed to register
+	if s.s != nil {
+		s.s.Stop()
+	}
 	s.cleanupServices()
 	return nil
 }
 
 // GracefulStop gracefully stops the server.
 func (s *Server) GracefulStop() error {
-	s.s.GracefulStop()
+	// the gRPC server is only created by Start, and not at all when the services failed to register
+	if s.s != nil {
+		s.s.GracefulStop()
+	}
 	s.cleanupServices()
 	return nil
 }
@@ -347,27 +350,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 
 	unaryChain := grpc_middleware.ChainUnaryServer(unaryInterceptors...)
 
-	streamTriples := []*streamInterceptorTriple{}
-	for name, newFunc := range StreamInterceptors {
-		if s.isInterceptorEnabled(name) {
-			inter, prio, err := newFunc(s.conf.Interceptors[name])
-			if err != nil {
-				err = errors.Wrapf(err, "rgrpc: error creating streaming interceptor: %s,", name)
-				return nil, err
-			}
-			triple := &streamInterceptorTriple{
-				Name:        name,
-				Priority:    prio,
-				Interceptor: inter,
-			}
-			streamTriples = append(streamTriples, triple)
-		}
-	}
-	// sort stream triples
-	sort.SliceStable(streamTriples, func(i, j int) bool {
-		return streamTriples[i].Priority < streamTriples[j].Priority
-	})
-
 	authStream, err := auth.NewStream(s.conf.Interceptors["auth"], unprotected, s.tracerProvider)
 	if err != nil {
 		return nil, errors.Wrap(err, "rgrpc: error creating stream auth interceptor")
@@ -383,10 +365,6 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 		authStream,
 	}
 
-	for _, t := range streamTriples {
-		streamInterceptors = append(streamInterceptors, t.Interceptor)
-		s.log.Info().Msgf("rgrpc: chaining grpc streaming interceptor %s with priority %d", t.Name, t.Priority)
-	}
 	streamChain := grpc_middleware.ChainStreamServer(streamInterceptors...)
 
 	opts := []grpc.ServerOption{

@@ -76,11 +76,6 @@ type ReceivedShareWithUser struct {
 	ReceivedShare *collaboration.ReceivedShare
 }
 
-// DumpableManager defines a share manager which supports dumping its contents
-type DumpableManager interface {
-	Dump(ctx context.Context, shareChan chan<- *collaboration.Share, receivedShareChan chan<- ReceivedShareWithUser) error
-}
-
 // LoadableManager defines a share manager which supports loading contents from a dump
 type LoadableManager interface {
 	Load(ctx context.Context, shareChan <-chan *collaboration.Share, receivedShareChan <-chan ReceivedShareWithUser) error

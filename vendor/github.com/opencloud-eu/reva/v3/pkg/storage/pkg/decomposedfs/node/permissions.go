@@ -27,6 +27,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/pkg/errors"
 )
@@ -44,19 +45,6 @@ var (
 // NoPermissions represents an empty set of permissions
 func NoPermissions() *provider.ResourcePermissions {
 	return &provider.ResourcePermissions{}
-}
-
-// ShareFolderPermissions defines permissions for the shared jail
-func ShareFolderPermissions() *provider.ResourcePermissions {
-	return &provider.ResourcePermissions{
-		// read permissions
-		ListContainer:        true,
-		Stat:                 true,
-		InitiateFileDownload: true,
-		GetPath:              true,
-		GetQuota:             true,
-		ListFileVersions:     true,
-	}
 }
 
 // OwnerPermissions defines permissions for nodes owned by the user
@@ -167,8 +155,14 @@ func (p *Permissions) assemblePermissions(ctx context.Context, n *Node, failOnTr
 			}
 			AddPermissions(ap, np)
 		} else {
-			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", cn.SpaceID).Str("nodeid", cn.ID).Msg("error reading permissions")
-			// continue with next segment
+			if cn.Exists && !metadata.IsNotExist(err) {
+				// We cannot tell whether the grants of this node contain a denial, so
+				// fail closed.
+				appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", cn.SpaceID).Str("nodeid", cn.ID).Msg("error reading permissions, denying access")
+				return NoPermissions(), nil
+			}
+			// the node is gone, eg. in a trashed subtree: continue with next segment
+			appctx.GetLogger(ctx).Debug().Err(err).Str("spaceid", cn.SpaceID).Str("nodeid", cn.ID).Msg("error reading permissions of a missing node")
 		}
 
 		if cn, err = cn.Parent(ctx); err != nil {
@@ -193,7 +187,10 @@ func (p *Permissions) assemblePermissions(ctx context.Context, n *Node, failOnTr
 		}
 		AddPermissions(ap, np)
 	} else {
-		appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", cn.SpaceID).Str("nodeid", cn.ID).Msg("error reading root node permissions")
+		// the space root always exists: if its grants cannot be read we cannot tell
+		// whether they contain a denial, so fail closed
+		appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", cn.SpaceID).Str("nodeid", cn.ID).Msg("error reading root node permissions, denying access")
+		return NoPermissions(), nil
 	}
 
 	// check if the current user is the owner

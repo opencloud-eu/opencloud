@@ -31,6 +31,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
 	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	datatxregistry "github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx/manager/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
@@ -45,8 +46,8 @@ func init() {
 
 type config struct {
 	Prefix              string                            `mapstructure:"prefix" docs:"data;The prefix to be used for this HTTP service"`
-	Driver              string                            `mapstructure:"driver" docs:"localhome;The storage driver to be used."`
-	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/localhome/localhome.go;The configuration for the storage driver"`
+	Driver              string                            `mapstructure:"driver" docs:";The storage driver to be used."`
+	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/posix/options/options.go;The configuration for the storage driver"`
 	DataTXs             map[string]map[string]interface{} `mapstructure:"data_txs" docs:"url:pkg/rhttp/datatx/manager/simple/simple.go;The configuration for the data tx protocols"`
 	NatsAddress         string                            `mapstructure:"nats_address"`
 	NatsClusterID       string                            `mapstructure:"nats_clusterID"`
@@ -65,9 +66,6 @@ type config struct {
 func (c *config) init() {
 	if c.Prefix == "" {
 		c.Prefix = "data"
-	}
-	if c.Driver == "" {
-		c.Driver = "localhome"
 	}
 }
 
@@ -227,7 +225,7 @@ func (s *svc) setHandler() error {
 
 	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log := appctx.GetLogger(r.Context())
-		log.Debug().Msgf("dataprovider routing: path=%s", r.URL.Path)
+		log.Debug().Str("uri", logsafe.URL(r.RequestURI)).Msg("dataprovider routing")
 
 		head, tail := router.ShiftPath(r.URL.Path)
 

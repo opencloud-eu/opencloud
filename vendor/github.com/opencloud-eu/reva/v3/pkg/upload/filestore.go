@@ -141,7 +141,7 @@ func (fs *FileStore) New(_ context.Context) Session {
 		info: tusd.FileInfo{
 			ID: uuid.New().String(),
 			Storage: map[string]string{
-				"Type": "OCISStore",
+				string(StorageKeyType): "OCISStore",
 			},
 			MetaData: tusd.MetaData{
 				"status": SessionStatusUploading,
