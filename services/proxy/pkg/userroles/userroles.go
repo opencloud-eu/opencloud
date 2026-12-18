@@ -33,6 +33,7 @@ type Options struct {
 	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
 	roleService     settingssvc.RoleService
 	rolesClaim      string
+	tenantClaim     string
 	roleMapping     []config.RoleMapping
 	serviceAccount  config.ServiceAccount
 	logger          log.Logger
@@ -59,6 +60,14 @@ func WithRoleService(rs settingssvc.RoleService) Option {
 func WithRolesClaim(claim string) Option {
 	return func(o *Options) {
 		o.rolesClaim = claim
+	}
+}
+
+// WithTenantClaim sets the OIDC claim holding the tenant of the user. Its value
+// replaces config.RoleClaimTenantPlaceholder in the roles claim.
+func WithTenantClaim(claim string) Option {
+	return func(o *Options) {
+		o.tenantClaim = claim
 	}
 }
 

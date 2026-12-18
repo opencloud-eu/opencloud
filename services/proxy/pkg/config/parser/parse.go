@@ -3,10 +3,12 @@ package parser
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
@@ -84,6 +86,12 @@ func Validate(cfg *config.Config) error {
 
 	if cfg.Commons.URLSigningSecret == "" {
 		return shared.MissingURLSigningSecret(cfg.Service.Name)
+	}
+
+	if cfg.RoleAssignment.Driver == "oidc" && cfg.TenantOIDCClaim == "" &&
+		slices.Contains(oidc.SplitWithEscaping(cfg.RoleAssignment.OIDCRoleMapper.RoleClaim, ".", "\\"), config.RoleClaimTenantPlaceholder) {
+		return fmt.Errorf("The roles claim (PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM) in service %s contains %s, which requires a tenant claim (PROXY_TENANT_OIDC_CLAIM).",
+			cfg.Service.Name, config.RoleClaimTenantPlaceholder)
 	}
 
 	return nil
