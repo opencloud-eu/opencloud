@@ -4,7 +4,6 @@
 ### Prerequisites
 
 * [ ] DEV/QA: bump web version
-* [ ] DEV/QA: bump reva version
 * [ ] DEV/QA: DEV: Create rc tag `vx.y.z-rc.x`
 * [ ] DEV: update introductionVersion
 * [ ] DEV: add new production version
@@ -59,7 +58,6 @@
 * [ ] DEV/QA: Create a new `stable-*` branch
   * [ ] (opencloud)[https://github.com/opencloud-eu/opencloud/branches]
   * [ ] (web)[https://github.com/opencloud-eu/web/branches]
-  * [ ] (reva)[https://github.com/opencloud-eu/reva/branches]
   * [ ] (opencloud-compose)[https://github.com/opencloud-eu/opencloud-compose/branches]
 * [ ] DEV/QA:: publish release notes to the docs
 * [ ] DEV/QA:: update (demo.opencloud.eu)[https://demo.opencloud.eu/]
