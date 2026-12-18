@@ -17,12 +17,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencloud-eu/opencloud/reva/pkg/token"
+	rjwt "github.com/opencloud-eu/opencloud/reva/pkg/token/manager/jwt"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/helpers"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/wopisrc"
-	"github.com/opencloud-eu/reva/v3/pkg/token"
-	rjwt "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
 )
 
 var _ = Describe("Wopi Context Middleware", func() {

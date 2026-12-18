@@ -14,7 +14,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/opencloud/pkg/log"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 )
 
 // ConsumerName is the durable consumer of the audit service on the audit stream.

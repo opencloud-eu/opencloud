@@ -14,8 +14,8 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	svc "github.com/opencloud-eu/opencloud/services/sse/pkg/service"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/riandyrn/otelchi"
 	"go-micro.dev/v4"
 )

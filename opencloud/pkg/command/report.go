@@ -28,11 +28,11 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/config/parser"
 	mregistry "github.com/opencloud-eu/opencloud/pkg/registry"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	gatewayparser "github.com/opencloud-eu/opencloud/services/gateway/pkg/config/parser"
 	graphparser "github.com/opencloud-eu/opencloud/services/graph/pkg/config/parser"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 const (

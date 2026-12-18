@@ -16,10 +16,10 @@ import (
 	"github.com/opencloud-eu/opencloud/internal/eventstest"
 	"github.com/opencloud-eu/opencloud/internal/metricstest"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/identity/mocks"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/metrics"
 	g "github.com/opencloud-eu/opencloud/services/graph/pkg/service/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/stretchr/testify/require"
 )
 

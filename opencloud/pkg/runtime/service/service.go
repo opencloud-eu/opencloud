@@ -20,6 +20,9 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	ogrpc "github.com/opencloud-eu/opencloud/pkg/service/grpc"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logger"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	activitylog "github.com/opencloud-eu/opencloud/services/activitylog/pkg/command"
 	antivirus "github.com/opencloud-eu/opencloud/services/antivirus/pkg/command"
 	appProvider "github.com/opencloud-eu/opencloud/services/app-provider/pkg/command"
@@ -61,9 +64,6 @@ import (
 	web "github.com/opencloud-eu/opencloud/services/web/pkg/command"
 	webdav "github.com/opencloud-eu/opencloud/services/webdav/pkg/command"
 	webfinger "github.com/opencloud-eu/opencloud/services/webfinger/pkg/command"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
-	"github.com/opencloud-eu/reva/v3/pkg/logger"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/thejerf/suture/v4"
 )
 

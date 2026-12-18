@@ -15,8 +15,8 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	oidcmocks "github.com/opencloud-eu/opencloud/pkg/oidc/mocks"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
 )
 
 // tokenClient verifies every token as a token of the given session and client.

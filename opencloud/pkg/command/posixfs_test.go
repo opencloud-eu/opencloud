@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/ignore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	storageUsersConfig "github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/ignore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/pkg/xattr"
 	"github.com/rs/zerolog"
 	"github.com/shamaton/msgpack/v2"
