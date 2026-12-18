@@ -27,16 +27,18 @@ type Config struct {
 	GRPCClientTLS     *shared.GRPCClientTLS     `yaml:"grpc_client_tls"`
 	GRPCClientOptions *shared.GRPCClientOptions `yaml:"grpc_client_options"`
 
-	Application       Application  `yaml:"application"`
-	Spaces            Spaces       `yaml:"spaces"`
-	Identity          Identity     `yaml:"identity"`
-	IncludeOCMSharees bool         `yaml:"include_ocm_sharees" env:"OC_ENABLE_OCM;GRAPH_INCLUDE_OCM_SHAREES" desc:"Include OCM sharees when listing users." introductionVersion:"1.0.0"`
-	Events            Events       `yaml:"events"`
-	Audit             Audit        `yaml:"audit"`
-	UnifiedRoles      UnifiedRoles `yaml:"unified_roles"`
-	Thumbnails        Thumbnails   `yaml:"thumbnails"`
-
-	MaxConcurrency int `yaml:"max_concurrency" env:"OC_MAX_CONCURRENCY;GRAPH_MAX_CONCURRENCY" desc:"The maximum number of concurrent requests the service will handle." introductionVersion:"1.0.0"`
+	Application                Application  `yaml:"application"`
+	Spaces                     Spaces       `yaml:"spaces"`
+	Identity                   Identity     `yaml:"identity"`
+	OIDCIssuer                 string       `yaml:"oidc_issuer" env:"OC_URL;OC_OIDC_ISSUER;GRAPH_OIDC_ISSUER" desc:"URL of the OIDC issuer, used as the default origin for profile picture downloads. Defaults to the URL of the builtin IDP." introductionVersion:"%%NEXT%%"`
+	ProfilePictureURLAllowlist []string     `yaml:"profile_picture_url_allowlist" env:"GRAPH_PROFILE_PICTURE_URL_ALLOWLIST" desc:"A comma separated allowlist of HTTP(S) URL patterns accepted for profile picture sync events. Host globs are case insensitive and include any explicit port. An omitted path or / allows every path; other paths are URL-decoded and cleaned of dot segments before exact matching, with an optional trailing * for prefix matching. Target query strings and fragments are ignored; patterns containing credentials, query strings or fragments are rejected. Use * to allow all HTTP(S) URLs (dangerous: only use if the IdP is fully trusted to provide safe URLs, otherwise this is an SSRF attack vector). If empty, the OIDC issuer scheme and host are allowed by default, without its path (OC_OIDC_ISSUER or GRAPH_OIDC_ISSUER; defaults to OC_URL). Redirects are not followed." introductionVersion:"%%NEXT%%"`
+	ProfilePictureInsecure     bool         `yaml:"profile_picture_insecure" env:"OC_INSECURE;GRAPH_PROFILE_PICTURE_INSECURE" desc:"Disable TLS certificate validation when downloading OIDC profile pictures. Do not enable in production environments." introductionVersion:"%%NEXT%%"`
+	IncludeOCMSharees          bool         `yaml:"include_ocm_sharees" env:"OC_ENABLE_OCM;GRAPH_INCLUDE_OCM_SHAREES" desc:"Include OCM sharees when listing users." introductionVersion:"1.0.0"`
+	Events                     Events       `yaml:"events"`
+	Audit                      Audit        `yaml:"audit"`
+	UnifiedRoles               UnifiedRoles `yaml:"unified_roles"`
+	MaxConcurrency             int          `yaml:"max_concurrency" env:"OC_MAX_CONCURRENCY;GRAPH_MAX_CONCURRENCY" desc:"The maximum number of concurrent requests the service will handle." introductionVersion:"1.0.0"`
+	Thumbnails                 Thumbnails   `yaml:"thumbnails"`
 
 	ReceivedSharesStatTimeout time.Duration `yaml:"received_shares_stat_timeout" env:"GRAPH_RECEIVED_SHARES_STAT_TIMEOUT" desc:"The maximum duration to wait for the storage to respond while resolving a single received share's resource when listing 'sharedWithMe'. Bounding each resource lookup individually prevents one slow or unreachable resource from consuming the request deadline shared by all the other shares. A share whose resource cannot be statted within this time is still listed as a degraded item instead of being dropped. Defaults to '10s'. See the Environment Variable Types description for more details." introductionVersion:"9.3.0"`
 
