@@ -16,6 +16,8 @@
 
 ### 🐛 Bug Fixes
 
+- [full-ci] chore: bump reva to f3de08699f98 [[#4344](https://github.com/opencloud-eu/opencloud/pull/4344)]
+- fix(search): keep field:* out of the bleve ranking [[#4404](https://github.com/opencloud-eu/opencloud/pull/4404)]
 - fix(search): expire cached results after a second [[#4400](https://github.com/opencloud-eu/opencloud/pull/4400)]
 - fix(auth-app): answer 201 on token creation and set the content type [[#4281](https://github.com/opencloud-eu/opencloud/pull/4281)]
 - fix(oidc): handle quoted string email_verified values (#4395) [[#4396](https://github.com/opencloud-eu/opencloud/pull/4396)]
