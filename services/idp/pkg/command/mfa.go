@@ -37,10 +37,10 @@ func mfaList(cfg *config.Config) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "list the users with two-factor authentication enabled",
-		PreRunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			svc, err := mfaService(cfg)
 			if err != nil {
 				return err
@@ -66,10 +66,10 @@ func mfaDisable(cfg *config.Config) *cobra.Command {
 		Use:   "disable <username or user id>",
 		Short: "disable two-factor authentication for a user, e.g. when the authenticator app and the recovery codes are lost",
 		Args:  cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			svc, err := mfaService(cfg)
 			if err != nil {
 				return err
