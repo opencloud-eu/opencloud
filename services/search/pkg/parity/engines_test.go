@@ -132,7 +132,7 @@ func load(backend search.Engine, fixtures []search.Resource) {
 	batch, err := backend.NewBatch(len(fixtures) + 1)
 	Expect(err).NotTo(HaveOccurred(), "failed to open a batch for the fixtures")
 	for _, doc := range fixtures {
-		Expect(batch.Upsert(doc.ID, doc)).To(Succeed(), "upsert %s", doc.ID)
+		Expect(batch.Upsert(doc.ID, doc, search.AnyDocVersion)).To(Succeed(), "upsert %s", doc.ID)
 	}
 	Expect(batch.Push()).To(Succeed(), "failed to write the fixtures")
 }

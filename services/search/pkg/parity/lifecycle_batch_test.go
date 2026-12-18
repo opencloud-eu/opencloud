@@ -23,7 +23,7 @@ func batchLifecycle() lifecycleGroup {
 						return err
 					}
 
-					return batch.Upsert(added.ID, added)
+					return batch.Upsert(added.ID, added, search.AnyDocVersion)
 				},
 				expect: []expectation{{`name:"*added*"`, nil}},
 			},
@@ -35,7 +35,7 @@ func batchLifecycle() lifecycleGroup {
 						return err
 					}
 
-					if err := batch.Upsert(added.ID, added); err != nil {
+					if err := batch.Upsert(added.ID, added, search.AnyDocVersion); err != nil {
 						return err
 					}
 
@@ -92,11 +92,11 @@ func batchLifecycle() lifecycleGroup {
 						return err
 					}
 
-					if err := first.Upsert(added.ID, added); err != nil {
+					if err := first.Upsert(added.ID, added, search.AnyDocVersion); err != nil {
 						return err
 					}
 
-					if err := second.Upsert(other.ID, other); err != nil {
+					if err := second.Upsert(other.ID, other, search.AnyDocVersion); err != nil {
 						return err
 					}
 
