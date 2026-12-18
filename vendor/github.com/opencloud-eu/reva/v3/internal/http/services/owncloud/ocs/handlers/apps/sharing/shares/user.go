@@ -357,7 +357,7 @@ func (h *Handler) listUserShares(r *http.Request, filters []*collaboration.Filte
 
 			info, status, err := h.getResourceInfoByID(ctx, client, s.ResourceId)
 			if err != nil || status.Code != rpc.Code_CODE_OK {
-				log.Debug().Interface("share", s).Interface("status", status).Interface("shareData", data).Err(err).Msg("could not stat share, skipping")
+				log.Debug().Interface("share", s).Interface("status", status).Err(err).Msg("could not stat share, skipping")
 				continue
 			}
 			u := ctxpkg.ContextMustGetUser(ctx)
@@ -374,7 +374,7 @@ func (h *Handler) listUserShares(r *http.Request, filters []*collaboration.Filte
 				continue
 			}
 
-			log.Debug().Interface("share", s).Interface("info", info).Interface("shareData", data).Msg("mapped")
+			log.Debug().Interface("share", s).Interface("info", info).Msg("mapped")
 			ocsDataPayload = append(ocsDataPayload, data)
 		}
 

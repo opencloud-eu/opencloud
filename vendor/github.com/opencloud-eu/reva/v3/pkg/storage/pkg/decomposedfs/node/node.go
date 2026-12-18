@@ -113,9 +113,6 @@ type TimeManager interface {
 	// SetTMTime sets the tmtime of the node
 	SetTMTime(ctx context.Context, n *Node, tmtime *time.Time) error
 
-	// CTime returns the ctime of the node
-	CTime(ctx context.Context, n *Node) (time.Time, error)
-
 	// DTime returns the deletion time of the node
 	DTime(ctx context.Context, n *Node) (time.Time, error)
 	// SetDTime sets the deletion time of the node
@@ -1213,18 +1210,8 @@ func (n *Node) GetBlobSize(ctx context.Context) (treesize uint64, err error) {
 	return uint64(s), nil
 }
 
-// SetChecksum writes the checksum with the given checksum type to the extended attributes
-func (n *Node) SetChecksum(ctx context.Context, csType string, h hash.Hash) (err error) {
-	return n.SetXattr(ctx, prefixes.ChecksumPrefix+csType, h.Sum(nil))
-}
-
-// UnsetTempEtag removes the temporary etag attribute
-func (n *Node) UnsetTempEtag(ctx context.Context) (err error) {
-	return n.RemoveXattr(ctx, prefixes.TmpEtagAttr)
-}
-
 func isGrantExpired(g *provider.Grant) bool {
-	if g.Expiration == nil {
+	if g == nil || g.Expiration == nil {
 		return false
 	}
 	return time.Now().After(time.Unix(int64(g.Expiration.Seconds), int64(g.Expiration.Nanos)))
@@ -1297,8 +1284,11 @@ func (n *Node) ReadUserPermissions(ctx context.Context, u *userpb.User) (ap *pro
 			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Interface("grantees", grantees).Msg("grant vanished from node after listing")
 			// continue with next segment
 		default:
-			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Msg("error reading permissions")
-			// continue with next segment
+			// We cannot tell whether an unreadable grant is a denial, so fail
+			// closed. Returning the error would not deny anything: callers log it
+			// and continue with the next segment.
+			appctx.GetLogger(ctx).Error().Err(err).Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Str("path", n.InternalPath()).Str("grant", grantees[i]).Msg("error reading permissions, denying access")
+			return NoPermissions(), true, nil
 		}
 	}
 

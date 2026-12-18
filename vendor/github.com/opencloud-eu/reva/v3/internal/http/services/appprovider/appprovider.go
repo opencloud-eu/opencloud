@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
+	"strconv"
 	"strings"
 
 	appregistry "github.com/cs3org/go-cs3apis/cs3/app/registry/v1beta1"
@@ -35,7 +37,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-viper/mapstructure/v2"
 	ua "github.com/mileusna/useragent"
-	"github.com/opencloud-eu/reva/v3/pkg/app/registry/micro"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
@@ -425,7 +426,7 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 					writeError(w, r, appErrorProviderNotFound, "no app providers found", nil)
 					return
 				}
-				micro.SortByPriorityThenName(apps.Providers)
+				sortByPriorityThenName(apps.Providers)
 				appName = apps.GetProviders()[0].GetName()
 			}
 		}
@@ -627,4 +628,27 @@ func getViewModeFromPublicScope(ctx context.Context) (gateway.OpenInAppRequest_V
 		}
 	}
 	return gateway.OpenInAppRequest_VIEW_MODE_INVALID, nil
+}
+
+// defaultPriority is the priority of app providers that do not announce one.
+const defaultPriority = "0"
+
+func getPriority(p *appregistry.ProviderInfo) string {
+	if p.Opaque != nil && len(p.Opaque.Map) != 0 {
+		if priority, ok := p.Opaque.Map["priority"]; ok {
+			return string(priority.GetValue())
+		}
+	}
+	return defaultPriority
+}
+
+func sortByPriorityThenName(providers []*appregistry.ProviderInfo) {
+	sort.Slice(providers, func(i, j int) bool {
+		prioI, _ := strconv.ParseInt(getPriority(providers[i]), 10, 64)
+		prioJ, _ := strconv.ParseInt(getPriority(providers[j]), 10, 64)
+		if prioI != prioJ {
+			return prioI < prioJ
+		}
+		return strings.ToLower(providers[i].GetName()) < strings.ToLower(providers[j].GetName())
+	})
 }

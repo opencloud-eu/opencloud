@@ -109,9 +109,12 @@ func (s *service) GenerateAppPassword(ctx context.Context, req *appauthpb.Genera
 	pwd, err := s.am.GenerateAppPassword(ctx, req.TokenScope, req.Label, req.Expiration)
 	if err != nil {
 		logger.Debug().Err(err).Msg("error generating app password")
-		return &appauthpb.GenerateAppPasswordResponse{
-			Status: status.NewInternal(ctx, "error generating app password"),
-		}, nil
+		st := status.NewInternal(ctx, "error generating app password")
+		var badRequest errtypes.IsBadRequest
+		if errors.As(err, &badRequest) {
+			st = status.NewInvalid(ctx, badRequest.Error())
+		}
+		return &appauthpb.GenerateAppPasswordResponse{Status: st}, nil
 	}
 
 	return &appauthpb.GenerateAppPasswordResponse{

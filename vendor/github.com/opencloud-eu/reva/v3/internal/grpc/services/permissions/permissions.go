@@ -38,7 +38,7 @@ func init() {
 }
 
 type config struct {
-	Driver  string                            `mapstructure:"driver" docs:"localhome;The permission driver to be used."`
+	Driver  string                            `mapstructure:"driver" docs:";The permission driver to be used."`
 	Drivers map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/permission/permission.go"`
 }
 

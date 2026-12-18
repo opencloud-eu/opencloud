@@ -21,9 +21,7 @@ package loader
 import (
 	// Load core authentication managers.
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/appauth"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/demo"
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/guestlinks"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/impersonator"
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/json"
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/ldap"
 	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/machine"

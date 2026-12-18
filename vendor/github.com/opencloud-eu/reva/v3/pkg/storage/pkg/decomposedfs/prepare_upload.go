@@ -247,7 +247,7 @@ func (fs *Decomposedfs) PrepareUpload(ctx context.Context, ref *provider.Referen
 			return nil, err
 		}
 
-		if info.IfMatch != "" && info.IfMatch != oldEtag {
+		if info.IfMatch != "" && info.IfMatch != "*" && info.IfMatch != oldEtag {
 			return nil, errtypes.Aborted("etag mismatch")
 		}
 		if info.IfNoneMatch != "" {
