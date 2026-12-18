@@ -77,7 +77,7 @@ require (
 	github.com/onsi/gomega v1.45.0
 	github.com/open-policy-agent/opa v1.23.2
 	github.com/opencloud-eu/icap-client v0.0.0-20250930132611-28a2afe62d89
-	github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
+	github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261218130358-2edcb30df761
 	github.com/opencloud-eu/reva/v3 v3.1.1-0.20261210151153-470481c2ef78
 	github.com/opensearch-project/opensearch-go/v4 v4.8.3
 	github.com/orcaman/concurrent-map v1.0.0

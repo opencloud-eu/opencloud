@@ -929,6 +929,7 @@ Fixtures:
 | AGG-18 | `mediatype:audio` reads `two range aggregations and a metric on audio.year stay apart` | audio.year ..1980=2, audio.year ..2000=4, audio.year 1980..=5, audio.year 2000..=3, audio.year max=2009 | audio.year ..1980=2, audio.year ..2000=4, audio.year 1980..=5, audio.year 2000..=3, audio.year max=2009 | audio.year ..1980=2, audio.year ..2000=4, audio.year 1980..=5, audio.year 2000..=3, audio.year max=2009 | ✅ |
 | AGG-20 | `mediatype:audio` reads `album buckets in audio.year ranges in artist buckets` | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | audio.arti... Steel=2, audio.arti.....1980=0, audio.arti.....1980=2, audio.arti...1980..=0, audio.arti...1980..=3, audio.arti...Bomber=2, audio.arti...Spades=1, audio.artist Motörhead=3, … +1 more | ✅ |
 | AGG-21 | `mediatype:image` reads `a metric without a single value has none` | audio.year avg none, audio.year min none, audio.year sum none | audio.year avg none, audio.year min none, audio.year sum none | audio.year avg none, audio.year min none, audio.year sum none | ✅ |
+| AGG-59 | `mediatype:image` reads `first and last photo.takenDateTime in milliseconds` | photo.take...68800987, photo.take...78900000 | photo.take...68800987, photo.take...78900000 | photo.take...68800987, photo.take...78900000 | ✅ |
 | AGG-22 | `mediatype:audio` reads `filtered to the Saxon bucket, as many matches as the bucket counted` | a.mp3, audio.artist Saxon=2, b.mp3 | a.mp3, audio.artist Saxon=2, b.mp3 | a.mp3, audio.artist Saxon=2, b.mp3 | ✅ |
 | AGG-49 | `name:live.txt` reads `tags keep their case, Apple and apple are two buckets` | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | ✅ |
 | AGG-23 | `mediatype:audio` reads `filtered to saxon, a bucket key matches case-sensitively` | no match | no match | no match | ✅ |
@@ -976,6 +977,23 @@ Fixtures:
 | AGG-42 | `mediatype:audio` reads `the total counts every match` | 1 of 10050 matches | 1 of 10050 matches | 1 of 10050 matches | ✅ |
 | AGG-43 | `mediatype:audio` reads `a page reaching beyond the first 10000 matches` | 10001 of 10050 matches | 10001 of 10050 matches | bad request | ❌ known |
 | AGG-44 | `mediatype:audio` reads `more than 65535 buckets in one request are refused` | bad request | bad request | bad request | ✅ |
+
+### albums
+
+Fixtures:
+
+- `a.mp3`, MimeType = audio/mpeg, Mtime = 2024-01-01T10:00:00Z, audio.duration = 350000, audio.year = 1980
+- `b.mp3`, MimeType = audio/mpeg, Mtime = 2024-05-01T10:00:00Z, audio.duration = 250000, audio.year = 1980
+- `c.mp3`, MimeType = audio/mpeg, Mtime = 2024-03-01T10:00:00Z, audio.duration = 200000, audio.year = 1980
+- `d.mp3`, MimeType = audio/mpeg, Mtime = 2024-04-01T10:00:00Z, audio.duration = 180000, audio.year = 1980
+- `e.mp3`, MimeType = audio/mpeg, Mtime = 2024-02-01T10:00:00Z, audio.duration = 170000, audio.year = 1980
+- `f.mp3`, MimeType = audio/mpeg, Mtime = 2024-02-02T10:00:00Z, audio.duration = 160000, audio.year = 1980
+- `g.mp3`, MimeType = audio/mpeg, audio.year = 2005
+- `cover.jpg`, MimeType = image/jpeg
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| AGG-60 | `mediatype:audio` reads `playing time and last change per album per artist` | audio.arti... Steel=2, audio.arti...57600500, audio.arti...65600000, audio.arti...68000000, audio.arti...81600000, audio.arti...87200000, audio.arti...Bomber=1, audio.arti...eather=1, … +9 more | audio.arti... Steel=2, audio.arti...57600500, audio.arti...65600000, audio.arti...68000000, audio.arti...81600000, audio.arti...87200000, audio.arti...Bomber=1, audio.arti...eather=1, … +9 more | audio.arti... Steel=2, audio.arti...57600500, audio.arti...65600000, audio.arti...68000000, audio.arti...81600000, audio.arti...87200000, audio.arti...Bomber=1, audio.arti...eather=1, … +9 more | ✅ |
 
 ### geohash
 
