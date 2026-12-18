@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(graph): clean the name of received ocm file shares [[#4260](https://github.com/opencloud-eu/opencloud/pull/4260)]
 - [full-ci] chore: bump reva to f3de08699f98 [[#4344](https://github.com/opencloud-eu/opencloud/pull/4344)]
 - fix(search): keep field:* out of the bleve ranking [[#4404](https://github.com/opencloud-eu/opencloud/pull/4404)]
 - fix(search): expire cached results after a second [[#4400](https://github.com/opencloud-eu/opencloud/pull/4400)]
