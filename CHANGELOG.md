@@ -1,10 +1,10 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-17
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-18
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(search): expire cached results after a second [[#4400](https://github.com/opencloud-eu/opencloud/pull/4400)]
 - fix(auth-app): answer 201 on token creation and set the content type [[#4281](https://github.com/opencloud-eu/opencloud/pull/4281)]
 - fix(oidc): handle quoted string email_verified values (#4395) [[#4396](https://github.com/opencloud-eu/opencloud/pull/4396)]
 - fix(search): start without a reachable tika [[#4245](https://github.com/opencloud-eu/opencloud/pull/4245)]
