@@ -3,8 +3,11 @@ package svc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"strings"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
@@ -20,12 +23,15 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
+	graphm "github.com/opencloud-eu/opencloud/services/graph/pkg/middleware"
 )
 
 const (
 	_fieldMaskPathState      = "state"
 	_fieldMaskPathMountPoint = "mount_point"
 	_fieldMaskPathHidden     = "hidden"
+
+	maxMissingParentsDepth = 20
 )
 
 var (
@@ -72,6 +78,33 @@ var (
 
 	// ErrAlreadyUnmounted is returned when all shares are already unmounted
 	ErrAlreadyUnmounted = errorcode.New(errorcode.NameAlreadyExists, "shares already unmounted")
+
+	// ErrInvalidItemName is returned when the name for a new drive item is invalid
+	ErrInvalidItemName = errorcode.New(errorcode.InvalidRequest, "invalid item name")
+
+	// ErrExactlyOneFacet is returned when not exactly one of the create facets is set
+	ErrExactlyOneFacet = errorcode.New(errorcode.InvalidRequest, "exactly one of folder, file or remoteItem must be set")
+
+	// ErrExactlyOneChildFacet is returned when not exactly one of the child create facets is set
+	ErrExactlyOneChildFacet = errorcode.New(errorcode.InvalidRequest, "exactly one of folder or file must be set")
+
+	// ErrInvalidConflictBehavior is returned when the conflictBehavior query parameter is invalid
+	ErrInvalidConflictBehavior = errorcode.New(errorcode.InvalidRequest, "invalid @libre.graph.conflictBehavior")
+
+	// ErrInvalidMissingParentsBehavior is returned when the missingParentsBehavior query parameter is invalid
+	ErrInvalidMissingParentsBehavior = errorcode.New(errorcode.InvalidRequest, "invalid @libre.graph.missingParentsBehavior")
+
+	// ErrPathNotFound is returned when a parent path cannot be resolved
+	ErrPathNotFound = errorcode.New(errorcode.ItemNotFound, "path not found")
+
+	// ErrParentNotAFolder is returned when the parent of a new drive item is not a folder
+	ErrParentNotAFolder = errorcode.New(errorcode.InvalidRequest, "parent is not a folder")
+
+	// ErrCreateInShareJail is returned when a drive item is to be created in the root of the share jail
+	ErrCreateInShareJail = errorcode.New(errorcode.InvalidRequest, "cannot create items in the share jail")
+
+	// ErrParentPathTooDeep is returned when missing parents are to be created along a too deep parent path
+	ErrParentPathTooDeep = errorcode.New(errorcode.InvalidRequest, fmt.Sprintf("parent path is deeper than %d folders", maxMissingParentsDepth))
 )
 
 type (
@@ -80,6 +113,12 @@ type (
 
 	// DrivesDriveItemProvider is the interface that needs to be implemented by the individual space service
 	DrivesDriveItemProvider interface {
+		// CreateChild creates a folder or an empty file below the given parent
+		CreateChild(ctx context.Context, parentID *storageprovider.ResourceId, name string, isFolder, replace bool) (*storageprovider.ResourceInfo, error)
+
+		// ResolvePath resolves the folder at relPath below parentID to its id, creating missing folders when createMissing is set
+		ResolvePath(ctx context.Context, parentID *storageprovider.ResourceId, relPath string, createMissing bool) (*storageprovider.ResourceId, error)
+
 		// MountShare mounts a share
 		MountShare(ctx context.Context, resourceID *storageprovider.ResourceId, name string) ([]*collaboration.ReceivedShare, error)
 
@@ -330,20 +369,166 @@ func (s DrivesDriveItemService) MountShare(ctx context.Context, resourceID *stor
 	return updatedShares, nil
 }
 
+// CreateChild creates a folder or empty file below parent; with replace, an existing same-named child is deleted first.
+func (s DrivesDriveItemService) CreateChild(ctx context.Context, parentID *storageprovider.ResourceId, name string, isFolder, replace bool) (*storageprovider.ResourceInfo, error) {
+	if !validItemName(name) {
+		return nil, ErrInvalidItemName
+	}
+	// in the share jail root a name is a mount point: replace would delete, i.e. unmount, the share
+	if IsShareJail(parentID) && IsSpaceRoot(parentID) {
+		return nil, ErrCreateInShareJail
+	}
+
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return nil, err
+	}
+
+	ref := &storageprovider.Reference{
+		ResourceId: parentID,
+		Path:       utils.MakeRelativePath(name),
+	}
+
+	create := func() error {
+		if isFolder {
+			res, err := gatewayClient.CreateContainer(ctx, &storageprovider.CreateContainerRequest{Ref: ref})
+			return errorcode.FromCS3Status(res.GetStatus(), err)
+		}
+		res, err := gatewayClient.TouchFile(ctx, &storageprovider.TouchFileRequest{Ref: ref})
+		return errorcode.FromCS3Status(res.GetStatus(), err)
+	}
+
+	err = create()
+	if replace && errorcode.IsErrorCode(err, errorcode.NameAlreadyExists) {
+		delRes, delErr := gatewayClient.Delete(ctx, &storageprovider.DeleteRequest{Ref: ref})
+		if err := errorcode.FromCS3Status(delRes.GetStatus(), delErr); err != nil {
+			return nil, err
+		}
+		err = create()
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	statRes, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{Ref: ref})
+	if err := errorcode.FromCS3Status(statRes.GetStatus(), err); err != nil {
+		return nil, err
+	}
+
+	// the path based stat above returns the path relative to ref, stat again by id to get the space relative path
+	idRes, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{
+		Ref: &storageprovider.Reference{ResourceId: statRes.GetInfo().GetId()},
+	})
+	if err := errorcode.FromCS3Status(idRes.GetStatus(), err); err != nil {
+		return nil, err
+	}
+	return idRes.GetInfo(), nil
+}
+
+// ResolvePath resolves the folder at relPath below parentID to its id, an empty
+// relPath is parentID itself; with createMissing the missing folders along the
+// path are created first. It backs POST .../children requests and
+// @libre.graph.missingParentsBehavior.
+func (s DrivesDriveItemService) ResolvePath(ctx context.Context, parentID *storageprovider.ResourceId, relPath string, createMissing bool) (*storageprovider.ResourceId, error) {
+	var segments []string
+	if trimmed := strings.Trim(relPath, "/"); trimmed != "" {
+		segments = strings.Split(trimmed, "/")
+	}
+	for _, segment := range segments {
+		if !validItemName(segment) {
+			return nil, ErrInvalidItemName
+		}
+	}
+	if createMissing && len(segments) > maxMissingParentsDepth {
+		return nil, ErrParentPathTooDeep
+	}
+
+	gatewayClient, err := s.gatewaySelector.Next()
+	if err != nil {
+		return nil, err
+	}
+
+	ref := func(depth int) *storageprovider.Reference {
+		return &storageprovider.Reference{
+			ResourceId: parentID,
+			Path:       utils.MakeRelativePath(strings.Join(segments[:depth], "/")),
+		}
+	}
+	statFolder := func(depth int) (*storageprovider.ResourceId, error) {
+		res, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{Ref: ref(depth)})
+		if err := errorcode.FromCS3Status(res.GetStatus(), err); err != nil {
+			return nil, err
+		}
+		if res.GetInfo().GetType() != storageprovider.ResourceType_RESOURCE_TYPE_CONTAINER {
+			return nil, ErrParentNotAFolder
+		}
+		return res.GetInfo().GetId(), nil
+	}
+	missing := func(err error) bool {
+		return errorcode.IsErrorCode(err, errorcode.ItemNotFound) || errorcode.IsErrorCode(err, errorcode.AccessDenied)
+	}
+
+	// common case: the full path exists already
+	id, err := statFolder(len(segments))
+	switch {
+	case err == nil:
+		return id, nil
+	case len(segments) == 0 || !missing(err):
+		return nil, err
+	case !createMissing:
+		// denied collapses to not-found, matching the middleware's colon
+		// lookups (no existence disclosure)
+		return nil, ErrPathNotFound
+	}
+
+	// CreateContainer on an existing folder is not reliably ALREADY_EXISTS (share
+	// mount points, read-only parents): find the deepest existing folder and
+	// create only below it
+	existing := len(segments) - 1
+	for ; ; existing-- {
+		_, err := statFolder(existing)
+		if err == nil {
+			break
+		}
+		if existing == 0 || !missing(err) {
+			return nil, err
+		}
+	}
+	if existing == 0 && IsShareJail(parentID) && IsSpaceRoot(parentID) {
+		return nil, ErrCreateInShareJail
+	}
+
+	for depth := existing + 1; depth <= len(segments); depth++ {
+		res, err := gatewayClient.CreateContainer(ctx, &storageprovider.CreateContainerRequest{Ref: ref(depth)})
+		// a lost creation race is fine, the folder is reused
+		if err := errorcode.FromCS3Status(res.GetStatus(), err); err != nil && !errorcode.IsErrorCode(err, errorcode.NameAlreadyExists) {
+			return nil, err
+		}
+	}
+	return statFolder(len(segments))
+}
+
+// validItemName reports whether name can be used as the name of a single drive item
+func validItemName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsRune(name, '/')
+}
+
 // DrivesDriveItemApi is the api that registers the http endpoints which expose needed operation to the graph api.
 // the business logic is delegated to the space service and further down to the cs3 client.
 type DrivesDriveItemApi struct {
 	logger                 log.Logger
 	drivesDriveItemService DrivesDriveItemProvider
 	baseGraphService       BaseGraphProvider
+	publicBaseURL          *url.URL
 }
 
 // NewDrivesDriveItemApi creates a new DrivesDriveItemApi
-func NewDrivesDriveItemApi(drivesDriveItemService DrivesDriveItemProvider, baseGraphService BaseGraphProvider, logger log.Logger) (DrivesDriveItemApi, error) {
+func NewDrivesDriveItemApi(drivesDriveItemService DrivesDriveItemProvider, baseGraphService BaseGraphProvider, publicBaseURL *url.URL, logger log.Logger) (DrivesDriveItemApi, error) {
 	return DrivesDriveItemApi{
 		logger:                 log.Logger{Logger: logger.With().Str("graph api", "DrivesDriveItemApi").Logger()},
 		drivesDriveItemService: drivesDriveItemService,
 		baseGraphService:       baseGraphService,
+		publicBaseURL:          publicBaseURL,
 	}, nil
 }
 
@@ -489,19 +674,12 @@ func (api DrivesDriveItemApi) UpdateDriveItem(w http.ResponseWriter, r *http.Req
 	render.JSON(w, r, driveItems[0])
 }
 
-// CreateDriveItem creates a drive item
+// CreateDriveItem creates a driveItem at the drive root: a folder, empty file or mounted share (remoteItem).
 func (api DrivesDriveItemApi) CreateDriveItem(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	driveID, err := parseIDParam(r, "driveID")
 	if err != nil {
 		api.logger.Debug().Err(err).Msg(ErrInvalidDriveIDOrItemID.Error())
 		ErrInvalidDriveIDOrItemID.Render(w, r)
-		return
-	}
-
-	if !IsShareJail(&driveID) {
-		api.logger.Debug().Interface("driveID", driveID).Msg(ErrNotAShareJail.Error())
-		ErrNotAShareJail.Render(w, r)
 		return
 	}
 
@@ -510,7 +688,137 @@ func (api DrivesDriveItemApi) CreateDriveItem(w http.ResponseWriter, r *http.Req
 		api.logger.Debug().Err(err).Msg(ErrInvalidRequestBody.Error())
 		ErrInvalidRequestBody.Render(w, r)
 		return
+	}
 
+	if !exactlyOne(requestDriveItem.Folder != nil, requestDriveItem.File != nil, requestDriveItem.RemoteItem != nil) {
+		api.logger.Debug().Msg(ErrExactlyOneFacet.Error())
+		ErrExactlyOneFacet.Render(w, r)
+		return
+	}
+
+	if requestDriveItem.RemoteItem != nil {
+		api.mountShare(w, r, &driveID, requestDriveItem)
+		return
+	}
+
+	if IsShareJail(&driveID) {
+		api.logger.Debug().Interface("driveID", &driveID).Msg(ErrCreateInShareJail.Error())
+		ErrCreateInShareJail.Render(w, r)
+		return
+	}
+
+	root := &storageprovider.ResourceId{
+		StorageId: driveID.GetStorageId(),
+		SpaceId:   driveID.GetSpaceId(),
+		OpaqueId:  driveID.GetSpaceId(),
+	}
+	api.createChild(w, r, root, requestDriveItem)
+}
+
+// CreateChildDriveItem creates a new driveItem (folder or empty file) below an existing parent item
+func (api DrivesDriveItemApi) CreateChildDriveItem(w http.ResponseWriter, r *http.Request) {
+	_, itemID, err := GetDriveAndItemIDParam(r, &api.logger)
+	if err != nil {
+		api.logger.Debug().Err(err).Msg(ErrInvalidDriveIDOrItemID.Error())
+		ErrInvalidDriveIDOrItemID.Render(w, r)
+		return
+	}
+
+	requestDriveItem := libregraph.DriveItem{}
+	if err := StrictJSONUnmarshal(r.Body, &requestDriveItem); err != nil {
+		api.logger.Debug().Err(err).Msg(ErrInvalidRequestBody.Error())
+		ErrInvalidRequestBody.Render(w, r)
+		return
+	}
+
+	if requestDriveItem.RemoteItem != nil || !exactlyOne(requestDriveItem.Folder != nil, requestDriveItem.File != nil) {
+		api.logger.Debug().Msg(ErrExactlyOneChildFacet.Error())
+		ErrExactlyOneChildFacet.Render(w, r)
+		return
+	}
+
+	api.createChild(w, r, itemID, requestDriveItem)
+}
+
+// exactlyOne reports whether exactly one of the given flags is set
+func exactlyOne(flags ...bool) bool {
+	set := 0
+	for _, flag := range flags {
+		if flag {
+			set++
+		}
+	}
+	return set == 1
+}
+
+// createChild creates a folder or an empty file below the given parent and renders the result
+func (api DrivesDriveItemApi) createChild(w http.ResponseWriter, r *http.Request, parentID *storageprovider.ResourceId, requestDriveItem libregraph.DriveItem) {
+	var replace bool
+	switch r.URL.Query().Get("@libre.graph.conflictBehavior") {
+	case "", "fail":
+	case "replace":
+		replace = true
+	default:
+		api.logger.Debug().Msg(ErrInvalidConflictBehavior.Error())
+		ErrInvalidConflictBehavior.Render(w, r)
+		return
+	}
+
+	if !validItemName(requestDriveItem.GetName()) {
+		api.logger.Debug().Msg(ErrInvalidItemName.Error())
+		ErrInvalidItemName.Render(w, r)
+		return
+	}
+
+	// colon-path POST children requests arrive unresolved: parentID is the anchor
+	// item, the parent path below it is resolved (or created) here, after validation
+	parentPath := graphm.ParentPath(r.Context())
+	var createMissing bool
+	if parentPath != "" {
+		switch r.URL.Query().Get("@libre.graph.missingParentsBehavior") {
+		case "", "fail":
+		case "create":
+			createMissing = true
+		default:
+			api.logger.Debug().Msg(ErrInvalidMissingParentsBehavior.Error())
+			ErrInvalidMissingParentsBehavior.Render(w, r)
+			return
+		}
+	}
+
+	parentID, err := api.drivesDriveItemService.ResolvePath(r.Context(), parentID, parentPath, createMissing)
+	if err != nil {
+		api.logger.Debug().Err(err).Msg("resolving the parent failed")
+		errorcode.RenderError(w, r, err)
+		return
+	}
+
+	info, err := api.drivesDriveItemService.CreateChild(r.Context(), parentID, requestDriveItem.GetName(), requestDriveItem.Folder != nil, replace)
+	if err != nil {
+		api.logger.Debug().Err(err).Msg("creating drive item failed")
+		errorcode.RenderError(w, r, err)
+		return
+	}
+
+	driveItem, err := cs3ResourceToDriveItem(&api.logger, api.publicBaseURL, info)
+	if err != nil {
+		api.logger.Debug().Err(err).Msg(ErrDriveItemConversion.Error())
+		ErrDriveItemConversion.Render(w, r)
+		return
+	}
+
+	render.Status(r, http.StatusCreated)
+	render.JSON(w, r, driveItem)
+}
+
+// mountShare mounts a share into the share jail
+func (api DrivesDriveItemApi) mountShare(w http.ResponseWriter, r *http.Request, driveID *storageprovider.ResourceId, requestDriveItem libregraph.DriveItem) {
+	ctx := r.Context()
+
+	if !IsShareJail(driveID) {
+		api.logger.Debug().Interface("driveID", driveID).Msg(ErrNotAShareJail.Error())
+		ErrNotAShareJail.Render(w, r)
+		return
 	}
 
 	remoteItem := requestDriveItem.GetRemoteItem()
