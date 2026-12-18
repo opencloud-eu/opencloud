@@ -50,6 +50,7 @@ func NewHandler(opts ...Option) (searchsvc.SearchProviderHandler, error) {
 	if err := cache.SetTTL(time.Second); err != nil {
 		return nil, err
 	}
+	cache.SkipTTLExtensionOnHit(true)
 
 	tokenManager, err := jwt.New(map[string]any{
 		"secret":  options.JWTSecret,
