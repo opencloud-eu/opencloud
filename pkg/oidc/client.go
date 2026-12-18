@@ -180,9 +180,17 @@ func (c *oidcClient) getKeyfunc() *keyfunc.JWKS {
 
 type stringAsBool bool
 
-// Claims unmarshals the raw JSON string into a bool.
+// UnmarshalJSON unmarshals a JSON boolean or quoted boolean string into a bool.
 func (sb *stringAsBool) UnmarshalJSON(b []byte) error {
-	v, err := strconv.ParseBool(string(b))
+	s := strings.TrimSpace(string(b))
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		unquoted, err := strconv.Unquote(s)
+		if err != nil {
+			return err
+		}
+		s = unquoted
+	}
+	v, err := strconv.ParseBool(s)
 	if err != nil {
 		return err
 	}

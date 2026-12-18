@@ -360,6 +360,54 @@ var _ = Describe("PostprocessingService", func() {
 		})
 	})
 
+	Describe("handling a step of an upload the storage has finished", func() {
+		var logs *bytes.Buffer
+
+		// a failed upload stays in the store, marked as finished
+		finished := postprocessing.Postprocessing{
+			ID:       "up-1",
+			Steps:    []events.Postprocessingstep{events.PPStepAntivirus},
+			Status:   postprocessing.Status{CurrentStep: events.PPStepFinished, Outcome: events.PPOutcomeAbort},
+			Finished: true,
+		}
+
+		BeforeEach(func() {
+			// the global level can be raised by other packages and would hide the log line
+			prev := zerolog.GlobalLevel()
+			zerolog.SetGlobalLevel(zerolog.DebugLevel)
+			DeferCleanup(zerolog.SetGlobalLevel, prev)
+
+			logs = &bytes.Buffer{}
+			pps = newService()
+			pps.log = log.Logger{Logger: zerolog.New(logs)}
+			Expect(storePP(pps.store, &finished)).To(Succeed())
+		})
+
+		for _, outcome := range []events.PostprocessingOutcome{events.PPOutcomeContinue, events.PPOutcomeRetry, events.PPOutcomeAbort, events.PPOutcomeDelete} {
+			It("ignores the outcome "+string(outcome)+", e.g. of a second scan", func() {
+				ev := events.PostprocessingStepFinished{UploadID: "up-1", FinishedStep: events.PPStepAntivirus, Outcome: outcome}
+				Expect(pps.processEvent(raw.Event{Event: events.Event{
+					ID:    uuid.New().String(),
+					Type:  reflect.TypeOf(ev).String(),
+					Event: ev,
+				}})).To(Succeed())
+
+				// The event carries no jetstream message, so Ack() fails and the
+				// service logs "unable to ack event".
+				Expect(logs.String()).To(ContainSubstring("unable to ack event"))
+				// nothing is published, also no retry after the backoff
+				Consistently(func() int {
+					attempts, _ := pub.stats()
+					return attempts
+				}, 50*time.Millisecond).Should(BeZero())
+				stored, err := pps.getPP(pps.store, "up-1")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.Status).To(Equal(finished.Status))
+				Expect(stored.Failures).To(BeZero())
+			})
+		}
+	})
+
 	Describe("running the event loop", func() {
 		// newRunningService is newService plus the worker count and the event channel
 		// Run needs. The channel is handed back so a test can feed the workers.

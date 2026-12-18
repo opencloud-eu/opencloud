@@ -222,7 +222,8 @@ func TestHandleCreateImpersonationExistingUser(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, "expiry=72h&userName=alice", adminRoleID))
 
-	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	var token AuthAppToken
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 	assert.Equal(t, "app-password", token.Token)
@@ -290,7 +291,7 @@ func TestHandleCreateLabel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, tt.query, adminRoleID))
 
-			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, http.StatusCreated, rec.Code)
 			var token AuthAppToken
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 			assert.Equal(t, tt.wantLabel, token.Label)
@@ -351,4 +352,21 @@ func TestHandleDelete(t *testing.T) {
 			assert.Equal(t, tt.wantCode, rec.Code)
 		})
 	}
+}
+
+func TestHandleList(t *testing.T) {
+	gwc := cs3mocks.NewGatewayAPIClient(t)
+	gwc.EXPECT().ListAppPasswords(mock.Anything, mock.Anything).Return(&applications.ListAppPasswordsResponse{
+		Status:       &rpc.Status{Code: rpc.Code_CODE_OK},
+		AppPasswords: []*applications.AppPassword{{Password: "app-password", Label: "Generated via API"}},
+	}, nil).Once()
+
+	rec := httptest.NewRecorder()
+	newTestService(t, gwc, false).ServeHTTP(rec, newRequest(t, http.MethodGet, "", userRoleID))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var tokens []AuthAppToken
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tokens))
+	assert.Len(t, tokens, 1)
 }
