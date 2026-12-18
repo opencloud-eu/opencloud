@@ -311,9 +311,11 @@ github.com/cpuguy83/go-md2man/v2/md2man
 # github.com/crewjam/httperr v0.2.0
 ## explicit; go 1.13
 github.com/crewjam/httperr
-# github.com/crewjam/saml v0.4.14
-## explicit; go 1.19
+# github.com/crewjam/saml v0.6.3
+## explicit; go 1.25.0
 github.com/crewjam/saml
+github.com/crewjam/saml/internal/signerutil
+github.com/crewjam/saml/internal/xmlroundtrip
 github.com/crewjam/saml/logger
 github.com/crewjam/saml/samlsp
 github.com/crewjam/saml/xmlenc
@@ -516,17 +518,12 @@ github.com/go-git/go-git/v5/utils/merkletrie/internal/frame
 github.com/go-git/go-git/v5/utils/merkletrie/noder
 github.com/go-git/go-git/v5/utils/sync
 github.com/go-git/go-git/v5/utils/trace
-# github.com/go-jose/go-jose/v3 v3.0.5
-## explicit; go 1.12
-github.com/go-jose/go-jose/v3
-github.com/go-jose/go-jose/v3/cipher
-github.com/go-jose/go-jose/v3/json
-github.com/go-jose/go-jose/v3/jwt
-# github.com/go-jose/go-jose/v4 v4.1.8
+# github.com/go-jose/go-jose/v4 v4.1.9
 ## explicit; go 1.24.0
 github.com/go-jose/go-jose/v4
 github.com/go-jose/go-jose/v4/cipher
 github.com/go-jose/go-jose/v4/json
+github.com/go-jose/go-jose/v4/jwt
 # github.com/go-ldap/ldap/v3 v3.4.15
 ## explicit; go 1.26.0
 github.com/go-ldap/ldap/v3
@@ -658,9 +655,6 @@ github.com/goccy/go-yaml/token
 # github.com/gofrs/flock v0.13.2
 ## explicit; go 1.26.0
 github.com/gofrs/flock
-# github.com/golang-jwt/jwt/v4 v4.5.2
-## explicit; go 1.16
-github.com/golang-jwt/jwt/v4
 # github.com/golang-jwt/jwt/v5 v5.4.0
 ## explicit; go 1.21
 github.com/golang-jwt/jwt/v5
@@ -931,7 +925,7 @@ github.com/libregraph/idm/server
 github.com/libregraph/idm/server/handler
 github.com/libregraph/idm/server/handler/boltdb
 github.com/libregraph/idm/server/handler/ldif
-# github.com/libregraph/lico v0.69.0
+# github.com/libregraph/lico v0.70.0
 ## explicit; go 1.26.0
 github.com/libregraph/lico
 github.com/libregraph/lico/bootstrap
@@ -961,8 +955,8 @@ github.com/libregraph/lico/oidc/provider
 github.com/libregraph/lico/server
 github.com/libregraph/lico/utils
 github.com/libregraph/lico/version
-# github.com/libregraph/oidc-go v1.1.0
-## explicit; go 1.13
+# github.com/libregraph/oidc-go v1.2.0
+## explicit; go 1.24.0
 github.com/libregraph/oidc-go
 # github.com/longsleep/go-metrics v1.0.0
 ## explicit; go 1.13
@@ -977,9 +971,6 @@ github.com/lufia/plan9stats
 # github.com/magiconair/properties v1.18.12
 ## explicit; go 1.19
 github.com/magiconair/properties
-# github.com/mattermost/xml-roundtrip-validator v0.1.0
-## explicit; go 1.14
-github.com/mattermost/xml-roundtrip-validator
 # github.com/mattn/go-colorable v0.1.15
 ## explicit; go 1.18
 github.com/mattn/go-colorable
@@ -1451,7 +1442,7 @@ github.com/rs/zerolog/internal/cbor
 github.com/rs/zerolog/internal/json
 github.com/rs/zerolog/log
 github.com/rs/zerolog/pkgerrors
-# github.com/russellhaering/goxmldsig v1.6.0
+# github.com/russellhaering/goxmldsig v1.6.1
 ## explicit; go 1.23.0
 github.com/russellhaering/goxmldsig
 github.com/russellhaering/goxmldsig/etreeutils
