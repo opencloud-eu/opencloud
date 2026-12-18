@@ -35,7 +35,18 @@ func ResetPassword(cfg *config.Config) *cobra.Command {
 
 			defer cancel()
 			userNameFlag, _ := cmd.Flags().GetString("user-name")
-			return resetPassword(ctx, logger, cfg, userNameFlag)
+			userTypeFlag, _ := cmd.Flags().GetString("user-type")
+			dn, err := userDN(userNameFlag, userTypeFlag)
+			if err != nil {
+				return err
+			}
+			if err := resetPassword(ctx, logger, cfg, dn, getPassword); err != nil {
+				return err
+			}
+			if userTypeFlag == userTypeService {
+				printBindPasswordSettings(userNameFlag)
+			}
+			return nil
 		},
 	}
 	resetPasswordCmd.Flags().StringP(
@@ -44,27 +55,82 @@ func ResetPassword(cfg *config.Config) *cobra.Command {
 		"admin",
 		"User name",
 	)
+	resetPasswordCmd.Flags().String(
+		"user-type",
+		userTypeUser,
+		"Type of the account: 'user' for a regular user (ou=users), 'service' for a service user such as libregraph, idp or reva (ou=sysusers)",
+	)
 
 	return resetPasswordCmd
 }
 
-func resetPassword(_ context.Context, logger log.Logger, cfg *config.Config, userName string) error {
+const (
+	idmBaseDN       = "o=libregraph-idm"
+	userTypeUser    = "user"
+	userTypeService = "service"
+)
+
+// serviceUserBindPasswords lists, per service user, the settings that hold its password
+var serviceUserBindPasswords = map[string][]string{
+	"libregraph": {
+		"graph.identity.ldap.bind_password (GRAPH_LDAP_BIND_PASSWORD)",
+		"idm.service_user_passwords.idm_password (IDM_SVC_PASSWORD)",
+	},
+	"idp": {
+		"idp.ldap.bind_password (IDP_LDAP_BIND_PASSWORD)",
+		"idm.service_user_passwords.idp_password (IDM_IDPSVC_PASSWORD)",
+	},
+	"reva": {
+		"users.drivers.ldap.bind_password (USERS_LDAP_BIND_PASSWORD)",
+		"groups.drivers.ldap.bind_password (GROUPS_LDAP_BIND_PASSWORD)",
+		"auth_basic.auth_providers.ldap.bind_password (AUTH_BASIC_LDAP_BIND_PASSWORD)",
+		"idm.service_user_passwords.reva_password (IDM_REVASVC_PASSWORD)",
+	},
+}
+
+func userDN(userName, userType string) (string, error) {
+	var ou string
+	switch userType {
+	case userTypeUser:
+		ou = "users"
+	case userTypeService:
+		ou = "sysusers"
+	default:
+		return "", fmt.Errorf("invalid user type '%s', must be '%s' or '%s'", userType, userTypeUser, userTypeService)
+	}
+	return fmt.Sprintf("uid=%s,ou=%s,%s", userName, ou, idmBaseDN), nil
+}
+
+// printBindPasswordSettings names the settings to update, the services can't bind to idm until they have the new password
+func printBindPasswordSettings(userName string) {
+	settings, ok := serviceUserBindPasswords[userName]
+	if !ok {
+		fmt.Println("Update the bind password of every service that binds as this user before starting OpenCloud again.")
+		return
+	}
+	fmt.Println("Set the new password in these settings before starting OpenCloud again, the services can't connect to IDM otherwise:")
+	for _, s := range settings {
+		fmt.Printf("  %s\n", s)
+	}
+	fmt.Println("OC_LDAP_BIND_PASSWORD, if set, applies to every bind_password above whose service variable is not set.")
+}
+
+func resetPassword(_ context.Context, logger log.Logger, cfg *config.Config, userDN string, readPassword func() (string, error)) error {
 	servercfg := server.Config{
 		Logger:      log.LogrusWrap(logger.Logger),
 		LDAPHandler: "boltdb",
-		LDAPBaseDN:  "o=libregraph-idm",
+		LDAPBaseDN:  idmBaseDN,
 
 		BoltDBFile: cfg.IDM.DatabasePath,
 	}
 
-	userDN := fmt.Sprintf("uid=%s,ou=users,%s", userName, servercfg.LDAPBaseDN)
 	fmt.Printf("Resetting password for user '%s'.\n", userDN)
 	if _, err := os.Stat(servercfg.BoltDBFile); errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(os.Stderr, "IDM database does not exist.\n")
 		return err
 	}
 
-	newPw, err := getPassword()
+	newPw, err := readPassword()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error reading password: %v\n", err)
 		return err
@@ -88,6 +154,7 @@ func resetPassword(_ context.Context, logger log.Logger, cfg *config.Config, use
 	pwRequest := ldap.NewPasswordModifyRequest(userDN, "", newPw)
 	if err := bdb.UpdatePassword(pwRequest); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to update user password: %v\n", err)
+		return err
 	}
 	fmt.Printf("Password for user '%s' updated.\n", userDN)
 	return nil
