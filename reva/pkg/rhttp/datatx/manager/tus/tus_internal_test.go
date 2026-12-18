@@ -9,6 +9,7 @@ import (
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/rs/zerolog"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
@@ -87,6 +88,32 @@ var _ = Describe("preFinishResponseCallback", func() {
 		Expect(resp.Header[net.HeaderETag]).To(Equal(`"abc123"`))
 		// resolved as a user who does not own the resource -> shared -> permissions lead with S
 		Expect(resp.Header[net.HeaderOCPermissions]).To(HavePrefix("S"))
+	})
+
+	It("sets the file id and mtime of the finished upload", func() {
+		ri := editable(`"abc123"`, "other-owner")
+		ri.Id = &provider.ResourceId{SpaceId: "space-1", OpaqueId: "node-1"}
+		ri.Mtime = &typesv1beta1.Timestamp{Seconds: 1565237893}
+		fs := &fakeResolver{ri: ri, ctx: asExecutant}
+		h := hook
+		h.Upload.MetaData = tusd.MetaData{"providerID": "provider-1"}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(h)
+
+		Expect(err).ToNot(HaveOccurred())
+		// the storage driver does not know the provider id, it comes from the session
+		Expect(resp.Header[net.HeaderOCFileID]).To(Equal("provider-1$space-1!node-1"))
+		Expect(resp.Header[net.HeaderLastModified]).To(Equal("Thu, 08 Aug 2019 04:18:13 +0000"))
+	})
+
+	It("omits the file id and mtime when the resource has none", func() {
+		fs := &fakeResolver{ri: editable(`"abc123"`, "other-owner"), ctx: asExecutant}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(hook)
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderOCFileID))
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderLastModified))
 	})
 
 	It("omits the shared marker when the resource is owned by the resolving user", func() {

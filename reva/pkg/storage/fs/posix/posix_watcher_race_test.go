@@ -31,26 +31,18 @@ var _ = Describe("new uploads with the fs watcher", Label("watcher-race"), func(
 	var env *posixhelpers.TestEnv
 
 	BeforeEach(func() {
-		// NewTestEnv creates the space root right after the watcher started, maybe while
-		// inotifywait is still setting up its recursive watches. inotifywait lists a directory
-		// before it watches it, so a directory created in between is never watched, and no probe
-		// in the space root is ever seen. Set up a new environment then.
-		// https://github.com/opencloud-eu/reva/issues/1130
-		const attempts = 3
-		for attempt := 1; ; attempt++ {
-			env = newWatchedEnv()
-			if probeAssimilated(env, 10*time.Second) {
-				break
-			}
-			env.Cleanup()
-			Expect(attempt).To(BeNumerically("<", attempts), "no probe in the space root was assimilated in %d environments", attempts)
-			GinkgoWriter.Printf("the space root of environment %d is not watched, setting up a new one\n", attempt)
-		}
+		env = newWatchedEnv()
+		// NewTestEnv waits until the watcher watches the directory of the personal spaces, but inotifywait sets up the
+		// watch of the space root created in it only when it sees that directory appear: files created before that may be
+		// missed. So wait until a probe in the space root is assimilated.
+		Expect(probeAssimilated(env, posixhelpers.WatchTimeout())).To(BeTrue(), "no probe in the space root was assimilated")
 	})
 
 	AfterEach(func() {
 		if env != nil {
 			env.Cleanup()
+			// so that a failing newWatchedEnv in the next spec doesn't clean up this environment again
+			env = nil
 		}
 	})
 
@@ -239,6 +231,10 @@ func newWatchedEnv() *posixhelpers.TestEnv {
 		"watch_fs":            true,
 		"scan_debounce_delay": time.Duration(0),
 	})
+	if err != nil && env != nil {
+		// NewTestEnv returns the environment when creating the space failed, with its watcher running
+		env.Cleanup()
+	}
 	Expect(err).ToNot(HaveOccurred())
 
 	env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(
@@ -251,8 +247,8 @@ func newWatchedEnv() *posixhelpers.TestEnv {
 	return env
 }
 
-// probeAssimilated tells whether the watcher of env is up: inotifywait only sees files created
-// after it set up its watches, so it keeps creating probes in the space root until one of them
+// probeAssimilated tells whether the watcher of env is up: inotifywait may miss files created
+// before it set up its watches, so it keeps creating probes in the space root until one of them
 // is assimilated, for at most timeout.
 func probeAssimilated(env *posixhelpers.TestEnv, timeout time.Duration) bool {
 	var probes []string

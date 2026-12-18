@@ -113,4 +113,14 @@ var _ = Describe("Net", func() {
 		Entry("invalid3", "", "/dest/path", false, ""),
 		Entry("invalid4", "/foo", "/dest/path", false, ""),
 		Entry("valid", "/foo", "https://example.com/foo/dest/path", true, "/dest/path"))
+
+	DescribeTable("ContentDispositionAttachment",
+		func(filename string, expected string) {
+			Expect(net.ContentDispositionAttachment(filename)).To(Equal(expected))
+		},
+		Entry("plain", "file.txt", `attachment; filename*=UTF-8''file.txt; filename="file.txt"`),
+		Entry("space and umlaut", "Pröbe 1.txt", `attachment; filename*=UTF-8''Pr%C3%B6be%201.txt; filename="Pröbe 1.txt"`),
+		Entry("double quotes", `"quote"double".txt`, `attachment; filename*=UTF-8''%22quote%22double%22.txt; filename="\"quote\"double\".txt"`),
+		Entry("backslash", `back\slash.txt`, `attachment; filename*=UTF-8''back%5Cslash.txt; filename="back\\slash.txt"`),
+	)
 })
