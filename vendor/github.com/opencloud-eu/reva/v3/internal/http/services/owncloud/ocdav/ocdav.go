@@ -20,6 +20,7 @@ package ocdav
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"io"
 	"net/http"
@@ -109,9 +110,16 @@ func NewWith(conf *config.Config, ls LockSystem, _ *zerolog.Logger, selector poo
 	conf.Init()
 
 	var signer signedurl.Signer
-	if conf.URLSigningSharedSecret != "" {
+	var signerOpts []signedurl.JWTOption
+	switch {
+	case conf.JWTSecret != "":
+		signerOpts = append(signerOpts, signedurl.WithDerivedKeys(conf.JWTSecret, signedurl.DefaultKeyRotationPeriod))
+	case conf.URLSigningSharedSecret != "":
+		signerOpts = append(signerOpts, signedurl.WithSecret(conf.URLSigningSharedSecret))
+	}
+	if len(signerOpts) > 0 {
 		var err error
-		signer, err = signedurl.NewJWTSignedURL(signedurl.WithSecret(conf.URLSigningSharedSecret))
+		signer, err = signedurl.NewJWTSignedURL(signerOpts...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize URL signer: %w", err)
 		}
@@ -160,7 +168,7 @@ func (s *svc) Close() error {
 }
 
 func (s *svc) Unprotected() []string {
-	return []string{"/status.php", "/status", "/remote.php/dav/public-files/", "/dav/public-files/", "/apps/files/", "/index.php/f/", "/index.php/s/", "/remote.php/dav/ocm/", "/dav/ocm/"}
+	return []string{"/status.php", "/status", signedurl.JWKSPath, "/remote.php/dav/public-files/", "/dav/public-files/", "/apps/files/", "/index.php/f/", "/index.php/s/", "/remote.php/dav/ocm/", "/dav/ocm/"}
 }
 
 func (s *svc) Handler() http.Handler {
@@ -185,6 +193,13 @@ func (s *svc) Handler() http.Handler {
 		switch head {
 		case "status.php", "status":
 			s.doStatus(w, r)
+			return
+		case ".well-known":
+			if r.URL.Path == "/jwks.json" {
+				s.doSignedURLKeys(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
 			return
 		case "remote.php":
 			// skip optional "remote.php"
@@ -415,4 +430,36 @@ func isBodyEmpty(r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+// doSignedURLKeys serves, under signedurl.JWKSPath, the public keys of the derived url signing keys. They are
+// public by nature: the proxy fetches them to verify signed URLs without being able
+// to sign any.
+func (s *svc) doSignedURLKeys(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	signer, ok := s.urlSigner.(interface {
+		PublicKeys() (map[string]ed25519.PublicKey, error)
+	})
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	keys, err := signer.PublicKeys()
+	if err != nil {
+		// no derived keys configured
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	body, err := signedurl.MarshalJWKS(keys)
+	if err != nil {
+		appctx.GetLogger(r.Context()).Error().Err(err).Msg("could not encode signed url keys")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/jwk-set+json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(body)
 }

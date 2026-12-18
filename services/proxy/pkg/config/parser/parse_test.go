@@ -143,7 +143,7 @@ func validProxyConfig() *config.Config {
 	cfg.TransferSecret = "test-transfer-secret"
 	cfg.ServiceAccount.ServiceAccountID = "test-service-account"
 	cfg.ServiceAccount.ServiceAccountSecret = "test-service-secret"
-	cfg.Commons = &shared.Commons{URLSigningSecret: "test-url-secret"}
+	cfg.Commons = &shared.Commons{}
 	return cfg
 }
 

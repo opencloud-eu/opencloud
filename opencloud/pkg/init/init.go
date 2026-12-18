@@ -95,13 +95,8 @@ func CreateConfig(insecure, forceOverwrite, diff bool, configPath, adminPassword
 		systemUserAPIKey = oldCfg.SystemUserAPIKey
 		revaTransferSecret = oldCfg.TransferSecret
 		serviceAccountSecret = oldCfg.Graph.ServiceAccount.ServiceAccountSecret
+		// keep a deprecated url signing secret, it still verifies URLs signed before the update
 		urlSigningSecret = oldCfg.URLSigningSecret
-		if urlSigningSecret == "" {
-			urlSigningSecret, err = generators.GenerateRandomPassword(passwordLength)
-			if err != nil {
-				return fmt.Errorf("could not generate random secret for urlSigningSecret: %s", err)
-			}
-		}
 	} else {
 		systemUserID = uuid.NewString()
 		adminUserID = uuid.NewString()
@@ -149,10 +144,6 @@ func CreateConfig(insecure, forceOverwrite, diff bool, configPath, adminPassword
 		revaTransferSecret, err = generators.GenerateRandomPassword(passwordLength)
 		if err != nil {
 			return fmt.Errorf("could not generate random password for revaTransferSecret: %s", err)
-		}
-		urlSigningSecret, err = generators.GenerateRandomPassword(passwordLength)
-		if err != nil {
-			return fmt.Errorf("could not generate random secret for urlSigningSecret: %s", err)
 		}
 		serviceAccountSecret, err = generators.GenerateRandomPassword(passwordLength)
 		if err != nil {

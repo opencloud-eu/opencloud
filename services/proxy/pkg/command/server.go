@@ -233,7 +233,7 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			gr := runner.NewGroup()
 			{
-				middlewares, err := loadMiddlewares(logger, cfg, userInfoCache, logoutMarkers, signingKeyStore, traceProvider, *m, userProvider, publisher, auditEmitter, gatewaySelector, serviceSelector)
+				middlewares, err := loadMiddlewares(logger, cfg, userInfoCache, logoutMarkers, signingKeyStore, traceProvider, *m, userProvider, publisher, auditEmitter, gatewaySelector, serviceSelector, rp.Transport)
 				if err != nil {
 					return err
 				}
@@ -373,7 +373,8 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 	userInfoCache microstore.Store, logoutMarkers *bcl.LogoutMarkers, signingKeyStore microstore.Store,
 	traceProvider trace.TracerProvider, metrics metrics.Metrics,
 	userProvider backend.UserBackend, publisher events.Publisher, auditEmitter audit.Emitter,
-	gatewaySelector pool.Selectable[gateway.GatewayAPIClient], serviceSelector selector.Selector) (alice.Chain, error) {
+	gatewaySelector pool.Selectable[gateway.GatewayAPIClient], serviceSelector selector.Selector,
+	backendTransport http.RoundTripper) (alice.Chain, error) {
 
 	rolesClient := settingssvc.NewRoleService("eu.opencloud.api.settings", cfg.GrpcClient)
 	policiesProviderClient := policiessvc.NewPoliciesProviderService("eu.opencloud.api.policies", cfg.GrpcClient)
@@ -438,7 +439,21 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		RevaGatewaySelector: gatewaySelector,
 	})
 
-	signURLVerifier, err := signedurl.NewJWTSignedURL(signedurl.WithSecret(cfg.Commons.URLSigningSecret))
+	// URLs are signed by ocdav with key pairs derived from the JWT secret. The proxy
+	// only gets the public keys, so it cannot sign URLs. The deprecated static secret
+	// only verifies URLs that were signed before the update.
+	keysRouter, err := router.New(serviceSelector, cfg.PolicySelector, cfg.Policies, logger)
+	if err != nil {
+		return alice.Chain{}, fmt.Errorf("failed to initialize the router for the signed URL keys: %w", err)
+	}
+	keyResolver := signedurl.NewJWKSResolver(signedURLKeysFetcher(keysRouter, backendTransport), 0)
+	signURLOpts := []signedurl.JWTOption{
+		signedurl.WithKeyResolver(keyResolver.Resolve, signedurl.DefaultKeyRotationPeriod),
+	}
+	if cfg.Commons != nil && cfg.Commons.URLSigningSecret != "" {
+		signURLOpts = append(signURLOpts, signedurl.WithSecret(cfg.Commons.URLSigningSecret))
+	}
+	signURLVerifier, err := signedurl.NewJWTSignedURL(signURLOpts...)
 	if err != nil {
 		return alice.Chain{}, fmt.Errorf("failed to initialize signed URL configuration: %w", err)
 	}

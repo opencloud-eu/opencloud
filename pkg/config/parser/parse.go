@@ -110,12 +110,7 @@ func EnsureCommons(cfg *config.Config) {
 		cfg.Commons.TransferSecret = cfg.TransferSecret
 	}
 
-	// make sure url signing secret is set and copy it to the commons part
-	// fall back to transfer secret for url signing secret to avoid
-	// issues when upgrading from an older release
-	if cfg.URLSigningSecret == "" {
-		cfg.URLSigningSecret = cfg.TransferSecret
-	}
+	// the deprecated url signing secret only verifies URLs signed before the update
 	cfg.Commons.URLSigningSecret = cfg.URLSigningSecret
 
 	// copy metadata user id to the commons part if set
@@ -144,10 +139,6 @@ func Validate(cfg *config.Config) error {
 
 	if cfg.TransferSecret == "" {
 		return shared.MissingRevaTransferSecretError("opencloud")
-	}
-
-	if cfg.URLSigningSecret == "" {
-		return shared.MissingURLSigningSecret("opencloud")
 	}
 
 	if cfg.MachineAuthAPIKey == "" {
