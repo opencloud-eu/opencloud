@@ -11,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"go-micro.dev/v4/metadata"
 )
@@ -93,16 +94,9 @@ func (ra oidcRoleAssigner) UpdateUserRoleAssignment(ctx context.Context, user *c
 		return nil, err
 	}
 
-	// the roleMapping config is supposed to have the role mappings ordered from the highest privileged role
-	// down to the lowest privileged role. Since OpenCloud currently only can handle a single role assignment we
-	// pick the highest privileged role that matches a value from the claims
-	roleIDFromClaim := ""
-	for _, mapping := range ra.Options.roleMapping {
-		if _, ok := claimRoles[mapping.ClaimValue]; ok {
-			logger.Debug().Str("opencloudRole", mapping.RoleName).Str("role id", roleNamesToRoleIDs[mapping.RoleName]).Msg("first matching role")
-			roleIDFromClaim = roleNamesToRoleIDs[mapping.RoleName]
-			break
-		}
+	roleIDFromClaim, roleName, missing := roleIDForClaims(ra.roleMapping, claimRoles, roleNamesToRoleIDs)
+	if len(missing) > 0 {
+		logger.Warn().Strs("opencloudRoles", missing).Msg("the claims match role mappings to roles that do not exist, they are skipped")
 	}
 
 	if roleIDFromClaim == "" {
@@ -110,6 +104,7 @@ func (ra oidcRoleAssigner) UpdateUserRoleAssignment(ctx context.Context, user *c
 		logger.Error().Err(err).Msg("")
 		return nil, err
 	}
+	logger.Debug().Str("opencloudRole", roleName).Str("role id", roleIDFromClaim).Msg("first matching role")
 
 	assignedRoles, err := loadRolesIDs(ctx, user.GetId().GetOpaqueId(), ra.roleService)
 	if err != nil {
@@ -177,6 +172,26 @@ type roleNameToIDCache struct {
 }
 
 var roleNameToID roleNameToIDCache
+
+// roleIDForClaims returns the id and the name of the role of the first mapping whose claim value is in
+// the claims, and the names of the roles that matched before but do not exist. The role mappings are
+// supposed to be ordered from the highest privileged role down to the lowest privileged role. Since
+// OpenCloud currently only can handle a single role assignment, this picks the highest privileged role
+// that matches a value from the claims. A mapping to a role that does not exist does not apply, like the
+// default mapping to the role user-e2ee before SETTINGS_E2EE_FOR_USERS was set to false for the first time.
+func roleIDForClaims(mappings []config.RoleMapping, claimRoles map[string]struct{}, roleNamesToRoleIDs map[string]string) (string, string, []string) {
+	var missing []string
+	for _, mapping := range mappings {
+		if _, ok := claimRoles[mapping.ClaimValue]; !ok {
+			continue
+		}
+		if id := roleNamesToRoleIDs[mapping.RoleName]; id != "" {
+			return id, mapping.RoleName, missing
+		}
+		missing = append(missing, mapping.RoleName)
+	}
+	return "", "", missing
+}
 
 func (ra oidcRoleAssigner) roleNamesToRoleIDs() (map[string]string, error) {
 	cacheTTL := 5 * time.Minute
