@@ -32,7 +32,6 @@ func bootstrapConfig(t *testing.T) (log.Logger, server.Config) {
 func TestBootstrap(t *testing.T) {
 	logger, srvcfg := bootstrapConfig(t)
 	cfg := defaults.DefaultConfig()
-	cfg.ServiceUserPasswords.Idm = "idm-secret"
 
 	require.NoError(t, bootstrap(logger, cfg, srvcfg))
 	assert.FileExists(t, srvcfg.BoltDBFile)
@@ -50,7 +49,6 @@ func TestBootstrapErrorRemovesDatabase(t *testing.T) {
 func TestBootstrapPanicRemovesDatabase(t *testing.T) {
 	logger, srvcfg := bootstrapConfig(t)
 	cfg := defaults.DefaultConfig()
-	cfg.ServiceUserPasswords.Idm = "idm-secret"
 
 	// argon2id.DefaultParams on a host with 256 CPUs: uint8(runtime.NumCPU())
 	// wraps to 0 and the argon2 package panics.
