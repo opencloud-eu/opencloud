@@ -94,6 +94,29 @@ The cost is the recursion in reva's own code: a map from watch descriptors to
 paths, kept up to date on moves (whole subtrees) and deletes, and a rescan when
 the kernel's event queue overflows (`IN_Q_OVERFLOW`).
 
+It also starts faster and needs less memory. The prototype
+([opencloud-eu/reva#1215](https://github.com/opencloud-eu/reva/pull/1215))
+has a benchmark (`BenchmarkWatchStartup`) that starts both watchers on the
+same trees, with 10 subdirectories per directory and 2 files in each. It
+measures the time until a watcher watches the whole tree, and the memory it
+holds then: the resident memory of the `inotifywait` process, or the Go heap
+that `inotify-native` adds to `storage-users`. The kernel memory of the
+watches is the same for both. On a laptop (Ryzen 7 PRO 8840HS, btrfs), with a
+warm page cache:
+
+| directories | `inotifywait`     | `inotify-native`  |
+|-------------|-------------------|-------------------|
+| 1,110       | 21 ms, 2.1 MB     | 11 ms, 0.18 MB    |
+| 11,110      | 171 ms, 4.7 MB    | 113 ms, 1.7 MB    |
+| 111,110     | 1.71 s, 30.6 MB   | 1.17 s, 16.4 MB   |
+
+On large trees, `inotify-native` starts about 30 % faster and holds about
+half the memory. The benchmark doesn't let it skip the directories below which
+everything is ignored (trash, uploads, metadata and the like), which it doesn't
+watch in a real storage: there it saves more watches and their events.
+A cold page cache wasn't measured: reading the disk then probably makes both
+about equally slow.
+
 ### Option 3: a Go library that watches recursively
 
 [rjeczalik/notify](https://github.com/rjeczalik/notify) and its fork
@@ -204,7 +227,8 @@ Still open:
   getting fixes meanwhile.
   The decision weighs the size and complexity of the new code, how much fixing
   such code is likely to need over time, whether it fixes the races reliably
-  under load, and its startup time and memory use on large trees.
+  under load, and its startup time and memory use on large trees. The startup
+  time and memory are measured, and favor `inotify-native`, see option 2.
 * **A reconciliation scan (option 8)** as a safety net next to the watcher.
 
 This ADR is updated once these are decided.
