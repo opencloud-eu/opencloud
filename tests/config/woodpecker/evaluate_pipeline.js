@@ -1,14 +1,12 @@
 const fs = require("fs");
 
-const CI_REPO_NAME = process.env.CI_REPO_NAME;
-const CI_COMMIT_SHA = process.env.CI_COMMIT_SHA;
 const CI_WORKFLOW_NAME = process.env.CI_WORKFLOW_NAME;
-const CI_PIPELINE_EVENT = process.env.CI_PIPELINE_EVENT;
 
 const opencloudBuildWorkflow = "build-opencloud-for-testing";
 const webCacheWorkflows = ["cache-web", "cache-web-pnpm", "cache-browsers"];
 
-const INFO_URL = `https://s3.ci.opencloud.eu/public/${CI_REPO_NAME}/pipelines/${CI_COMMIT_SHA}-${CI_PIPELINE_EVENT}/pipeline_info.json`;
+// the pipeline info of the previous run, downloaded by the step fetch-previous-run
+const INFO_FILE = "previous_pipeline_info.json";
 
 function getWorkflowNames(workflows) {
   const allWorkflows = [];
@@ -46,19 +44,12 @@ function hasFailingE2eTestWorkflow(failedWorkflows) {
   return false;
 }
 
-async function main() {
-  const infoResponse = await fetch(INFO_URL);
-  if (infoResponse.status === 404) {
+function main() {
+  if (!fs.existsSync(INFO_FILE)) {
     console.log("[INFO] No matching previous pipeline found. Continue...");
     process.exit(0);
-  } else if (!infoResponse.ok) {
-    console.error(
-      "[ERROR] Failed to fetch previous pipeline info:" +
-        `\n  URL: ${INFO_URL}\n  Status: ${infoResponse.status}`
-    );
-    process.exit(1);
   }
-  const info = await infoResponse.json();
+  const info = JSON.parse(fs.readFileSync(INFO_FILE, "utf8"));
   console.log(info);
 
   if (info.status === "success") {
