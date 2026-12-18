@@ -1,6 +1,7 @@
 package mfa
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -15,7 +16,7 @@ import (
 // are encrypted with a key derived from the encryption secret of the idp.
 func NewFromConfig(cfg *config.Config, logger log.Logger) (*Service, error) {
 	if cfg.IDP.EncryptionSecretFile == "" {
-		return nil, fmt.Errorf("mfa: an encryption secret file is required")
+		return nil, errors.New("mfa: an encryption secret file is required")
 	}
 	masterSecret, err := os.ReadFile(cfg.IDP.EncryptionSecretFile)
 	if err != nil {

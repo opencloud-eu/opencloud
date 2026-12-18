@@ -16,7 +16,7 @@ import (
 
 const (
 	// xsrfHeader has to be sent by the login page, like for the other identifier endpoints.
-	xsrfHeader = "Kopano-Konnect-XSRF"
+	xsrfHeader = "Kopano-Konnect-Xsrf" // canonical form of the Kopano-Konnect-XSRF header
 
 	maxBodySize = 1 << 16
 )
@@ -239,7 +239,10 @@ func readRequest(w http.ResponseWriter, r *http.Request) (secretRequest, bool) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		// the status is sent already, the client sees a cut off body
+		return
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, code string) {

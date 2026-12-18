@@ -55,7 +55,7 @@ func readRecord(st microstore.Store, userID string) (*record, error) {
 func readRecordByKey(st microstore.Store, key string) (*record, error) {
 	recs, err := st.Read(key)
 	if errors.Is(err, microstore.ErrNotFound) || (err == nil && len(recs) == 0) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // no record means the user has no second factor
 	}
 	if err != nil {
 		return nil, err
