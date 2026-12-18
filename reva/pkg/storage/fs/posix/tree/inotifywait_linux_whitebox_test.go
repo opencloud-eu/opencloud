@@ -281,6 +281,48 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 	})
 })
 
+var _ = Describe("InotifyWatcher.Watch with a fake inotifywait", func() {
+	// fakeInotifywait puts a fake inotifywait running script first in PATH
+	fakeInotifywait := func(script string) {
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "inotifywait"), []byte("#!/bin/sh\n"+script), 0700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+
+	It("reads on after a record it can't parse", func() {
+		// a bare quote is a CSV error, the record after it only has too few fields: neither needs a tree to get
+		// logged, and the second is only logged if the watcher reads on after the first
+		fakeInotifywait("echo '/root/,CREATE,a\"b'\n" +
+			"echo '/root/,CREATE'\n")
+		var out bytes.Buffer
+		log := zerolog.New(&out)
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+
+		iw.Watch(GinkgoT().Context(), GinkgoT().TempDir(), func() {})
+
+		Expect(out.String()).To(ContainSubstring("in non-quoted-field"), "the CSV error is logged")
+		Expect(out.String()).To(ContainSubstring("expected 3 fields, got 2"), "the record after it is read too")
+	})
+
+	It("ends with its context while inotifywait writes nothing", func() {
+		// exec, so that the end of the context ends the process that holds stdout
+		fakeInotifywait("exec sleep 600\n")
+		log := zerolog.Nop()
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			iw.Watch(ctx, GinkgoT().TempDir(), func() {})
+		}()
+		Consistently(watchDone).WithTimeout(200 * time.Millisecond).ShouldNot(BeClosed())
+
+		cancel()
+
+		Eventually(watchDone).WithTimeout(5 * time.Second).Should(BeClosed())
+	})
+})
+
 var _ = Describe("stderrTail", func() {
 	It("keeps the last lines, also an incomplete one", func() {
 		var s stderrTail
