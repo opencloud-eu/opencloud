@@ -54,8 +54,17 @@ var phraseEscaper = strings.NewReplacer(
 // a value with * or ? is a wildcard and a number also matches a numeric field.
 // A query string can't carry an empty value, and it reads a value wrapped in
 // slashes as a regular expression whether escaped or not; those two get the
-// match or wildcard query the string stands for built directly.
+// match or wildcard query the string stands for built directly. A bare * asks
+// whether the field has a value: a wildcard scores a match by how rare its
+// value is, a boost of zero keeps that out of the ranking.
 func fieldQuery(field, value string) bleveQuery.Query {
+	if value == "*" {
+		q := bleveQuery.NewWildcardQuery(value)
+		q.SetField(field)
+		q.SetBoost(0)
+		return q
+	}
+
 	if value != "" && !(strings.HasPrefix(value, "/") && strings.HasSuffix(value, "/")) {
 		return bleveQuery.NewQueryStringQuery(field + ":" + bleveEscaper.Replace(value))
 	}
