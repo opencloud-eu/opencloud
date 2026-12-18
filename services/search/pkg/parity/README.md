@@ -473,6 +473,31 @@ Fixtures:
 | RANGE-21 | `mtime:>2021-01-01` | no match | no match | no match | ✅ |
 | RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
+| RANGE-24 | `NOT Mtime:yesterday` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
+| RANGE-25 | `NOT Mtime:today` | ancient.txt | ancient.txt | ancient.txt | ✅ |
+
+### dateequality
+
+Fixtures:
+
+- `day.txt`, Mtime = 2022-03-15T12:00:00Z
+- `other.txt`, Mtime = 2022-03-16T12:00:00Z
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| DATEEQUALITY-01 | `mtime:2022-03-15` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-02 | `mtime=2022-03-15` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-03 | `mtime:"2022-03-15"` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-04 | `mtime:2022-03-14` | no match | no match | no match | ✅ |
+| DATEEQUALITY-05 | `mtime:"2022-03-15T12:00:00Z"` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-06 | `mtime:"2022-03-15T12:00:01Z"` | no match | no match | no match | ✅ |
+| DATEEQUALITY-07 | `mtime:"2022-03-15T12:00:00.123Z"` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-08 | `mtime:"2022-03-15T12:00:00.124Z"` | no match | no match | no match | ✅ |
+| DATEEQUALITY-09 | `name:other.txt AND mtime:2022-03-15` | no match | no match | no match | ✅ |
+| DATEEQUALITY-10 | `name:day.txt AND mtime:2022-03-15` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-11 | `NOT mtime:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
+| DATEEQUALITY-12 | `mtime:2022-03-15 OR name:other.txt` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
+| DATEEQUALITY-13 | `mtime:2022-03-15 mtime:2022-03-16` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
 
 ### photo
 

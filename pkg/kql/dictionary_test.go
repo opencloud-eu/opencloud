@@ -510,6 +510,7 @@ func TestParse_Spec(t *testing.T) {
 						Key:      "Modified",
 						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-05"),
+						Until:    mustParseTime(t, "2023-09-05 23:59:59.999999999"),
 					},
 				},
 			},
@@ -522,6 +523,7 @@ func TestParse_Spec(t *testing.T) {
 						Key:      "Modified",
 						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2008-01-29"),
+						Until:    mustParseTime(t, "2008-01-29 23:59:59.999999999"),
 					},
 				},
 			},
@@ -533,14 +535,9 @@ func TestParse_Spec(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Modified",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-10"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Modified",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
 					},
 				},
 			},
@@ -632,24 +629,28 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235549999+02:00"),
 					},
 					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235549999+02:00"),
 					},
 					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "="},
 						Value:    mustParseTime(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235549999+02:00"),
 					},
 					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "="},
 						Value:    mustParseTime(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235549999+02:00"),
 					},
 					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.DateTimeNode{
@@ -698,6 +699,38 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ">="},
 						Value:    mustParseTime(t, "2023-09-05T08:42:11.23554+02:00"),
+					},
+				},
+			},
+		},
+		{
+			name: "equality spans the written precision",
+			query: join([]string{
+				`Mtime:2023-09-05T08:42:11+02:00`,
+				`Mtime:2023-09-05T08:42:11.235+02:00`,
+				`Mtime:2023-09-05T08:42:11.235541234+02:00`,
+			}),
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    mustParseTime(t, "2023-09-05T08:42:11+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.999999999+02:00"),
+					},
+					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    mustParseTime(t, "2023-09-05T08:42:11.235+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235999999+02:00"),
+					},
+					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    mustParseTime(t, "2023-09-05T08:42:11.235541234+02:00"),
+						Until:    mustParseTime(t, "2023-09-05T08:42:11.235541234+02:00"),
 					},
 				},
 			},
@@ -712,14 +745,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-10"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
 					},
 				},
 			},
@@ -734,14 +762,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-09"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-09 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-09 23:59:59.999999999"),
 					},
 				},
 			},
@@ -756,14 +779,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-08-31"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-08-31 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-08-31 23:59:59.999999999"),
 					},
 				},
 			},
@@ -778,14 +796,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-04"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-10 23:59:59.999999999"),
 					},
 				},
 			},
@@ -800,14 +813,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-08-28"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-03 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-03 23:59:59.999999999"),
 					},
 				},
 			},
@@ -822,14 +830,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-08-31"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-06 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-06 23:59:59.999999999"),
 					},
 				},
 			},
@@ -844,14 +847,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-30 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-30 23:59:59.999999999"),
 					},
 				},
 			},
@@ -866,14 +864,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-08-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-08-31 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-08-31 23:59:59.999999999"),
 					},
 				},
 			},
@@ -888,14 +881,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-30 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-30 23:59:59.999999999"),
 					},
 				},
 			},
@@ -910,14 +898,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-02-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-02-28 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-02-28 23:59:59.999999999"),
 					},
 				},
 			},
@@ -932,14 +915,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2024-02-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2024-02-29 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2024-02-29 23:59:59.999999999"),
 					},
 				},
 			},
@@ -954,14 +932,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2022-12-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2022-12-31 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2022-12-31 23:59:59.999999999"),
 					},
 				},
 			},
@@ -976,14 +949,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-08-08"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-09-06 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-09-06 23:59:59.999999999"),
 					},
 				},
 			},
@@ -998,14 +966,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-01-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2023-12-31 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2023-12-31 23:59:59.999999999"),
 					},
 				},
 			},
@@ -1020,14 +983,9 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
 						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: ">="},
+						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2022-01-01"),
-					},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.DateTimeNode{
-						Key:      "Mtime",
-						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    mustParseTime(t, "2022-12-31 23:59:59.999999999"),
+						Until:    mustParseTime(t, "2022-12-31 23:59:59.999999999"),
 					},
 				},
 			},
@@ -1352,6 +1310,7 @@ func TestParse_Quoting(t *testing.T) {
 						Key:      "Modified",
 						Operator: &ast.OperatorNode{Value: ":"},
 						Value:    mustParseTime(t, "2023-09-05"),
+						Until:    mustParseTime(t, "2023-09-05 23:59:59.999999999"),
 					},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Value: "foo"},

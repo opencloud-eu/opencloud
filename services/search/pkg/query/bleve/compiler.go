@@ -183,6 +183,11 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 			case "<=":
 				q.End.Time = n.Value
 				q.InclusiveEnd = &[]bool{true}[0]
+			case ":", "=":
+				q.Start.Time = n.Value
+				q.InclusiveStart = &[]bool{true}[0]
+				q.End.Time = n.Until
+				q.InclusiveEnd = &[]bool{true}[0]
 			default:
 				continue
 			}
