@@ -30,7 +30,6 @@ type Verifier interface {
 
 type VerifyHandler struct {
 	discoveryURL string
-	insecure     bool
 	cachedKeys   *PubKeys
 	cachedDur    time.Duration
 	// httpClient is reused for every key fetch, so its transport keeps one connection
@@ -52,7 +51,6 @@ type VerifyHandler struct {
 func NewVerifyHandler(discoveryURL string, insecure bool, cachedDur time.Duration) Verifier {
 	return &VerifyHandler{
 		discoveryURL: discoveryURL,
-		insecure:     insecure,
 		cachedDur:    cachedDur,
 		httpClient: &http.Client{
 			Transport: &http.Transport{
