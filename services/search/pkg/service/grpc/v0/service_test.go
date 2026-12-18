@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,7 +25,7 @@ import (
 	service "github.com/opencloud-eu/opencloud/services/search/pkg/service/grpc/v0"
 )
 
-var _ = Describe("OptimizeIndex", func() {
+var _ = Describe("Service", func() {
 	var (
 		searcher *mocks.Searcher
 		handler  searchsvc.SearchProviderHandler
@@ -50,6 +51,15 @@ var _ = Describe("OptimizeIndex", func() {
 			service.Searcher(searcher),
 		)
 		Expect(err).ToNot(HaveOccurred())
+	})
+
+	It("expires a cached result that is read all the time", func() {
+		s := handler.(*service.Service)
+		s.Cache("key", &searchsvc.SearchResponse{})
+		Eventually(func() bool {
+			_, ok := s.FromCache("key")
+			return ok
+		}).WithTimeout(3 * time.Second).Should(BeFalse())
 	})
 
 	It("reports how long the optimization took", func() {

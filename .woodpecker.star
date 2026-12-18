@@ -81,6 +81,24 @@ PROFILES = {
         "woodpeckerToken": {
             "from_secret": "openclouders_woodpecker_token",
         },
+        # the daily image for private
+        "privateDailyImage": {
+            # privateDailyImage adds the tag: registry.example.com/project/opencloud:daily
+            "repo": {
+                "from_secret": "harbor_opencloudintern_repo",
+            },
+            "logins": [
+                {
+                    "registry": "https://registry.heinlein.group",
+                    "username": {
+                        "from_secret": "harbor_opencloudintern_user",
+                    },
+                    "password": {
+                        "from_secret": "harbor_opencloudintern_password",
+                    },
+                },
+            ],
+        },
     },
 }
 
@@ -698,6 +716,9 @@ def main(ctx):
 
     if settings["releases"]:
         pipelines += dockerReleases(ctx) + binaryReleases(ctx)
+
+    if settings.get("privateDailyImage"):
+        pipelines += privateDailyImage(ctx)
 
     if settings["docs"]:
         pipelines += genDocsPr(ctx) + serverTestingDocs(ctx)
@@ -2252,6 +2273,65 @@ def dockerReleases(ctx):
         pipelines.extend(repo_pipelines)
 
     return pipelines
+
+def privateDailyImage(ctx):
+    """privateDailyImage builds the daily image of a private repository and pushes it on a push to main
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline
+    """
+    image = profile(ctx)["privateDailyImage"]
+    build = {
+        "context": ".",
+        "dockerfile": "opencloud/docker/Dockerfile.multiarch",
+        "build_args": {
+            "REVISION": ctx.build.commit,
+            "VERSION": "daily",
+            "EDITION": "rolling",
+            "STRING": ctx.build.commit[:8],
+        },
+        "auto_tag": False,
+        "tag": "daily",
+        "pull_image": False,
+        "http_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+        "https_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+    }
+    return [{
+        "name": "container-build-daily",
+        "steps": makeNodeGenerate("") +
+                 makeGoGenerate("") + [
+            {
+                "name": "dryrun",
+                "image": PLUGINS_DOCKER_BUILDX,
+                # without secrets, a pull request has none
+                "settings": dict(build, dry_run = True, platforms = "linux/amd64", repo = "opencloud"),
+                "when": [event["pull_request"]],
+            },
+            {
+                "name": "build-and-push",
+                "image": PLUGINS_DOCKER_BUILDX,
+                "settings": dict(build, platforms = "linux/amd64,linux/arm64", repo = image["repo"], logins = image["logins"]),
+                "when": [event["base"]],
+            },
+        ],
+        "depends_on": getPipelineNames(getGoBinForTesting(ctx)),
+        "when": [
+            event["base"],
+            {
+                "event": "pull_request",
+                "path": {
+                    "exclude": skipIfUnchanged(ctx, "build-docker"),
+                },
+            },
+        ],
+    }]
 
 def checkVersionPlaceholder():
     return [{
