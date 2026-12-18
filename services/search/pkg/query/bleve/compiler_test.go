@@ -658,6 +658,22 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			// which value a field has does not rank
+			name: `audio.artist:*`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "audio.artist", Value: "*"},
+				},
+			},
+			want: func() query.Query {
+				q := query.NewWildcardQuery("*")
+				q.SetField("audio.artist_lowercase")
+				q.SetBoost(0)
+				return query.NewConjunctionQuery([]query.Query{q})
+			}(),
+			wantErr: false,
+		},
+		{
 			name: `missing right operand`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{
