@@ -38,6 +38,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/router"
@@ -112,11 +113,11 @@ func (s *svc) handlePathCopy(w http.ResponseWriter, r *http.Request, ns string) 
 
 	dst = path.Join(ns, dst)
 
-	sublog := appctx.GetLogger(ctx).With().Str("src", src).Str("dst", dst).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("src", logsafe.Path(src)).Str("dst", logsafe.Path(dst)).Logger()
 
 	srcSpace, status, err := spacelookup.LookUpStorageSpaceForPath(ctx, s.gatewaySelector, src)
 	if err != nil {
-		sublog.Error().Err(err).Str("path", src).Msg("failed to look up storage space")
+		sublog.Error().Err(err).Str("path", logsafe.Path(src)).Msg("failed to look up storage space")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -126,7 +127,7 @@ func (s *svc) handlePathCopy(w http.ResponseWriter, r *http.Request, ns string) 
 	}
 	dstSpace, status, err := spacelookup.LookUpStorageSpaceForPath(ctx, s.gatewaySelector, dst)
 	if err != nil {
-		sublog.Error().Err(err).Str("path", dst).Msg("failed to look up storage space")
+		sublog.Error().Err(err).Str("path", logsafe.Path(dst)).Msg("failed to look up storage space")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

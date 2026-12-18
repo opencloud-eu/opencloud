@@ -318,9 +318,6 @@ type DeleteStorageSpaceResult struct {
 	FinalMembers map[string]provider.ResourcePermissions
 }
 
-// UnscopeFunc is a function that unscopes a user
-type UnscopeFunc func()
-
 // CapabilitiesOpaqueKey is the StorageSpace/ProviderInfo Opaque key under which
 // a provider's Capabilities are carried as JSON up to the OCS capabilities handler.
 const CapabilitiesOpaqueKey = "storage-capabilities"
@@ -369,10 +366,4 @@ type Registry interface {
 	GetProvider(ctx context.Context, space *provider.StorageSpace) (*registry.ProviderInfo, error)
 	// ListProviders returns the storage providers that match the given filter
 	ListProviders(ctx context.Context, filters map[string]string) ([]*registry.ProviderInfo, error)
-}
-
-// PathWrapper is the interface to implement for path transformations
-type PathWrapper interface {
-	Unwrap(ctx context.Context, rp string) (string, error)
-	Wrap(ctx context.Context, rp string) (string, error)
 }

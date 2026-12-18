@@ -20,7 +20,6 @@ package loader
 
 import (
 	// Load core token managers.
-	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/demo"
 	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
 	// Add your own here.
 )

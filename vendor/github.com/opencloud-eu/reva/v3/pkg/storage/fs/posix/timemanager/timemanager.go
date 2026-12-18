@@ -21,7 +21,6 @@ package timemanager
 import (
 	"context"
 	"os"
-	"syscall"
 	"time"
 
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
@@ -71,33 +70,6 @@ func (m *Manager) SetTMTime(ctx context.Context, n *node.Node, tmtime *time.Time
 		return n.RemoveXattr(ctx, prefixes.TreeMTimeAttr)
 	}
 	return n.SetXattrString(ctx, prefixes.TreeMTimeAttr, tmtime.UTC().Format(time.RFC3339Nano))
-}
-
-// CTime returns the creation time (ctime) of a node.
-func (m *Manager) CTime(ctx context.Context, n *node.Node) (time.Time, error) {
-	fi, err := os.Stat(n.InternalPath())
-	if err != nil {
-		return time.Time{}, err
-	}
-
-	stat := fi.Sys().(*syscall.Stat_t)
-	statCTime := StatCTime(stat)
-	//nolint:unconvert
-	return time.Unix(int64(statCTime.Sec), int64(statCTime.Nsec)), nil
-}
-
-// TCTime returns the tree creation time (tctime) of a node.
-// Since decomposedfs does not differentiate between ctime and mtime, it falls back to TMTime.
-func (m *Manager) TCTime(ctx context.Context, n *node.Node) (time.Time, error) {
-	// decomposedfs does not differentiate between ctime and mtime
-	return m.TMTime(ctx, n)
-}
-
-// SetTCTime sets the tree creation time (tctime) of a node to the specified time.
-// Since decomposedfs does not differentiate between ctime and mtime, it falls back to SetTMTime.
-func (m *Manager) SetTCTime(ctx context.Context, n *node.Node, tmtime *time.Time) error {
-	// decomposedfs does not differentiate between ctime and mtime
-	return m.SetTMTime(ctx, n, tmtime)
 }
 
 // DTime returns the deletion time (dtime) of a node.

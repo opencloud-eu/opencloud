@@ -63,8 +63,8 @@ func init() {
 }
 
 type config struct {
-	Driver              string                            `mapstructure:"driver" docs:"localhome;The storage driver to be used."`
-	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/localhome/localhome.go"`
+	Driver              string                            `mapstructure:"driver" docs:";The storage driver to be used."`
+	Drivers             map[string]map[string]interface{} `mapstructure:"drivers" docs:"url:pkg/storage/fs/posix/options/options.go"`
 	DataServerURL       string                            `mapstructure:"data_server_url" docs:"http://localhost/data;The URL for the data server."`
 	ExposeDataServer    bool                              `mapstructure:"expose_data_server" docs:"false;Whether to expose data server."` // if true the client will be able to upload/download directly to it
 	AvailableXS         map[string]uint32                 `mapstructure:"available_checksums" docs:"nil;List of available checksums."`
@@ -86,10 +86,6 @@ type eventconfig struct {
 }
 
 func (c *config) init() {
-	if c.Driver == "" {
-		c.Driver = "localhome"
-	}
-
 	if c.DataServerURL == "" {
 		host, err := os.Hostname()
 		if err != nil || host == "" {
@@ -353,8 +349,13 @@ func (s *Service) InitiateFileDownload(ctx context.Context, req *provider.Initia
 	}, nil
 }
 
+// validateIfMatch checks an If-Match condition, see RFC 9110, section 13.1.1:
+// * matches any existing file, an etag only the file with that etag
 func validateIfMatch(ifMatch string, info *provider.ResourceInfo) bool {
-	return ifMatch == info.GetEtag()
+	if info == nil {
+		return false
+	}
+	return ifMatch == "*" || ifMatch == info.GetEtag()
 }
 
 func validateIfUnmodifiedSince(ifUnmodifiedSince *typesv1beta1.Timestamp, info *provider.ResourceInfo) bool {

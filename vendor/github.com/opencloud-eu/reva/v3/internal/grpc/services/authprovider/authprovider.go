@@ -21,7 +21,6 @@ package authprovider
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
 	"github.com/go-viper/mapstructure/v2"
@@ -29,7 +28,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/auth"
 	"github.com/opencloud-eu/reva/v3/pkg/auth/manager/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/plugin"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/pkg/errors"
@@ -55,7 +53,9 @@ func (c *config) init() {
 type service struct {
 	authmgr auth.Manager
 	conf    *config
-	plugin  *plugin.RevaPlugin
+	// logClientID is false for the auth managers whose client ID gives
+	// access on its own, see clientIDGivesAccess.
+	logClientID bool
 }
 
 func parseConfig(m map[string]interface{}) (*config, error) {
@@ -68,31 +68,14 @@ func parseConfig(m map[string]interface{}) (*config, error) {
 	return c, nil
 }
 
-func getAuthManager(manager string, m map[string]map[string]any, logger *zerolog.Logger) (auth.Manager, *plugin.RevaPlugin, error) {
+func getAuthManager(manager string, m map[string]map[string]any, logger *zerolog.Logger) (auth.Manager, error) {
 	if manager == "" {
-		return nil, nil, errtypes.InternalError("authsvc: driver not configured for auth manager")
+		return nil, errtypes.InternalError("authsvc: driver not configured for auth manager")
 	}
-	p, err := plugin.Load("authprovider", manager)
-	if err == nil {
-		authManager, ok := p.Plugin.(auth.Manager)
-		if !ok {
-			return nil, nil, fmt.Errorf("could not assert the loaded plugin")
-		}
-		pluginConfig := filepath.Base(manager)
-		err = authManager.Configure(m[pluginConfig])
-		if err != nil {
-			return nil, nil, err
-		}
-		return authManager, p, nil
-	} else if _, ok := err.(errtypes.NotFound); ok {
-		if f, ok := registry.NewFuncs[manager]; ok {
-			authmgr, err := f(m[manager], logger)
-			return authmgr, nil, err
-		}
-	} else {
-		return nil, nil, err
+	if f, ok := registry.NewFuncs[manager]; ok {
+		return f(m[manager], logger)
 	}
-	return nil, nil, errtypes.NotFound(fmt.Sprintf("authsvc: driver %s not found for auth manager", manager))
+	return nil, errtypes.NotFound(fmt.Sprintf("authsvc: driver %s not found for auth manager", manager))
 }
 
 // New returns a new AuthProviderServiceServer.
@@ -102,24 +85,21 @@ func New(m map[string]interface{}, ss *grpc.Server, logger *zerolog.Logger) (rgr
 		return nil, err
 	}
 
-	authManager, plug, err := getAuthManager(c.AuthManager, c.AuthManagers, logger)
+	authManager, err := getAuthManager(c.AuthManager, c.AuthManagers, logger)
 	if err != nil {
 		return nil, err
 	}
 
 	svc := &service{
-		conf:    c,
-		authmgr: authManager,
-		plugin:  plug,
+		conf:        c,
+		authmgr:     authManager,
+		logClientID: !clientIDGivesAccess(c.AuthManager),
 	}
 
 	return svc, nil
 }
 
 func (s *service) Close() error {
-	if s.plugin != nil {
-		s.plugin.Kill()
-	}
 	return nil
 }
 
@@ -131,6 +111,18 @@ func (s *service) Register(ss *grpc.Server) {
 	provider.RegisterProviderAPIServer(ss, s)
 }
 
+// clientIDGivesAccess tells whether the client ID of the auth manager is a
+// secret that gives access on its own, so that it must not be logged: the
+// token of a public link, or the shared secret of an OCM 1.0 share.
+func clientIDGivesAccess(manager string) bool {
+	switch manager {
+	case "publicshares", "ocmshares":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *service) Authenticate(ctx context.Context, req *provider.AuthenticateRequest) (*provider.AuthenticateResponse, error) {
 	log := appctx.GetLogger(ctx)
 	username := req.ClientId
@@ -138,7 +130,11 @@ func (s *service) Authenticate(ctx context.Context, req *provider.AuthenticateRe
 
 	u, scope, err := s.authmgr.Authenticate(ctx, username, password)
 	if err != nil {
-		log.Debug().Str("client_id", username).Err(err).Msg("authsvc: error in Authenticate")
+		ev := log.Debug().Err(err)
+		if s.logClientID {
+			ev = ev.Str("client_id", username)
+		}
+		ev.Msg("authsvc: error in Authenticate")
 		st := status.NewStatusFromErrType(ctx, "authsvc: error in Authenticate", err)
 		if entry := status.InnerErrorFromErr(err); entry != nil {
 			st.InnerError = entry

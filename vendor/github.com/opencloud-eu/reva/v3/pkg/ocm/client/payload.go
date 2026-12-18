@@ -65,25 +65,6 @@ func (r *NewShareRequest) toJSON() (io.Reader, error) {
 	return &b, nil
 }
 
-// Capabilities contains a set of properties exposed by
-// a remote cloud storage.
-type Capabilities struct {
-	Enabled       bool   `json:"enabled"`
-	APIVersion    string `json:"apiVersion"`
-	EndPoint      string `json:"endPoint"`
-	Provider      string `json:"provider"`
-	ResourceTypes []struct {
-		Name       string   `json:"name"`
-		ShareTypes []string `json:"shareTypes"`
-		Protocols  struct {
-			Webdav *string `json:"webdav"`
-			Webapp *string `json:"webapp"`
-			Datatx *string `json:"datatx"`
-		} `json:"protocols"`
-	} `json:"resourceTypes"`
-	Capabilities []string `json:"capabilities"`
-}
-
 // NotificationRequest is the request payload for the OCM API notifications endpoint.
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post
 type NotificationRequest struct {

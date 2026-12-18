@@ -22,9 +22,7 @@ import (
 	"context"
 	"net/url"
 	"path"
-	"strings"
 
-	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/pkg/errors"
 )
@@ -58,36 +56,6 @@ func (s *svc) extractEndpointInfo(ctx context.Context, targetURL string) (*webda
 		endpoint: uri.Host,
 		token:    uri.User.String(),
 	}, nil
-}
-
-func (s *svc) getWebdavEndpoint(ctx context.Context, domain string) (string, error) {
-	meshProvider, err := s.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
-		Domain: domain,
-	})
-	if err != nil {
-		return "", errors.Wrap(err, "gateway: error calling GetInfoByDomain")
-	}
-	for _, s := range meshProvider.ProviderInfo.Services {
-		if strings.ToLower(s.Endpoint.Type.Name) == "webdav" {
-			return s.Endpoint.Path, nil
-		}
-	}
-	return "", errtypes.NotFound(domain)
-}
-
-func (s *svc) getWebdavHost(ctx context.Context, domain string) (string, error) {
-	meshProvider, err := s.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
-		Domain: domain,
-	})
-	if err != nil {
-		return "", errors.Wrap(err, "gateway: error calling GetInfoByDomain")
-	}
-	for _, s := range meshProvider.ProviderInfo.Services {
-		if strings.ToLower(s.Endpoint.Type.Name) == "webdav" {
-			return s.Host, nil
-		}
-	}
-	return "", errtypes.NotFound(domain)
 }
 
 func appendNameQuery(targetURL string, nameQueries ...string) (string, error) {

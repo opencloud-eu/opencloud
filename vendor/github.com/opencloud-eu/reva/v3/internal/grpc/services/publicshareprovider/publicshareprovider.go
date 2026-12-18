@@ -22,7 +22,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -62,7 +61,6 @@ type config struct {
 	Driver                         string                            `mapstructure:"driver"`
 	Drivers                        map[string]map[string]interface{} `mapstructure:"drivers"`
 	GatewayAddr                    string                            `mapstructure:"gateway_addr"`
-	AllowedPathsForShares          []string                          `mapstructure:"allowed_paths_for_shares"`
 	EnableExpiredSharesCleanup     bool                              `mapstructure:"enable_expired_shares_cleanup"`
 	WriteableShareMustHavePassword bool                              `mapstructure:"writeable_share_must_have_password"`
 	PublicShareMustHavePassword    bool                              `mapstructure:"public_share_must_have_password"`
@@ -86,11 +84,10 @@ func (c *config) init() {
 }
 
 type service struct {
-	conf                  *config
-	sm                    publicshare.Manager
-	gatewaySelector       pool.Selectable[gateway.GatewayAPIClient]
-	allowedPathsForShares []*regexp.Regexp
-	passwordValidator     password.Validator
+	conf              *config
+	sm                publicshare.Manager
+	gatewaySelector   pool.Selectable[gateway.GatewayAPIClient]
+	passwordValidator password.Validator
 }
 
 func getShareManager(c *config) (publicshare.Manager, error) {
@@ -157,21 +154,11 @@ func NewDefault(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (r
 
 // New creates a new user share provider svc
 func New(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], sm publicshare.Manager, c *config, p *passwordPolicy) (rgrpc.Service, error) {
-	allowedPathsForShares := make([]*regexp.Regexp, 0, len(c.AllowedPathsForShares))
-	for _, s := range c.AllowedPathsForShares {
-		regex, err := regexp.Compile(s)
-		if err != nil {
-			return nil, err
-		}
-		allowedPathsForShares = append(allowedPathsForShares, regex)
-	}
-
 	service := &service{
-		conf:                  c,
-		sm:                    sm,
-		gatewaySelector:       gatewaySelector,
-		allowedPathsForShares: allowedPathsForShares,
-		passwordValidator:     newPasswordPolicy(p),
+		conf:              c,
+		sm:                sm,
+		gatewaySelector:   gatewaySelector,
+		passwordValidator: newPasswordPolicy(p),
 	}
 
 	return service, nil
@@ -189,18 +176,6 @@ func newPasswordPolicy(c *passwordPolicy) password.Validator {
 		c.MinSpecialCharacters,
 		c.BannedPasswordsList,
 	)
-}
-
-func (s *service) isPathAllowed(path string) bool {
-	if len(s.allowedPathsForShares) == 0 {
-		return true
-	}
-	for _, reg := range s.allowedPathsForShares {
-		if reg.MatchString(path) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *service) CreatePublicShare(ctx context.Context, req *link.CreatePublicShareRequest) (*link.CreatePublicShareResponse, error) {
@@ -235,7 +210,7 @@ func (s *service) CreatePublicShare(ctx context.Context, req *link.CreatePublicS
 		if err != nil {
 			return &link.CreatePublicShareResponse{
 				Status: status.NewInternal(ctx, "failed check user permission to write public link"),
-			}, err
+			}, nil
 		}
 		if !ok {
 			return &link.CreatePublicShareResponse{
@@ -257,13 +232,6 @@ func (s *service) CreatePublicShare(ctx context.Context, req *link.CreatePublicS
 	if !isInternalLink && !conversions.SufficientCS3Permissions(sRes.GetInfo().GetPermissionSet(), req.GetGrant().GetPermissions().GetPermissions()) {
 		return &link.CreatePublicShareResponse{
 			Status: status.NewInvalidArg(ctx, "insufficient permissions to create that kind of share"),
-		}, nil
-	}
-
-	// validate path
-	if !s.isPathAllowed(req.GetResourceInfo().GetPath()) {
-		return &link.CreatePublicShareResponse{
-			Status: status.NewFailedPrecondition(ctx, nil, "share creation is not allowed for the specified path"),
 		}, nil
 	}
 
@@ -336,7 +304,7 @@ func (s *service) CreatePublicShare(ctx context.Context, req *link.CreatePublicS
 	share, err := s.sm.CreatePublicShare(ctx, user, req.GetResourceInfo(), req.GetGrant())
 	switch {
 	case err != nil:
-		log.Error().Err(err).Interface("request", req).Msg("could not write public share")
+		log.Error().Err(err).Interface("resource_id", req.GetResourceInfo().GetId()).Msg("could not write public share")
 		res.Status = status.NewInternal(ctx, "error persisting public share:"+err.Error())
 	default:
 		res.Status = status.NewOK(ctx)
@@ -514,7 +482,7 @@ func (s *service) UpdatePublicShare(ctx context.Context, req *link.UpdatePublicS
 		if err != nil {
 			return &link.UpdatePublicShareResponse{
 				Status: status.NewInternal(ctx, "error checking permission to write public share"),
-			}, err
+			}, nil
 		}
 		if !canWriteLink {
 			return &link.UpdatePublicShareResponse{

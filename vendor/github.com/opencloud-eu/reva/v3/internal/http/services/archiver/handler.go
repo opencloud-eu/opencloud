@@ -27,8 +27,6 @@ import (
 	"strings"
 	"time"
 
-	"regexp"
-
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -56,22 +54,19 @@ type svc struct {
 	log             *zerolog.Logger
 	walker          walker.Walker
 	downloader      downloader.Downloader
-
-	allowedFolders []*regexp.Regexp
-	emitter        audit.Emitter
+	emitter         audit.Emitter
 }
 
 // Config holds the config options that need to be passed down to all ocdav handlers
 type Config struct {
-	Prefix         string              `mapstructure:"prefix"`
-	GatewaySvc     string              `mapstructure:"gatewaysvc"`
-	Timeout        int64               `mapstructure:"timeout"`
-	Insecure       bool                `mapstructure:"insecure"`
-	Name           string              `mapstructure:"name"`
-	MaxNumFiles    int64               `mapstructure:"max_num_files"`
-	MaxSize        int64               `mapstructure:"max_size"`
-	AllowedFolders []string            `mapstructure:"allowed_folders"`
-	Audit          audit.EmitterConfig `mapstructure:"audit"`
+	Prefix      string              `mapstructure:"prefix"`
+	GatewaySvc  string              `mapstructure:"gatewaysvc"`
+	Timeout     int64               `mapstructure:"timeout"`
+	Insecure    bool                `mapstructure:"insecure"`
+	Name        string              `mapstructure:"name"`
+	MaxNumFiles int64               `mapstructure:"max_num_files"`
+	MaxSize     int64               `mapstructure:"max_size"`
+	Audit       audit.EmitterConfig `mapstructure:"audit"`
 }
 
 func init() {
@@ -93,16 +88,6 @@ func New(conf map[string]interface{}, log *zerolog.Logger) (global.Service, erro
 		return nil, err
 	}
 
-	// compile all the regex for filtering folders
-	allowedFolderRegex := make([]*regexp.Regexp, 0, len(c.AllowedFolders))
-	for _, s := range c.AllowedFolders {
-		regex, err := regexp.Compile(s)
-		if err != nil {
-			return nil, err
-		}
-		allowedFolderRegex = append(allowedFolderRegex, regex)
-	}
-
 	emitter, err := audit.EmitterFromConfig(context.Background(), "archiver-audit", c.Audit, audit.Options{Logger: log})
 	if err != nil {
 		return nil, err
@@ -115,7 +100,6 @@ func New(conf map[string]interface{}, log *zerolog.Logger) (global.Service, erro
 		downloader:      downloader.NewDownloader(gatewaySelector, rhttp.Insecure(c.Insecure), rhttp.Timeout(time.Duration(c.Timeout*int64(time.Second)))),
 		walker:          walker.NewWalker(gatewaySelector),
 		log:             log,
-		allowedFolders:  allowedFolderRegex,
 	}, nil
 }
 
@@ -176,42 +160,8 @@ func (s *svc) getResources(ctx context.Context, paths, ids []string) ([]*provide
 
 	}
 
-	// check if all the folders are allowed to be archived
-	/* FIXME bring back filtering
-	err := s.allAllowed(resources)
-	if err != nil {
-		return nil, err
-	}
-	*/
-
 	return resources, nil
 }
-
-// return true if path match with at least with one allowed folder regex
-/*
-func (s *svc) isPathAllowed(path string) bool {
-	for _, reg := range s.allowedFolders {
-		if reg.MatchString(path) {
-			return true
-		}
-	}
-	return false
-}
-
-// return nil if all the paths in the slide match with at least one allowed folder regex
-func (s *svc) allAllowed(paths []string) error {
-	if len(s.allowedFolders) == 0 {
-		return nil
-	}
-
-	for _, f := range paths {
-		if !s.isPathAllowed(f) {
-			return errtypes.BadRequest(fmt.Sprintf("resource at %s not allowed to be archived", f))
-		}
-	}
-	return nil
-}
-*/
 
 // resourceName resolves the name of a single resource so the archive can be named after it instead
 // of the generic "download". It returns an empty string on any failure, so the caller keeps the
