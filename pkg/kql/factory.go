@@ -92,7 +92,12 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 		return nil, err
 	}
 
-	value, err := toTime(v)
+	raw, err := toString(v)
+	if err != nil {
+		return nil, err
+	}
+
+	value, err := toTime(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -105,16 +110,29 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 	}
 
 	if operator.Value == ":" || operator.Value == "=" {
-		node.Until = value
-		if raw, _ := toString(v); fullDate.MatchString(raw) {
-			node.Until = value.AddDate(0, 0, 1).Add(-time.Nanosecond)
-		}
+		node.Until = endOfSpan(raw, value)
 	}
 
 	return node, nil
 }
 
-var fullDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+var (
+	fullDate       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	secondFraction = regexp.MustCompile(`\.[0-9]+`)
+)
+
+func endOfSpan(raw string, value time.Time) time.Time {
+	if fullDate.MatchString(raw) {
+		return value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	}
+
+	span := time.Second
+	for range strings.TrimPrefix(secondFraction.FindString(raw), ".") {
+		span = max(span/10, time.Nanosecond)
+	}
+
+	return value.Add(span - time.Nanosecond)
+}
 
 func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, error) {
 	b, err := base(text, pos)
