@@ -26,34 +26,35 @@ type Config struct {
 	GRPCClientOptions *shared.GRPCClientOptions `yaml:"grpc_client_options"`
 	GrpcClient        client.Client             `yaml:"-"`
 
-	RoleQuotas                    map[string]uint64   `yaml:"role_quotas"`
-	Policies                      []Policy            `yaml:"policies"`
-	AdditionalPolicies            []Policy            `yaml:"additional_policies"`
-	OIDC                          OIDC                `yaml:"oidc" mask:"struct"`
-	ServiceAccount                ServiceAccount      `yaml:"service_account" mask:"struct"`
-	RoleAssignment                RoleAssignment      `yaml:"role_assignment"`
-	PolicySelector                *PolicySelector     `yaml:"policy_selector"`
-	PreSignedURL                  PreSignedURL        `yaml:"pre_signed_url" mask:"struct"`
-	TransferSecret                string              `yaml:"transfer_secret" env:"OC_TRANSFER_SECRET" desc:"The storage transfer secret." introductionVersion:"7.5.0" mask:"password"`
-	TransferTimeout               time.Duration       `yaml:"transfer_timeout" env:"PROXY_TRANSFER_TIMEOUT" desc:"The storage transfer timeout." introductionVersion:"7.5.0"`
-	AccountBackend                string              `yaml:"account_backend" env:"PROXY_ACCOUNT_BACKEND_TYPE" desc:"Account backend the PROXY service should use. Currently only 'cs3' is possible here." introductionVersion:"1.0.0"`
-	UserOIDCClaim                 string              `yaml:"user_oidc_claim" env:"PROXY_USER_OIDC_CLAIM" desc:"The name of an OpenID Connect claim that is used for resolving users with the account backend. The value of the claim must hold a per user unique, stable and non re-assignable identifier. The availability of claims depends on your Identity Provider. There are common claims available for most Identity providers like 'email' or 'preferred_username' but you can also add your own claim." introductionVersion:"1.0.0"`
-	UserCS3Claim                  string              `yaml:"user_cs3_claim" env:"PROXY_USER_CS3_CLAIM" desc:"The name of a CS3 user attribute (claim) that should be mapped to the 'user_oidc_claim'. Supported values are 'username', 'mail' and 'userid'." introductionVersion:"1.0.0"`
-	TenantOIDCClaim               string              `yaml:"tenant_oidc_claim" env:"PROXY_TENANT_OIDC_CLAIM" desc:"JMESPath expression to extract the tenant ID from the OIDC token claims. When set, the extracted value is verified against the tenant ID returned by the user backend, rejecting requests where they do not match. Only relevant when multi-tenancy is enabled." introductionVersion:"6.1.0"`
-	TenantIDMappingEnabled        bool                `yaml:"tenant_id_mapping_enabled" env:"PROXY_TENANT_ID_MAPPING_ENABLED" desc:"When set to 'true', the proxy will resolve the internal tenant ID from the external tenant ID provided in the OIDC claims by calling the TenantAPI before verifying the tenant. Use this when the external tenant ID in the OIDC token differs from the internal tenant ID stored on the user. Requires 'tenant_oidc_claim' to be set. Only relevant when multi-tenancy is enabled." introductionVersion:"6.1.0"`
-	MachineAuthAPIKey             string              `yaml:"machine_auth_api_key" env:"OC_MACHINE_AUTH_API_KEY;PROXY_MACHINE_AUTH_API_KEY" desc:"Machine auth API key used to validate internal requests necessary to access resources from other services." introductionVersion:"1.0.0" mask:"password"`
-	AutoprovisionAccounts         bool                `yaml:"auto_provision_accounts" env:"PROXY_AUTOPROVISION_ACCOUNTS" desc:"Set this to 'true' to automatically provision users that do not yet exist in the users service on-demand upon first sign-in. To use this a write-enabled libregraph user backend needs to be setup an running." introductionVersion:"1.0.0"`
-	AutoProvisionClaims           AutoProvisionClaims `yaml:"auto_provision_claims"`
-	EnableBasicAuth               bool                `yaml:"enable_basic_auth" env:"PROXY_ENABLE_BASIC_AUTH" desc:"Set this to true to enable 'basic authentication' (username/password)." introductionVersion:"1.0.0"`
-	InsecureBackends              bool                `yaml:"insecure_backends" env:"PROXY_INSECURE_BACKENDS" desc:"Disable TLS certificate validation for all HTTP backend connections." introductionVersion:"1.0.0"`
-	BackendHTTPSCACert            string              `yaml:"backend_https_cacert" env:"PROXY_HTTPS_CACERT" desc:"Path/File for the root CA certificate used to validate the server’s TLS certificate for https enabled backend services." introductionVersion:"1.0.0"`
-	AuthMiddleware                AuthMiddleware      `yaml:"auth_middleware"`
-	PoliciesMiddleware            PoliciesMiddleware  `yaml:"policies_middleware"`
-	CSPConfigFileLocation         []string            `yaml:"csp_config_file_location" env:"PROXY_CSP_CONFIG_FILE_LOCATION" desc:"A comma-separated list of CSP configuration files, which are merged into the default CSP in the given order. Each element can be a path or a glob pattern like '/web/apps/*/csp.yaml'. A pattern without matches is ignored, a path to a missing file is an error." introductionVersion:"1.0.0"`
-	CSPConfigFileOverrideLocation []string            `yaml:"csp_config_file_override_location" env:"PROXY_CSP_CONFIG_FILE_OVERRIDE_LOCATION" desc:"A comma-separated list of CSP configuration files, which replace the default CSP and are merged in the given order. Each element can be a path or a glob pattern like '/web/apps/*/csp.yaml'. A pattern without matches is ignored, a path to a missing file is an error. At least one file needs to exist. If set, PROXY_CSP_CONFIG_FILE_LOCATION is ignored." introductionVersion:"4.0.0"`
-	Events                        Events              `yaml:"events" mask:"struct"`
-	Audit                         Audit               `yaml:"audit"`
-	GuestLinkAuth                 GuestLinkAuth       `yaml:"guest_link_auth"`
+	RoleQuotas                    map[string]uint64    `yaml:"role_quotas"`
+	Policies                      []Policy             `yaml:"policies"`
+	AdditionalPolicies            []Policy             `yaml:"additional_policies"`
+	OIDC                          OIDC                 `yaml:"oidc" mask:"struct"`
+	ServiceAccount                ServiceAccount       `yaml:"service_account" mask:"struct"`
+	RoleAssignment                RoleAssignment       `yaml:"role_assignment"`
+	PolicySelector                *PolicySelector      `yaml:"policy_selector"`
+	PreSignedURL                  PreSignedURL         `yaml:"pre_signed_url" mask:"struct"`
+	TransferSecret                string               `yaml:"transfer_secret" env:"OC_TRANSFER_SECRET" desc:"The storage transfer secret." introductionVersion:"7.5.0" mask:"password"`
+	TransferTimeout               time.Duration        `yaml:"transfer_timeout" env:"PROXY_TRANSFER_TIMEOUT" desc:"The storage transfer timeout." introductionVersion:"7.5.0"`
+	AccountBackend                string               `yaml:"account_backend" env:"PROXY_ACCOUNT_BACKEND_TYPE" desc:"Account backend the PROXY service should use. Currently only 'cs3' is possible here." introductionVersion:"1.0.0"`
+	UserOIDCClaim                 string               `yaml:"user_oidc_claim" env:"PROXY_USER_OIDC_CLAIM" desc:"The name of an OpenID Connect claim that is used for resolving users with the account backend. The value of the claim must hold a per user unique, stable and non re-assignable identifier. The availability of claims depends on your Identity Provider. There are common claims available for most Identity providers like 'email' or 'preferred_username' but you can also add your own claim." introductionVersion:"1.0.0"`
+	UserCS3Claim                  string               `yaml:"user_cs3_claim" env:"PROXY_USER_CS3_CLAIM" desc:"The name of a CS3 user attribute (claim) that should be mapped to the 'user_oidc_claim'. Supported values are 'username', 'mail' and 'userid'." introductionVersion:"1.0.0"`
+	TenantOIDCClaim               string               `yaml:"tenant_oidc_claim" env:"PROXY_TENANT_OIDC_CLAIM" desc:"JMESPath expression to extract the tenant ID from the OIDC token claims. When set, the extracted value is verified against the tenant ID returned by the user backend, rejecting requests where they do not match. Only relevant when multi-tenancy is enabled." introductionVersion:"6.1.0"`
+	TenantIDMappingEnabled        bool                 `yaml:"tenant_id_mapping_enabled" env:"PROXY_TENANT_ID_MAPPING_ENABLED" desc:"When set to 'true', the proxy will resolve the internal tenant ID from the external tenant ID provided in the OIDC claims by calling the TenantAPI before verifying the tenant. Use this when the external tenant ID in the OIDC token differs from the internal tenant ID stored on the user. Requires 'tenant_oidc_claim' to be set. Only relevant when multi-tenancy is enabled." introductionVersion:"6.1.0"`
+	MachineAuthAPIKey             string               `yaml:"machine_auth_api_key" env:"OC_MACHINE_AUTH_API_KEY;PROXY_MACHINE_AUTH_API_KEY" desc:"Machine auth API key used to validate internal requests necessary to access resources from other services." introductionVersion:"1.0.0" mask:"password"`
+	AutoprovisionAccounts         bool                 `yaml:"auto_provision_accounts" env:"PROXY_AUTOPROVISION_ACCOUNTS" desc:"Set this to 'true' to automatically provision users that do not yet exist in the users service on-demand upon first sign-in. To use this a write-enabled libregraph user backend needs to be setup an running." introductionVersion:"1.0.0"`
+	AutoProvisionClaims           AutoProvisionClaims  `yaml:"auto_provision_claims"`
+	EnableBasicAuth               bool                 `yaml:"enable_basic_auth" env:"PROXY_ENABLE_BASIC_AUTH" desc:"Set this to true to enable 'basic authentication' (username/password)." introductionVersion:"1.0.0"`
+	InsecureBackends              bool                 `yaml:"insecure_backends" env:"PROXY_INSECURE_BACKENDS" desc:"Disable TLS certificate validation for all HTTP backend connections." introductionVersion:"1.0.0"`
+	BackendHTTPSCACert            string               `yaml:"backend_https_cacert" env:"PROXY_HTTPS_CACERT" desc:"Path/File for the root CA certificate used to validate the server’s TLS certificate for https enabled backend services." introductionVersion:"1.0.0"`
+	AuthMiddleware                AuthMiddleware       `yaml:"auth_middleware"`
+	PoliciesMiddleware            PoliciesMiddleware   `yaml:"policies_middleware"`
+	CSPConfigFileLocation         []string             `yaml:"csp_config_file_location" env:"PROXY_CSP_CONFIG_FILE_LOCATION" desc:"A comma-separated list of CSP configuration files, which are merged into the default CSP in the given order. Each element can be a path or a glob pattern like '/web/apps/*/csp.yaml'. A pattern without matches is ignored, a path to a missing file is an error." introductionVersion:"1.0.0"`
+	CSPConfigFileOverrideLocation []string             `yaml:"csp_config_file_override_location" env:"PROXY_CSP_CONFIG_FILE_OVERRIDE_LOCATION" desc:"A comma-separated list of CSP configuration files, which replace the default CSP and are merged in the given order. Each element can be a path or a glob pattern like '/web/apps/*/csp.yaml'. A pattern without matches is ignored, a path to a missing file is an error. At least one file needs to exist. If set, PROXY_CSP_CONFIG_FILE_LOCATION is ignored." introductionVersion:"4.0.0"`
+	Events                        Events               `yaml:"events" mask:"struct"`
+	Audit                         Audit                `yaml:"audit"`
+	GuestLinkAuth                 GuestLinkAuth        `yaml:"guest_link_auth"`
+	ClaimSpaceManagement          ClaimSpaceManagement `yaml:"claim_space_management"`
 
 	Context context.Context `json:"-" yaml:"-"`
 }
@@ -266,4 +267,12 @@ type Events struct {
 // GuestLinkAuth configures the guest-link cookie authentication flow.
 type GuestLinkAuth struct {
 	CookieName string `yaml:"cookie_name" env:"PROXY_GUEST_LINK_COOKIE_NAME" desc:"The name of the guest-session cookie. Defaults to __Host-opencloud-guest." introductionVersion:"9.0.0"`
+}
+
+// ClaimSpaceManagement holds the configuration for claim managed spaces
+type ClaimSpaceManagement struct {
+	Enabled bool     `yaml:"enabled" env:"OC_CLAIM_MANAGED_SPACES_ENABLED" desc:"Enables the management of project space memberships through an OIDC claim. When enabled, the claim is the only source of user memberships in project spaces: memberships that the claim doesn't name are removed, including manually added ones and the manager membership of the user who created a space. Group memberships aren't changed. The frontend service reads this setting too. See the documentation of the proxy service for details." introductionVersion:"%%NEXT%%"`
+	Claim   string   `yaml:"claim" env:"PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME" desc:"The name of the OIDC claim that holds the space assignments. Its value must be an array of strings or a single string. If the claim is missing, the user is removed from all project spaces." introductionVersion:"%%NEXT%%"`
+	Regexp  string   `yaml:"regexp" env:"PROXY_CLAIM_MANAGED_SPACES_REGEXP" desc:"A regular expression with exactly two capture groups that extracts the space ID and the role from each value of the claim. Values that don't match are ignored." introductionVersion:"%%NEXT%%"`
+	Mapping []string `yaml:"mapping" env:"PROXY_CLAIM_MANAGED_SPACES_MAPPING" desc:"Mapping of the role names in the claim to OpenCloud space roles, as a comma-separated list of 'claimrole:role' entries, for example 'read:spaceviewer,admin:manager'. If set, values with a role that isn't in the mapping are ignored. If not set, the claim must contain OpenCloud role names." introductionVersion:"%%NEXT%%"`
 }

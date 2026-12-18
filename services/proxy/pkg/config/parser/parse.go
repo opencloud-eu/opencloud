@@ -3,6 +3,7 @@ package parser
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
@@ -10,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
+	"github.com/opencloud-eu/reva/v3/pkg/conversions"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
 )
@@ -84,6 +86,38 @@ func Validate(cfg *config.Config) error {
 
 	if cfg.Commons.URLSigningSecret == "" {
 		return shared.MissingURLSigningSecret(cfg.Service.Name)
+	}
+
+	if cfg.ClaimSpaceManagement.Enabled {
+		if err := validateClaimSpaceManagement(cfg.ClaimSpaceManagement); err != nil {
+			return fmt.Errorf("invalid claim managed spaces configuration in service %s: %w", cfg.Service.Name, err)
+		}
+	}
+
+	return nil
+}
+
+func validateClaimSpaceManagement(cfg config.ClaimSpaceManagement) error {
+	if strings.TrimSpace(cfg.Claim) == "" {
+		return errors.New("PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME must not be empty")
+	}
+
+	re, err := regexp.Compile(cfg.Regexp)
+	if err != nil {
+		return fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_REGEXP does not compile: %w", err)
+	}
+	if re.NumSubexp() != 2 {
+		return fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_REGEXP must have exactly 2 capture groups (space id and role), it has %d", re.NumSubexp())
+	}
+
+	for _, m := range cfg.Mapping {
+		oidcRole, role, ok := strings.Cut(m, ":")
+		if !ok || oidcRole == "" || strings.Contains(role, ":") {
+			return fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_MAPPING entry '%s' must have the form 'oidcrole:role'", m)
+		}
+		if conversions.RoleFromName(role).Name == conversions.RoleUnknown {
+			return fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_MAPPING entry '%s' maps to the unknown role '%s'", m, role)
+		}
 	}
 
 	return nil
