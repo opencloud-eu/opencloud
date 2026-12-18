@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(ocm): report the locks of received shares [[#1126](https://github.com/opencloud-eu/reva/pull/1126)]
 - fix(mime): map flac to audio/flac [[#1216](https://github.com/opencloud-eu/reva/pull/1216)]
 - fix(mime): map the opus extension [[#1213](https://github.com/opencloud-eu/reva/pull/1213)]
 - fix(ocdav): take creation-with-upload metadata from the dataprovider [[#1196](https://github.com/opencloud-eu/reva/pull/1196)]
