@@ -13,6 +13,10 @@ AXLLENT_MAILPIT = "axllent/mailpit:v1.32.0"
 CHKO_DOCKER_PUSHRM = "chko/docker-pushrm:1"
 CODACY_COVERAGE_REPORTER = "codacy/codacy-coverage-reporter:14.1.3"
 COLLABORA_CODE = "collabora/code:24.04.5.1.1"
+
+# The tests of reva run with the race detector, which Go doesn't support with the musl
+# libc of the Alpine-based OC_CI_GOLANG.
+DOCKER_GOLANG = "docker.io/golang:1.26"
 OPEN_SEARCH = "opensearchproject/opensearch:2"
 
 # imagor for the thumbnail parity suite, keep equal to imagortest.Variants
@@ -574,6 +578,15 @@ MINIO_MC_ENV = {
     },
 }
 
+CODACY_ENV = {
+    "CODACY_API_TOKEN": {
+        "from_secret": "codacy_api_token",
+    },
+    "CODACY_ORGANIZATION_PROVIDER": "gh",
+    "CODACY_USERNAME": "opencloud-eu",
+    "CODACY_PROJECT_NAME": "opencloud",
+}
+
 def artifactsEnv(ctx):
     """artifactsEnv returns MINIO_MC_ENV with the bucket for pipeline info and playwright reports
 
@@ -668,6 +681,9 @@ def main(ctx):
         checkStarlark(ctx) + \
         build_release_helpers + \
         testOpencloudAndUploadResults(ctx) + \
+        lintReva(ctx) + \
+        revaTestPipelines(ctx) + \
+        codacyCoverage(ctx) + \
         testPipelines(ctx)
 
     pipelines = test_pipelines
@@ -678,7 +694,7 @@ def main(ctx):
     if settings["docs"]:
         pipelines += genDocsPr(ctx) + serverTestingDocs(ctx)
 
-    pipelines += notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx), optional = True))
+    pipelines += notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx) + revaTestPipelines(ctx), optional = True))
 
     pipelineSanityChecks(pipelines)
     return pipelines
@@ -808,6 +824,30 @@ def getGoBinForTesting(ctx):
         "workspace": workspace,
     }
     return [pipeline]
+
+def unitTestTrigger(ctx):
+    """unitTestTrigger returns the "when" of the pipelines that lint and unit test the Go code
+
+    The pipeline that sends the final coverage report depends on the test pipelines, and
+    Woodpecker drops a pipeline whose dependency was filtered out, so they all must run
+    under the same conditions.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the "when" list
+    """
+    return [
+        event["base"],
+        event["cron"],
+        {
+            "event": "pull_request",
+            "path": {
+                "exclude": skipIfUnchanged(ctx, "unit-tests"),
+            },
+        },
+    ]
 
 def checkGoBinCache():
     return [{
@@ -1018,22 +1058,13 @@ def testOpencloud(ctx):
                 "mv coverage.out unit.coverage.out",
             ],
         },
-    ] + codacyCoverageStep(ctx)
+    ] + codacyCoverageStep(ctx, "unit.coverage.out")
 
     pipeline = {
         "name": "test-lint-unit",
         "steps": steps,
         "services": openSearchService() + imagorServices(),
-        "when": [
-            event["base"],
-            event["cron"],
-            {
-                "event": "pull_request",
-                "path": {
-                    "exclude": skipIfUnchanged(ctx, "unit-tests"),
-                },
-            },
-        ],
+        "when": unitTestTrigger(ctx),
         "depends_on": getPipelineNames(getGoBinForTesting(ctx)),
         "workspace": workspace,
     }
@@ -1045,24 +1076,181 @@ def testOpencloud(ctx):
     ])
     return [pipeline]
 
-def codacyCoverageStep(ctx):
+def codacyCoverageStep(ctx, report):
     if not profile(ctx)["codacy"]:
         return []
     return [{
         "name": "codacy-coverage",
         "image": CODACY_COVERAGE_REPORTER,
-        "environment": {
-            "CODACY_API_TOKEN": {
-                "from_secret": "codacy_api_token",
-            },
-            "CODACY_ORGANIZATION_PROVIDER": "gh",
-            "CODACY_USERNAME": "opencloud-eu",
-            "CODACY_PROJECT_NAME": "opencloud",
-        },
+        "environment": CODACY_ENV,
         "commands": [
-            "/app/codacy-coverage-reporter report --force-coverage-parser go -r unit.coverage.out",
+            # partial: codacyCoverage sends the final report
+            "/app/codacy-coverage-reporter report --partial --force-coverage-parser go -r %s" % report,
         ],
     }]
+
+def codacyCoverage(ctx):
+    """codacyCoverage tells Codacy that it has the whole coverage of a commit
+
+    The unit tests of opencloud and the unit and integration tests of reva each send
+    their coverage as a partial report, and Codacy combines them when it gets the final
+    one. That is only sent when all of them passed: with a part missing, the coverage
+    would seem to have dropped.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline, or none without Codacy
+    """
+    if not profile(ctx)["codacy"]:
+        return []
+    pipeline = {
+        "name": "codacy-coverage",
+        "steps": evaluateWorkflowStep(ctx) + [
+            {
+                "name": "codacy-coverage-final",
+                "image": CODACY_COVERAGE_REPORTER,
+                "environment": CODACY_ENV,
+                "commands": [
+                    "/app/codacy-coverage-reporter final",
+                ],
+            },
+        ],
+        "depends_on": getPipelineNames(testOpencloud(ctx) + testRevaUnit(ctx) + testRevaIntegration(ctx)),
+        "when": unitTestTrigger(ctx),
+    }
+    prefixStepCommands(pipeline, [
+        ". ./.woodpecker.env",
+        '[ "$SKIP_WORKFLOW" = "true" ] && exit 0',
+    ])
+    return [pipeline]
+
+# The tests of reva run as a regular user, as OpenCloud runs in production (uid 1000 in
+# its container image): root bypasses file permissions, so tests that depend on them can
+# pass as root and fail for everyone else, and some tests skip themselves as root.
+REVA_TESTER_COMMANDS = [
+    "useradd --create-home --uid 1000 tester",
+    "chown -R tester:tester /go",
+]
+REVA_AS_TESTER = "setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester"
+
+# mocks and generated code are not part of the coverage
+REVA_COVERAGE_FILTER = "grep -v -E '/mocks/|/cs3mocks/|\\.pb\\.go:'"
+
+def revaPipeline(ctx, name, steps, depends_on = []):
+    """revaPipeline returns a pipeline that lints or tests reva
+
+    Like the other test pipelines, it does nothing when it passed in an earlier run of
+    the same commit.
+
+    Args:
+      ctx: woodpecker context
+      name: name of the pipeline
+      steps: steps of the pipeline
+      depends_on: pipelines that must have finished before
+
+    Returns:
+      the pipeline
+    """
+    pipeline = {
+        "name": name,
+        "steps": evaluateWorkflowStep(ctx) + steps,
+        "depends_on": getPipelineNames(depends_on),
+        "when": unitTestTrigger(ctx),
+        "workspace": workspace,
+    }
+    prefixStepCommands(pipeline, [
+        ". ./.woodpecker.env",
+        '[ "$SKIP_WORKFLOW" = "true" ] && exit 0',
+    ])
+    return [pipeline]
+
+def lintReva(ctx):
+    steps = restoreGoBinCache() + [
+        {
+            "name": "generate",
+            "image": OC_CI_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                "make -C reva go-generate",
+                # the mocks in the repository are the generated ones
+                "git diff --exit-code -- reva",
+            ],
+        },
+        {
+            "name": "golangci-lint",
+            "image": OC_CI_GOLANG,
+            "environment": dict(
+                CI_HTTP_PROXY_ENV,
+                # The 450s default of `make lint` is too short on busy agents.
+                GOLANGCI_LINT_TIMEOUT = "15m",
+            ),
+            "commands": [
+                "make -C reva lint",
+            ],
+        },
+    ]
+    return revaPipeline(ctx, "lint-reva", steps, getGoBinForTesting(ctx))
+
+def revaTestPipelines(ctx):
+    return testRevaUnit(ctx) + testRevaIntegration(ctx) + testRevaBenchmark(ctx)
+
+def testRevaUnit(ctx):
+    steps = [
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                # for the posix storage driver
+                "apt-get update -qq && apt-get install -y inotify-tools",
+            ] + REVA_TESTER_COMMANDS + [
+                "%s make -C reva test" % REVA_AS_TESTER,
+                "%s reva/coverage.out > reva-unit.coverage.out" % REVA_COVERAGE_FILTER,
+            ],
+        },
+    ] + codacyCoverageStep(ctx, "reva-unit.coverage.out")
+    return revaPipeline(ctx, "test-reva-unit", steps)
+
+def testRevaIntegration(ctx):
+    steps = [
+        {
+            "name": "build-revad",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                # a coverage build, revad writes what the tests cover into GOCOVERDIR when it stops
+                "cd reva && go build -cover -coverpkg=github.com/opencloud-eu/opencloud/reva/... -o ./cmd/revad/revad ./cmd/revad",
+            ],
+        },
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                "export GOCOVERDIR=$CI_WORKSPACE/covdata && mkdir -p $GOCOVERDIR",
+            ] + REVA_TESTER_COMMANDS + [
+                "cd reva/tests/integration && %s go test -race ./... -timeout 15m" % REVA_AS_TESTER,
+                "cd $CI_WORKSPACE && go tool covdata textfmt -i=covdata -o integration.coverage.out",
+                "%s integration.coverage.out > reva-integration.coverage.out" % REVA_COVERAGE_FILTER,
+            ],
+        },
+    ] + codacyCoverageStep(ctx, "reva-integration.coverage.out")
+    return revaPipeline(ctx, "test-reva-integration", steps)
+
+def testRevaBenchmark(ctx):
+    steps = [
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": REVA_TESTER_COMMANDS + [
+                "%s make -C reva test-benchmark" % REVA_AS_TESTER,
+            ],
+        },
+    ]
+    return revaPipeline(ctx, "test-reva-benchmark", steps)
 
 def scanOpencloud(ctx):
     steps = restoreGoBinCache() + makeGoGenerate("") + [
