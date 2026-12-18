@@ -61,8 +61,8 @@ func NewWatcher(tree *Tree, o *options.Options, log *zerolog.Logger) (*InotifyWa
 }
 
 // Watch watches path recursively with inotifywait and scans every change, until ctx is done. Then it ends inotifywait
-// and returns.
-func (iw *InotifyWatcher) Watch(ctx context.Context, path string) {
+// and returns. It calls watching once inotifywait has set up its watches.
+func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func()) {
 	if iw.options.InotifyStatsFrequency > 0 {
 		go func() {
 			ticker := time.NewTicker(iw.options.InotifyStatsFrequency)
@@ -85,8 +85,9 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string) {
 		iw.log.Error().Err(err).Str("path", path).Msg("could not build the inotifywait command")
 		return
 	}
-	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached
-	stderr := &stderrTail{}
+	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached, and when it has set
+	// up its watches
+	stderr := &stderrTail{established: watching}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -129,11 +130,18 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string) {
 // stderrTailLines is the number of lines stderrTail keeps.
 const stderrTailLines = 5
 
+// watchesEstablished is the line inotifywait writes to stderr once it has set up all its watches, right before it
+// reports the first event. It has done so since at least inotify-tools 3.14 (2010), and the Rust rewrite of 2026 still
+// does. It doesn't with -q, or with --syslog, where the line goes to syslog instead.
+const watchesEstablished = "Watches established."
+
 // stderrTail keeps the last lines written to it, see stderrTailLines.
 type stderrTail struct {
 	mu      sync.Mutex
 	lines   []string
 	partial []byte
+	// established is called when inotifywait writes watchesEstablished, if it is not nil
+	established func()
 }
 
 // Write adds the complete lines of p, and keeps the rest until it is completed by the next Write.
@@ -161,6 +169,9 @@ func (s *stderrTail) add(line string) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return
+	}
+	if line == watchesEstablished && s.established != nil {
+		s.established()
 	}
 	s.lines = append(s.lines, line)
 	if len(s.lines) > stderrTailLines {

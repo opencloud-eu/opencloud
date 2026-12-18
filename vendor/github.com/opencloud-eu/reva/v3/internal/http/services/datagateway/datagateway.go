@@ -167,7 +167,7 @@ func (s *svc) doRequest(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.verify(ctx, r)
 	if err != nil {
 		err = errors.Wrap(err, "datagateway: error validating transfer token")
-		log.Err(err).Str("token", r.Header.Get(TokenTransportHeader)).Msg("invalid transfer token")
+		log.Err(err).Msg("invalid transfer token")
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

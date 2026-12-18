@@ -211,10 +211,3 @@ func Authenticate(share *link.PublicShare, pw string, auth *link.PublicShareAuth
 func IsCreatedByUser(share *link.PublicShare, user *user.User) bool {
 	return utils.UserEqual(user.Id, share.Owner) || utils.UserEqual(user.Id, share.Creator)
 }
-
-// IsWriteable checks if the grant for a publicshare allows writes or uploads.
-func IsWriteable(perm *link.PublicSharePermissions) bool {
-	p := perm.GetPermissions()
-	return p != nil && (p.CreateContainer || p.Delete || p.InitiateFileUpload ||
-		p.Move || p.AddGrant || p.PurgeRecycle || p.RestoreFileVersion || p.RestoreRecycleItem)
-}

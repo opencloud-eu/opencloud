@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
@@ -46,11 +47,11 @@ func (s *svc) handlePathHead(w http.ResponseWriter, r *http.Request, ns string) 
 
 	fn := path.Join(ns, r.URL.Path)
 
-	sublog := appctx.GetLogger(ctx).With().Str("path", fn).Logger()
+	sublog := appctx.GetLogger(ctx).With().Str("path", logsafe.Path(fn)).Logger()
 
 	space, status, err := spacelookup.LookUpStorageSpaceForPath(ctx, s.gatewaySelector, fn)
 	if err != nil {
-		sublog.Error().Err(err).Str("path", fn).Msg("failed to look up storage space")
+		sublog.Error().Err(err).Str("path", logsafe.Path(fn)).Msg("failed to look up storage space")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}

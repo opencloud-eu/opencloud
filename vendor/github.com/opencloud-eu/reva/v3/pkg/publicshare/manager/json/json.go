@@ -520,7 +520,7 @@ func (m *manager) collectShares(ctx context.Context, u *user.User, filters []*li
 		if publicshare.IsExpired(&local.PublicShare) {
 			if err := m.revokeExpiredPublicShare(ctx, &local.PublicShare); err != nil {
 				log.Error().Err(err).
-					Str("share_token", local.Token).
+					Str("share_id", local.PublicShare.GetId().GetOpaqueId()).
 					Msg("failed to revoke expired public share")
 			}
 			continue
@@ -533,7 +533,6 @@ func (m *manager) collectShares(ctx context.Context, u *user.User, filters []*li
 		if local.ResourceId == nil {
 			log.Warn().
 				Str("share_id", local.PublicShare.GetId().GetOpaqueId()).
-				Str("share_token", local.Token).
 				Msg("ListPublicShares: skipping share with nil resource_id")
 			continue
 		}
@@ -665,8 +664,13 @@ func (m *manager) statBudgetContext(ctx context.Context) (context.Context, conte
 	}
 
 	budget := time.Until(deadline) - margin
-	if budget < 0 {
-		budget = 0
+	if budget <= 0 {
+		// Cancel explicitly: when the caller's deadline has already passed but its
+		// timer hasn't fired yet, context.WithTimeout would return a context that
+		// only gets cancelled with the caller's, so a Stat could still start.
+		budgetCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		return budgetCtx, cancel
 	}
 	return context.WithTimeout(ctx, budget)
 }
@@ -828,7 +832,7 @@ func (m *manager) getByToken(ctx context.Context, token string) (*link.PublicSha
 		}
 	}
 
-	return nil, "", fmt.Errorf("share with token: `%v` not found", token)
+	return nil, "", errors.New("share with the given token not found")
 }
 
 // GetPublicShareByToken gets a public share by its opaque token.
@@ -877,7 +881,7 @@ func (m *manager) GetPublicShareByToken(ctx context.Context, token string, auth 
 		}
 	}
 
-	return nil, errtypes.NotFound(fmt.Sprintf("share with token: `%v` not found", token))
+	return nil, errtypes.NotFound("share with the given token not found")
 }
 
 type publicShare struct {

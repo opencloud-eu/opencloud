@@ -108,7 +108,7 @@ func buildTokenInfo(owner *user.User, tkn string, token string, passProtected bo
 
 	sRes, err := getPublicShare(ctx, c, tkn)
 	if err != nil || sRes.Status.Code != rpc.Code_CODE_OK {
-		return t, fmt.Errorf("can't stat resource. %+v %s", sRes, err)
+		return t, fmt.Errorf("can't stat resource. %+v %s", sRes.GetStatus(), err)
 	}
 
 	t.ID = storagespace.FormatResourceID(sRes.Share.GetResourceId())

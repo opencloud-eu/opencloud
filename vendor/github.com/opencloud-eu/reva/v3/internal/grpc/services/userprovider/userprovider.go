@@ -21,7 +21,6 @@ package userprovider
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -34,7 +33,6 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/plugin"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
 	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
@@ -84,29 +82,11 @@ func parseConfig(m map[string]interface{}) (*config, error) {
 	return c, nil
 }
 
-func getDriver(c *config, logger *zerolog.Logger) (user.Manager, *plugin.RevaPlugin, error) {
-	p, err := plugin.Load("userprovider", c.Driver)
-	if err == nil {
-		manager, ok := p.Plugin.(user.Manager)
-		if !ok {
-			return nil, nil, fmt.Errorf("could not assert the loaded plugin")
-		}
-		pluginConfig := filepath.Base(c.Driver)
-		err = manager.Configure(c.Drivers[pluginConfig])
-		if err != nil {
-			return nil, nil, err
-		}
-		return manager, p, nil
-	} else if _, ok := err.(errtypes.NotFound); ok {
-		// plugin not found, fetch the driver from the in-memory registry
-		if f, ok := userRegistry.NewFuncs[c.Driver]; ok {
-			mgr, err := f(c.Drivers[c.Driver], logger)
-			return mgr, nil, err
-		}
-	} else {
-		return nil, nil, err
+func getDriver(c *config, logger *zerolog.Logger) (user.Manager, error) {
+	if f, ok := userRegistry.NewFuncs[c.Driver]; ok {
+		return f(c.Drivers[c.Driver], logger)
 	}
-	return nil, nil, errtypes.NotFound(fmt.Sprintf("driver %s not found for user manager", c.Driver))
+	return nil, errtypes.NotFound(fmt.Sprintf("driver %s not found for user manager", c.Driver))
 }
 
 func getTenantManager(c *config, logger *zerolog.Logger) (tenant.Manager, error) {
@@ -123,7 +103,7 @@ func New(m map[string]interface{}, ss *grpc.Server, logger *zerolog.Logger) (rgr
 	if err != nil {
 		return nil, err
 	}
-	userManager, plug, err := getDriver(c, logger)
+	userManager, err := getDriver(c, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -132,28 +112,23 @@ func New(m map[string]interface{}, ss *grpc.Server, logger *zerolog.Logger) (rgr
 		return nil, err
 	}
 
-	return NewWithManagers(userManager, tenantManager, plug), nil
+	return NewWithManagers(userManager, tenantManager), nil
 }
 
 // NewWithManagers returns a new UserProviderService with the given managers.
-func NewWithManagers(um user.Manager, tm tenant.Manager, plug *plugin.RevaPlugin) rgrpc.Service {
+func NewWithManagers(um user.Manager, tm tenant.Manager) rgrpc.Service {
 	return &service{
 		usermgr:   um,
 		tenantmgr: tm,
-		plugin:    plug,
 	}
 }
 
 type service struct {
 	usermgr   user.Manager
 	tenantmgr tenant.Manager
-	plugin    *plugin.RevaPlugin
 }
 
 func (s *service) Close() error {
-	if s.plugin != nil {
-		s.plugin.Kill()
-	}
 	return nil
 }
 

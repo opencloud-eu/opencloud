@@ -39,6 +39,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
 	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
@@ -181,7 +182,7 @@ func (s *svc) Handler() http.Handler {
 
 		var head string
 		head, r.URL.Path = router.ShiftPath(r.URL.Path)
-		log.Debug().Str("method", r.Method).Str("head", head).Str("tail", r.URL.Path).Msg("http routing")
+		log.Debug().Str("method", r.Method).Str("head", head).Str("uri", logsafe.URL(r.RequestURI)).Msg("http routing")
 		switch head {
 		case "status.php", "status":
 			s.doStatus(w, r)
