@@ -2581,6 +2581,37 @@ class GraphContext implements Context {
 	}
 
 	/**
+	 * The values "true" and "false" are sent as booleans, everything else as a string.
+	 *
+	 * @param string $user
+	 * @param TableNode $table
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user tries to change the following attributes of their own account using the Graph API:')]
+	public function userTriesToChangeAttributesOfOwnAccountUsingGraphApi(string $user, TableNode $table): void {
+		$attributes = [];
+		foreach ($table->getRowsHash() as $name => $value) {
+			$attributes[$name] = match ($value) {
+				'true' => true,
+				'false' => false,
+				default => $value,
+			};
+		}
+		$credentials = $this->getAdminOrUserCredentials($user);
+		$this->featureContext->setResponse(
+			GraphHelper::editOwnUser(
+				$this->featureContext->getBaseUrl(),
+				$this->featureContext->getStepLineRef(),
+				$credentials['username'],
+				$credentials['password'],
+				$attributes
+			)
+		);
+	}
+
+	/**
 	 *
 	 * @param string $user
 	 * @param string $language

@@ -1673,6 +1673,37 @@ class GraphHelper {
 	}
 
 	/**
+	 * updates attributes of the user that sends the request (PATCH /me)
+	 *
+	 * @param string $baseUrl
+	 * @param string $xRequestId
+	 * @param string $user
+	 * @param string $password
+	 * @param array $attributes
+	 *
+	 * @return ResponseInterface
+	 * @throws GuzzleException
+	 */
+	public static function editOwnUser(
+		string $baseUrl,
+		string $xRequestId,
+		string $user,
+		string $password,
+		array $attributes
+	): ResponseInterface {
+		$fullUrl = self::getFullUrl($baseUrl, 'me');
+		return HttpRequestHelper::sendRequest(
+			$fullUrl,
+			$xRequestId,
+			'PATCH',
+			$user,
+			$password,
+			self::getRequestHeaders(),
+			\json_encode($attributes)
+		);
+	}
+
+	/**
 	 * @param string $baseUrl
 	 * @param string $xRequestId
 	 * @param string $user
