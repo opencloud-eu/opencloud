@@ -56,7 +56,7 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		err      error
 	)
 	st := movetx.StageFromContext(ctx)
-	if t.moves.Holds(oldNode.ID, newNode.ID) {
+	if t.moves.HoldsBesides(st, oldNode.ID, newNode.ID) {
 		st.Discard(ctx)
 		return nil, errtypes.Unavailable("the node is changed by a move that is not finished yet")
 	}
@@ -88,26 +88,29 @@ func (t *Tree) StageMove(ctx context.Context, oldNode, newNode *node.Node) (*mov
 	if _, ok := t.blobstore.(node.SpaceBlobstore); !ok {
 		return nil, nil
 	}
+	if t.moves.Holds(oldNode.ID) {
+		return nil, errtypes.Unavailable("the node is changed by a move that is not finished yet")
+	}
 	nodes, err := t.collectMovedNodes(ctx, oldNode.SpaceID, oldNode.ID)
 	if err != nil {
 		t.log.Debug().Err(err).Str("node", oldNode.ID).Msg("could not stage a move, copying the blobs while the spaces are locked")
 		return nil, nil
 	}
-	ops := t.copyBlobOps(nodes, oldNode.SpaceID, newNode.SpaceID)
+	ops := t.copyBlobOps(nodes, oldNode.SpaceID, newNode.SpaceID, oldNode.ID)
 	if len(ops) == 0 {
 		return nil, nil
 	}
 	return t.moves.Stage(ctx, ops)
 }
 
-func (t *Tree) copyBlobOps(nodes []movedNode, src, dst string) []movetx.Op {
+func (t *Tree) copyBlobOps(nodes []movedNode, src, dst, moved string) []movetx.Op {
 	seen := map[string]bool{}
 	var ops []movetx.Op
 	for _, mn := range nodes {
 		for _, b := range mn.blobs {
 			if !seen[b] {
 				seen[b] = true
-				ops = append(ops, movetx.Op{Kind: opCopyBlob, Space: src, To: dst, Blob: b})
+				ops = append(ops, movetx.Op{Kind: opCopyBlob, Space: src, To: dst, Node: moved, Blob: b})
 			}
 		}
 	}
@@ -263,7 +266,7 @@ func (t *Tree) planMoveAcrossSpaces(ctx context.Context, oldNode, newNode *node.
 		for _, b := range mn.blobs {
 			if !blobs[b] {
 				blobs[b] = true
-				op := movetx.Op{Kind: opCopyBlob, Space: src, To: dst, Blob: b}
+				op := movetx.Op{Kind: opCopyBlob, Space: src, To: dst, Node: oldNode.ID, Blob: b}
 				if st != nil && st.Has(op) {
 					j.Staged = append(j.Staged, op)
 				} else {

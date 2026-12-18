@@ -578,6 +578,33 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				s.env.Restart()
 				expectUnchanged(after, s.snapshot())
 			})
+
+			It("loses nothing when it is retried while it copies the blobs", func() {
+				s = setup()
+				src, srcPath, dst, dstPath := s.prepare(treeFixture, projectToProject)
+				before := s.snapshot()
+				staged := false
+				var retried error
+				s.env.SetMoveHook(func(_ int, step string) error {
+					if !staged && strings.HasPrefix(step, "stage: ") {
+						staged = true
+						retried = s.move(src, srcPath, dst, dstPath)
+					}
+					return nil
+				})
+				DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+				first := s.move(src, srcPath, dst, dstPath)
+				if !staged {
+					Skip("the storage copies nothing before it locks the spaces")
+				}
+				Expect(first == nil && retried == nil).To(BeFalse(), "both moves succeeded")
+				Expect(first == nil || retried == nil).To(BeTrue(), "no move succeeded")
+				expectMoved(before, s.snapshot(), src.GetSpaceId(), srcPath, dst.GetSpaceId(), dstPath)
+				Expect(s.env.PendingMoves()).To(BeEmpty())
+				after := s.snapshot()
+				s.env.Restart()
+				expectUnchanged(after, s.snapshot())
+			})
 		})
 
 		Context("when a move into another space commits", func() {

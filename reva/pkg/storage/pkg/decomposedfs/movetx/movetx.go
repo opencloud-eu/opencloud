@@ -512,8 +512,15 @@ func (e *Engine) Pending() []string {
 // PendingNodes returns the ids of the nodes that the moves that were not completed or undone
 // change.
 func (e *Engine) PendingNodes() map[string]bool {
+	return e.nodesOfPending("")
+}
+
+func (e *Engine) nodesOfPending(skip string) map[string]bool {
 	nodes := map[string]bool{}
 	for _, id := range e.Pending() {
+		if id == skip {
+			continue
+		}
 		j, err := e.read(id)
 		if err != nil {
 			continue
@@ -534,6 +541,20 @@ const pendingCacheAge = time.Second
 // Holds tells whether a move that was not completed or undone yet changes one of the nodes.
 func (e *Engine) Holds(nodeIDs ...string) bool {
 	pending := e.cachedPendingNodes()
+	for _, id := range nodeIDs {
+		if pending[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// HoldsBesides is Holds without the move that continues st.
+func (e *Engine) HoldsBesides(st *Stage, nodeIDs ...string) bool {
+	if st == nil {
+		return e.Holds(nodeIDs...)
+	}
+	pending := e.nodesOfPending(st.ID())
 	for _, id := range nodeIDs {
 		if pending[id] {
 			return true

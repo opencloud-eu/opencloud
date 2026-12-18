@@ -29,6 +29,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/pkg/errors"
@@ -147,6 +148,13 @@ func (bs *Blobstore) CopyToSpace(n *node.Node, spaceID string) error {
 	ctx := context.Background()
 	src := minio.CopySrcOptions{Bucket: bs.bucket, Object: bs.Path(n)}
 	dstOpts := minio.CopyDestOptions{Bucket: bs.bucket, Object: dst}
+	_, err := bs.client.StatObject(ctx, bs.bucket, dst, minio.StatObjectOptions{})
+	switch {
+	case err == nil:
+		return errtypes.AlreadyExists(dst)
+	case minio.ToErrorResponse(err).Code != minio.NoSuchKey:
+		return errors.Wrapf(err, "could not stat object '%s' in bucket '%s'", dst, bs.bucket)
+	}
 	info, err := bs.client.StatObject(ctx, bs.bucket, bs.Path(n), minio.StatObjectOptions{})
 	if err == nil {
 		if info.Size > maxSingleCopySize {

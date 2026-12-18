@@ -100,7 +100,8 @@ type Blobstore interface {
 }
 
 // SpaceBlobstore is a Blobstore that keeps the blobs of each space apart and can copy a blob
-// into another space, for moves across spaces. The copy must not change the original.
+// into another space, for moves across spaces. The copy must not change the original, nor a
+// blob the other space has already: then it returns errtypes.AlreadyExists.
 type SpaceBlobstore interface {
 	CopyToSpace(n *Node, spaceID string) error
 }
