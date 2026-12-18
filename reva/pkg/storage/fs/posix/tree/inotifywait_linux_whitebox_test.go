@@ -492,6 +492,18 @@ var _ = Describe("InotifyWatcher.logStderrLine", func() {
 		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before + 1))
 	})
 
+	It("warns about and counts a line without the error it expects, as a whole", func() {
+		before := testutil.ToFloat64(inotifyWatchFailures)
+
+		iw.logStderrLine("Couldn't watch new directory /root/a/")
+
+		Expect(entries()).To(ConsistOf(SatisfyAll(
+			HaveKeyWithValue("level", "warn"),
+			HaveKeyWithValue("line", "Couldn't watch new directory /root/a/"),
+		)))
+		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before + 1))
+	})
+
 	It("neither warns about nor counts a new directory that is gone already", func() {
 		before := testutil.ToFloat64(inotifyWatchFailures)
 
