@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"reflect"
 	"sync/atomic"
 	"time"
@@ -663,10 +664,11 @@ func cs3ReceivedOCMSharesToDriveItems(ctx context.Context,
 			var err error // redeclare
 
 			// for OCM shares the opaqueID is the '/' for shared directories and '/filename' for
-			// file shares
+			// file shares. The name comes from the remote instance, the received storage cleans
+			// the paths it builds its ids from, so we have to clean it the same way.
 			resOpaqueID := "/"
 			if receivedShares[0].GetResourceType() == storageprovider.ResourceType_RESOURCE_TYPE_FILE {
-				resOpaqueID += receivedShares[0].GetName()
+				resOpaqueID = path.Join(resOpaqueID, receivedShares[0].GetName())
 			}
 
 			shareStat, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{
