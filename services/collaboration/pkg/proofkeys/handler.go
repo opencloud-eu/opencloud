@@ -30,9 +30,10 @@ type Verifier interface {
 
 type VerifyHandler struct {
 	discoveryURL string
-	insecure     bool
 	cachedKeys   *PubKeys
 	cachedDur    time.Duration
+	// httpClient is reused for every key fetch, so its transport keeps one connection
+	httpClient *http.Client
 }
 
 // NewVerifyHandler will return a new Verifier with the provided parameters
@@ -50,8 +51,15 @@ type VerifyHandler struct {
 func NewVerifyHandler(discoveryURL string, insecure bool, cachedDur time.Duration) Verifier {
 	return &VerifyHandler{
 		discoveryURL: discoveryURL,
-		insecure:     insecure,
 		cachedDur:    cachedDur,
+		httpClient: &http.Client{
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{
+					MinVersion:         tls.VersionTLS12,
+					InsecureSkipVerify: insecure,
+				},
+			},
+		},
 	}
 }
 
@@ -198,16 +206,7 @@ func (vh *VerifyHandler) generateProof(accessToken, url, timestamp string) []byt
 func (vh *VerifyHandler) fetchPublicKeys(logger *zerolog.Logger) (*PubKeys, error) {
 	logger.Debug().Str("WopiAppUrl", vh.discoveryURL).Msg("WopiDiscovery: requesting new public keys")
 
-	httpClient := http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion:         tls.VersionTLS12,
-				InsecureSkipVerify: vh.insecure,
-			},
-		},
-	}
-
-	httpResp, err := httpClient.Get(vh.discoveryURL)
+	httpResp, err := vh.httpClient.Get(vh.discoveryURL)
 	if err != nil {
 		logger.Error().
 			Err(err).
