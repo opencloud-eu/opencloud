@@ -21,7 +21,7 @@ package capabilities
 import (
 	"strings"
 
-	"github.com/opencloud-eu/reva/v3/pkg/owncloud/ocs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/owncloud/ocs"
 )
 
 type chunkProtocol string

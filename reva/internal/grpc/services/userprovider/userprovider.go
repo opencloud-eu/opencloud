@@ -30,16 +30,16 @@ import (
 
 	tenantpb "github.com/cs3org/go-cs3apis/cs3/identity/tenant/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
-	"github.com/opencloud-eu/reva/v3/pkg/tenant"
-	tenantRegistry "github.com/opencloud-eu/reva/v3/pkg/tenant/manager/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/user"
-	userRegistry "github.com/opencloud-eu/reva/v3/pkg/user/manager/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/sharedconf"
+	"github.com/opencloud-eu/opencloud/reva/pkg/tenant"
+	tenantRegistry "github.com/opencloud-eu/opencloud/reva/pkg/tenant/manager/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/user"
+	userRegistry "github.com/opencloud-eu/opencloud/reva/pkg/user/manager/registry"
 )
 
 func init() {

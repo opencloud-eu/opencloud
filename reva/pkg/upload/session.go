@@ -25,13 +25,13 @@ import (
 	"github.com/pkg/errors"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/disk"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/disk"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 const defaultFilePerm = os.FileMode(0664)

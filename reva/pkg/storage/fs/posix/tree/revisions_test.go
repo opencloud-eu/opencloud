@@ -16,12 +16,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/revisioncleanup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

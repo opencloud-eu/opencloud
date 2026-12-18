@@ -21,7 +21,7 @@ package token
 import (
 	"context"
 
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )

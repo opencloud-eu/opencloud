@@ -29,12 +29,12 @@ import (
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/sharedconf"
 
 	"github.com/pkg/errors"
 	"google.golang.org/grpc/metadata"

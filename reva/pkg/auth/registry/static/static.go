@@ -23,10 +23,10 @@ import (
 
 	registrypb "github.com/cs3org/go-cs3apis/cs3/auth/registry/v1beta1"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
-	"github.com/opencloud-eu/reva/v3/pkg/auth/registry/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/registry/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/sharedconf"
 )
 
 func init() {

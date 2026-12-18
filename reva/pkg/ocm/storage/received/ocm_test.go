@@ -16,11 +16,11 @@ import (
 	mreg "go-micro.dev/v4/registry"
 	"google.golang.org/grpc"
 
-	ocm "github.com/opencloud-eu/reva/v3/pkg/ocm/storage/received"
-	"github.com/opencloud-eu/reva/v3/pkg/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	ocm "github.com/opencloud-eu/opencloud/reva/pkg/ocm/storage/received"
+	"github.com/opencloud-eu/opencloud/reva/pkg/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
 func TestListStorageSpacesFollowsGatewayToNewAddress(t *testing.T) {

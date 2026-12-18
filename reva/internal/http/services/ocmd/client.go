@@ -29,9 +29,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/wellknown"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/wellknown"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/pkg/errors"
 )
 

@@ -14,9 +14,9 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	eventsapi "go-micro.dev/v4/events"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 )
 
 // fakeFS is a storage.FS test double recording the driver calls in order.

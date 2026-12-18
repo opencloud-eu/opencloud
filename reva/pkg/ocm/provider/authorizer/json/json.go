@@ -31,11 +31,11 @@ import (
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	"github.com/pkg/errors"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/provider"
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/provider/authorizer/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/provider"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/provider/authorizer/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils/cfg"
 )
 
 func init() {

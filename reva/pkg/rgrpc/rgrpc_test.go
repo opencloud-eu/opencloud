@@ -11,7 +11,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
@@ -19,7 +19,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
-	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/token/manager/jwt"
 )
 
 // testService counts how often it is closed.

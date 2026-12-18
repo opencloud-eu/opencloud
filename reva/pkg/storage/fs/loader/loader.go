@@ -20,9 +20,9 @@ package loader
 
 import (
 	// Load core storage filesystem backends.
-	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/storage/received"
-	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed"
-	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3"
-	_ "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/ocm/storage/received"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix"
 	// Add your own here
 )

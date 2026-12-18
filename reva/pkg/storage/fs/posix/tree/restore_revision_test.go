@@ -17,12 +17,12 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/pkg/xattr"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore"
-	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
+	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/usermapper"
 )
 
 var _ = Describe("Restoring revisions", func() {

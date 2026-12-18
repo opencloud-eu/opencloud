@@ -29,7 +29,7 @@ import (
 var tracer trace.Tracer
 
 func init() {
-	tracer = otel.Tracer("github.com/opencloud-eu/reva/v3/pkg/storage/utils/decomposedfs/metadata")
+	tracer = otel.Tracer("github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/decomposedfs/metadata")
 }
 
 type UnlockFunc func() error

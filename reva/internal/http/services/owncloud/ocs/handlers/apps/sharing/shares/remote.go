@@ -33,10 +33,10 @@ import (
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/go-chi/chi/v5"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/response"
-	"github.com/opencloud-eu/reva/v3/pkg/conversions"
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/response"
+	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/pkg/errors"
 )
 

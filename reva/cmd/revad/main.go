@@ -27,9 +27,9 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/opencloud-eu/reva/v3/cmd/revad/internal/config"
-	"github.com/opencloud-eu/reva/v3/cmd/revad/internal/grace"
-	"github.com/opencloud-eu/reva/v3/cmd/revad/runtime"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/internal/config"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/internal/grace"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
 
 	"github.com/google/uuid"
 )

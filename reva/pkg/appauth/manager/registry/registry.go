@@ -18,7 +18,7 @@
 
 package registry
 
-import "github.com/opencloud-eu/reva/v3/pkg/appauth"
+import "github.com/opencloud-eu/opencloud/reva/pkg/appauth"
 
 // NewFunc is the function that application auth implementations
 // should register at init time.

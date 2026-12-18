@@ -21,7 +21,7 @@ package cfg_test
 import (
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/utils/cfg"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils/cfg"
 	"github.com/stretchr/testify/assert"
 )
 

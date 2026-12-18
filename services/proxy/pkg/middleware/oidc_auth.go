@@ -18,9 +18,9 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
 )
 
 const (

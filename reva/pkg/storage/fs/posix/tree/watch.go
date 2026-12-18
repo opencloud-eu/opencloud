@@ -3,7 +3,7 @@ package tree
 import (
 	"context"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 )
 
 var ErrUnsupportedWatcher = errtypes.NotSupported("watching the filesystem is not supported on this platform")

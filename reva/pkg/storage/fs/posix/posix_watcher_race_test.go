@@ -17,10 +17,10 @@ import (
 	"github.com/pkg/xattr"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	posixblobstore "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore"
-	posixhelpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	posixblobstore "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
+	posixhelpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 )
 
 func TestTooManyRequests(t *testing.T) {

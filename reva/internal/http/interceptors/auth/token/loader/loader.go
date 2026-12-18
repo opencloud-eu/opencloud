@@ -20,7 +20,7 @@ package loader
 
 import (
 	// Load core token strategies.
-	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/token/strategy/bearer"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/token/strategy/header"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/token/strategy/bearer"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/token/strategy/header"
 	// Add your own here.
 )

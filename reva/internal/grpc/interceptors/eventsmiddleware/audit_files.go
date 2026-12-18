@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 // fileEvent audits the calls on files and folders, the trash bin and versions.

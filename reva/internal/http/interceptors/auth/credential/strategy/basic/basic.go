@@ -22,8 +22,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/credential/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/credential/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 )
 
 func init() {

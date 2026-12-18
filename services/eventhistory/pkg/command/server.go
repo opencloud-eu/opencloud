@@ -12,6 +12,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	ehsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/eventhistory/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	"github.com/opencloud-eu/opencloud/services/eventhistory/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/eventhistory/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/eventhistory/pkg/metrics"
@@ -19,7 +20,6 @@ import (
 	"github.com/opencloud-eu/opencloud/services/eventhistory/pkg/server/debug"
 	"github.com/opencloud-eu/opencloud/services/eventhistory/pkg/server/grpc"
 	svc "github.com/opencloud-eu/opencloud/services/eventhistory/pkg/service"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
 
 	"github.com/spf13/cobra"
 	microstore "go-micro.dev/v4/store"

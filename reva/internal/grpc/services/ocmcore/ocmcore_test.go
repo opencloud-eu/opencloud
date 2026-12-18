@@ -19,11 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 	microevents "go-micro.dev/v4/events"
 
-	"github.com/opencloud-eu/reva/v3/internal/grpc/services/ocmcore"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	ocmshare "github.com/opencloud-eu/reva/v3/pkg/ocm/share"
-	jsonrepo "github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/json"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/internal/grpc/services/ocmcore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	ocmshare "github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
+	jsonrepo "github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/json"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 func TestUpdateOCMCoreShareTakesOnlyWebDAVPermissions(t *testing.T) {

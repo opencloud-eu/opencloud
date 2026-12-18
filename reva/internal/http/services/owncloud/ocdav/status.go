@@ -22,8 +22,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/owncloud/ocs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/owncloud/ocs"
 )
 
 func (s *svc) doStatus(w http.ResponseWriter, r *http.Request) {

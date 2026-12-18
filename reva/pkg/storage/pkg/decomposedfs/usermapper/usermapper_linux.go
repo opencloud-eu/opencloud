@@ -29,7 +29,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 )
 
 // UnixMapper is a user mapper that maps users to unix uids and gids

@@ -16,11 +16,11 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/walker"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/walker"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
 func container(id, path string) *provider.ResourceInfo {

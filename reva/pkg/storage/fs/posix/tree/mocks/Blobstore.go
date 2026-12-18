@@ -23,7 +23,7 @@ package mocks
 import (
 	io "io"
 
-	node "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
+	node "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	mock "github.com/stretchr/testify/mock"
 )
 

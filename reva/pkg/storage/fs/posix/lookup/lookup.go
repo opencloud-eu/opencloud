@@ -31,19 +31,19 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/uuid"
 	lru "github.com/hashicorp/golang-lru/v2"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/idcache"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
-	dfslookup "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/spaceidindex"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/idcache"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
+	dfslookup "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/spaceidindex"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/tree/propagator"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/usermapper"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/templates"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
@@ -63,7 +63,7 @@ var _spaceTypePersonal = "personal"
 var _spaceTypeProject = "project"
 
 func init() {
-	tracer = otel.Tracer("github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup")
+	tracer = otel.Tracer("github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup")
 }
 
 // IDCache is a cache for node ids

@@ -26,8 +26,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logsafe"
 	"github.com/rs/zerolog"
 )
 

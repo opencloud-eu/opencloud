@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logsafe"
 )
 
 // jwt has the form of a JWT, for the tests only: its payload is {"exp":1700000000}

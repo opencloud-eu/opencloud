@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/ocmd"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 )
 
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
 )
 
 func TestValidatePersonalSpacePathTemplate(t *testing.T) {

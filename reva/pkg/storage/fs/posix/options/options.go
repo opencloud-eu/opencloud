@@ -27,10 +27,10 @@ import (
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
-	dfslookup "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup"
-	decomposedoptions "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/options"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/tree/propagator"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
+	dfslookup "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
+	decomposedoptions "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/tree/propagator"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/templates"
 	"github.com/pkg/errors"
 )
 

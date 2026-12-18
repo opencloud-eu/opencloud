@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/signedurl"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
-	"github.com/opencloud-eu/reva/v3/pkg/signedurl"
 )
 
 func TestRejectNonCanonicalPath(t *testing.T) {

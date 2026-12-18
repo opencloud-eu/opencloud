@@ -19,7 +19,7 @@
 package registry
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/tenant"
+	"github.com/opencloud-eu/opencloud/reva/pkg/tenant"
 	"github.com/rs/zerolog"
 )
 

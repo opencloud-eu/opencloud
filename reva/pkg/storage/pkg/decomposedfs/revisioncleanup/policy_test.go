@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/options"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 )
 
 // The strategy of a space comes from the most specific setting that is set: the forced one,

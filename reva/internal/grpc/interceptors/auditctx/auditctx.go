@@ -5,7 +5,7 @@ package auditctx
 import (
 	"context"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )

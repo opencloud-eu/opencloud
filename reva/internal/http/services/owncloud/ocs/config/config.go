@@ -19,10 +19,10 @@
 package config
 
 import (
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/data"
-	"github.com/opencloud-eu/reva/v3/pkg/owncloud/ocs"
-	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/cache"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/data"
+	"github.com/opencloud-eu/opencloud/reva/pkg/owncloud/ocs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/sharedconf"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/cache"
 )
 
 // Config holds the config options that need to be passed down to all ocs handlers

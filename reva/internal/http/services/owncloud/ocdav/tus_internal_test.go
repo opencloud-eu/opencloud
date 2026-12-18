@@ -17,12 +17,12 @@ import (
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/config"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/net"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
-	"github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/config"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/net"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
 type gatewayStub struct {

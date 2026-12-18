@@ -24,7 +24,7 @@ import (
 	context "context"
 	time "time"
 
-	metadata "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
+	metadata "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	mock "github.com/stretchr/testify/mock"
 )
 

@@ -20,6 +20,6 @@ package loader
 
 import (
 	// Load core token writer strategies.
-	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/tokenwriter/strategy/header"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/tokenwriter/strategy/header"
 	// Add your own here.
 )

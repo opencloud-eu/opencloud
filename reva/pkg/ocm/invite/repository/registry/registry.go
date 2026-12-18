@@ -19,7 +19,7 @@
 package registry
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/invite"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/invite"
 )
 
 // NewFunc is the function that invite repositories

@@ -16,14 +16,14 @@ import (
 	"github.com/stretchr/testify/mock"
 
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/appauth"
-	"github.com/opencloud-eu/reva/v3/pkg/appauth/manager/jsoncs3"
-	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata"
-	mdMock "github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata/mocks"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appauth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appauth/manager/jsoncs3"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
+	mdMock "github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata/mocks"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 const (

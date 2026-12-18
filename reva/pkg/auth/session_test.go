@@ -14,7 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 )
 
 type ctxKeyType struct{}

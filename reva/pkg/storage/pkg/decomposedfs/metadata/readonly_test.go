@@ -14,8 +14,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/pkg/xattr"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/cache"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/cache"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 )
 
 // The hybrid backend (posix) locks to read the metadata of a node that isn't cached. The

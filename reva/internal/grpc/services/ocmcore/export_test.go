@@ -4,8 +4,8 @@
 package ocmcore
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc"
 )
 
 // SetEventStream replaces the event stream of the service, tests use it to

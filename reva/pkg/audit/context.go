@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 
 	"google.golang.org/grpc/metadata"
 )

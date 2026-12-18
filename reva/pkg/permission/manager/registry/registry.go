@@ -18,7 +18,7 @@
 
 package registry
 
-import "github.com/opencloud-eu/reva/v3/pkg/permission"
+import "github.com/opencloud-eu/opencloud/reva/pkg/permission"
 
 // NewFunc is the function that permission managers
 // should register at init time.

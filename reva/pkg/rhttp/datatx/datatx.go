@@ -26,10 +26,10 @@ import (
 
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/upload"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/upload"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 // DataTX provides an abstraction around various data transfer protocols.

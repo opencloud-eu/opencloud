@@ -8,7 +8,7 @@ import (
 	"errors"
 	"syscall"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/pkg/xattr"
 )
 

@@ -16,8 +16,8 @@ import (
 	"github.com/google/uuid"
 	microstore "go-micro.dev/v4/store"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 )
 
 // maxWriteRetries is how often a failed attempt is written again when another

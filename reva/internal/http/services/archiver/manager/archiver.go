@@ -27,10 +27,10 @@ import (
 	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/downloader"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/walker"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/downloader"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/walker"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 // Config is the config for the Archiver

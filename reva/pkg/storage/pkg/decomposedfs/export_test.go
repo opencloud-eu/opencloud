@@ -3,7 +3,7 @@
 
 package decomposedfs
 
-import "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
+import "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 
 // SetTreeForTest replaces the tree of fs, for tests only, e.g. to wrap it with a fake that
 // records calls. It returns a function that restores the previous tree.

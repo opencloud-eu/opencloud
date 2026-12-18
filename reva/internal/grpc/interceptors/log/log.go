@@ -22,8 +22,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

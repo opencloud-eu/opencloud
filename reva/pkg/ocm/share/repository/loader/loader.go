@@ -20,6 +20,6 @@ package loader
 
 import (
 	// Load core share repository drivers.
-	_ "github.com/opencloud-eu/reva/v3/pkg/ocm/share/repository/json"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/json"
 	// Add your own here.
 )

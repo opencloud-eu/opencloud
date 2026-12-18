@@ -26,9 +26,9 @@ import (
 	appregistry "github.com/cs3org/go-cs3apis/cs3/app/registry/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/opencloud-eu/reva/v3/pkg/app"
-	"github.com/opencloud-eu/reva/v3/pkg/app/provider/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/app"
+	"github.com/opencloud-eu/opencloud/reva/pkg/app/provider/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 )
 
 func init() {

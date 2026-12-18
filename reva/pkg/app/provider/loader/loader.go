@@ -20,7 +20,7 @@ package loader
 
 import (
 	// Load core application providers.
-	_ "github.com/opencloud-eu/reva/v3/pkg/app/provider/demo"
-	_ "github.com/opencloud-eu/reva/v3/pkg/app/provider/wopi"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/app/provider/demo"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/app/provider/wopi"
 	// Add your own here
 )

@@ -20,14 +20,14 @@ package loader
 
 import (
 	// Load core HTTP services
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/appprovider"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/archiver"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/datagateway"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/dataprovider"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/ocmd"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/sciencemesh"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/services/wellknown"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/appprovider"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/archiver"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/datagateway"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/dataprovider"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/sciencemesh"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/services/wellknown"
 	// Add your own service here
 )

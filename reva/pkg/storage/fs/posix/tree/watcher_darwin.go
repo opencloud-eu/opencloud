@@ -13,8 +13,8 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/rs/zerolog"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/watcher"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/watcher"
 )
 
 // FSnotifyWatcher fills the gap with fsnotify on Darwin, be careful with its limitations.

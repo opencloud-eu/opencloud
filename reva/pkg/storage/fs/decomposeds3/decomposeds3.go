@@ -25,11 +25,11 @@ package decomposeds3
 import (
 	"fmt"
 
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3/blobstore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3/blobstore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs"
 	"github.com/rs/zerolog"
 )
 

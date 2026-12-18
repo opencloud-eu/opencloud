@@ -12,14 +12,14 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/opencloud-eu/reva/v3/pkg/rhttp"
-	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/global"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/trace/noop"
 
-	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/token/strategy/header"
-	_ "github.com/opencloud-eu/reva/v3/internal/http/interceptors/auth/tokenwriter/strategy/header"
-	_ "github.com/opencloud-eu/reva/v3/pkg/token/manager/jwt"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/token/strategy/header"
+	_ "github.com/opencloud-eu/opencloud/reva/internal/http/interceptors/auth/tokenwriter/strategy/header"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/token/manager/jwt"
 )
 
 // testService counts how often it is closed.

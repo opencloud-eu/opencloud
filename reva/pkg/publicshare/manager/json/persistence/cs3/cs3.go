@@ -24,10 +24,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/publicshare/manager/json/persistence"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 type db struct {

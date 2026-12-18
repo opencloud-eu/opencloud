@@ -20,6 +20,6 @@ package loader
 
 import (
 	// Load permission manager drivers
-	_ "github.com/opencloud-eu/reva/v3/pkg/permission/manager/demo"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/permission/manager/demo"
 	// Add your own here
 )

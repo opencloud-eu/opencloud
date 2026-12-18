@@ -23,11 +23,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
-	"github.com/opencloud-eu/reva/v3/pkg/auth/manager/publicshares"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/publicshares"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
 func TestPublicshares(t *testing.T) {

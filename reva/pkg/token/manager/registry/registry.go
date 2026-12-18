@@ -18,7 +18,7 @@
 
 package registry
 
-import "github.com/opencloud-eu/reva/v3/pkg/token"
+import "github.com/opencloud-eu/opencloud/reva/pkg/token"
 
 // NewFunc is the function that token managers
 // should register at init time.

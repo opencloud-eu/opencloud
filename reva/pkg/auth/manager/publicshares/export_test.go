@@ -8,7 +8,7 @@ import (
 
 	microstore "go-micro.dev/v4/store"
 
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 )
 
 // NewWithStore returns an auth manager that keeps the failed attempts in the

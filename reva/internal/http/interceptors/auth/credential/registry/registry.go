@@ -19,7 +19,7 @@
 package registry
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 )
 
 // NewCredentialFunc is the function that credential strategies

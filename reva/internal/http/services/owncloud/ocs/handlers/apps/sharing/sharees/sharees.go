@@ -26,13 +26,13 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/conversions"
+	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/config"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocs/response"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/templates"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/config"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/response"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/templates"
 )
 
 // Handler implements the open collaboration service sharing API

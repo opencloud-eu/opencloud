@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/config"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/config"
 )
 
 // Validator validates strings

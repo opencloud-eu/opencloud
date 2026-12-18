@@ -24,7 +24,7 @@ package appctx
 import (
 	"net/http"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/trace"
 )

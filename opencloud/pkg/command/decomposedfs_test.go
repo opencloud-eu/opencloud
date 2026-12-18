@@ -4,7 +4,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/spf13/cobra"
 	"github.com/test-go/testify/require"
 )

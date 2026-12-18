@@ -21,7 +21,7 @@ package prometheus
 import (
 	"net/http"
 
-	"github.com/opencloud-eu/reva/v3/pkg/rhttp/global"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/global"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )

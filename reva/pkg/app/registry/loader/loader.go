@@ -20,6 +20,6 @@ package loader
 
 import (
 	// Load core app registry drivers.
-	_ "github.com/opencloud-eu/reva/v3/pkg/app/registry/static"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/app/registry/static"
 	// Add your own here
 )

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
 )
 
 func asyncOptions(root, strategy string) *options.Options {

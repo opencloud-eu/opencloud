@@ -19,7 +19,7 @@
 package registry
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/group"
+	"github.com/opencloud-eu/opencloud/reva/pkg/group"
 	"github.com/rs/zerolog"
 )
 

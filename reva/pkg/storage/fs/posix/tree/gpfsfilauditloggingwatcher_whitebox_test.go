@@ -16,9 +16,9 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/ignore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/watcher"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/ignore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/watcher"
 )
 
 var _ = Describe("GpfsFileAuditLoggingWatcher", func() {

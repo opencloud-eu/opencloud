@@ -17,12 +17,12 @@ import (
 	"github.com/rs/zerolog"
 	eventsapi "go-micro.dev/v4/events"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx/metrics"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/datatx/metrics"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 )
 
 // The second half of an async upload: finishUpload staged the bytes and published

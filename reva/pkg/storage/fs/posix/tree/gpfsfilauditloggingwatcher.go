@@ -27,7 +27,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/watcher"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/watcher"
 	"github.com/rs/zerolog"
 )
 

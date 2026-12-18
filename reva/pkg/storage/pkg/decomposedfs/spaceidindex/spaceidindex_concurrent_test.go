@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/spaceidindex"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/spaceidindex"
 	"github.com/vmihailenco/msgpack/v5"
 )
 

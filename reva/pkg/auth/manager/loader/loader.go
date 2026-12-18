@@ -20,14 +20,14 @@ package loader
 
 import (
 	// Load core authentication managers.
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/appauth"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/guestlinks"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/json"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/ldap"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/machine"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/ocmshares"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/oidc"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/publicshares"
-	_ "github.com/opencloud-eu/reva/v3/pkg/auth/manager/serviceaccounts"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/appauth"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/guestlinks"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/json"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/ldap"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/machine"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/ocmshares"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/oidc"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/publicshares"
+	_ "github.com/opencloud-eu/opencloud/reva/pkg/auth/manager/serviceaccounts"
 	// Add your own here
 )

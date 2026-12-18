@@ -3,7 +3,7 @@
 
 package tree
 
-import "github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/usermapper"
+import "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/usermapper"
 
 // AssimilateForTest assimilates the given path like the watcher would after a change, for tests only.
 //

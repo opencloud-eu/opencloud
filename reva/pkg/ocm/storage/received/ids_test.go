@@ -22,13 +22,13 @@ import (
 	"golang.org/x/net/webdav"
 	"google.golang.org/grpc"
 
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	ocm "github.com/opencloud-eu/reva/v3/pkg/ocm/storage/received"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	ocm "github.com/opencloud-eu/opencloud/reva/pkg/ocm/storage/received"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
 // newReceivedShareFS returns the received share driver for a share that is served by an

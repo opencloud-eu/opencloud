@@ -13,9 +13,9 @@ import (
 	"github.com/cenkalti/backoff"
 	"github.com/go-micro/plugins/v4/events/natsjs"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
-	"github.com/opencloud-eu/reva/v3/pkg/logger"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logger"
 )
 
 const (

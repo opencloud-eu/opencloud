@@ -13,7 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
+	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
 )
 
 var _ = Describe("Shutdown", func() {

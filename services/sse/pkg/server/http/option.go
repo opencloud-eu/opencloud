@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/sse/pkg/config"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"go.opentelemetry.io/otel/trace"
 )
 

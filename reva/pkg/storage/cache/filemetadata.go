@@ -18,7 +18,7 @@
 
 package cache
 
-import "github.com/opencloud-eu/reva/v3/pkg/store"
+import "github.com/opencloud-eu/opencloud/reva/pkg/store"
 
 type fileMetadataCache struct {
 	cacheStore

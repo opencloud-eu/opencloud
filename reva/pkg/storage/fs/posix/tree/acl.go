@@ -11,7 +11,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pkg/xattr"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 )
 
 // checkACLs runs checkACLCopy on dir. With the option require_atomic_restore, a failure is

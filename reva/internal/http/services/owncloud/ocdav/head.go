@@ -27,17 +27,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/logsafe"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logsafe"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/internal/grpc/services/storageprovider"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/errors"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/net"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/spacelookup"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/internal/grpc/services/storageprovider"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/errors"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/net"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/spacelookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
 )
 

@@ -31,9 +31,9 @@ import (
 	"testing"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	downMock "github.com/opencloud-eu/reva/v3/pkg/storage/utils/downloader/mock"
-	walkerMock "github.com/opencloud-eu/reva/v3/pkg/storage/utils/walker/mock"
-	"github.com/opencloud-eu/reva/v3/pkg/test"
+	downMock "github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/downloader/mock"
+	walkerMock "github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/walker/mock"
+	"github.com/opencloud-eu/opencloud/reva/pkg/test"
 )
 
 func UnTar(dir string, r io.Reader) error {

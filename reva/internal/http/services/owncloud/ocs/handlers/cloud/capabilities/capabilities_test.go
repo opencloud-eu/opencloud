@@ -23,7 +23,7 @@ import (
 	"encoding/xml"
 	"testing"
 
-	"github.com/opencloud-eu/reva/v3/pkg/owncloud/ocs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/owncloud/ocs"
 )
 
 func TestMarshal(t *testing.T) {

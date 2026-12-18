@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/store"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 )
 
 func TestIsSharedMetadataStore(t *testing.T) {

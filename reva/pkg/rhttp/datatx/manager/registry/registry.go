@@ -21,9 +21,9 @@ package registry
 import (
 	"github.com/rs/zerolog"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/datatx"
 )
 
 // NewFunc is the function that data transfer implementations

@@ -19,7 +19,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/rs/zerolog"
 
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 )
 
 func TestAuthProvider(t *testing.T) {

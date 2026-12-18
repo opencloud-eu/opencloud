@@ -19,7 +19,7 @@
 package registry
 
 import (
-	"github.com/opencloud-eu/reva/v3/pkg/ocm/share"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 )
 
 // NewFunc is the function that share repositories

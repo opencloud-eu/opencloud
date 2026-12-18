@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/renameio/v2"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/mtimesyncedcache"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/mtimesyncedcache"
 	"github.com/pkg/errors"
 	"github.com/rogpeppe/go-internal/lockedfile"
 	"github.com/vmihailenco/msgpack/v5"

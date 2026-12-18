@@ -5,7 +5,7 @@
 
 package usermapper
 
-import "github.com/opencloud-eu/reva/v3/pkg/errtypes"
+import "github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 
 // NewUnixMapper returns a new user mapper
 func NewUnixMapper() (*NullMapper, error) {

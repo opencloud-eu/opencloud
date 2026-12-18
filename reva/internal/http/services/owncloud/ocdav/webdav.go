@@ -23,9 +23,9 @@ import (
 	"net/http"
 	"path"
 
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/errors"
-	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/propfind"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/errors"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/propfind"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 )
 
 // Common Webdav methods.
