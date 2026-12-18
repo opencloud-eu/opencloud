@@ -56,6 +56,7 @@ SUITES=(
     "apiSpaces"
     "apiSpacesShares"
     "apiSpacesDavOperation"
+    "apiSchemaExtensions"
     "apiSearch1"
     "apiSearch2"
     "apiReshare"

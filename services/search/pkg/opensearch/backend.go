@@ -175,6 +175,9 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 					"Content": {
 						Type: osu.HighlightTypeFvh,
 					},
+					search.ExtensionValuesField: {
+						Type: osu.HighlightTypeFvh,
+					},
 				},
 			},
 			Aggs: aggregationsBody,
@@ -257,7 +260,35 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		}
 	}
 
-	body, err := json.Marshal(map[string]any{"doc": partial})
+	update := map[string]any{"doc": partial}
+	if u.Extensions != nil {
+		r.SetExtensions(*u.Extensions)
+		withValues, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
+		if err != nil {
+			return fmt.Errorf("failed to prepare the update: %w", err)
+		}
+		partial[search.ExtensionValuesField] = withValues[search.ExtensionValuesField]
+		extensions := search.ExtensionDocument(r.Extensions)
+		if extensions == nil {
+			extensions = map[string]any{}
+		}
+		// a merged document would keep a property the update removes, the
+		// script replaces the extensions as a whole
+		update = map[string]any{"script": osu.BodyParamScript{
+			Source: `
+				ctx._source.putAll(params.doc);
+				if (params.extensions.isEmpty()) {
+					ctx._source.remove(params.field);
+				} else {
+					ctx._source[params.field] = params.extensions;
+				}
+			`,
+			Lang:   "painless",
+			Params: map[string]any{"doc": partial, "field": search.ExtensionsField, "extensions": extensions},
+		}}
+	}
+
+	body, err := json.Marshal(update)
 	if err != nil {
 		return fmt.Errorf("failed to marshal the update: %w", err)
 	}

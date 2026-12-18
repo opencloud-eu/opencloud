@@ -19,6 +19,7 @@ import (
 
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 
 	"github.com/opencloud-eu/opencloud/pkg/keycloak"
@@ -69,6 +70,7 @@ type Graph struct {
 	eventsPublisher          events.Publisher
 	auditEmitter             audit.Emitter
 	searchService            searchsvc.SearchProviderService
+	schemaExtensions         *schemaextensions.Schema
 	keycloakClient           keycloak.Client
 	historyClient            ehsvc.EventHistoryService
 	metrics                  *metrics.Metrics

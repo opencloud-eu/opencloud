@@ -22,6 +22,8 @@ type Config struct {
 
 	API API `yaml:"api"`
 
+	SchemaExtensionsFileLocation []string `yaml:"schema_extensions_file_location" env:"OC_SCHEMA_EXTENSIONS_FILE_LOCATION" desc:"A comma-separated list of files that define schema extensions, which are groups of typed properties that can be stored on files and folders and be searched. Each element can be a path or a glob pattern like '/web/apps/*/extensions.yaml'. A pattern without matches is ignored, a path to a missing file is an error. Every service that reads this option needs to see the same files. If not set, no schema extensions are defined." introductionVersion:"%%NEXT%%"`
+
 	Reva              *shared.Reva              `yaml:"reva"`
 	TokenManager      *TokenManager             `yaml:"token_manager"`
 	GRPCClientTLS     *shared.GRPCClientTLS     `yaml:"grpc_client_tls"`

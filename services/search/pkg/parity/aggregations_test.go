@@ -50,6 +50,74 @@ func aggregationGroups() []aggGroup {
 		{name: "aggregations", fixtures: aggregationFixtures(), cases: aggregationCases()},
 		{name: "cardinality", fixtures: cardinalityFixtures(), cases: cardinalityCases()},
 		{name: "geohash", fixtures: geohashFixtures(), cases: geohashCases()},
+		{name: "schemaextensions", fixtures: extensionAggregationFixtures(), cases: extensionAggregationCases()},
+	}
+}
+
+func extensionAggregationFixtures() []search.Resource {
+	const project = "contoso_project."
+	file := func(name string, properties map[string]any) search.Resource {
+		return fixtureDoc(name, withMime("application/pdf"), withExtensions(properties))
+	}
+	return []search.Resource{
+		file("a.pdf", map[string]any{project + "status": "reviewed", project + "priority": 1, project + "due": day(2026, time.March, 1)}),
+		file("b.pdf", map[string]any{project + "status": "reviewed", project + "priority": 4, project + "due": day(2026, time.September, 1)}),
+		file("c.pdf", map[string]any{project + "status": "draft", project + "priority": 7, project + "due": day(2027, time.March, 1)}),
+		file("d.pdf", map[string]any{project + "status": "draft"}),
+		file("e.pdf", map[string]any{project + "labels": []string{"urgent", "customer"}}),
+		file("f.pdf", map[string]any{project + "labels": []string{"urgent"}}),
+		fixtureDoc("g.pdf", withMime("application/pdf")),
+	}
+}
+
+// An extension property aggregates like every field: the caller names the
+// index field, search.ResolveField answers it for a key.
+func extensionAggregationCases() []aggCase {
+	status := search.ResolveField("contoso_project.status")
+	priority := search.ResolveField("contoso_project.priority")
+	due := search.ResolveField("contoso_project.due")
+	labels := search.ResolveField("contoso_project.labels")
+	ranges := func(rs ...*searchService.BucketRange) *searchService.BucketDefinition {
+		return &searchService.BucketDefinition{Ranges: rs}
+	}
+	metric := func(field string, kind searchService.MetricKind) *searchService.AggregationOption {
+		return &searchService.AggregationOption{Field: field, MetricDefinition: &searchService.MetricDefinition{Kind: kind}}
+	}
+
+	return []aggCase{
+		{id: 60, query: "mediatype:application/pdf", reads: "term buckets on a string property",
+			aggs: []*searchService.AggregationOption{{Field: status}},
+			want: []string{status + " draft=2", status + " reviewed=2"}},
+		{id: 61, query: "mediatype:application/pdf", reads: "term buckets on a list count every value",
+			aggs: []*searchService.AggregationOption{{Field: labels}},
+			want: []string{labels + " urgent=2", labels + " customer=1"}},
+		{id: 62, query: "mediatype:application/pdf", reads: "metrics on a number property",
+			aggs: []*searchService.AggregationOption{
+				metric(priority, searchService.MetricKind_METRIC_KIND_MIN),
+				metric(priority, searchService.MetricKind_METRIC_KIND_MAX),
+				metric(priority, searchService.MetricKind_METRIC_KIND_AVG),
+			},
+			want: []string{priority + " min=1", priority + " max=7", priority + " avg sum=12 count=3"}},
+		{id: 63, query: "mediatype:application/pdf", reads: "numeric ranges on a number property",
+			aggs: []*searchService.AggregationOption{{Field: priority, BucketDefinition: ranges(
+				&searchService.BucketRange{To: "5"},
+				&searchService.BucketRange{From: "5"},
+			)}},
+			want: []string{priority + " ..5=2", priority + " 5..=1"}},
+		{id: 64, query: "mediatype:application/pdf", reads: "date ranges on a date property",
+			aggs: []*searchService.AggregationOption{{Field: due, BucketDefinition: ranges(
+				&searchService.BucketRange{From: "2026-01-01T00:00:00Z", To: "2027-01-01T00:00:00Z"},
+				&searchService.BucketRange{From: "2027-01-01T00:00:00Z"},
+			)}},
+			want: []string{due + " 2026-01-01T00:00:00Z..2027-01-01T00:00:00Z=2", due + " 2027-01-01T00:00:00Z..=1"}},
+		{id: 65, query: "mediatype:application/pdf", reads: "metrics nested in the buckets of another extension property",
+			aggs: []*searchService.AggregationOption{{Field: status, SubAggregations: []*searchService.AggregationOption{
+				metric(priority, searchService.MetricKind_METRIC_KIND_MAX),
+			}}},
+			want: []string{
+				status + " draft=2", status + " draft=2 / " + priority + " max=7",
+				status + " reviewed=2", status + " reviewed=2 / " + priority + " max=4",
+			}},
 	}
 }
 

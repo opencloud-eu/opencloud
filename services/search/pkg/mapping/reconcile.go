@@ -21,6 +21,10 @@ func Reconcile(index string, r SchemaReconciler, logger log.Logger) (Classificat
 		return classification, err
 	}
 
+	if len(classification.Leftover) > 0 {
+		logger.Warn().Strs("fields", classification.Leftover).Str("index", index).Msg("the search index holds fields of schema extension properties that are not defined any more; the fields are kept and no longer searched, and their names and types stay taken; mark a property as deprecated instead of removing it")
+	}
+
 	switch classification.Verdict {
 	case VerdictBreaking:
 		return classification, ManualActionRequiredError(index, classification.Reasons)

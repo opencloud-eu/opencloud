@@ -1,8 +1,11 @@
 package bleve
 
 import (
+	"strings"
+
 	bleveSearch "github.com/blevesearch/bleve/v2/search"
 	storageProvider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
@@ -78,5 +81,31 @@ func hitToFacet[T any](fields map[string]any, prefix string) *T {
 // for per-field parse errors, so corrupted hit values surface as zero
 // values on individual fields instead of dropping the whole record.
 func matchToResource(match *bleveSearch.DocumentMatch) *search.Resource {
-	return mapping.Deserialize[search.Resource](match.Fields)
+	r := mapping.Deserialize[search.Resource](match.Fields)
+	r.Extensions = extensionsOf(match.Fields)
+	return r
+}
+
+// extensionsOf reads the extension properties of a hit. bleve answers its
+// stored fields flat, by their full name.
+func extensionsOf(fields map[string]any) map[string]schemaextensions.Value {
+	doc := map[string]any{}
+	for field, value := range fields {
+		rest, ok := strings.CutPrefix(field, search.ExtensionsField+".")
+		if !ok {
+			continue
+		}
+		object := doc
+		path := strings.Split(rest, ".")
+		for _, segment := range path[:len(path)-1] {
+			next, _ := object[segment].(map[string]any)
+			if next == nil {
+				next = map[string]any{}
+				object[segment] = next
+			}
+			object = next
+		}
+		object[path[len(path)-1]] = value
+	}
+	return search.ExtensionsFromDocument(doc)
 }

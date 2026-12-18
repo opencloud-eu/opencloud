@@ -181,6 +181,8 @@ type OCDav struct {
 	DisablePropfindPublicLinkResolution bool `yaml:"disable_propfind_public_link_resolution" env:"OCDAV_DISABLE_PROPFIND_PUBLIC_LINK_RESOLUTION" desc:"Disable the resolution of public link shares when answering PROPFIND requests. When disabled, the oc:share-type property will not be populated with public link share information, which can reduce load on services for large collections." introductionVersion:"%%NEXT%%"`
 
 	NameValidation NameValidation `yaml:"name_validation"`
+
+	SchemaExtensionsFileLocation []string `yaml:"schema_extensions_file_location" env:"OC_SCHEMA_EXTENSIONS_FILE_LOCATION" desc:"A comma-separated list of files that define schema extensions, which are groups of typed properties that can be stored on files and folders and be searched. Each element can be a path or a glob pattern like '/web/apps/*/extensions.yaml'. A pattern without matches is ignored, a path to a missing file is an error. Every service that reads this option needs to see the same files. If not set, no schema extensions are defined." introductionVersion:"%%NEXT%%"`
 }
 
 type NameValidation struct {

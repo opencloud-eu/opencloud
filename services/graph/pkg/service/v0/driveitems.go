@@ -314,6 +314,8 @@ func (g Graph) GetDriveItem(w http.ResponseWriter, r *http.Request) {
 		setDriveItemThumbnails(driveItem, res.GetInfo(), g.config.Commons.OpenCloudURL, g.sourceTypes)
 	}
 
+	g.setDriveItemExtensions(driveItem, res.GetInfo(), g.selectedExtensions(r))
+
 	render.Status(r, http.StatusOK)
 	render.JSON(w, r, &driveItem)
 }
@@ -403,6 +405,14 @@ func (g Graph) listDriveItemChildren(w http.ResponseWriter, r *http.Request, dri
 	}
 
 	g.setDriveItemsThumbnails(r, files, res.GetInfos())
+
+	if selected := g.selectedExtensions(r); len(selected) > 0 {
+		for i := range files {
+			if i < len(res.GetInfos()) {
+				g.setDriveItemExtensions(&files[i], res.GetInfos()[i], selected)
+			}
+		}
+	}
 
 	return files, true
 }

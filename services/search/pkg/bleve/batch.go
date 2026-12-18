@@ -76,6 +76,9 @@ func prepareDocument(r search.Resource) (map[string]any, error) {
 		return nil, err
 	}
 	addGeohashValues(doc, overrides)
+	if extensions := search.ExtensionDocument(r.Extensions); extensions != nil {
+		doc[search.ExtensionsField] = extensions
+	}
 	return doc, nil
 }
 

@@ -19,7 +19,13 @@ func PrepareForIndex(v any, overrides map[string]FieldOpts) (map[string]any, err
 	if out == nil {
 		return out, nil
 	}
-	addGeopointSiblings(out, overrides)
-	addSearchSiblings(out, deref(reflect.TypeOf(v)), overrides)
+	AddSiblings(out, deref(reflect.TypeOf(v)), overrides)
 	return out, nil
+}
+
+// AddSiblings writes the derived fields next to their base values in a
+// document of type t: the geopoint, _lowercase and _words siblings.
+func AddSiblings(doc map[string]any, t reflect.Type, overrides map[string]FieldOpts) {
+	addGeopointSiblings(doc, overrides)
+	addSearchSiblings(doc, t, overrides)
 }

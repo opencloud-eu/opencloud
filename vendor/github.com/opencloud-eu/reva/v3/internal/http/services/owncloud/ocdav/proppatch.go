@@ -38,6 +38,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	rstatus "github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 	"github.com/rs/zerolog"
 )
 
@@ -80,10 +81,15 @@ func (s *svc) handlePathProppatch(w http.ResponseWriter, r *http.Request, ns str
 		return rstatus.HTTPStatusFromCode(rpcStatus.Code), errtypes.NewErrtypeFromStatus(statRes.Status)
 	}
 
-	acceptedProps, removedProps, ok := s.handleProppatch(ctx, w, r, spacelookup.MakeRelativeReference(space, fn, false), pp, sublog)
-	if !ok {
-		// handleProppatch handles responses in error cases so return 0
-		return 0, nil
+	rejected := checkExtensionProps(pp)
+	var acceptedProps, removedProps []xml.Name
+	if len(rejected) == 0 {
+		var ok bool
+		acceptedProps, removedProps, ok = s.handleProppatch(ctx, w, r, spacelookup.MakeRelativeReference(space, fn, false), pp, sublog)
+		if !ok {
+			// handleProppatch handles responses in error cases so return 0
+			return 0, nil
+		}
 	}
 
 	nRef := strings.TrimPrefix(fn, ns)
@@ -92,7 +98,7 @@ func (s *svc) handlePathProppatch(w http.ResponseWriter, r *http.Request, ns str
 		nRef += "/"
 	}
 
-	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, nRef, sublog)
+	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, pp, rejected, nRef, sublog)
 	return 0, nil
 }
 
@@ -112,16 +118,21 @@ func (s *svc) handleSpacesProppatch(w http.ResponseWriter, r *http.Request, spac
 		return http.StatusBadRequest, err
 	}
 
-	acceptedProps, removedProps, ok := s.handleProppatch(ctx, w, r, &ref, pp, sublog)
-	if !ok {
-		// handleProppatch handles responses in error cases so return 0
-		return 0, nil
+	rejected := checkExtensionProps(pp)
+	var acceptedProps, removedProps []xml.Name
+	if len(rejected) == 0 {
+		var ok bool
+		acceptedProps, removedProps, ok = s.handleProppatch(ctx, w, r, &ref, pp, sublog)
+		if !ok {
+			// handleProppatch handles responses in error cases so return 0
+			return 0, nil
+		}
 	}
 
 	nRef := path.Join(spaceID, r.URL.Path)
 	nRef = path.Join(ctx.Value(net.CtxKeyBaseURI).(string), nRef)
 
-	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, nRef, sublog)
+	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, pp, rejected, nRef, sublog)
 	return 0, nil
 }
 
@@ -272,8 +283,8 @@ func (s *svc) handleProppatch(ctx context.Context, w http.ResponseWriter, r *htt
 	return acceptedProps, removedProps, true
 }
 
-func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, acceptedProps, removedProps []xml.Name, path string, log zerolog.Logger) {
-	propRes, err := s.formatProppatchResponse(ctx, acceptedProps, removedProps, path)
+func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, acceptedProps, removedProps []xml.Name, patches []Proppatch, rejected []xml.Name, path string, log zerolog.Logger) {
+	propRes, err := s.formatProppatchResponse(ctx, acceptedProps, removedProps, patches, rejected, path)
 	if err != nil {
 		log.Error().Err(err).Msg("error formatting proppatch response")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -287,17 +298,53 @@ func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter
 	}
 }
 
-func (s *svc) formatProppatchResponse(ctx context.Context, acceptedProps []xml.Name, removedProps []xml.Name, ref string) ([]byte, error) {
+func (s *svc) formatProppatchResponse(ctx context.Context, acceptedProps []xml.Name, removedProps []xml.Name, patches []Proppatch, rejected []xml.Name, ref string) ([]byte, error) {
 	responses := make([]propfind.ResponseXML, 0, 1)
 	response := propfind.ResponseXML{
 		Href:     net.EncodePath(ref),
 		Propstat: []propfind.PropstatXML{},
 	}
 
+	// an extension property that is not defined or has a value of another
+	// type fails the request as a whole: it answers 422 as in RFC 4316, every
+	// other property 424, nothing was written
+	if len(rejected) > 0 {
+		isRejected := make(map[xml.Name]bool, len(rejected))
+		invalid := make([]prop.PropertyXML, 0, len(rejected))
+		for _, name := range rejected {
+			isRejected[name] = true
+			invalid = append(invalid, prop.EscapedNS(name.Space, name.Local, ""))
+		}
+		var dependent []prop.PropertyXML
+		for i := range patches {
+			for j := range patches[i].Props {
+				if name := patches[i].Props[j].XMLName; !isRejected[name] {
+					dependent = append(dependent, prop.EscapedNS(name.Space, name.Local, ""))
+				}
+			}
+		}
+		response.Propstat = append(response.Propstat, propfind.PropstatXML{Status: "HTTP/1.1 422 Unprocessable Entity", Prop: invalid})
+		if len(dependent) > 0 {
+			response.Propstat = append(response.Propstat, propfind.PropstatXML{Status: "HTTP/1.1 424 Failed Dependency", Prop: dependent})
+		}
+	}
+
+	// an accepted extension property echoes the type it was understood as
+	echo := map[xml.Name][]xml.Attr{}
+	for i := range patches {
+		for j := range patches[i].Props {
+			if p := patches[i].Props[j]; !patches[i].Remove && prop.IsExtension(p.XMLName.Space) {
+				echo[p.XMLName] = p.Attrs
+			}
+		}
+	}
+
 	if len(acceptedProps) > 0 {
 		propstatBody := make([]prop.PropertyXML, 0, len(acceptedProps))
 		for i := range acceptedProps {
-			propstatBody = append(propstatBody, prop.EscapedNS(acceptedProps[i].Space, acceptedProps[i].Local, ""))
+			accepted := prop.EscapedNS(acceptedProps[i].Space, acceptedProps[i].Local, "")
+			accepted.Attrs = echo[acceptedProps[i]]
+			propstatBody = append(propstatBody, accepted)
 		}
 		response.Propstat = append(response.Propstat, propfind.PropstatXML{
 			Status: "HTTP/1.1 200 OK",
@@ -328,6 +375,42 @@ func (s *svc) formatProppatchResponse(ctx context.Context, acceptedProps []xml.N
 	buf.Write(responsesXML)
 	buf.WriteString(`</d:multistatus>`)
 	return buf.Bytes(), nil
+}
+
+// checkExtensionProps reads the properties in the namespace of the schema
+// extensions before anything is written. It returns the ones that no
+// definition holds and the ones with a value of another type. For the others it
+// replaces the value by what is stored, the type in front of it, and the
+// attributes by the ones a response echoes.
+func checkExtensionProps(patches []Proppatch) []xml.Name {
+	var rejected []xml.Name
+	for i := range patches {
+		for j := range patches[i].Props {
+			p := &patches[i].Props[j]
+			if !prop.IsExtension(p.XMLName.Space) {
+				continue
+			}
+			if patches[i].Remove {
+				if _, err := prop.ExtensionOf(p.XMLName); err != nil {
+					rejected = append(rejected, p.XMLName)
+				}
+				continue
+			}
+			value, err := prop.ExtensionValue(*p)
+			if err != nil {
+				rejected = append(rejected, p.XMLName)
+				continue
+			}
+			stored, err := schemaextensions.Encode(value)
+			if err != nil {
+				rejected = append(rejected, p.XMLName)
+				continue
+			}
+			p.InnerXML = []byte(stored)
+			p.Attrs = prop.ExtensionProperty(p.XMLName.Space, p.XMLName.Local, value).Attrs
+		}
+	}
+	return rejected
 }
 
 func (s *svc) isBooleanProperty(prop string) bool {

@@ -30,6 +30,20 @@
           }
         ]
       },
+      "ExtensionValues": {
+        "enabled": true,
+        "dynamic": true,
+        "fields": [
+          {
+            "type": "text",
+            "analyzer": "words",
+            "store": true,
+            "index": true,
+            "include_term_vectors": true,
+            "docvalues": true
+          }
+        ]
+      },
       "ExtractionFailure": {
         "enabled": true,
         "dynamic": true,

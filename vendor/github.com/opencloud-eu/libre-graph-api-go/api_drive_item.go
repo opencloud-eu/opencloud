@@ -353,7 +353,7 @@ type ApiGetDriveItemRequest struct {
 	expand *[]string
 }
 
-// Select additional properties to be returned.
+// Select additional properties to be returned:  * &#x60;@microsoft.graph.downloadUrl&#x60; * &#x60;@libre.graph.permissions.actions.allowedValues&#x60; * &#x60;@libre.graph.shareTypes&#x60; * the &#x60;id&#x60; of a schema extension, for its data on the item 
 func (r ApiGetDriveItemRequest) Select_(select_ []string) ApiGetDriveItemRequest {
 	r.select_ = &select_
 	return r
@@ -495,7 +495,7 @@ type ApiGetDriveItemChildrenRequest struct {
 	select_ *[]string
 }
 
-// Select additional properties to be returned.
+// Select additional properties to be returned:  * &#x60;@microsoft.graph.downloadUrl&#x60; * &#x60;@libre.graph.permissions.actions.allowedValues&#x60; * &#x60;@libre.graph.shareTypes&#x60; * the &#x60;id&#x60; of a schema extension, for its data on the item 
 func (r ApiGetDriveItemChildrenRequest) Select_(select_ []string) ApiGetDriveItemChildrenRequest {
 	r.select_ = &select_
 	return r
@@ -775,7 +775,7 @@ type ApiGetDriveItemV1Request struct {
 	expand *[]string
 }
 
-// Select additional properties to be returned.
+// Select additional properties to be returned:  * &#x60;@microsoft.graph.downloadUrl&#x60; * &#x60;@libre.graph.permissions.actions.allowedValues&#x60; * &#x60;@libre.graph.shareTypes&#x60; * the &#x60;id&#x60; of a schema extension, for its data on the item 
 func (r ApiGetDriveItemV1Request) Select_(select_ []string) ApiGetDriveItemV1Request {
 	r.select_ = &select_
 	return r
@@ -940,7 +940,18 @@ Only the properties that are provided will be updated.
 
 Currently it supports updating the following properties:
 
-* `@UI.Hidden` - Hides the item from the UI.
+* `@UI.Hidden` - Hides the item from the UI. Only for the items of the share jail.
+* The data of a schema extension, as a property named by the `id` of
+  the schema extension. Not for the items of the share jail.
+
+The properties of a schema extension that the request names are
+written, the others keep their value. A property set to `null` is
+removed, a schema extension set to `null` is removed with all its
+properties. A schema extension or property that is not defined, and a
+value that does not match the type of its property, are rejected with
+`invalidRequest`.
+
+The response holds the schema extensions the request wrote.
 
 
  @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().

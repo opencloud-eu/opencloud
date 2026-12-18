@@ -64,6 +64,9 @@ func OpenSearchHitToMatch(hit opensearchgoAPI.SearchHit) (*searchMessage.Match, 
 			Highlights: func() string {
 				contentHighlights, ok := hit.Highlight["Content"]
 				if !ok {
+					contentHighlights, ok = hit.Highlight[search.ExtensionValuesField]
+				}
+				if !ok {
 					return ""
 				}
 
@@ -76,6 +79,7 @@ func OpenSearchHitToMatch(hit opensearchgoAPI.SearchHit) (*searchMessage.Match, 
 			Video:       mapping.ToProto[searchMessage.Video](resource.Video),
 			MotionPhoto: mapping.ToProto[searchMessage.MotionPhoto](resource.MotionPhoto),
 			LivePhoto:   mapping.ToProto[searchMessage.LivePhoto](resource.LivePhoto),
+			Extensions:  search.StoredExtensions(search.ExtensionsFromSource(hit.Source)),
 		},
 	}
 

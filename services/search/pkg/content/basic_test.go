@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/content"
+	"github.com/opencloud-eu/reva/v3/pkg/schemaextensions"
 )
 
 var _ = Describe("Basic", func() {
@@ -43,6 +44,66 @@ var _ = Describe("Basic", func() {
 			Expect(doc.Name).To(Equal(ri.Name))
 			Expect(doc.Size).To(Equal(ri.Size))
 			Expect(doc.MimeType).To(Equal(ri.MimeType))
+		})
+
+		It("reads the schema extension properties that are defined", func() {
+			schema, err := schemaextensions.NewSchema([]schemaextensions.Definition{{
+				ID:          "contoso_project",
+				TargetTypes: []string{schemaextensions.TargetDriveItem},
+				Properties: []schemaextensions.Property{
+					{Name: "status", Type: "String"},
+					{Name: "subject", Type: "String", FullText: true},
+					{Name: "priority", Type: "Integer"},
+					{Name: "labels", Type: "Collection(String)", FullText: true},
+				},
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			content.SetSchemaExtensions(schema)
+			DeferCleanup(func() { content.SetSchemaExtensions(nil) })
+
+			ri := &storageProvider.ResourceInfo{
+				ArbitraryMetadata: &storageProvider.ArbitraryMetadata{
+					Metadata: map[string]string{
+						"http://opencloud.eu/ns/extensions/contoso_project/status":   "s:reviewed",
+						"http://opencloud.eu/ns/extensions/contoso_project/subject":  "s:Akte",
+						"http://opencloud.eu/ns/extensions/contoso_project/priority": "n:3",
+						"http://opencloud.eu/ns/extensions/contoso_project/labels":   `S:["urgent","customer"]`,
+						// not defined, of another type than defined, in another namespace
+						"http://opencloud.eu/ns/extensions/contoso_project/owner": "s:alice",
+						"http://opencloud.eu/ns/extensions/contoso_other/status":  "s:reviewed",
+						"http://example.org/ns/other":                             "s:reviewed",
+						"tags":                                                    "a,b",
+					},
+				},
+			}
+			earlier := &storageProvider.ResourceInfo{
+				ArbitraryMetadata: &storageProvider.ArbitraryMetadata{
+					Metadata: map[string]string{
+						"http://opencloud.eu/ns/extensions/contoso_project/priority": "s:high",
+					},
+				},
+			}
+
+			doc, err := basic.Extract(ctx, ri)
+
+			Expect(err).To(BeNil())
+			stored := map[string]string{}
+			for key, value := range doc.Extensions {
+				stored[key], err = schemaextensions.Encode(value)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(stored).To(Equal(map[string]string{
+				"contoso_project.status":   "s:reviewed",
+				"contoso_project.subject":  "s:Akte",
+				"contoso_project.priority": "n:3",
+				"contoso_project.labels":   `S:["urgent","customer"]`,
+			}))
+			Expect(doc.ExtensionValues).To(Equal([]string{"Akte", "customer", "urgent"}))
+			Expect(doc.Tags).To(Equal([]string{"a", "b"}))
+
+			doc, err = basic.Extract(ctx, earlier)
+			Expect(err).To(BeNil())
+			Expect(doc.Extensions).To(BeEmpty(), "a value an earlier definition left behind")
 		})
 
 		It("adds tags", func() {

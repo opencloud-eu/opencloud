@@ -1,0 +1,6 @@
+schemaExtensions:
+  - id: contoso_project
+    targetTypes: [driveItem]
+    properties:
+      - name: owner
+        type: String

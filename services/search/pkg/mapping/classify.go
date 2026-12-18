@@ -40,6 +40,9 @@ type Classification struct {
 	NewFields []string
 	// Reasons are human-readable breaking differences.
 	Reasons []string
+	// Leftover are dotted paths of fields the index keeps for configuration
+	// that is gone, see KeepStoredOnly.
+	Leftover []string
 }
 
 // AddBreaking records engine-specific breaking reasons (e.g. analyzer drift)
@@ -52,6 +55,48 @@ func (c *Classification) AddBreaking(reasons ...string) {
 	c.Verdict = VerdictBreaking
 	// clone so we never append into the caller's variadic slice
 	c.Reasons = append(slices.Clone(reasons), c.Reasons...)
+}
+
+// ExplainBelow puts reason in front of the breaking differences when one of
+// them is on a field below field.
+func (c *Classification) ExplainBelow(field, reason string) {
+	for _, r := range c.Reasons {
+		if strings.HasPrefix(r, "field "+field+".") {
+			c.Reasons = append([]string{reason}, c.Reasons...)
+			return
+		}
+	}
+}
+
+// KeepStoredOnly is for a field whose sub-fields come from configuration, where
+// an entry can go away again while the index keeps the field it once got. It
+// copies what the stored properties hold below field and the code properties
+// do not into the code properties, so the two compare equal there and an
+// engine that persists the code mapping persists these fields with it. It
+// returns their dotted paths. A sub-field that both sides have is left to
+// Classify, a changed type stays breaking.
+func KeepStoredOnly(stored, code map[string]any, field string) []string {
+	storedNode, ok := stored[field].(map[string]any)
+	if !ok {
+		return nil
+	}
+	codeNode, ok := code[field].(map[string]any)
+	if !ok {
+		code[field] = storedNode
+		return leafPaths(storedNode, field)
+	}
+	storedProps, _ := storedNode["properties"].(map[string]any)
+	codeProps, _ := codeNode["properties"].(map[string]any)
+	if len(storedProps) == 0 || codeProps == nil {
+		return nil
+	}
+	var kept []string
+	for _, k := range slices.Sorted(maps.Keys(storedProps)) {
+		for _, path := range KeepStoredOnly(storedProps, codeProps, k) {
+			kept = append(kept, field+"."+path)
+		}
+	}
+	return kept
 }
 
 // Classify recursively compares a stored `properties` tree against the one from

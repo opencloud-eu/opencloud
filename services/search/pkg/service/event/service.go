@@ -71,6 +71,7 @@ func New(ctx context.Context, stream raw.Stream, logger log.Logger, tp trace.Tra
 			events.SpaceEnabled{},
 			events.LabelAdded{},
 			events.LabelRemoved{},
+			events.ArbitraryMetadataChanged{},
 		},
 		numConsumers: numConsumers,
 	}
@@ -266,6 +267,8 @@ func (s Service) processEvent(e raw.Event) error {
 	case events.LabelAdded:
 		s.index.UpdateMetadata(ev.Ref)
 	case events.LabelRemoved:
+		s.index.UpdateMetadata(ev.Ref)
+	case events.ArbitraryMetadataChanged:
 		s.index.UpdateMetadata(ev.Ref)
 	default:
 		s.log.Error().Interface("event", e).Msg("unhandled event type, acknowledged without indexing")

@@ -1763,7 +1763,14 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 				} else if amd := k.GetMetadata(); amd == nil {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				} else if v, ok := amd[metadataKeyOf(&pf.Prop[i])]; ok && v != "" {
-					appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, v))
+					if !prop.IsExtension(pf.Prop[i].Space) {
+						appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, v))
+					} else if extension, ok := prop.StoredExtension(pf.Prop[i].Space, pf.Prop[i].Local, v); ok {
+						appendToOK(extension)
+					} else {
+						// a value no definition covers is not readable
+						appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
+					}
 				} else {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				}

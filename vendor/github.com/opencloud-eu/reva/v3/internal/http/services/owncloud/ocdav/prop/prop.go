@@ -42,6 +42,10 @@ type PropertyXML struct {
 	// namespace declarations within the scope of the XML document,
 	// even including the DAV: namespace.
 	InnerXML []byte `xml:",innerxml"`
+
+	// Attrs are the attributes of the property element besides xml:lang, the
+	// type of an extension property among them.
+	Attrs []xml.Attr `xml:",any,attr"`
 }
 
 func xmlEscaped(val string) []byte {

@@ -1,0 +1,10 @@
+schemaExtensions:
+  - id: acme_review
+    targetTypes: [driveItem]
+    status: Deprecated
+    properties:
+      - name: approved
+        type: Boolean
+      - name: site
+        type: GeoCoordinates
+        deprecated: true

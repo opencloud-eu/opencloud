@@ -10,6 +10,7 @@ import (
 	"reflect"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
+	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query/mimetype"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
@@ -37,7 +38,10 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 		n = toPointer(n) // ensure a pointer so in-place key rewrites persist
 		switch node := n.(type) {
 		case *ast.StringNode:
+			fullText := node.Key == "" && defaultKey == ""
+			extensionValues := *node
 			node.Key = resolveKey(node.Key)
+			fullText = (fullText || node.Key == "Content") && search.FullTextExtensions()
 			if FieldIsPath(node.Key) {
 				if strings.IndexAny(node.Value, "*?") == 0 {
 					// a leading wildcard stands in for the "./" prefix, anchoring would break it
@@ -60,6 +64,11 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 				continue
 			}
 			node.CaseInsensitive = FieldIsCaseInsensitive(node.Key)
+			if fullText {
+				extensionValues.Key = search.ExtensionValuesField
+				out = append(out, &ast.GroupNode{Nodes: []ast.Node{node, &ast.OperatorNode{Value: kql.BoolOR}, &extensionValues}})
+				continue
+			}
 			out = append(out, node)
 		case *ast.DateTimeNode:
 			node.Key = resolveKey(node.Key)

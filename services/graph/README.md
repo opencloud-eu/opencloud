@@ -125,6 +125,38 @@ frames of an animation. The graph service can't check those without reading the 
 small file with too many pixels is still accepted, and still not shown. The space readme has no
 size limit.
 
+## Schema Extensions
+
+A schema extension adds a group of typed properties to files and folders, for example the project data an app keeps on a file. The definitions are part of the configuration: they are read from the YAML files that `OC_SCHEMA_EXTENSIONS_FILE_LOCATION` lists, a comma-separated list of paths or glob patterns like `/web/apps/*/extensions.yaml`, so an app can bring its own file. The `graph`, `search` and `frontend` services read the option and need to see the same files. There is no API to change the definitions, `GET /graph/v1beta1/schemaExtensions` lists them.
+
+```yaml
+schemaExtensions:
+  - id: contoso_project
+    description: Project tracking
+    targetTypes:
+      - driveItem
+    properties:
+      - name: status
+        type: String
+        fullText: true
+      - name: priority
+        type: Integer
+      - name: due
+        type: DateTime
+      - name: labels
+        type: Collection(String)
+```
+
+*   `id` is a prefix and a name joined by an underscore, made of letters and digits. An id can be defined in one file only.
+*   `targetTypes` only takes `driveItem`.
+*   `type` is one of `String`, `Integer`, `Double`, `Boolean`, `DateTime`, `GeoCoordinates`, or a `Collection(...)` of one of the first five.
+*   `fullText: true` on a string property makes its values part of the full text search: a search word without a key and a search of the file content (`content:`) find them, and `extensions:` searches only them.
+*   `status: Deprecated` on a schema extension and `deprecated: true` on a property mark what is going to be removed. Both still work.
+
+The data of a schema extension is a property of the driveItem, named by the id. It is written with `PATCH /graph/v1beta1/drives/{drive-id}/items/{item-id}` and returned when `$select` names the id, on search hits when the `fields` of the request name it. Over WebDAV the properties are in the namespace `http://opencloud.eu/ns/extensions/{id}`. Every property is a search field with the key `{id}.{property}`, for example `contoso_project.priority>3`.
+
+A definition can grow, and it can lose a property or go away as a whole: the values stay stored but are no longer returned or found, and come back when the definition does. The type of a property cannot change. The search index keeps the type a property had, so the `search` service refuses to start when a property comes with another type, and names the property in its error.
+
 ## Caching
 
 The `graph` service can use a configured store via `GRAPH_CACHE_STORE`. Possible stores are:

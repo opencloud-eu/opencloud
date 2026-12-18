@@ -28,6 +28,8 @@ type SearchRequest struct {
 	From *int32 `json:"from,omitempty"`
 	// The size of the page to be retrieved. The maximum value is 500. Set to 0 to return only aggregations without any hits. 
 	Size *int32 `json:"size,omitempty"`
+	// The fields to return on each hit's resource in addition to its default ones. Supported are the schema extensions of a driveItem, by their `id`: a hit then holds the data of the schema extension. Other names are ignored. Optional. 
+	Fields []string `json:"fields,omitempty"`
 	// Specifies aggregations (also known as refiners or facets) to be returned alongside the search results. Optional. 
 	Aggregations []AggregationOption `json:"aggregations,omitempty"`
 	// Contains one or more filters to narrow search results to specific buckets of a prior aggregation. Build each filter from the response of a prior search that aggregated on the same field: take the `aggregationFilterToken` of the wanted `searchBucket` and combine it with the field as `{field}:{aggregationFilterToken}`, e.g. `audio.artist:\"ǂǂ5361786f6e\"` for a terms bucket or `audio.year:range(1980, 1990)` for a range bucket. Several buckets of the same field are combined with `{field}:or({aggregationFilterToken},{aggregationFilterToken})`. Whitespace after the commas of `range(...)` and `or(...)` is optional.  Multiple filters can be provided as separate array items. This results in a logical AND between the filters. Filters that are not built from server-issued tokens are rejected with `invalidRequest`. 
@@ -177,6 +179,38 @@ func (o *SearchRequest) SetSize(v int32) {
 	o.Size = &v
 }
 
+// GetFields returns the Fields field value if set, zero value otherwise.
+func (o *SearchRequest) GetFields() []string {
+	if o == nil || IsNil(o.Fields) {
+		var ret []string
+		return ret
+	}
+	return o.Fields
+}
+
+// GetFieldsOk returns a tuple with the Fields field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *SearchRequest) GetFieldsOk() ([]string, bool) {
+	if o == nil || IsNil(o.Fields) {
+		return nil, false
+	}
+	return o.Fields, true
+}
+
+// HasFields returns a boolean if a field has been set.
+func (o *SearchRequest) HasFields() bool {
+	if o != nil && !IsNil(o.Fields) {
+		return true
+	}
+
+	return false
+}
+
+// SetFields gets a reference to the given []string and assigns it to the Fields field.
+func (o *SearchRequest) SetFields(v []string) {
+	o.Fields = v
+}
+
 // GetAggregations returns the Aggregations field value if set, zero value otherwise.
 func (o *SearchRequest) GetAggregations() []AggregationOption {
 	if o == nil || IsNil(o.Aggregations) {
@@ -290,6 +324,9 @@ func (o SearchRequest) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Size) {
 		toSerialize["size"] = o.Size
+	}
+	if !IsNil(o.Fields) {
+		toSerialize["fields"] = o.Fields
 	}
 	if !IsNil(o.Aggregations) {
 		toSerialize["aggregations"] = o.Aggregations

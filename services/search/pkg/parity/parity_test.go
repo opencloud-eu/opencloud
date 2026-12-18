@@ -108,6 +108,7 @@ func queryGroups() []queryGroup {
 		stressGroup(),
 		everythingGroup(),
 		rangeGroup(),
+		schemaExtensionsGroup(),
 		photoGroup(),
 		extractionGroup(),
 		geoGroup(),
@@ -236,6 +237,7 @@ func lifecycleGroups() []lifecycleGroup {
 		upsertLifecycle(),
 		idempotencyLifecycle(),
 		batchLifecycle(),
+		schemaExtensionsLifecycle(),
 	}
 }
 

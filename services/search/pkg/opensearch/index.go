@@ -75,6 +75,14 @@ func buildResourceMapping() ([]byte, error) {
 		return nil, err
 	}
 
+	if extensionsType, extensionOverrides := search.ExtensionsMapping(); extensionsType != nil {
+		extensions, err := searchmapping.OpenSearchBuildMapping(extensionsType, extensionOverrides)
+		if err != nil {
+			return nil, err
+		}
+		props[search.ExtensionsField] = map[string]any{"properties": extensions}
+	}
+
 	index := map[string]any{
 		"settings": map[string]any{
 			"number_of_shards":   "1",
@@ -198,12 +206,16 @@ func (r *osReconciler) Classify() (searchmapping.Classification, error) {
 		reasons = append(reasons, fmt.Sprintf("settings.analysis changed: index %s, code %s", rawOrUnset(rv), rawOrUnset(lv)))
 	}
 
-	classification := searchmapping.Classify(
-		propertiesMap(r.remote.Get("mappings.properties").Raw),
-		propertiesMap(r.local.Get("mappings.properties").Raw),
-		nil,
-	)
+	// a schema extension property that is not defined any more keeps its
+	// field, OpenSearch cannot remove one
+	stored := propertiesMap(r.remote.Get("mappings.properties").Raw)
+	code := propertiesMap(r.local.Get("mappings.properties").Raw)
+	leftover := searchmapping.KeepStoredOnly(stored, code, search.ExtensionsField)
+
+	classification := searchmapping.Classify(stored, code, nil)
 	classification.AddBreaking(reasons...)
+	classification.Leftover = leftover
+	classification.ExplainBelow(search.ExtensionsField, search.ExtensionTypeChanged)
 	return classification, nil
 }
 

@@ -1,0 +1,7 @@
+schemaExtensions:
+  - id: contoso_project
+    targetTypes: [driveItem]
+    properties:
+      - name: status
+        type: String
+        fulltext: true
