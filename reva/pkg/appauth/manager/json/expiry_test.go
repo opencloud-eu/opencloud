@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"bou.ke/monkey"
 	apppb "github.com/cs3org/go-cs3apis/cs3/auth/applications/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
@@ -154,7 +153,7 @@ func TestGetAppPasswordDoesNotCompareExpiredAppPasswords(t *testing.T) {
 	mgr.passwords[alice.String()] = map[string]*apppb.AppPassword{expired: expiredPw, valid: validPw}
 
 	compared := map[string]int{}
-	compare := monkey.Patch(bcrypt.CompareHashAndPassword, func(hash, password []byte) error {
+	replaceForTest(t, &compareHashAndPassword, func(hash, password []byte) error {
 		compared[string(hash)]++
 		if string(password) == validPw.Label && string(hash) == valid {
 			return nil
@@ -164,7 +163,6 @@ func TestGetAppPasswordDoesNotCompareExpiredAppPasswords(t *testing.T) {
 		}
 		return bcrypt.ErrMismatchedHashAndPassword
 	})
-	defer compare.Unpatch()
 
 	if _, err := mgr.GetAppPassword(context.Background(), alice, "expired"); err == nil {
 		t.Error("an expired app password was accepted")

@@ -28,14 +28,12 @@ import (
 	"testing"
 	"time"
 
-	"bou.ke/monkey"
 	apppb "github.com/cs3org/go-cs3apis/cs3/auth/applications/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/gdexlab/go-render/render"
 	"github.com/google/go-cmp/cmp"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/sethvargo/go-password/password"
 	"golang.org/x/crypto/bcrypt"
 	"google.golang.org/protobuf/testing/protocmp"
 )
@@ -150,19 +148,16 @@ func TestGenerateAppPassword(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	nowFixed := time.Date(2021, time.May, 21, 12, 21, 0, 0, time.UTC)
-	patchNow := monkey.Patch(time.Now, func() time.Time { return nowFixed })
+	replaceForTest(t, &timeNow, func() time.Time { return nowFixed })
 	now := now()
 	token := "1234"
-	patchPasswordGenerate := monkey.Patch(password.Generate, func(int, int, int, bool, bool) (string, error) { return token, nil })
-	defer patchNow.Unpatch()
-	defer patchPasswordGenerate.Unpatch()
+	replaceForTest(t, &generatePassword, func(int, int, int, bool, bool) (string, error) { return token, nil })
 
-	generateFromPassword := monkey.Patch(bcrypt.GenerateFromPassword, func(pw []byte, n int) ([]byte, error) {
+	replaceForTest(t, &generateFromPassword, func(pw []byte, n int) ([]byte, error) {
 		return append([]byte("hash:"), pw...), nil
 	})
-	defer generateFromPassword.Restore()
-	hashTokenXXXX, _ := bcrypt.GenerateFromPassword([]byte("XXXX"), 11)
-	hashToken1234, _ := bcrypt.GenerateFromPassword([]byte(token), 11)
+	hashTokenXXXX, _ := generateFromPassword([]byte("XXXX"), 11)
+	hashToken1234, _ := generateFromPassword([]byte(token), 11)
 
 	dummyData := map[string]map[string]*apppb.AppPassword{
 		userpb.User{Id: &userpb.UserId{Idp: "1"}, Username: "Test User1"}.Id.String(): {
@@ -297,8 +292,7 @@ func TestListAppPasswords(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	nowFixed := time.Date(2021, time.May, 21, 12, 21, 0, 0, time.UTC)
-	patchNow := monkey.Patch(time.Now, func() time.Time { return nowFixed })
-	defer patchNow.Unpatch()
+	replaceForTest(t, &timeNow, func() time.Time { return nowFixed })
 	now := now()
 
 	token := "hash:1234"
@@ -424,9 +418,8 @@ func TestInvalidateAppPassword(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	nowFixed := time.Date(2021, time.May, 21, 12, 21, 0, 0, time.UTC)
-	patchNow := monkey.Patch(time.Now, func() time.Time { return nowFixed })
+	replaceForTest(t, &timeNow, func() time.Time { return nowFixed })
 	now := now()
-	defer patchNow.Unpatch()
 
 	token := "hash:1234"
 
@@ -547,25 +540,22 @@ func TestGetAppPassword(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	nowFixed := time.Date(2021, time.May, 21, 12, 21, 0, 0, time.UTC)
-	patchNow := monkey.Patch(time.Now, func() time.Time { return nowFixed })
-	defer patchNow.Unpatch()
+	replaceForTest(t, &timeNow, func() time.Time { return nowFixed })
 
 	now := now()
 	token := "1234"
 
-	generateFromPassword := monkey.Patch(bcrypt.GenerateFromPassword, func(pw []byte, n int) ([]byte, error) {
+	replaceForTest(t, &generateFromPassword, func(pw []byte, n int) ([]byte, error) {
 		return append([]byte("hash:"), pw...), nil
 	})
-	compareHashAndPassword := monkey.Patch(bcrypt.CompareHashAndPassword, func(hash, pw []byte) error {
-		hashPw, _ := bcrypt.GenerateFromPassword(pw, 0)
+	replaceForTest(t, &compareHashAndPassword, func(hash, pw []byte) error {
+		hashPw, _ := generateFromPassword(pw, 0)
 		if bytes.Equal(hashPw, hash) {
 			return nil
 		}
 		return bcrypt.ErrMismatchedHashAndPassword
 	})
-	defer generateFromPassword.Restore()
-	defer compareHashAndPassword.Restore()
-	hashToken1234, _ := bcrypt.GenerateFromPassword([]byte(token), 11)
+	hashToken1234, _ := generateFromPassword([]byte(token), 11)
 
 	dummyDataUser1Token := map[string]map[string]*apppb.AppPassword{
 		userTest.GetId().String(): {
@@ -603,7 +593,7 @@ func TestGetAppPassword(t *testing.T) {
 				Label:      "label",
 				User:       userTest.GetId(),
 				Expiration: &typespb.Timestamp{
-					Seconds: uint64(time.Now().Unix()) + 3600,
+					Seconds: uint64(timeNow().Unix()) + 3600,
 				},
 				Ctime: now,
 				Utime: now,
@@ -694,6 +684,14 @@ func TestGetAppPassword(t *testing.T) {
 
 		})
 	}
+}
+
+// replaceForTest sets target to replacement until the test is over.
+func replaceForTest[T any](t *testing.T, target *T, replacement T) {
+	t.Helper()
+	original := *target
+	*target = replacement
+	t.Cleanup(func() { *target = original })
 }
 
 func createTempDir(t *testing.T, name string) string {

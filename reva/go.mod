@@ -3,7 +3,6 @@ module github.com/opencloud-eu/reva/v3
 go 1.26.0
 
 require (
-	bou.ke/monkey v1.0.2
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Masterminds/sprig v2.22.0+incompatible
 	github.com/alexedwards/argon2id v1.0.0

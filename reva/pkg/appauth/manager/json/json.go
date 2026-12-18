@@ -45,6 +45,14 @@ func init() {
 	registry.Register("json", New)
 }
 
+// The tests replace these.
+var (
+	timeNow                = time.Now
+	generatePassword       = password.Generate
+	generateFromPassword   = bcrypt.GenerateFromPassword
+	compareHashAndPassword = bcrypt.CompareHashAndPassword
+)
+
 type config struct {
 	File             string `mapstructure:"file"`
 	TokenStrength    int    `mapstructure:"token_strength"`
@@ -77,7 +85,7 @@ func New(m map[string]interface{}) (appauth.Manager, error) {
 
 	// Expired passwords can't be used anymore, but each one would still cost a
 	// hash comparison on every login of its user: drop them.
-	if manager.purgeExpired(uint64(time.Now().Unix())) {
+	if manager.purgeExpired(uint64(timeNow().Unix())) {
 		// Every login with an app password writes the file too, so a file that
 		// can't be written would make them all fail later on.
 		if err := manager.save(); err != nil {
@@ -140,15 +148,15 @@ func loadOrCreate(file string) (*jsonManager, error) {
 }
 
 func (mgr *jsonManager) GenerateAppPassword(ctx context.Context, scope map[string]*authpb.Scope, label string, expiration *typespb.Timestamp) (*apppb.AppPassword, error) {
-	if isExpired(expiration, uint64(time.Now().Unix())) {
+	if isExpired(expiration, uint64(timeNow().Unix())) {
 		return nil, errtypes.BadRequest("the expiration of an app password must be in the future")
 	}
 
-	token, err := password.Generate(mgr.config.TokenStrength, mgr.config.TokenStrength/2, 0, false, false)
+	token, err := generatePassword(mgr.config.TokenStrength, mgr.config.TokenStrength/2, 0, false, false)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating new token")
 	}
-	tokenHashed, err := bcrypt.GenerateFromPassword([]byte(token), mgr.config.PasswordHashCost)
+	tokenHashed, err := generateFromPassword([]byte(token), mgr.config.PasswordHashCost)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating new token")
 	}
@@ -168,7 +176,7 @@ func (mgr *jsonManager) GenerateAppPassword(ctx context.Context, scope map[strin
 	mgr.Lock()
 	defer mgr.Unlock()
 
-	mgr.purgeExpiredOf(userID.String(), uint64(time.Now().Unix()))
+	mgr.purgeExpiredOf(userID.String(), uint64(timeNow().Unix()))
 
 	// check if user has some previous password
 	if _, ok := mgr.passwords[userID.String()]; !ok {
@@ -193,7 +201,7 @@ func (mgr *jsonManager) ListAppPasswords(ctx context.Context) ([]*apppb.AppPassw
 	defer mgr.RUnlock()
 	passwords := mgr.passwords[userID.String()]
 	appPasswords := make([]*apppb.AppPassword, 0, len(passwords))
-	now := uint64(time.Now().Unix())
+	now := uint64(timeNow().Unix())
 	for _, pw := range passwords {
 		// App passwords that expired since the file was loaded are only
 		// removed the next time the file is written.
@@ -260,12 +268,12 @@ func (mgr *jsonManager) findAppPassword(userID, password string) (string, bool) 
 	mgr.RLock()
 	defer mgr.RUnlock()
 
-	now := uint64(time.Now().Unix())
+	now := uint64(timeNow().Unix())
 	for hash, pw := range mgr.passwords[userID] {
 		if isExpired(pw.GetExpiration(), now) {
 			continue
 		}
-		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil {
+		if compareHashAndPassword([]byte(hash), []byte(password)) == nil {
 			return hash, true
 		}
 	}
@@ -314,7 +322,7 @@ func (mgr *jsonManager) purgeExpiredOf(userID string, now uint64) bool {
 }
 
 func now() *typespb.Timestamp {
-	return &typespb.Timestamp{Seconds: uint64(time.Now().Unix())}
+	return &typespb.Timestamp{Seconds: uint64(timeNow().Unix())}
 }
 
 func (mgr *jsonManager) save() error {
