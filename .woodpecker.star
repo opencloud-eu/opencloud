@@ -10,6 +10,7 @@ docker_repo_slug = "opencloudeu/opencloud"
 ALPINE_GIT = "alpine/git:latest"
 APACHE_TIKA = "apache/tika:4.2.1-SNAPSHOT"
 AXLLENT_MAILPIT = "axllent/mailpit:v1.32.0"
+CEPH_DAEMON = "ceph/daemon:latest"
 CHKO_DOCKER_PUSHRM = "chko/docker-pushrm:1"
 CODACY_COVERAGE_REPORTER = "codacy/codacy-coverage-reporter:14.1.3"
 COLLABORA_CODE = "collabora/code:24.04.5.1.1"
@@ -181,6 +182,13 @@ API_TEST_NIGHTLY_CI_MATRIX = {
         },
         {
             "withRemotePhp": True,
+            "enableWatchFs": False,
+        },
+    ],
+    # only the core API tests run on decomposeds3, see coreApiTestPipeline
+    "decomposeds3": [
+        {
+            "withRemotePhp": False,
             "enableWatchFs": False,
         },
     ],
@@ -1806,11 +1814,14 @@ def coreApiTestPipeline(ctx):
             params[item] = matrix[item] if item in matrix else defaults[item]
 
         if ctx.build.event == "cron":
-            params["storages"] = OPENCLOUD_STORAGES
+            # the nightly run is the only one that tests the decomposeds3 driver
+            params["storages"] = OPENCLOUD_STORAGES + ["decomposeds3"]
 
-        # use decomposed storage if specified in the PR title
+        # use decomposed or decomposeds3 storage if specified in the PR title
         if "[decomposed]" in ctx.build.title.lower():
             params["storages"] = ["decomposed"]
+        if "[decomposeds3]" in ctx.build.title.lower():
+            params["storages"] = ["decomposeds3"]
 
         debugParts = params["skipExceptParts"]
         debugPartsEnabled = (len(debugParts) != 0)
@@ -1833,6 +1844,7 @@ def coreApiTestPipeline(ctx):
                             "name": pipeline_name,
                             "steps": evaluateWorkflowStep(ctx) +
                                      restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                                     (waitForServices("ceph", ["ceph:8080"]) if storage == "decomposeds3" else []) +
                                      opencloudServer(
                                          storage,
                                          with_wrapper = True,
@@ -1846,7 +1858,7 @@ def coreApiTestPipeline(ctx):
                                          storage,
                                      ) +
                                      logRequests(),
-                            "services": redisForOCStorage(storage),
+                            "services": cephService() if storage == "decomposeds3" else redisForOCStorage(storage),
                             "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
                             "when": apiTestTrigger(ctx),
                         }
@@ -1858,9 +1870,12 @@ def coreApiTestPipeline(ctx):
     return pipelines
 
 def coreApiTest(part_number = 1, number_of_parts = 1, with_remote_php = False, storage = "posix"):
-    filter_tags = "~@skipOnOpencloud-%s-Storage" % storage
+    # decomposeds3 is decomposed with the blobs in S3: the same scenarios are skipped
+    # and expected to fail
+    scenarios_storage = "decomposed" if storage == "decomposeds3" else storage
+    filter_tags = "~@skipOnOpencloud-%s-Storage" % scenarios_storage
     test_dir = "%s/tests/acceptance" % dirs["base"]
-    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, storage)
+    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, scenarios_storage)
 
     return [{
         "name": "api-tests",
@@ -2892,6 +2907,14 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     if storage == "posix":
         environment["STORAGE_USERS_ID_CACHE_STORE"] = "nats-js-kv"
 
+    if storage == "decomposeds3":
+        # the user and the bucket of cephService()
+        environment["STORAGE_USERS_DECOMPOSEDS3_ENDPOINT"] = "http://ceph:8080"
+        environment["STORAGE_USERS_DECOMPOSEDS3_REGION"] = "default"
+        environment["STORAGE_USERS_DECOMPOSEDS3_ACCESS_KEY"] = "test"
+        environment["STORAGE_USERS_DECOMPOSEDS3_SECRET_KEY"] = "test"
+        environment["STORAGE_USERS_DECOMPOSEDS3_BUCKET"] = "test"
+
     if deploy_type == "":
         environment["FRONTEND_OCS_ENABLE_DENIALS"] = True
 
@@ -3047,6 +3070,26 @@ def redisForOCStorage(storage = "decomposed"):
         return redis()
     else:
         return
+
+def cephService():
+    # a Ceph with an S3 endpoint (the RADOS gateway) on port 8080, for the decomposeds3
+    # storage driver
+    return [{
+        "name": "ceph",
+        "image": CEPH_DAEMON,
+        "environment": {
+            "CEPH_DAEMON": "demo",
+            "NETWORK_AUTO_DETECT": "4",
+            "MON_IP": "0.0.0.0",
+            "CEPH_PUBLIC_NETWORK": "0.0.0.0/0",
+            "RGW_CIVETWEB_PORT": "4000",
+            "RGW_NAME": "ceph",
+            "CEPH_DEMO_UID": "test-user",
+            "CEPH_DEMO_ACCESS_KEY": "test",
+            "CEPH_DEMO_SECRET_KEY": "test",
+            "CEPH_DEMO_BUCKET": "test",
+        },
+    }]
 
 def build():
     return [
