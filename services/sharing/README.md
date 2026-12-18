@@ -39,8 +39,7 @@ Share behavior can be configured via environment variables:
 
 When setting the `SHARING_AUTO_ACCEPT_SHARES` to `true` (sharing service), all
 incoming shares will be accepted automatically. Users can overwrite this
-setting individually in their profile. The deprecated
-`FRONTEND_AUTO_ACCEPT_SHARES` is still supported for backwards compatibility.
+setting individually in their profile.
 
 ### Disable Creating New Shares
 
