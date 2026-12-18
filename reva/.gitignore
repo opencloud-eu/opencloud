@@ -1,0 +1,49 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, build with `go test -c`
+*.test
+
+# Visual Studio Code
+.vscode
+
+# GoLand
+.idea
+
+# Output of the go coverage tool, specifically when used with LiteIDE
+*.out
+
+# Ignore builds
+cmd/revad/revad
+cmd/revad/revad.pid
+
+# Ignore pid files
+*.pid
+
+
+# For Mac OS
+.DS_Store
+
+# ignore build docs
+docs/
+
+dist/
+bin/
+
+# API acceptance tests
+composer.lock
+/vendor
+/vendor-php
+vendor-bin/**/vendor
+vendor-bin/**/composer.lock
+tests/acceptance/output
+tmp/
+
+# drone
+.drone.yml
+
+toolchain

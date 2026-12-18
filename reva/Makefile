@@ -1,0 +1,110 @@
+SHELL := /bin/bash
+BUILD_DATE=`date +%FT%T%z`
+GIT_COMMIT ?= `git rev-parse --short HEAD`
+GIT_BRANCH=`git rev-parse --symbolic-full-name --abbrev-ref HEAD`
+GIT_DIRTY=`git diff-index --quiet HEAD -- || echo "dirty-"`
+VERSION	?= `git describe --always`
+GO_VERSION ?= `go version | awk '{print $$3}'`
+MINIMUM_GO_VERSION=1.16.2
+BUILD_FLAGS="-X main.gitCommit=${GIT_COMMIT} -X main.version=${VERSION} -X main.goVersion=${GO_VERSION} -X main.buildDate=${BUILD_DATE}"
+CI_BUILD_FLAGS="-w -extldflags "-static" -X main.gitCommit=${GIT_COMMIT} -X main.version=${VERSION} -X main.goVersion=${GO_VERSION} -X main.buildDate=${BUILD_DATE}"
+
+TOOLCHAIN		?= $(CURDIR)/toolchain
+GOLANGCI_LINT	?= $(TOOLCHAIN)/golangci-lint
+GOLANGCI_LINT_TIMEOUT	?= 450s
+
+.PHONY: toolchain
+toolchain: $(GOLANGCI_LINT)
+
+.PHONY: toolchain-clean
+toolchain-clean:
+	rm -rf $(TOOLCHAIN)
+
+$(GOLANGCI_LINT):
+	@mkdir -p $(@D)
+	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | BINDIR=$(@D) sh -s v2.10.1
+
+.PHONY: lint
+lint: $(GOLANGCI_LINT)
+	$(GOLANGCI_LINT) run --timeout $(GOLANGCI_LINT_TIMEOUT)
+
+.PHONY: lint-fix
+lint-fix: $(GOLANGCI_LINT)
+	gofmt -w .
+	$(GOLANGCI_LINT) run --fix
+
+.PHONY: off
+off:
+	GOPROXY=off
+	echo BUILD_DATE=${BUILD_DATE}
+	echo GIT_COMMIT=${GIT_COMMIT}
+	echo GIT_DIRTY=${GIT_DIRTY}
+	echo VERSION=${VERSION}
+	echo GO_VERSION=${GO_VERSION}
+
+.PHONY: imports
+imports: off
+	go tool goimports -w pkg internal cmd
+
+.PHONY: build
+build: build-revad test-go-version
+
+.PHONY: build-debug
+build-debug: build-revad-debug test-go-version
+
+.PHONY: tidy
+tidy:
+	go mod tidy
+
+.PHONY: build-revad
+build-revad: imports
+	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
+
+.PHONY: build-revad-debug
+build-revad-debug: imports
+	go build -gcflags="all=-N -l" -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
+
+# to be run in Docker build
+.PHONY: build-revad-docker
+build-revad-docker: off
+	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
+
+.PHONY: test
+test: off
+	go test -coverprofile coverage.out -race $$(go list ./... | grep -v /tests/integration | grep -v /tests/benchmark)
+
+.PHONY: test-integration
+test-integration: build-ci
+	cd tests/integration && go test -timeout 15m -race ./...
+
+.PHONY: test-benchmark
+# The run time depends a lot on the disk of the machine: on the CI runners it
+# varies between 3 and more than 10 minutes, the default timeout of go test.
+test-benchmark:
+	cd tests/benchmark && go test -timeout 30m
+
+.PHONY: contrib
+contrib:
+	git shortlog -se | cut -c8- | sort -u | awk '{print "-", $$0}' | grep -v 'users.noreply.github.com' > CONTRIBUTORS.md
+
+.PHONY: test-go-version
+test-go-version:
+	@echo -e "$(MINIMUM_GO_VERSION)\n$(shell echo $(GO_VERSION) | sed 's/go//')" | sort -Vc &> /dev/null || echo -e "\n\033[33;5m[WARNING]\033[0m You are not using a supported go version. Please use $(MINIMUM_GO_VERSION) or above.\n"
+
+.PHONY: build-ci
+build-ci: off
+	go build -ldflags ${BUILD_FLAGS} -o ./cmd/revad/revad ./cmd/revad
+
+.PHONY: clean
+clean: toolchain-clean
+
+.PHONY: all
+all: build test lint
+
+.PHONY: mockery
+mockery:
+	go tool mockery --boilerplate-file ./.templates/mockery.go.tmpl --unroll-variadic=False
+
+.PHONY: go-generate
+go-generate:
+	go generate ./...
