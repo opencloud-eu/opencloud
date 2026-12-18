@@ -13,6 +13,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/config/defaults"
+	"github.com/opencloud-eu/opencloud/pkg/crypto"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	"github.com/opencloud-eu/opencloud/services/idm"
@@ -67,10 +68,13 @@ func Server(cfg *config.Config) *cobra.Command {
 					return fmt.Errorf("could not create data directory for idm: %w", err)
 				}
 
+				// The IDM server hashes passwords with ldappassword.Argon2DefaultParams.
+				ldappassword.Argon2DefaultParams = crypto.Argon2Params
+
 				if _, err := os.Stat(servercfg.BoltDBFile); errors.Is(err, os.ErrNotExist) {
 					logger.Debug().Msg("Bootstrapping IDM database")
 					if err = bootstrap(logger, cfg, servercfg); err != nil {
-						logger.Error().Err(err).Msg("failed to bootstrap idm database")
+						return fmt.Errorf("could not bootstrap idm database: %w", err)
 					}
 				}
 
@@ -155,6 +159,19 @@ func bootstrap(logger log.Logger, cfg *config.Config, srvcfg server.Config) erro
 
 	bdb := &ldbbolt.LdbBolt{}
 
+	// Bootstrapping only runs when the database does not exist. Remove an
+	// incomplete one, also on a panic, so that the next start bootstraps again
+	// instead of serving it.
+	complete := false
+	defer func() {
+		if complete {
+			return
+		}
+		if err := os.Remove(srvcfg.BoltDBFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Error().Err(err).Str("file", srvcfg.BoltDBFile).Msg("could not remove incomplete idm database")
+		}
+	}()
+
 	if err := bdb.Configure(srvcfg.Logger, srvcfg.LDAPBaseDN, srvcfg.BoltDBFile, nil); err != nil {
 		return err
 	}
@@ -218,5 +235,6 @@ func bootstrap(logger log.Logger, cfg *config.Config, srvcfg server.Config) erro
 		}
 	}
 
+	complete = true
 	return nil
 }
