@@ -8,9 +8,11 @@ import (
 
 	"github.com/CiscoM31/godata"
 	"github.com/go-ldap/ldap/v3"
+	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/identity/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 var groupEntry = ldap.NewEntry("cn=group",
@@ -450,4 +452,73 @@ func TestUpdateGroupName(t *testing.T) {
 			tt.assertion(t, err)
 		})
 	}
+}
+
+func TestCreateGroupUsesConfiguredObjectClass(t *testing.T) {
+	for _, objectClass := range []string{"groupOfNames", "groupOfUniqueNames"} {
+		t.Run(objectClass, func(t *testing.T) {
+			ldapConfig := lconfig
+			ldapConfig.GroupObjectClass = objectClass
+			i, err := getMockedBackend(&mocks.Client{}, ldapConfig, &logger)
+			require.NoError(t, err)
+
+			attrs, err := i.groupToLDAPAttrValues(*libregraph.NewGroup())
+			require.NoError(t, err)
+			assert.Equal(t, []string{objectClass, "top", "openCloudObject"}, attrs["objectClass"])
+		})
+	}
+}
+
+func TestCreateLDAPGroupByDNUsesConfiguredObjectClass(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupObjectClass = "groupOfUniqueNames"
+	ldapConfig.GroupMemberAttribute = "uniqueMember"
+
+	lm := &mocks.Client{}
+	lm.On("Add", mock.MatchedBy(func(ar *ldap.AddRequest) bool {
+		attrs := map[string][]string{}
+		for _, attr := range ar.Attributes {
+			attrs[attr.Type] = attr.Vals
+		}
+		return assert.ObjectsAreEqual(map[string][]string{
+			"objectClass":  {"groupOfUniqueNames", "top"},
+			"uniqueMember": {""},
+		}, attrs)
+	})).Return(nil)
+
+	i, err := getMockedBackend(lm, ldapConfig, &logger)
+	require.NoError(t, err)
+	require.NoError(t, i.CreateLDAPGroupByDN(disableUsersGroup))
+	lm.AssertExpectations(t)
+}
+
+func TestCreateGroupAddsAdditionalObjectClasses(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupAdditionalObjectClasses = []string{"posixGroup", "extensibleObject"}
+	i, err := getMockedBackend(&mocks.Client{}, ldapConfig, &logger)
+	require.NoError(t, err)
+
+	attrs, err := i.groupToLDAPAttrValues(*libregraph.NewGroup())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"groupOfNames", "top", "posixGroup", "extensibleObject", "openCloudObject"}, attrs["objectClass"])
+}
+
+func TestCreateLDAPGroupByDNAddsAdditionalObjectClasses(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupAdditionalObjectClasses = []string{"posixGroup"}
+
+	lm := &mocks.Client{}
+	lm.On("Add", mock.MatchedBy(func(ar *ldap.AddRequest) bool {
+		for _, attr := range ar.Attributes {
+			if attr.Type == "objectClass" {
+				return assert.ObjectsAreEqual([]string{"groupOfNames", "top", "posixGroup"}, attr.Vals)
+			}
+		}
+		return false
+	})).Return(nil)
+
+	i, err := getMockedBackend(lm, ldapConfig, &logger)
+	require.NoError(t, err)
+	require.NoError(t, i.CreateLDAPGroupByDN(disableUsersGroup))
+	lm.AssertExpectations(t)
 }
