@@ -710,7 +710,8 @@ func translateBundle(bundle *settingsmsg.Bundle, t *gotext.Locale) *settingsmsg.
 			defaults.SettingUUIDProfileEventSpaceMembershipExpired,
 			defaults.SettingUUIDProfileEventSpaceDisabled,
 			defaults.SettingUUIDProfileEventResourceMention,
-			defaults.SettingUUIDProfileEventSpaceDeleted:
+			defaults.SettingUUIDProfileEventSpaceDeleted,
+			defaults.SettingUUIDProfileEventPostprocessingStepFinished:
 			// translate event names ('Share Received', 'Share Removed', ...)
 			set.DisplayName = t.Get(set.GetDisplayName(), []any{}...)
 			// translate event descriptions ('Notify me when I receive a share', ...)
