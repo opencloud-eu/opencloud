@@ -30,7 +30,6 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
@@ -186,7 +185,10 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		return nil, errtypes.BadRequest("empty query provided")
 	}
 
-	var scopeRoot *provider.ResourceId
+	var (
+		scopeRoot *provider.ResourceId
+		scopePath string
+	)
 	if len(scope) > 0 {
 		scopedID, err := storagespace.ParseID(scope)
 		if err != nil {
@@ -198,27 +200,36 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 			Ref: &provider.Reference{
 				ResourceId: &scopedID,
 			},
-			FieldMask: &fieldmaskpb.FieldMask{Paths: []string{"space"}},
 		})
 		if err != nil {
 			return nil, err
 		}
-		// GetPath the scope to get the full path in the space
-		gpRes, err := gatewayClient.GetPath(ctx, &provider.GetPathRequest{
-			ResourceId: statRes.GetInfo().GetId(),
-		})
-		if err != nil {
-			return nil, err
+		if statRes.GetStatus().GetCode() != rpcv1beta1.Code_CODE_OK {
+			return &searchsvc.SearchResponse{}, nil
 		}
-
 		scopeRoot = statRes.GetInfo().GetId()
+
+		// A user who only got a share sees the path from the shared folder on, the index needs it
+		// from the space root. The user's Stat checked the access. Keep the path out of req.
+		serviceCtx, err := getAuthContext(s.serviceAccountID, s.gatewaySelector, s.serviceAccountSecret, s.logger)
+		if err != nil {
+			return nil, err
+		}
+		gpRes, err := gatewayClient.GetPath(serviceCtx, &provider.GetPathRequest{ResourceId: scopeRoot})
+		if err != nil {
+			return nil, err
+		}
+		if gpRes.GetStatus().GetCode() != rpcv1beta1.Code_CODE_OK {
+			return nil, errtypes.NewErrtypeFromStatus(gpRes.GetStatus())
+		}
+		scopePath = gpRes.GetPath()
+
 		req.Ref = &searchmsg.Reference{
 			ResourceId: &searchmsg.ResourceID{
-				StorageId: statRes.GetInfo().GetSpace().GetRoot().GetStorageId(),
-				SpaceId:   statRes.GetInfo().GetSpace().GetRoot().GetSpaceId(),
-				OpaqueId:  statRes.GetInfo().GetSpace().GetRoot().GetOpaqueId(),
+				StorageId: scopeRoot.GetStorageId(),
+				SpaceId:   scopeRoot.GetSpaceId(),
+				OpaqueId:  scopeRoot.GetSpaceId(),
 			},
-			Path: gpRes.Path,
 		}
 	}
 	// drive-pinned queries only need that space's index; the restriction
@@ -308,7 +319,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for space := range work {
-				res, err := s.searchIndex(ctx, req, queryAst, space, mountpointMap[space.Id.OpaqueId], scopeRoot)
+				res, err := s.searchIndex(ctx, req, queryAst, space, mountpointMap[space.GetId().GetOpaqueId()], scopeRoot, scopePath)
 				if err != nil && err != errSkipSpace {
 					return err
 				}
@@ -416,7 +427,7 @@ func engineFetchSize(from int32, pageSize *int32) int32 {
 	return math.MaxInt32
 }
 
-func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, mountpointID string, scopeRoot *provider.ResourceId) (res *IndexResult, err error) {
+func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, mountpointID string, scopeRoot *provider.ResourceId, scopePath string) (res *IndexResult, err error) {
 	// the workers run in an errgroup, which does not recover, one failing space must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
@@ -445,6 +456,9 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 	)
 	mountpointPrefix := ""
 	searchPathPrefix := req.Ref.GetPath()
+	if scopePath != "" {
+		searchPathPrefix = scopePath
+	}
 	switch space.SpaceType {
 	case _spaceTypeMountpoint:
 		return nil, errSkipSpace // mountpoint spaces are only "links" to the shared spaces. we have to search the shared "grant" space instead

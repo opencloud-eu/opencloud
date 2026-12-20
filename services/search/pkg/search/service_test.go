@@ -1190,6 +1190,122 @@ var _ = Describe("Searchprovider", func() {
 			})
 		})
 
+		Context("with a scope inside a received share", func() {
+			var (
+				grantSpace = &sprovider.StorageSpace{
+					SpaceType: "grant",
+					Owner:     otherUser,
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!sharedfolder"},
+					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sharedfolder"},
+					RootInfo: &sprovider.ResourceInfo{
+						Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sharedfolder"},
+					},
+				}
+				mountpointSpace = &sprovider.StorageSpace{
+					SpaceType: "mountpoint",
+					Owner:     otherUser,
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "sharejail$sharejail!shareid"},
+					Root:      &sprovider.ResourceId{StorageId: "sharejail", SpaceId: "sharejail", OpaqueId: "shareid"},
+					Opaque: &typesv1beta1.Opaque{
+						Map: map[string]*typesv1beta1.OpaqueEntry{
+							"grantStorageID": {Decoder: "plain", Value: []byte("storageproviderid")},
+							"grantSpaceID":   {Decoder: "plain", Value: []byte("spaceid")},
+							"grantOpaqueID":  {Decoder: "plain", Value: []byte("sharedfolder")},
+						},
+					},
+				}
+				byUser = func(c context.Context) bool {
+					_, ok := revactx.ContextGetUser(c)
+					return ok
+				}
+				byService = func(c context.Context) bool { return !byUser(c) }
+				pathOf    = func(id string) interface{} {
+					return mock.MatchedBy(func(req *sprovider.GetPathRequest) bool { return req.GetResourceId().GetOpaqueId() == id })
+				}
+			)
+
+			BeforeEach(func() {
+				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
+					Status:        status.NewOK(ctx),
+					StorageSpaces: []*sprovider.StorageSpace{personalSpace, grantSpace, mountpointSpace},
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byUser), pathOf("sub")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/sharedfolder/sub",
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("sub")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/owner/folders/sharedfolder/sub",
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("sharedfolder")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/owner/folders/sharedfolder",
+				}, nil)
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(&search.IndexResult{
+					TotalMatches: 1,
+					Matches: []*searchmsg.Match{{
+						Entity: &searchmsg.Entity{
+							Ref: &searchmsg.Reference{
+								ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+								Path:       "./owner/folders/sharedfolder/sub/Song.mp3",
+							},
+							Id:   &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "song"},
+							Name: "Song.mp3",
+						},
+					}},
+				}, nil)
+			})
+
+			for scope, by := range map[string]string{
+				"storageproviderid$spaceid!sub": "the id of the folder",
+				"sharejail$sharejail!shareid":   "the id of the mountpoint",
+			} {
+				It("searches below the whole path of the folder, found by "+by, func() {
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sub"}},
+					}, nil)
+
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:" + scope})
+
+					Expect(err).ToNot(HaveOccurred())
+					Expect(res.Matches).To(HaveLen(1))
+					Expect(res.Matches[0].Entity.Ref.ResourceId.OpaqueId).To(Equal("shareid"))
+					Expect(res.Matches[0].Entity.Ref.Path).To(Equal("./sub/Song.mp3"), "nothing above the shared folder")
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 1)
+					indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+						return req.Ref.Path == "/owner/folders/sharedfolder/sub"
+					}))
+				})
+			}
+
+			It("keeps the whole path out of the request", func() {
+				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewOK(ctx),
+					Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sub"}},
+				}, nil)
+				req := &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"}
+
+				_, err := s.Search(ctx, req)
+
+				Expect(err).ToNot(HaveOccurred())
+				Expect(req.GetRef().GetPath()).To(BeEmpty())
+			})
+
+			It("finds nothing and does not look up the path when the user may not see the folder", func() {
+				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewNotFound(ctx, "not found"),
+				}, nil)
+
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"})
+
+				Expect(err).ToNot(HaveOccurred())
+				Expect(res.Matches).To(BeEmpty())
+				gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.MatchedBy(byService), pathOf("sub"))
+				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+			})
+		})
+
 		Context("with received shares", func() {
 			var (
 				grantSpace      *sprovider.StorageSpace
