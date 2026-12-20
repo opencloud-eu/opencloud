@@ -204,8 +204,15 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		if err != nil {
 			return nil, err
 		}
-		if statRes.GetStatus().GetCode() != rpcv1beta1.Code_CODE_OK {
-			return &searchsvc.SearchResponse{}, nil
+		switch statRes.GetStatus().GetCode() {
+		case rpcv1beta1.Code_CODE_OK:
+		case rpcv1beta1.Code_CODE_NOT_FOUND, rpcv1beta1.Code_CODE_PERMISSION_DENIED:
+			aggregations := aggregation.Empty(req.GetAggregations())
+			aggregation.Finalize(req.GetAggregations(), aggregations)
+			success = true
+			return &searchsvc.SearchResponse{Aggregations: aggregations}, nil
+		default:
+			return nil, errtypes.NewErrtypeFromStatus(statRes.GetStatus())
 		}
 		scopeRoot = statRes.GetInfo().GetId()
 

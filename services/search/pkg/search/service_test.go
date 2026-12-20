@@ -1279,6 +1279,37 @@ var _ = Describe("Searchprovider", func() {
 				})
 			}
 
+			It("fails without searching when the Stat of the folder fails", func() {
+				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewInternal(ctx, "storage down"),
+				}, nil)
+
+				_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"})
+
+				Expect(err).To(HaveOccurred())
+				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+			})
+
+			for name, getPath := range map[string]func(*mock.Call){
+				"an error": func(c *mock.Call) { c.Return(nil, errors.New("gateway down")) },
+				"a failed status": func(c *mock.Call) {
+					c.Return(&sprovider.GetPathResponse{Status: status.NewInternal(ctx, "storage down")}, nil)
+				},
+			} {
+				It("fails without searching when the path lookup returns "+name, func() {
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "other"}},
+					}, nil)
+					getPath(gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("other")))
+
+					_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!other"})
+
+					Expect(err).To(HaveOccurred())
+					indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+				})
+			}
+
 			It("keeps the whole path out of the request", func() {
 				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
 					Status: status.NewOK(ctx),
@@ -1297,10 +1328,14 @@ var _ = Describe("Searchprovider", func() {
 					Status: status.NewNotFound(ctx, "not found"),
 				}, nil)
 
-				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"})
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{
+					Query:        "foo scope:storageproviderid$spaceid!sub",
+					Aggregations: []*searchsvc.AggregationOption{{Field: "audio.artist", Size: 10}},
+				})
 
 				Expect(err).ToNot(HaveOccurred())
 				Expect(res.Matches).To(BeEmpty())
+				Expect(res.Aggregations).To(HaveLen(1), "the requested aggregations, empty")
 				gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.MatchedBy(byService), pathOf("sub"))
 				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
 			})
