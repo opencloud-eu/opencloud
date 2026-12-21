@@ -28,16 +28,19 @@ var _ = DescribeTable("PinnedRootID",
 	Entry("a wildcard space id does not pin", `driveId:"1$2*"`, ""),
 )
 
-var _ = DescribeTable("PinRoot",
+var _ = DescribeTable("SetPinnedRootID",
 	func(query, want string) {
 		a := parse(query)
-		search.PinRoot(a, "5$6!6")
+		search.SetPinnedRootID(a, "5$6!6")
 		Expect(render(a.Nodes)).To(Equal(render(parse(want).Nodes)))
 	},
 	Entry("a top-level restriction", `driveId:"1$2!4" AND name:x`, `driveId:"5$6!6" AND name:x`),
 	Entry("RootID as well", `name:x AND RootID:"1$2"`, `name:x AND RootID:"5$6!6"`),
 	Entry("not inside a group", `driveId:"1$2!4" AND (driveId:"1$2!4" OR name:x)`, `driveId:"5$6!6" AND (driveId:"1$2!4" OR name:x)`),
 	Entry("nothing without a restriction", `name:x`, `name:x`),
+	Entry("not a negated restriction", `name:x AND NOT driveId:"1$2!4"`, `name:x AND NOT driveId:"1$2!4"`),
+	Entry("nothing next to an OR", `driveId:"1$2!4" OR name:x`, `driveId:"1$2!4" OR name:x`),
+	Entry("nothing with two roots", `driveId:"1$2!4" AND driveId:"7$8!8"`, `driveId:"1$2!4" AND driveId:"7$8!8"`),
 )
 
 var _ = DescribeTable("CompleteRootID",

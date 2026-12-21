@@ -426,8 +426,12 @@ func PinnedRootID(a *ast.Ast) string {
 	return pinned
 }
 
-// PinRoot points the restrictions PinnedRootID read at another root.
-func PinRoot(a *ast.Ast, root string) {
+// SetPinnedRootID replaces the root PinnedRootID returns. A query that is not
+// pinned stays as it is.
+func SetPinnedRootID(a *ast.Ast, root string) {
+	if PinnedRootID(a) == "" {
+		return
+	}
 	for i, n := range a.Nodes {
 		switch node := n.(type) {
 		case *ast.StringNode:
