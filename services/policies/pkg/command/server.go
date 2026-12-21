@@ -65,6 +65,7 @@ func Server(cfg *config.Config) *cli.Command {
 					append(
 						grpc.GetClientOptions(cfg.GRPCClientTLS),
 						grpc.WithTraceProvider(traceProvider),
+						grpc.WithLogger(logger),
 					)...,
 				)
 				if err != nil {
