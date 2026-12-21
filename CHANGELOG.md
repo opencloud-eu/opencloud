@@ -1,5 +1,13 @@
 # Changelog
 
+## [7.2.8](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.8) - 2026-12-21
+
+### ❤️ Thanks to all contributors! ❤️
+
+@v-scharf
+
+
+
 ## [7.2.7](https://github.com/opencloud-eu/opencloud/releases/tag/v7.2.7) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
