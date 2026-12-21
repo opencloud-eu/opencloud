@@ -12,7 +12,7 @@ RUN corepack enable \
     && rm -f assets/identifier/static/favicon.ico
 
 
-FROM golang:1.26-trixie
+FROM golang:1.27-trixie
 ENV DEBIAN_FRONTEND=noninteractive \
     GOTOOLCHAIN=local \
     OC_CONFIG_DIR=/src/config \
