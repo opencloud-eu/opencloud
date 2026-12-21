@@ -15,6 +15,12 @@
 
 package jwt
 
+import (
+	"errors"
+
+	"github.com/nats-io/nkeys"
+)
+
 // Import describes a mapping from another account into this one
 type Import struct {
 	Name string `json:"name,omitempty"`
@@ -58,8 +64,26 @@ func (i *Import) GetTo() string {
 	return string(i.To)
 }
 
-// Validate checks if an import is valid for the wrapping account
+// Validate checks if an import is valid for the wrapping account.
+// Classical Ed25519 activation tokens are cryptographically verified;
+// post-quantum activation tokens (whose exporter key is not present here)
+// undergo structural validation and emit a non-blocking warning. Use
+// ValidateWithResolver to verify post-quantum activation signatures.
 func (i *Import) Validate(actPubKey string, vr *ValidationResults) {
+	i.validateForAccountID(actPubKey, nil, vr)
+}
+
+// ValidateWithResolver validates an import for importer and cryptographically
+// verifies any activation token using resolve when non-nil.
+func (i *Import) ValidateWithResolver(importer *AccountClaims, resolve KeyResolver, vr *ValidationResults, opts ...VerifyOption) {
+	var acctID string
+	if importer != nil {
+		acctID = importer.Subject
+	}
+	i.validateForAccountID(acctID, resolve, vr, opts...)
+}
+
+func (i *Import) validateForAccountID(acctID string, resolve KeyResolver, vr *ValidationResults, opts ...VerifyOption) {
 	if i == nil {
 		vr.AddError("null import is not allowed")
 		return
@@ -73,6 +97,8 @@ func (i *Import) Validate(actPubKey string, vr *ValidationResults) {
 
 	if i.Account == "" {
 		vr.AddError("account to import from is not specified")
+	} else if nkeys.Algorithm(i.Account).IsPostQuantum() && !nkeys.IsValidAccountID(i.Account) {
+		vr.AddError("import account %q must be a canonical account ID, not a full public key", i.Account)
 	}
 
 	if i.GetTo() != "" {
@@ -93,18 +119,27 @@ func (i *Import) Validate(actPubKey string, vr *ValidationResults) {
 	var act *ActivationClaims
 
 	if i.Token != "" {
-		var err error
-		act, err = DecodeActivationClaims(i.Token)
-		if err != nil {
+		if ut, err := ParseUnverified(i.Token); err == nil {
+			verified, err := ut.Verify(resolve, opts...)
+			if err == nil {
+				act, _ = verified.(*ActivationClaims)
+			} else if resolve == nil && errors.Is(err, ErrIssuerKeyRequired) {
+				// without a resolver a post-quantum token cannot be verified here
+				if act, _ = ut.UnverifiedClaims().(*ActivationClaims); act != nil {
+					vr.AddWarning("import %q activation token signature was not verified (issuer key required)", i.Subject)
+				}
+			}
+		}
+		if act == nil {
 			vr.AddError("import %q contains an invalid activation token", i.Subject)
 		}
 	}
 
 	if act != nil {
-		if !(act.Issuer == i.Account || act.IssuerAccount == i.Account) {
+		if (act.IssuerAccount != "" && act.IssuerAccount != i.Account) || (act.IssuerAccount == "" && act.Issuer != i.Account) {
 			vr.AddError("activation token doesn't match account for import %q", i.Subject)
 		}
-		if act.ClaimsData.Subject != actPubKey {
+		if act.ClaimsData.Subject != acctID {
 			vr.AddError("activation token doesn't match account it is being included in, %q", i.Subject)
 		}
 		if act.ImportType != i.Type {
@@ -126,6 +161,19 @@ type Imports []*Import
 
 // Validate checks if an import is valid for the wrapping account
 func (i *Imports) Validate(acctPubKey string, vr *ValidationResults) {
+	i.validateForAccountIDWithResolver(acctPubKey, nil, vr)
+}
+
+// ValidateWithResolver validates all imports for importer using resolve to verify activation tokens.
+func (i *Imports) ValidateWithResolver(importer *AccountClaims, resolve KeyResolver, vr *ValidationResults, opts ...VerifyOption) {
+	var acctID string
+	if importer != nil {
+		acctID = importer.Subject
+	}
+	i.validateForAccountIDWithResolver(acctID, resolve, vr, opts...)
+}
+
+func (i *Imports) validateForAccountIDWithResolver(acctID string, resolve KeyResolver, vr *ValidationResults, opts ...VerifyOption) {
 	// Group subjects by account to check for overlaps only within the same account
 	subsByAcct := make(map[string]map[Subject]struct{}, len(*i))
 	for _, v := range *i {
@@ -155,7 +203,7 @@ func (i *Imports) Validate(acctPubKey string, vr *ValidationResults) {
 			}
 			subsByAcct[v.Account][sub] = struct{}{}
 		}
-		v.Validate(acctPubKey, vr)
+		v.validateForAccountID(acctID, resolve, vr, opts...)
 	}
 }
 
