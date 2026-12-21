@@ -5,6 +5,13 @@
     },
     "allow-plugins": {
       "composer/package-versions-deprecated": true
+    },
+    "policy": {
+      "advisories": {
+        "ignore-id": {
+          "PKSA-b567-hr8h-6y87": "predis is only pulled in by ankitpokhrel/tus-php, a test client; the tests don't use Redis MONITOR"
+        }
+      }
     }
   },
   "require": {
