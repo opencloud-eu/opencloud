@@ -11,6 +11,7 @@ import (
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	collaborationv1beta1 "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	sprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
@@ -1260,14 +1261,14 @@ var _ = Describe("Searchprovider", func() {
 				}, nil)
 			})
 
-			for scope, by := range map[string]string{
-				"storageproviderid$spaceid!sub": "the id of the folder",
-				"sharejail$sharejail!shareid":   "the id of the mountpoint",
-			} {
-				It("searches below the whole path of the folder, found by "+by, func() {
-					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+			DescribeTable("searches below the whole path of the scope",
+				func(scope, folder, below string) {
+					asked := scope[strings.Index(scope, "!")+1:]
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+						return req.GetRef().GetResourceId().GetOpaqueId() == asked
+					})).Return(&sprovider.StatResponse{
 						Status: status.NewOK(ctx),
-						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sub"}},
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: folder}},
 					}, nil)
 
 					res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:" + scope})
@@ -1278,10 +1279,12 @@ var _ = Describe("Searchprovider", func() {
 					Expect(res.Matches[0].Entity.Ref.Path).To(Equal("./sub/Song.mp3"), "nothing above the shared folder")
 					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 1)
 					indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-						return req.Ref.Path == "/owner/folders/sharedfolder/sub"
+						return req.Ref.Path == below
 					}))
-				})
-			}
+				},
+				Entry("a folder in the share", "storageproviderid$spaceid!sub", "sub", "/owner/folders/sharedfolder/sub"),
+				Entry("the share by the id of its mountpoint", "sharejail$sharejail!shareid", "sharedfolder", "/owner/folders/sharedfolder"),
+			)
 
 			It("fails without searching when the Stat of the folder fails", func() {
 				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
@@ -1294,13 +1297,8 @@ var _ = Describe("Searchprovider", func() {
 				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
 			})
 
-			for name, getPath := range map[string]func(*mock.Call){
-				"an error": func(c *mock.Call) { c.Return(nil, errors.New("gateway down")) },
-				"a failed status": func(c *mock.Call) {
-					c.Return(&sprovider.GetPathResponse{Status: status.NewInternal(ctx, "storage down")}, nil)
-				},
-			} {
-				It("fails without searching when the path lookup returns "+name, func() {
+			DescribeTable("fails without searching when the path lookup returns",
+				func(getPath func(*mock.Call)) {
 					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
 						Status: status.NewOK(ctx),
 						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "other"}},
@@ -1311,8 +1309,12 @@ var _ = Describe("Searchprovider", func() {
 
 					Expect(err).To(HaveOccurred())
 					indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
-				})
-			}
+				},
+				Entry("an error", func(c *mock.Call) { c.Return(nil, errors.New("gateway down")) }),
+				Entry("a failed status", func(c *mock.Call) {
+					c.Return(&sprovider.GetPathResponse{Status: status.NewInternal(ctx, "storage down")}, nil)
+				}),
+			)
 
 			It("keeps the whole path out of the request", func() {
 				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
@@ -1327,22 +1329,26 @@ var _ = Describe("Searchprovider", func() {
 				Expect(req.GetRef().GetPath()).To(BeEmpty())
 			})
 
-			It("finds nothing and does not look up the path when the user may not see the folder", func() {
-				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
-					Status: status.NewNotFound(ctx, "not found"),
-				}, nil)
+			DescribeTable("finds nothing and does not look up the path when the Stat of the user answers",
+				func(stat func() *rpcv1beta1.Status) {
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{Status: stat()}, nil)
 
-				res, err := s.Search(ctx, &searchsvc.SearchRequest{
-					Query:        "foo scope:storageproviderid$spaceid!sub",
-					Aggregations: []*searchsvc.AggregationOption{{Field: "audio.artist", Size: 10}},
-				})
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{
+						Query:        "foo scope:storageproviderid$spaceid!sub",
+						Aggregations: []*searchsvc.AggregationOption{{Field: "audio.artist", Size: 10}},
+					})
 
-				Expect(err).ToNot(HaveOccurred())
-				Expect(res.Matches).To(BeEmpty())
-				Expect(res.Aggregations).To(HaveLen(1), "the requested aggregations, empty")
-				gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.MatchedBy(byService), pathOf("sub"))
-				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
-			})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(res.Matches).To(BeEmpty())
+					Expect(res.Aggregations).To(HaveLen(1), "the requested aggregations, empty")
+					gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.Anything, mock.Anything)
+					indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+				},
+				Entry("not found", func() *rpcv1beta1.Status { return status.NewNotFound(ctx, "not found") }),
+				Entry("permission denied", func() *rpcv1beta1.Status {
+					return status.NewPermissionDenied(ctx, errors.New("denied"), "denied")
+				}),
+			)
 		})
 
 		Context("with several shares from one space", func() {
@@ -1480,7 +1486,7 @@ var _ = Describe("Searchprovider", func() {
 					}, nil)
 					query += " scope:storageproviderid$spaceid!" + g.scope
 				}
-				indexClient.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(index)
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(index)
 
 				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: query})
 
@@ -1536,6 +1542,11 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through every share around it without a scope",
 					given{shares: []string{"a", "b", "c"}},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
+				Entry("in the space and through a share from it without a scope",
+					given{member: true, shares: []string{"a"}},
+					"spaceid ./Music/A/sub/Song1.mp3", "spaceid ./Music/A/B/Song2.mp3", "spaceid ./Music/C/Song3.mp3",
+					"spaceid ./Music/AB/Song4.mp3", "spaceid ./Private/Song5.mp3", "spaceid ./A/sub/Song6.mp3",
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
 				Entry("through the share a driveId names, not through any other",
 					given{shares: []string{"a", "b", "c"}, drive: "a"},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
