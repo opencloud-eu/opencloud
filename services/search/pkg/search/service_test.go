@@ -1361,6 +1361,7 @@ var _ = Describe("Searchprovider", func() {
 					"song3": "./Music/C/Song3.mp3",
 					"song4": "./Music/AB/Song4.mp3",
 					"song5": "./Private/Song5.mp3",
+					"song6": "./A/sub/Song6.mp3",
 				}
 				folders = map[string]string{
 					"a":   "/Music/A",
@@ -1373,6 +1374,19 @@ var _ = Describe("Searchprovider", func() {
 					SpaceType: "project",
 					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!spaceid"},
 					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+				}
+				pathForRecipient = func(shares []string, p string) string {
+					out := p
+					for _, s := range shares {
+						root := folders[s]
+						if p != root && !strings.HasPrefix(p, root+"/") {
+							continue
+						}
+						if rel := path.Join("/", path.Base(root), strings.TrimPrefix(p, root)); out == p || len(rel) > len(out) {
+							out = rel
+						}
+					}
+					return out
 				}
 				mountpoint = func(folder string) string { return jail + "$" + jail + "!share-" + folder }
 				share      = func(folder string) []*sprovider.StorageSpace {
@@ -1449,13 +1463,20 @@ var _ = Describe("Searchprovider", func() {
 						}, nil
 					})
 				gatewayClient.On("GetPath", mock.Anything, mock.Anything).Return(
-					func(_ context.Context, in *sprovider.GetPathRequest, _ ...grpc.CallOption) (*sprovider.GetPathResponse, error) {
-						return &sprovider.GetPathResponse{Status: status.NewOK(ctx), Path: folders[in.GetResourceId().GetOpaqueId()]}, nil
+					func(c context.Context, in *sprovider.GetPathRequest, _ ...grpc.CallOption) (*sprovider.GetPathResponse, error) {
+						p := folders[in.GetResourceId().GetOpaqueId()]
+						if _, asUser := revactx.ContextGetUser(c); asUser && !g.member {
+							p = pathForRecipient(g.shares, p)
+						}
+						return &sprovider.GetPathResponse{Status: status.NewOK(ctx), Path: p}, nil
 					})
 				if g.scope != "" {
 					gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
 						Status: status.NewOK(ctx),
-						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.scope}},
+						Info: &sprovider.ResourceInfo{
+							Id:    &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.scope},
+							Space: projectSpace,
+						},
 					}, nil)
 					query += " scope:storageproviderid$spaceid!" + g.scope
 				}
@@ -1490,6 +1511,9 @@ var _ = Describe("Searchprovider", func() {
 						indexClient.AssertNumberOfCalls(GinkgoT(), "Search", min(len(want), 1))
 					}
 				},
+				Entry("in the shared folder, not in a folder of the owner with the path the recipient sees",
+					given{shares: []string{"a"}, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
 				Entry("through the share around the scope, not through the one next to it",
 					given{shares: []string{"a", "c"}, scope: "sub"},
 					"share-a ./sub/Song1.mp3"),
