@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(applicationauth): report NOT_FOUND for an unknown app password [[#1164](https://github.com/opencloud-eu/reva/pull/1164)]
 - fix(decomposedfs): require PurgeRecycle to empty a space's trash bin [[#1230](https://github.com/opencloud-eu/reva/pull/1230)]
 - fix(tus): don't return permissions for public link uploads [[#1197](https://github.com/opencloud-eu/reva/pull/1197)]
 - fix(ocm): report the locks of received shares [[#1126](https://github.com/opencloud-eu/reva/pull/1126)]
