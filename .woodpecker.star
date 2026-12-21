@@ -17,7 +17,7 @@ COLLABORA_CODE = "collabora/code:24.04.5.1.1"
 
 # The tests of reva run with the race detector, which Go doesn't support with the musl
 # libc of the Alpine-based OC_CI_GOLANG.
-DOCKER_GOLANG = "docker.io/golang:1.26"
+DOCKER_GOLANG = "docker.io/golang:1.27"
 OPEN_SEARCH = "opensearchproject/opensearch:2"
 
 # imagor for the thumbnail parity suite, keep equal to imagortest.Variants
@@ -28,7 +28,7 @@ OC_CI_ALPINE = "owncloudci/alpine:latest"
 OC_CI_BAZEL_BUILDIFIER = "quay.io/opencloudeu/bazel-buildifier-ci:latest"
 OC_CI_CLAMAVD = "quay.io/opencloudeu/clamav-ci:latest"
 OC_CI_DRONE_ANSIBLE = "owncloudci/drone-ansible:latest"
-OC_CI_GOLANG = "quay.io/opencloudeu/golang-ci:1.26"
+OC_CI_GOLANG = "quay.io/opencloudeu/golang-ci:1.27"
 OC_CI_NODEJS = "quay.io/opencloudeu/nodejs-ci:24"
 OC_CI_NODEJS_ALPINE = "quay.io/opencloudeu/nodejs-alpine-ci:24"
 OC_CI_PHP = "quay.io/opencloudeu/php-alpine-ci:%s"
@@ -933,7 +933,8 @@ def restoreGoBinCache():
             "image": MINIO_MC,
             "environment": MINIO_MC_ENV,
             "commands": [
-                "BINGO_HASH=$(cat %s/.bingo/* | sha256sum | cut -d ' ' -f 1)" % dirs["baseGo"],
+                # Match check_go_bin_cache.sh so a Go upgrade rebuilds the tools.
+                "BINGO_HASH=$({ grep '^go ' %s/go.mod; cat %s/.bingo/*; } | sha256sum | cut -d ' ' -f 1)" % (dirs["baseGo"], dirs["baseGo"]),
                 "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
                 "mc cp -r -a s3/$CACHE_BUCKET/opencloud/go-bin/$BINGO_HASH/%s %s" % (dirs["gobinTar"], dirs["baseGo"]),
             ],
