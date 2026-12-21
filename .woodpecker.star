@@ -3,7 +3,7 @@
 
 # Repository
 
-repo_slug = "opencloud-eu/opencloud"
+repo_slug = "${CI_REPO}"
 docker_repo_slug = "opencloudeu/opencloud"
 
 # images
@@ -36,26 +36,90 @@ PLUGINS_SLACK = "plugins/slack:1"
 REDIS = "redis:6-alpine"
 READY_RELEASE_GO = "woodpeckerci/plugin-ready-release-go:latest"
 OPENLDAP = "bitnamilegacy/openldap:2.6"
-
 DEFAULT_PHP_VERSION = "8.4"
 DEFAULT_NODEJS_VERSION = "20"
 
 CACHE_S3_SERVER = "https://s3.ci.opencloud.eu"
+CACHE_S3_CONSOLE = "https://console.s3.ci.opencloud.eu"
+
+# Settings that depend on the visibility of the repository, see profile
+PROFILES = {
+    "public": {
+        # docker and binary releases, release PRs (ready-release-go), license tarball of a release
+        "releases": True,
+        # PRs to the docs repository, server-testing-docs on GitHub Pages
+        "docs": True,
+        # nightly tests, translation-sync, purge-cache
+        "crons": True,
+        # coverage on the public Codacy project
+        "codacy": True,
+        # the result of a pipeline in the Matrix notification channel
+        "notifications": True,
+        # the bucket for pipeline info and playwright reports
+        "artifactsBucket": "public",
+        # a token for the API of Woodpecker
+        "woodpeckerToken": "no-auth-needed-on-this-repo",
+    },
+    "private": {
+        "releases": False,
+        "docs": False,
+        "crons": False,
+        "codacy": False,
+        "notifications": False,
+        "artifactsBucket": {
+            "from_secret": "cache_s3_bucket",
+        },
+        "woodpeckerToken": {
+            "from_secret": "openclouders_woodpecker_token",
+        },
+        # the daily image for private
+        "privateDailyImage": {
+            # privateDailyImage adds the tag: registry.example.com/project/opencloud:daily
+            "repo": {
+                "from_secret": "harbor_opencloudintern_repo",
+            },
+            "logins": [
+                {
+                    "registry": "https://registry.heinlein.group",
+                    "username": {
+                        "from_secret": "harbor_opencloudintern_user",
+                    },
+                    "password": {
+                        "from_secret": "harbor_opencloudintern_password",
+                    },
+                },
+            ],
+        },
+    },
+}
+
+def profile(ctx):
+    """profile returns the PROFILES entry of the repository
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the profile
+    """
+    if getattr(ctx.repo, "private", True):
+        return PROFILES["private"]
+    return PROFILES["public"]
 
 dirs = {
-    "base": "/woodpecker/src/github.com/opencloud-eu/opencloud",
-    "web": "/woodpecker/src/github.com/opencloud-eu/opencloud/webTestRunner",
-    "zip": "/woodpecker/src/github.com/opencloud-eu/opencloud/zip",
-    "webZip": "/woodpecker/src/github.com/opencloud-eu/opencloud/zip/web.tar.gz",
-    "webPnpmZip": "/woodpecker/src/github.com/opencloud-eu/opencloud/zip/web-pnpm.tar.gz",
-    "playwrightBrowsersArchive": "/woodpecker/src/github.com/opencloud-eu/opencloud/zip/playwright-browsers.tar.gz",
-    "baseGo": "/go/src/github.com/opencloud-eu/opencloud",
+    "base": "/woodpecker/src/github.com/%s" % repo_slug,
+    "web": "/woodpecker/src/github.com/%s/webTestRunner" % repo_slug,
+    "zip": "/woodpecker/src/github.com/%s/zip" % repo_slug,
+    "webZip": "/woodpecker/src/github.com/%s/zip/web.tar.gz" % repo_slug,
+    "webPnpmZip": "/woodpecker/src/github.com/%s/zip/web-pnpm.tar.gz" % repo_slug,
+    "playwrightBrowsersArchive": "/woodpecker/src/github.com/%s/zip/playwright-browsers.tar.gz" % repo_slug,
+    "baseGo": "/go/src/github.com/%s" % repo_slug,
     "gobinTar": "go-bin.tar.gz",
-    "gobinTarPath": "/go/src/github.com/opencloud-eu/opencloud/go-bin.tar.gz",
+    "gobinTarPath": "/go/src/github.com/%s/go-bin.tar.gz" % repo_slug,
     "opencloudConfig": "tests/config/woodpecker/opencloud-config.json",
-    "opencloudRevaDataRoot": "/woodpecker/src/github.com/opencloud-eu/opencloud/srv/app/tmp/ocis/owncloud/data",
-    "multiServiceOcBaseDataPath": "/woodpecker/src/github.com/opencloud-eu/opencloud/multiServiceData",
-    "ocWrapper": "/woodpecker/src/github.com/opencloud-eu/opencloud/tests/ocwrapper",
+    "opencloudRevaDataRoot": "/woodpecker/src/github.com/%s/srv/app/tmp/ocis/owncloud/data" % repo_slug,
+    "multiServiceOcBaseDataPath": "/woodpecker/src/github.com/%s/multiServiceData" % repo_slug,
+    "ocWrapper": "/woodpecker/src/github.com/%s/tests/ocwrapper" % repo_slug,
     "bannedPasswordList": "tests/config/woodpecker/banned-password-list.txt",
     "ocmProviders": "tests/config/woodpecker/providers.json",
     "opencloudBinPath": "opencloud/bin",
@@ -427,7 +491,7 @@ GRAPH_AVAILABLE_ROLES = "b1e2218d-eef8-4d4c-b82d-0f1a1b48f3b5,a8d5fe5e-96e3-418d
 workspace = \
     {
         "base": "/go",
-        "path": "src/github.com/opencloud-eu/opencloud/",
+        "path": "src/github.com/%s/" % repo_slug,
     }
 
 # minio mc environment variables
@@ -442,8 +506,18 @@ MINIO_MC_ENV = {
     "AWS_SECRET_ACCESS_KEY": {
         "from_secret": "cache_s3_secret_key",
     },
-    "PUBLIC_BUCKET": "public",
 }
+
+def artifactsEnv(ctx):
+    """artifactsEnv returns MINIO_MC_ENV with the bucket for pipeline info and playwright reports
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the environment
+    """
+    return dict(MINIO_MC_ENV, ARTIFACTS_BUCKET = profile(ctx)["artifactsBucket"])
 
 CI_HTTP_PROXY_ENV = {
     "HTTP_PROXY": {
@@ -455,7 +529,7 @@ CI_HTTP_PROXY_ENV = {
 }
 
 def prefixStepCommands(pipeline, commands = [], skip_steps = []):
-    default_skip_steps = ["evaluate-previous-run"]
+    default_skip_steps = ["fetch-previous-run", "evaluate-previous-run"]
     skip_steps = default_skip_steps + skip_steps
     for step in pipeline["steps"]:
         if "commands" in step.keys() and step["name"] not in skip_steps:
@@ -501,6 +575,11 @@ def main(ctx):
       none
     """
 
+    settings = profile(ctx)
+
+    if ctx.build.event == "cron" and not settings["crons"]:
+        return []
+
     if ctx.build.event == "cron" and ctx.build.sender == "translation-sync":
         return translation_sync(ctx)
 
@@ -509,8 +588,7 @@ def main(ctx):
         return licenseCheck(ctx) + \
                notifyMatrixCheckSteps(ctx, getPipelineNames(licenseCheck(ctx)))
 
-    build_release_helpers = \
-        readyReleaseGo()
+    build_release_helpers = readyReleaseGo() if settings["releases"] else []
 
     build_release_helpers.append(
         pipelineDependsOn(
@@ -532,10 +610,6 @@ def main(ctx):
         testOpencloudAndUploadResults(ctx) + \
         testPipelines(ctx)
 
-    build_release_pipelines = \
-        dockerReleases(ctx) + \
-        binaryReleases(ctx)
-
     test_pipelines.append(
         pipelineDependsOn(
             purgeBuildArtifactCache(ctx),
@@ -546,13 +620,6 @@ def main(ctx):
     test_pipelines.append(
         pipelineDependsOn(
             purgeBrowserCache(ctx),
-            testPipelines(ctx),
-        ),
-    )
-
-    test_pipelines.append(
-        pipelineDependsOn(
-            purgeTracingCache(ctx),
             testPipelines(ctx),
         ),
     )
@@ -571,31 +638,32 @@ def main(ctx):
         ),
     )
 
-    test_pipelines.append(
-        pipelineDependsOn(
-            purgePipelineInfoCache(),
-            testPipelines(ctx),
-        ),
-    )
+    pipelines = test_pipelines
 
-    pipelines = test_pipelines + build_release_pipelines + notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx)))
+    if settings["releases"]:
+        pipelines += dockerReleases(ctx) + binaryReleases(ctx)
+
+    if settings.get("privateDailyImage"):
+        pipelines += privateDailyImage(ctx)
+
+    pipelines += notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx)))
 
     pipelineSanityChecks(pipelines)
     return savePipelineNumber(ctx) + pipelines
 
 def savePipelineNumber(ctx):
-    base_url = "https://raw.githubusercontent.com/%s" % repo_slug
-    script_link = "%s/%s/tests/config/woodpecker/upload_pipeline_info.sh" % (base_url, ctx.build.commit)
+    settings = profile(ctx)
     return [{
         "name": "save-pipeline-info",
-        "skip_clone": True,
         "steps": [{
             "name": "upload-info",
             "image": MINIO_MC,
-            "environment": MINIO_MC_ENV,
+            "environment": dict(
+                artifactsEnv(ctx),
+                CI_WOODPECKER_TOKEN = settings["woodpeckerToken"],
+            ),
             "commands": [
-                "curl -s -o upload_pipeline_info.sh %s" % script_link,
-                "bash -x upload_pipeline_info.sh",
+                "bash -x tests/config/woodpecker/upload_pipeline_info.sh",
             ],
         }],
         "when": [
@@ -609,19 +677,33 @@ def savePipelineNumber(ctx):
         ],
     }]
 
-def evaluateWorkflowStep():
-    return [{
-        "name": "evaluate-previous-run",
-        "image": OC_CI_NODEJS % DEFAULT_NODEJS_VERSION,
-        "commands": [
-            "node tests/config/woodpecker/evaluate_pipeline.js",
-        ],
-    }]
+def evaluateWorkflowStep(ctx):
+    # the pipeline info that savePipelineInfoStep uploaded for the previous run of this commit;
+    # with mc, because the bucket of a private repository can't be read anonymously
+    return [
+        {
+            "name": "fetch-previous-run",
+            "image": MINIO_MC,
+            "environment": artifactsEnv(ctx),
+            "commands": [
+                "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                "mc cp s3/$ARTIFACTS_BUCKET/$CI_REPO_NAME/pipelines/$CI_COMMIT_SHA-$CI_PIPELINE_EVENT/pipeline_info.json previous_pipeline_info.json || true",
+            ],
+            # without the pipeline info, all workflows run
+            "failure": "ignore",
+        },
+        {
+            "name": "evaluate-previous-run",
+            "image": OC_CI_NODEJS % DEFAULT_NODEJS_VERSION,
+            "commands": [
+                "node tests/config/woodpecker/evaluate_pipeline.js",
+            ],
+        },
+    ]
 
 def cachePipeline(ctx, name, steps):
     return {
         "name": "cache-%s" % name,
-        "skip_clone": True,
         "steps": steps,
         "when": [
             {
@@ -776,7 +858,7 @@ def restoreGoBinCache():
     ]
 
 def testOpencloud(ctx):
-    steps = evaluateWorkflowStep() + restoreGoBinCache() + makeGoGenerate("") + [
+    steps = evaluateWorkflowStep(ctx) + restoreGoBinCache() + makeGoGenerate("") + [
         {
             "name": "golangci-lint",
             "image": OC_CI_GOLANG,
@@ -1064,7 +1146,7 @@ def codestyle(ctx):
 def cs3ApiTests(ctx, storage, accounts_hash_difficulty = 4):
     pipeline = {
         "name": "test-cs3-API-%s" % storage,
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  opencloudServer(storage, accounts_hash_difficulty, deploy_type = "cs3api_validator") +
                  [
@@ -1172,7 +1254,7 @@ def wopiValidatorTests(ctx, storage, wopiServerType, accounts_hash_difficulty = 
     pipeline = {
         "name": "test-wopi-validator-%s-%s" % (wopiServerType, storage),
         "services": fakeOffice(),
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  waitForServices("fake-office", ["fakeoffice:8080"]) +
                  opencloudServer(storage, accounts_hash_difficulty, deploy_type = "wopi_validator", extra_server_environment = extra_server_environment) +
@@ -1272,7 +1354,7 @@ def localApiTestPipeline(ctx):
 
                             pipeline = {
                                 "name": pipeline_name,
-                                "steps": evaluateWorkflowStep() + restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                                "steps": evaluateWorkflowStep(ctx) + restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                                          (tikaService() if params["tikaNeeded"] else []) +
                                          (waitForServices("online-offices", ["collabora:9980", "onlyoffice:443", "fakeoffice:8080"]) if params["collaborationServiceNeeded"] else []) +
                                          (waitForClamavService() if params["antivirusNeeded"] else []) +
@@ -1404,7 +1486,7 @@ def coreApiTestPipeline(ctx):
 
                             pipeline = {
                                 "name": pipeline_name,
-                                "steps": evaluateWorkflowStep() +
+                                "steps": evaluateWorkflowStep(ctx) +
                                          restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                                          opencloudServer(
                                              storage,
@@ -1540,7 +1622,7 @@ def e2eTestPipeline(ctx):
         for storage in params["storages"]:
             for watch_fs_enabled in params["enableWatchFs"]:
                 steps_before = \
-                    evaluateWorkflowStep() + \
+                    evaluateWorkflowStep(ctx) + \
                     restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBin"]) + \
                     restoreWebCache() + \
                     restoreWebPnpmCache() + \
@@ -1720,7 +1802,7 @@ def multiServiceE2ePipeline(ctx):
                     extra_server_environment["STORAGE_USERS_POSIX_WATCH_FS"] = True
 
                 steps = \
-                    evaluateWorkflowStep() + \
+                    evaluateWorkflowStep(ctx) + \
                     restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBin"]) + \
                     restoreWebCache() + \
                     restoreWebPnpmCache() + \
@@ -1764,17 +1846,28 @@ def uploadTracingResult(ctx):
     if "with-tracing" in ctx.build.title.lower():
         status = ["failure", "success"]
 
+    tracing = "$ARTIFACTS_BUCKET/web/tracing/$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
+    if profile(ctx)["artifactsBucket"] == "public":
+        show_trace = [
+            'echo "To see the trace, please open the following link in the console"',
+            'for f in *.zip; do echo "npx playwright show-trace $MC_HOST/%s/$f \n"; done' % tracing,
+        ]
+    else:
+        # the bucket can't be read anonymously, and a presigned link would show up masked in the log
+        show_trace = [
+            'echo "%s/browser/$ARTIFACTS_BUCKET/web%%2Ftracing%%2F$CI_REPO_NAME%%2F$CI_PIPELINE_NUMBER%%2F"' % CACHE_S3_CONSOLE,
+            'echo "download the trace, then: npx playwright show-trace <file>.zip"',
+        ]
+
     return [{
         "name": "upload-tracing-result",
         "image": MINIO_MC,
-        "environment": MINIO_MC_ENV,
+        "environment": artifactsEnv(ctx),
         "commands": [
             "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
-            "mc cp -a %s/reports/e2e/playwright/tracing/* s3/$PUBLIC_BUCKET/web/tracing/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/" % dirs["web"],
+            "mc cp -a %s/reports/e2e/playwright/tracing/* s3/%s/" % (dirs["web"], tracing),
             "cd %s/reports/e2e/playwright/tracing/" % dirs["web"],
-            'echo "To see the trace, please open the following link in the console"',
-            'for f in *.zip; do echo "npx playwright show-trace $MC_HOST/$PUBLIC_BUCKET/web/tracing/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/$f \n"; done',
-        ],
+        ] + show_trace,
         "when": {
             "status": status,
         },
@@ -1858,7 +1951,7 @@ def dockerRelease(ctx, repo, build_type):
                 "name": "dryrun",
                 "image": PLUGINS_DOCKER_BUILDX,
                 "settings": {
-                    "context": "..",
+                    "context": ".",
                     "dry_run": True,
                     "platforms": "linux/amd64",  # do dry run only on the native platform
                     "repo": "%s,quay.io/%s,registry.heinlein.group/%s" % (repo, repo, repo),
@@ -1881,7 +1974,7 @@ def dockerRelease(ctx, repo, build_type):
                 "name": "build-and-push",
                 "image": PLUGINS_DOCKER_BUILDX,
                 "settings": {
-                    "context": "..",
+                    "context": ".",
                     "repo": "%s,quay.io/%s,registry.heinlein.group/%s" % (repo, repo, repo),
                     "platforms": "linux/amd64,linux/arm64",  # we can add remote builders
                     "auto_tag": False if build_type == "daily" else True,
@@ -1972,6 +2065,67 @@ def dockerRelease(ctx, repo, build_type):
             event["tag"],
         ],
     }
+
+def privateDailyImage(ctx):
+    """privateDailyImage builds the daily image of a private repository and pushes it on a push to its branch
+
+    The tag is daily on main, and e.g. stable-9.1-daily on stable-9.1.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline
+    """
+    image = profile(ctx)["privateDailyImage"]
+    build = {
+        "context": ".",
+        "dockerfile": "opencloud/docker/Dockerfile.multiarch",
+        "build_args": {
+            "REVISION": ctx.build.commit,
+            "VERSION": "daily",
+            "EDITION": "rolling",
+            "STRING": ctx.build.commit[:8],
+        },
+        "auto_tag": False,
+        "tag": "daily" if ctx.build.branch == "main" else "%s-daily" % ctx.build.branch,
+        "pull_image": False,
+        "http_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+        "https_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+    }
+    return [{
+        "name": "container-build-daily",
+        "steps": makeNodeGenerate("") +
+                 makeGoGenerate("") + [
+            {
+                "name": "dryrun",
+                "image": PLUGINS_DOCKER_BUILDX,
+                # without secrets, a pull request has none
+                "settings": dict(build, dry_run = True, platforms = "linux/amd64", repo = "opencloud"),
+                "when": [event["pull_request"]],
+            },
+            {
+                "name": "build-and-push",
+                "image": PLUGINS_DOCKER_BUILDX,
+                "settings": dict(build, platforms = "linux/amd64,linux/arm64", repo = image["repo"], logins = image["logins"]),
+                "when": [event["base"]],
+            },
+        ],
+        "depends_on": getPipelineNames(getGoBinForTesting(ctx)),
+        "when": [
+            event["base"],
+            {
+                "event": "pull_request",
+                "path": {
+                    "exclude": skipIfUnchanged(ctx, "build-docker"),
+                },
+            },
+        ],
+    }]
 
 def binaryReleases(ctx):
     pipelines = []
@@ -2090,24 +2244,23 @@ def licenseCheck(ctx):
                     "cd third-party-licenses && tar -czf ../third-party-licenses.tar.gz *",
                 ],
             },
-            {
-                "name": "release",
-                "image": PLUGINS_GITHUB_RELEASE,
-                "settings": {
-                    "api_key": {
-                        "from_secret": "github_token",
-                    },
-                    "files": [
-                        "third-party-licenses.tar.gz",
-                    ],
-                    "title": ctx.build.ref.replace("refs/tags/v", ""),
-                    "prerelease": len(ctx.build.ref.split("-")) > 1,
+        ] + ([{
+            "name": "release",
+            "image": PLUGINS_GITHUB_RELEASE,
+            "settings": {
+                "api_key": {
+                    "from_secret": "github_token",
                 },
-                "when": [
-                    event["tag"],
+                "files": [
+                    "third-party-licenses.tar.gz",
                 ],
+                "title": ctx.build.ref.replace("refs/tags/v", ""),
+                "prerelease": len(ctx.build.ref.split("-")) > 1,
             },
-        ],
+            "when": [
+                event["tag"],
+            ],
+        }] if profile(ctx)["releases"] else []),
         "when": [
             event["base"],
             event["pull_request"],
@@ -2211,6 +2364,8 @@ def makeGoGenerate(module):
     ]
 
 def notifyMatrixCheckSteps(ctx, depends_on):
+    if not profile(ctx)["notifications"]:
+        return []
     result = [{
         "name": "all-checks-finished",
         "skip_clone": True,
@@ -2242,10 +2397,11 @@ def notifyMatrixCheckSteps(ctx, depends_on):
                     "CI_WOODPECKER_URL": {
                         "from_secret": "oc_ci_url",
                     },
-                    "CI_REPO_ID": "3",
-                    "CI_WOODPECKER_TOKEN": "no-auth-needed-on-this-repo",
+                    "CI_WOODPECKER_TOKEN": profile(ctx)["woodpeckerToken"],
                 },
                 "commands": [
+                    # the ID of the repository in Woodpecker, from e.g. https://ci.example.com/repos/3/pipeline/1234
+                    "export CI_REPO_ID=$(printf '%s' \"$CI_PIPELINE_URL\" | sed 's|.*/repos/\\([0-9]*\\)/.*|\\1|')",
                     "git clone --single-branch --branch $QA_REPO_BRANCH $QA_REPO /tmp/qa",
                     "cd /tmp/qa/scripts/matrix-notification/",
                     "go run matrix-notification.go",
@@ -2661,7 +2817,7 @@ def genericBuildArtifactCache(ctx, name, action, path):
         return genericCache(name, action, [path], cache_path)
 
     if action == "purge":
-        return purgeCache("purge_opencloud_build_artifact_cache", "cache/opencloud-eu/opencloud", 1)
+        return purgeCache("purge_opencloud_build_artifact_cache", "cache/%s" % repo_slug, 1)
     return []
 
 def restoreBuildArtifactCache(ctx, name, path):
@@ -2676,17 +2832,11 @@ def purgeBuildArtifactCache(ctx):
 def purgeBrowserCache(ctx):
     return purgeCache("purge_browser_build_cache", "dev/web", 14)
 
-def purgeTracingCache(ctx):
-    return purgeCache("purge_playwright_tracing_cache", "public/web/tracing", 14)
-
 def purgeOpencloudWebBuildCache(ctx):
     return purgeCache("purge_opencloud_web_build_cache", "dev/opencloud/web-test-runner", 14)
 
 def purgeGoBinCache(ctx):
     return purgeCache("purge_go_bin_cache", "dev/opencloud/go-bin", 14)
-
-def purgePipelineInfoCache():
-    return purgeCache("purge_pipeline_info_cache", "public/opencloud/pipelines", 14)
 
 def pipelineSanityChecks(pipelines):
     """pipelineSanityChecks helps the CI developers to find errors before running it
@@ -2768,7 +2918,7 @@ def litmus(ctx, storage):
 
     pipeline = {
         "name": "test-litmus",
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  opencloudServer(storage) +
                  setupForLitmus() +
@@ -2872,15 +3022,13 @@ def setupForLitmus():
     }]
 
 def getWoodpeckerEnvAndCheckScript(ctx):
-    opencloud_git_base_url = "https://raw.githubusercontent.com/opencloud-eu/opencloud"
-    path_to_woodpecker_env = "%s/%s/.woodpecker.env" % (opencloud_git_base_url, ctx.build.commit)
-    path_to_check_script = "%s/%s/tests/config/woodpecker/check_web_cache.sh" % (opencloud_git_base_url, ctx.build.commit)
+    path_to_woodpecker_env = "%s/.woodpecker.env" % dirs["base"]
+    path_to_check_script = "%s/tests/config/woodpecker/check_web_cache.sh" % dirs["base"]
     return {
         "name": "get-woodpecker-env-and-check-script",
         "image": OC_UBUNTU,
         "commands": [
-            "curl -s -o .woodpecker.env %s" % path_to_woodpecker_env,
-            "curl -s -o check_web_cache.sh %s" % path_to_check_script,
+            "cp %s check_web_cache.sh" % path_to_check_script,
         ],
     }
 
@@ -3114,7 +3262,7 @@ def restoreBrowsersCache():
             "name": "unzip-browsers-cache",
             "image": OC_UBUNTU,
             "commands": [
-                "tar -xf /woodpecker/src/github.com/opencloud-eu/opencloud/webTestRunner/playwright-browsers.tar.gz -C .",
+                "tar -xf /woodpecker/src/github.com/%s/webTestRunner/playwright-browsers.tar.gz -C ." % repo_slug,
             ],
         },
     ]
@@ -3302,7 +3450,7 @@ def k6LoadTests(ctx):
     if "skip" in config["k6LoadTests"] and config["k6LoadTests"]["skip"]:
         return []
 
-    opencloud_git_base_url = "https://raw.githubusercontent.com/opencloud-eu/opencloud"
+    opencloud_git_base_url = "https://raw.githubusercontent.com/%s" % repo_slug
     script_link = "%s/%s/tests/config/woodpecker/run_k6_tests.sh" % (opencloud_git_base_url, ctx.build.commit)
 
     event_array = ["cron"]
@@ -3313,7 +3461,7 @@ def k6LoadTests(ctx):
     pipeline = {
         "name": "test-k6-load",
         "skip_clone": True,
-        "steps": evaluateWorkflowStep() + [
+        "steps": evaluateWorkflowStep(ctx) + [
             {
                 "name": "k6-load-test",
                 "image": OC_CI_ALPINE,
