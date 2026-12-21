@@ -37,6 +37,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/internal/http/services/owncloud/ocdav/net"
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
 	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx"
 	"github.com/opencloud-eu/reva/v3/pkg/rhttp/datatx/manager/registry"
@@ -243,7 +244,12 @@ func (m *manager) preFinishResponseCallback(r any) func(tusd.HookEvent) (tusd.HT
 			resp.Header[net.HeaderETag] = etag
 		}
 
-		resp.Header[net.HeaderOCPermissions] = net.WebDAVPermissions(ctx, ri)
+		// A public link or OCM upload runs as the user who shared the resource,
+		// so these would be that user's permissions. The ones of the link or
+		// share are not known here, the client gets them with a PROPFIND.
+		if u, ok := ctxpkg.ContextGetUser(ctx); !ok || !utils.ExistsInOpaque(u.GetOpaque(), "impersonating-user") {
+			resp.Header[net.HeaderOCPermissions] = net.WebDAVPermissions(ctx, ri)
+		}
 
 		// a new file may only get its id when the upload is committed
 		if id := ri.GetId(); id.GetOpaqueId() != "" {
