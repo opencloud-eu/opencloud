@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -1339,6 +1342,167 @@ var _ = Describe("Searchprovider", func() {
 				gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.MatchedBy(byService), pathOf("sub"))
 				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
 			})
+		})
+
+		Context("with several shares from one space", func() {
+			type given struct {
+				shares []string
+				hidden []string
+				member bool
+				scope  string
+			}
+			var (
+				jail  = "a0ca6a90-a365-4782-871e-d44447bbc668"
+				files = map[string]string{
+					"song1": "./Music/A/sub/Song1.mp3",
+					"song2": "./Music/A/B/Song2.mp3",
+					"song3": "./Music/C/Song3.mp3",
+					"song4": "./Music/AB/Song4.mp3",
+					"song5": "./Private/Song5.mp3",
+				}
+				folders = map[string]string{
+					"a":   "/Music/A",
+					"sub": "/Music/A/sub",
+					"b":   "/Music/A/B",
+					"c":   "/Music/C",
+					"ab":  "/Music/AB",
+				}
+				projectSpace = &sprovider.StorageSpace{
+					SpaceType: "project",
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!spaceid"},
+					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+				}
+				mountpoint = func(folder string) string { return jail + "$" + jail + "!share-" + folder }
+				share      = func(folder string) []*sprovider.StorageSpace {
+					return []*sprovider.StorageSpace{
+						{
+							SpaceType: "grant",
+							Owner:     otherUser,
+							Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!" + folder},
+							Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: folder},
+						},
+						{
+							SpaceType: "mountpoint",
+							Owner:     otherUser,
+							Id:        &sprovider.StorageSpaceId{OpaqueId: mountpoint(folder)},
+							Root:      &sprovider.ResourceId{StorageId: jail, SpaceId: jail, OpaqueId: "share-" + folder},
+							Opaque: &typesv1beta1.Opaque{
+								Map: map[string]*typesv1beta1.OpaqueEntry{
+									"grantStorageID": {Decoder: "plain", Value: []byte("storageproviderid")},
+									"grantSpaceID":   {Decoder: "plain", Value: []byte("spaceid")},
+									"grantOpaqueID":  {Decoder: "plain", Value: []byte(folder)},
+								},
+							},
+						},
+					}
+				}
+				// the index of the owner's space, it answers with the files below the requested path
+				index = func(_ context.Context, q *search.IndexQuery) (*search.IndexResult, error) {
+					res := &search.IndexResult{}
+					if q.Ref.GetResourceId().GetSpaceId() != "spaceid" {
+						return res, nil
+					}
+					below := "." + path.Join("/", q.Ref.GetPath())
+					for id, p := range files {
+						if below != "./" && !strings.HasPrefix(p, below+"/") {
+							continue
+						}
+						res.Matches = append(res.Matches, &searchmsg.Match{Entity: &searchmsg.Entity{
+							Id:   &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: id},
+							Name: path.Base(p),
+							Ref: &searchmsg.Reference{
+								ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+								Path:       p,
+							},
+						}})
+					}
+					res.TotalMatches = int32(len(res.Matches))
+					return res, nil
+				}
+			)
+
+			run := func(g given, query string) *searchsvc.SearchResponse {
+				GinkgoHelper()
+				spaces := []*sprovider.StorageSpace{personalSpace}
+				if g.member {
+					spaces = append(spaces, projectSpace)
+				}
+				for _, folder := range g.shares {
+					spaces = append(spaces, share(folder)...)
+				}
+				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
+					Status:        status.NewOK(ctx),
+					StorageSpaces: spaces,
+				}, nil)
+				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Unset()
+				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Return(
+					func(_ context.Context, in *collaborationv1beta1.GetReceivedShareRequest, _ ...grpc.CallOption) (*collaborationv1beta1.GetReceivedShareResponse, error) {
+						folder := strings.TrimPrefix(in.GetRef().GetId().GetOpaqueId(), "share-")
+						return &collaborationv1beta1.GetReceivedShareResponse{
+							Status: status.NewOK(ctx),
+							Share:  &collaborationv1beta1.ReceivedShare{Hidden: slices.Contains(g.hidden, folder)},
+						}, nil
+					})
+				gatewayClient.On("GetPath", mock.Anything, mock.Anything).Return(
+					func(_ context.Context, in *sprovider.GetPathRequest, _ ...grpc.CallOption) (*sprovider.GetPathResponse, error) {
+						return &sprovider.GetPathResponse{Status: status.NewOK(ctx), Path: folders[in.GetResourceId().GetOpaqueId()]}, nil
+					})
+				if g.scope != "" {
+					gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.scope}},
+					}, nil)
+					query += " scope:storageproviderid$spaceid!" + g.scope
+				}
+				indexClient.EXPECT().Search(mock.Anything, mock.Anything).RunAndReturn(index)
+
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: query})
+
+				Expect(err).ToNot(HaveOccurred())
+				return res
+			}
+
+			DescribeTable("finds a file",
+				func(g given, want ...string) {
+					res := run(g, "foo")
+
+					found := []string{}
+					for _, m := range res.GetMatches() {
+						ref := m.GetEntity().GetRef()
+						found = append(found, ref.GetResourceId().GetOpaqueId()+" "+ref.GetPath())
+						if ref.GetResourceId().GetOpaqueId() != "spaceid" {
+							Expect(ref.GetPath()).ToNot(ContainSubstring("Music"), "nothing above the shared folder")
+						}
+					}
+					Expect(found).To(ConsistOf(want))
+					Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
+					if g.scope != "" {
+						indexClient.AssertNumberOfCalls(GinkgoT(), "Search", min(len(want), 1))
+					}
+				},
+				Entry("through the share around the scope, not through the one next to it",
+					given{shares: []string{"a", "c"}, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
+				Entry("through the deepest of two nested shares",
+					given{shares: []string{"a", "b"}, scope: "b"},
+					"share-b ./Song2.mp3"),
+				Entry("through the outer share, not through one inside the scope",
+					given{shares: []string{"a", "b"}, scope: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the outer share when the deepest one is hidden",
+					given{shares: []string{"a", "b"}, hidden: []string{"b"}, scope: "b"},
+					"share-a ./B/Song2.mp3"),
+				Entry("nowhere when the only share around the scope is hidden",
+					given{shares: []string{"a"}, hidden: []string{"a"}, scope: "sub"}),
+				Entry("nowhere when a share only starts like the folder of the scope",
+					given{shares: []string{"a", "ab"}, hidden: []string{"ab"}, scope: "ab"}),
+				Entry("in the space for a member, not through a share from it",
+					given{member: true, shares: []string{"a"}, scope: "sub"},
+					"spaceid ./Music/A/sub/Song1.mp3"),
+				Entry("through every share around it without a scope",
+					given{shares: []string{"a", "b", "c"}},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
+			)
 		})
 
 		Context("with received shares", func() {
