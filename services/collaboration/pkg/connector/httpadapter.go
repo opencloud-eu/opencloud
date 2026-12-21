@@ -31,6 +31,7 @@ const (
 	HeaderContentLength         string = "Content-Length"
 	HeaderContentType           string = "Content-Type"
 	HeaderWopiVersion           string = "X-WOPI-ItemVersion"
+	HeaderCoolTimestamp         string = "X-COOL-WOPI-Timestamp"
 )
 
 // HttpAdapter will adapt the responses from the connector to HTTP.
@@ -214,7 +215,7 @@ func (h *HttpAdapter) PutFile(w http.ResponseWriter, r *http.Request) {
 	lockID := h.locks.ParseLock(r.Header.Get(HeaderWopiLock))
 
 	contentCon := h.con.GetContentConnector()
-	response, err := contentCon.PutFile(r.Context(), r.Body, r.ContentLength, lockID)
+	response, err := contentCon.PutFile(r.Context(), r.Body, r.ContentLength, lockID, r.Header.Get(HeaderCoolTimestamp))
 
 	if err != nil {
 		var connErr *ConnectorError
