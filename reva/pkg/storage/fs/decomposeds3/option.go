@@ -38,6 +38,9 @@ type Options struct {
 	// Bucket of the s3 blobstore
 	S3Bucket string `mapstructure:"s3.bucket"`
 
+	// Optional object-key prefix within the s3 bucket
+	S3Prefix string `mapstructure:"s3.prefix"`
+
 	// Access key for the s3 blobstore
 	S3AccessKey string `mapstructure:"s3.access_key"`
 
