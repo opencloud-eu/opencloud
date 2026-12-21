@@ -34,6 +34,10 @@ func booleanGroup() queryGroup {
 			{id: 16, query: `tag:(ORANGE)`, want: []string{"gamma.md"}},
 			{id: 17, query: `tag:(red OR ANDROID)`, want: []string{"alpha.txt", "gamma.md"}},
 			{id: 18, query: `tag:(NOTES)`, want: []string{"gamma.md"}},
+			// what follows a negated group counts
+			{id: 19, query: `name:"*a*" AND NOT (name:"*alpha*") AND tag:blue`, want: []string{"beta.txt"}},
+			{id: 20, query: `NOT (name:"*alpha*") AND tag:blue`, want: []string{"beta.txt"}},
+			{id: 21, query: `NOT tag:(red) AND name:"*beta*"`, want: []string{"beta.txt"}},
 		},
 	}
 }

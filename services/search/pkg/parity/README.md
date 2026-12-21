@@ -229,6 +229,7 @@ Fixtures:
 | MEDIATYPE-08 | `NOT mediatype:file` | albums, drafts | albums, drafts | albums, drafts | ✅ |
 | MEDIATYPE-09 | `mediatype:file OR mediatype:image` | notes.md, photo.jpg | notes.md, photo.jpg | notes.md, photo.jpg | ✅ |
 | MEDIATYPE-10 | `NOT mediatype:(image OR folder)` | notes.md | notes.md | notes.md | ✅ |
+| MEDIATYPE-11 | `NOT mediatype:file AND name:"*alb*"` | albums | albums | albums | ✅ |
 
 ### path
 
@@ -378,6 +379,9 @@ Fixtures:
 | BOOLEAN-16 | `tag:(ORANGE)` | gamma.md | gamma.md | gamma.md | ✅ |
 | BOOLEAN-17 | `tag:(red OR ANDROID)` | alpha.txt, gamma.md | alpha.txt, gamma.md | alpha.txt, gamma.md | ✅ |
 | BOOLEAN-18 | `tag:(NOTES)` | gamma.md | gamma.md | gamma.md | ✅ |
+| BOOLEAN-19 | `name:"*a*" AND NOT (name:"*alpha*") AND tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
+| BOOLEAN-20 | `NOT (name:"*alpha*") AND tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
+| BOOLEAN-21 | `NOT tag:(red) AND name:"*beta*"` | beta.txt | beta.txt | beta.txt | ✅ |
 
 ### samename
 
