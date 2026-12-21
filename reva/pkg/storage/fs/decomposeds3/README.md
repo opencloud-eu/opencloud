@@ -1,6 +1,6 @@
 # S3 customer-provided encryption keys (SSE-C)
 
-Both `decomposeds3` and the legacy `s3ng` driver accept an optional
+The `decomposeds3` driver accepts an optional
 `s3.sse_c_key` alongside the bucket configuration:
 
 ```toml

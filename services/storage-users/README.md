@@ -618,7 +618,7 @@ Store specific notes:
 
 ## S3 customer-provided encryption keys (SSE-C)
 
-For the `decomposeds3` driver (also exposed as the legacy `s3ng` alias), set an
+For the `decomposeds3` driver, set an
 optional encryption key beside the bucket declaration:
 
 ```yaml
