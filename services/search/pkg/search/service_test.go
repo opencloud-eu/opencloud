@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -1349,6 +1350,7 @@ var _ = Describe("Searchprovider", func() {
 				shares []string
 				hidden []string
 				member bool
+				drive  string
 				scope  string
 			}
 			var (
@@ -1400,6 +1402,9 @@ var _ = Describe("Searchprovider", func() {
 				index = func(_ context.Context, q *search.IndexQuery) (*search.IndexResult, error) {
 					res := &search.IndexResult{}
 					if q.Ref.GetResourceId().GetSpaceId() != "spaceid" {
+						return res, nil
+					}
+					if drive := driveOf(q.Query.Nodes); drive != "" && drive != "storageproviderid$spaceid!spaceid" {
 						return res, nil
 					}
 					below := "." + path.Join("/", q.Ref.GetPath())
@@ -1464,7 +1469,12 @@ var _ = Describe("Searchprovider", func() {
 
 			DescribeTable("finds a file",
 				func(g given, want ...string) {
-					res := run(g, "foo")
+					query := "foo"
+					if g.drive != "" {
+						query += ` AND driveId:"` + mountpoint(g.drive) + `"`
+					}
+
+					res := run(g, query)
 
 					found := []string{}
 					for _, m := range res.GetMatches() {
@@ -1476,7 +1486,7 @@ var _ = Describe("Searchprovider", func() {
 					}
 					Expect(found).To(ConsistOf(want))
 					Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
-					if g.scope != "" {
+					if g.scope != "" || g.drive != "" {
 						indexClient.AssertNumberOfCalls(GinkgoT(), "Search", min(len(want), 1))
 					}
 				},
@@ -1502,6 +1512,40 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through every share around it without a scope",
 					given{shares: []string{"a", "b", "c"}},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
+				Entry("through the share a driveId names, not through any other",
+					given{shares: []string{"a", "b", "c"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the named share inside another one",
+					given{shares: []string{"a", "b"}, drive: "b"},
+					"share-b ./Song2.mp3"),
+				Entry("through the named share, not through the deepest one around the scope",
+					given{shares: []string{"a", "b"}, drive: "a", scope: "b"},
+					"share-a ./B/Song2.mp3"),
+				Entry("through the named share for a member of its space",
+					given{member: true, shares: []string{"a"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("nowhere when the scope lies outside the named share",
+					given{shares: []string{"a", "c"}, drive: "c", scope: "sub"}),
+				Entry("nowhere when the named share is hidden",
+					given{shares: []string{"a"}, hidden: []string{"a"}, drive: "a"}),
+				Entry("nowhere when the named share is not one of the user's",
+					given{shares: []string{"a"}, drive: "x"}),
+			)
+
+			DescribeTable("leaves the drive of a share in the query where it does not pin",
+				func(query string) {
+					run(given{shares: []string{"a", "c"}}, fmt.Sprintf(query, mountpoint("a")))
+
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 3)
+					for _, call := range indexClient.Calls {
+						if call.Method == "Search" {
+							Expect(driveOf(call.Arguments.Get(1).(*search.IndexQuery).Query.Nodes)).To(Equal(mountpoint("a")))
+						}
+					}
+				},
+				Entry("joined with OR", `foo OR driveId:"%s"`),
+				Entry("negated", `foo AND NOT driveId:"%s"`),
+				Entry("inside a group", `foo AND (driveId:"%s")`),
 			)
 		})
 
@@ -1772,6 +1816,23 @@ var _ = Describe("Searchprovider", func() {
 
 func ptr[T any](v T) *T {
 	return &v
+}
+
+// driveOf returns the drive a query is restricted to, wherever the restriction sits
+func driveOf(nodes []ast.Node) string {
+	for _, n := range nodes {
+		switch node := n.(type) {
+		case *ast.StringNode:
+			if strings.EqualFold(node.Key, "driveId") {
+				return node.Value
+			}
+		case *ast.GroupNode:
+			if drive := driveOf(node.Nodes); drive != "" {
+				return drive
+			}
+		}
+	}
+	return ""
 }
 
 // probingExtractor makes the extractor mock one that hands files to tika

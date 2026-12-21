@@ -410,7 +410,7 @@ func PinnedRootID(a *ast.Ast) string {
 		case ast.StringNode:
 			key, value = node.Key, node.Value
 		}
-		if strings.EqualFold(key, "driveid") || strings.EqualFold(key, "rootid") {
+		if isRootKey(key) {
 			// a negated or wildcard restriction cannot pin a single space
 			if negated || strings.ContainsAny(value, "*?") {
 				return ""
@@ -424,4 +424,25 @@ func PinnedRootID(a *ast.Ast) string {
 		negated = false
 	}
 	return pinned
+}
+
+// PinRoot points the restrictions PinnedRootID read at another root.
+func PinRoot(a *ast.Ast, root string) {
+	for i, n := range a.Nodes {
+		switch node := n.(type) {
+		case *ast.StringNode:
+			if isRootKey(node.Key) {
+				node.Value = root
+			}
+		case ast.StringNode:
+			if isRootKey(node.Key) {
+				node.Value = root
+				a.Nodes[i] = node
+			}
+		}
+	}
+}
+
+func isRootKey(key string) bool {
+	return strings.EqualFold(key, "driveid") || strings.EqualFold(key, "rootid")
 }

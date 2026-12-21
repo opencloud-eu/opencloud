@@ -240,11 +240,15 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		}
 	}
 	// drive-pinned queries only need that space's index; the restriction
-	// stays in the query, mountpoints are kept for path mapping
-	var pinnedRoot *provider.ResourceId
-	if req.Ref == nil {
-		if pinned := PinnedRootID(queryAst); pinned != "" {
-			if rid, err := storagespace.ParseID(pinned); err == nil {
+	// stays in the query, mountpoints are kept for path mapping. The drive of
+	// a received share pins the search to that share.
+	var pinnedRoot, pinnedShare *provider.ResourceId
+	if pinned := PinnedRootID(queryAst); pinned != "" {
+		if rid, err := storagespace.ParseID(pinned); err == nil {
+			switch {
+			case isMountpoint(&rid):
+				pinnedShare = &rid
+			case req.Ref == nil:
 				pinnedRoot = &rid
 			}
 		}
@@ -299,10 +303,19 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	}
 
 	var shares map[string]*share
-	if scopeRoot != nil {
-		spaces, shares, err = s.scopedSpaces(ctx, spaces, mountpointMap, scopePath)
+	if scopeRoot != nil || pinnedShare != nil {
+		spaces, shares, err = s.scopedSpaces(ctx, spaces, mountpointMap, scopePath, pinnedShare)
 		if err != nil {
 			return nil, err
+		}
+		if pinnedShare != nil && len(spaces) == 1 {
+			// the index only knows the space of the owner
+			root := spaces[0].GetRoot()
+			PinRoot(queryAst, storagespace.FormatResourceID(&provider.ResourceId{
+				StorageId: root.GetStorageId(),
+				SpaceId:   root.GetSpaceId(),
+				OpaqueId:  root.GetSpaceId(),
+			}))
 		}
 	}
 
@@ -510,22 +523,35 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 	}, nil
 }
 
-// scopedSpaces leaves the one place a search with a scope looks at: the space
-// for someone who has all of it, otherwise the deepest share the scope lies
-// in. Any other share of that space would find the same files once more, and
-// one next to the scope below a path it cannot map to its mountpoint.
-func (s *Service) scopedSpaces(ctx context.Context, spaces []*provider.StorageSpace, mountpoints map[string]string, scopePath string) ([]*provider.StorageSpace, map[string]*share, error) {
+// isMountpoint tells the drive of a received share from the drive of a space.
+func isMountpoint(id *provider.ResourceId) bool {
+	return id.GetStorageId() == utils.ShareStorageProviderID && id.GetSpaceId() == utils.ShareStorageSpaceID &&
+		id.GetOpaqueId() != "" && id.GetOpaqueId() != id.GetSpaceId()
+}
+
+// scopedSpaces leaves the one place a search with a scope or a pinned share
+// looks at: the pinned share, the space for someone who has all of it,
+// otherwise the deepest share the scope lies in. Any other share of that
+// space would find the same files once more, and one next to the scope below
+// a path it cannot map to its mountpoint.
+func (s *Service) scopedSpaces(ctx context.Context, spaces []*provider.StorageSpace, mountpoints map[string]string, scopePath string, pinned *provider.ResourceId) ([]*provider.StorageSpace, map[string]*share, error) {
 	var grants, whole []*provider.StorageSpace
 	for _, space := range spaces {
 		switch space.GetSpaceType() {
 		case _spaceTypeMountpoint:
 		case _spaceTypeGrant:
+			if pinned != nil {
+				mountpoint, err := storagespace.ParseID(mountpoints[space.GetId().GetOpaqueId()])
+				if err != nil || !utils.ResourceIDEqual(&mountpoint, pinned) {
+					continue
+				}
+			}
 			grants = append(grants, space)
 		default:
 			whole = append(whole, space)
 		}
 	}
-	if len(whole) > 0 {
+	if pinned == nil && len(whole) > 0 {
 		return whole, nil, nil
 	}
 
@@ -544,7 +570,7 @@ func (s *Service) scopedSpaces(ctx context.Context, spaces []*provider.StorageSp
 
 	deepest := -1
 	for i, sh := range resolved {
-		if sh == nil || sh.hidden || !sh.contains(scopePath) {
+		if sh == nil || sh.hidden || (scopePath != "" && !sh.contains(scopePath)) {
 			continue
 		}
 		if deepest < 0 || len(sh.path) > len(resolved[deepest].path) {
