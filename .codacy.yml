@@ -30,6 +30,8 @@ exclude_paths:
   - 'vendor-bin/**'
   - 'tests/ocwrapper/vendor/**'
   - '**/mocks/**'
+  - 'reva/.templates/**'
+  - 'reva/tests/cs3mocks/**'
   - '**/pkg/config/**'
   - '**/pkg/metrics/**'
   - '**/pkg/revaconfig/**'

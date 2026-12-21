@@ -1,0 +1,8 @@
+# revad, as built by "make build"
+cmd/revad/revad
+*.pid
+
+# test binaries, coverage and the data the tests leave behind
+*.test
+*.out
+tmp/

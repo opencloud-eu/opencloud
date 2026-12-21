@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"

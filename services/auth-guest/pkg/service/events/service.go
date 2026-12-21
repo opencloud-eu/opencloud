@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/auth-guest/pkg/service/authguest"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 )
