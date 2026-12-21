@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/mock"
 
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore"
 	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
@@ -77,6 +78,30 @@ var _ = Describe("Revisions", func() {
 	Describe("ListRevisions", func() {
 		It("lists all revisions", func() {
 			Expect(listKeys()).To(ConsistOf(keys))
+		})
+	})
+
+	Describe("CreateRevision", func() {
+		// https://github.com/opencloud-eu/reva/issues/1154
+		It("gives a revision renamed to make room its name back when it fails", func() {
+			env := non_watching_env
+			rev := revisionNode(keys[0])
+			version := strings.TrimPrefix(keys[0], n.ID+node.RevisionIDDelimiter)
+			content, err := os.ReadFile(rev.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(n.InternalPath(), []byte("the current content"), 0600)).To(Succeed())
+			// The metadata of the new revision can't be written with a directory in place of its lock
+			// file, which is the one of the revision renamed to make room: renaming a revision leaves
+			// its lock file in place.
+			lockPath := env.Lookup.MetadataBackend().LockfilePath(rev)
+			Expect(os.RemoveAll(lockPath)).To(Succeed())
+			Expect(os.Mkdir(lockPath, 0700)).To(Succeed())
+
+			_, err = env.Tree.CreateRevision(env.Ctx, n, version)
+			Expect(err).To(HaveOccurred())
+
+			Expect(listKeys()).To(ConsistOf(keys))
+			Expect(os.ReadFile(rev.InternalPath())).To(Equal(content))
 		})
 	})
 
@@ -298,6 +323,84 @@ var _ = Describe("Revisions", func() {
 			_, notFound := err.(errtypes.IsNotFound)
 			Expect(notFound).To(BeTrue(), "expected a not found error, got %v", err)
 		})
+	})
+
+	// https://github.com/opencloud-eu/reva/issues/1154
+	Describe("a restore that fails", func() {
+		It("leaves the revisions as they were, also when tried again", func() {
+			if os.Geteuid() == 0 {
+				Skip("root can write to a read-only directory")
+			}
+			env := non_watching_env
+			ref := &provider.Reference{ResourceId: &provider.ResourceId{SpaceId: n.SpaceID, OpaqueId: n.ID}}
+			call := env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+				Stat:               true,
+				ListFileVersions:   true,
+				RestoreFileVersion: true,
+			}, nil)
+			DeferCleanup(call.Unset)
+			// the restore writes the revision to a temp file in the tmp dir of the space first
+			tmpDir := filepath.Join(env.Lookup.InternalSpaceRoot(n.SpaceID), blobstore.TMPDir)
+			Expect(os.MkdirAll(tmpDir, 0700)).To(Succeed())
+			Expect(os.Chmod(tmpDir, 0500)).To(Succeed())
+			DeferCleanup(os.Chmod, tmpDir, os.FileMode(0700))
+
+			for range 3 {
+				_, err := env.Fs.RestoreRevision(env.Ctx, ref, keys[2])
+				Expect(err).To(HaveOccurred())
+			}
+
+			Expect(listKeys()).To(ConsistOf(keys))
+			fi, err := os.Stat(n.InternalPath())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fi.Size()).To(Equal(int64(16)))
+		})
+	})
+})
+
+// https://github.com/opencloud-eu/reva/issues/1154: a restore that fails after it replaced the
+// content keeps the revision of the replaced content, the only copy of it
+var _ = Describe("A restore that fails after it replaced the content", func() {
+	It("keeps the revision of the replaced content", func() {
+		env, err := helpers.NewTestEnv(map[string]any{"watch_fs": false, "enable_fs_revisions": true})
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(env.Cleanup)
+		call := env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+			Stat:               true,
+			ListFileVersions:   true,
+			RestoreFileVersion: true,
+		}, nil)
+		DeferCleanup(call.Unset)
+
+		n, err := env.CreateTestFile(uuid.NewString(), "", env.SpaceRootRes.OpaqueId, env.SpaceRootRes.SpaceId, 3)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(os.WriteFile(n.InternalPath(), []byte("old"), 0600)).To(Succeed())
+		version := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+		_, err = env.Tree.CreateRevision(env.Ctx, n, version)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(os.WriteFile(n.InternalPath(), []byte("new"), 0600)).To(Succeed())
+		// the restore updates '.CURRENT' after it renamed the restored file over the node: a
+		// directory in its place makes it fail then
+		currentPath := env.Lookup.CurrentPath(n.SpaceID, n.ID)
+		Expect(os.RemoveAll(currentPath)).To(Succeed())
+		Expect(os.MkdirAll(currentPath, 0700)).To(Succeed())
+
+		ref := &provider.Reference{ResourceId: &provider.ResourceId{SpaceId: n.SpaceID, OpaqueId: n.ID}}
+		_, err = env.Fs.RestoreRevision(env.Ctx, ref, n.ID+node.RevisionIDDelimiter+version)
+		Expect(err).To(HaveOccurred())
+
+		Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old")))
+		revs, err := env.Tree.ListRevisions(env.Ctx, n)
+		Expect(err).ToNot(HaveOccurred())
+		var replaced []string
+		for _, r := range revs {
+			if r.Key != n.ID+node.RevisionIDDelimiter+version {
+				replaced = append(replaced, r.Key)
+			}
+		}
+		Expect(replaced).To(HaveLen(1), "the revision of the replaced content")
+		rn := node.NewBaseNode(n.SpaceID, replaced[0], env.Lookup)
+		Expect(os.ReadFile(rn.InternalPath())).To(Equal([]byte("new")))
 	})
 })
 

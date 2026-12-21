@@ -47,11 +47,13 @@ import (
 // can be kept in the same location.
 
 // CreateRevision creates a new version of the node
-func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string) (string, error) {
+func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string) (_ string, err error) {
 	revNode := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+version, tp.lookup)
 	versionPath := revNode.InternalPath()
+	// the revision renamed below to make room for the new one, if one has its name
+	var displaced *node.BaseNode
 
-	err := os.MkdirAll(filepath.Dir(versionPath), 0700)
+	err = os.MkdirAll(filepath.Dir(versionPath), 0700)
 	if err != nil {
 		return "", err
 	}
@@ -104,16 +106,35 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 			newPath := versionPath + "." + strconv.Itoa(highest+1)
 			err = os.Rename(versionPath, newPath)
 			if err != nil {
+				// the metadata was renamed already
+				if rerr := tp.lookup.MetadataBackend().Rename(oldNode, revNode); rerr != nil {
+					appctx.GetLogger(ctx).Error().Err(rerr).Str("revision", oldNode.ID).Msg("could not give the metadata of a revision its name back")
+				}
 				return "", err
 			}
 			vf, err = os.OpenFile(versionPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 			if err != nil {
+				tp.renameRevisionBack(ctx, oldNode, revNode)
 				return "", err
 			}
+			displaced = oldNode
 		} else {
 			return "", err
 		}
 	}
+
+	// A revision that couldn't be completed holds part of the content, or none of its metadata:
+	// remove it, or every failed attempt would leave one behind, and the next one would rename it to
+	// make room (https://github.com/opencloud-eu/reva/issues/1154). A revision that was renamed above
+	// to make room gets its name back, under which it was listed and can be restored.
+	defer func() {
+		if err != nil {
+			tp.removeIncompleteRevision(ctx, revNode)
+			if displaced != nil {
+				tp.renameRevisionBack(ctx, displaced, revNode)
+			}
+		}
+	}()
 	defer vf.Close()
 	if _, err := io.Copy(vf, sf); err != nil {
 		return "", err
@@ -136,6 +157,39 @@ func (tp *Tree) CreateRevision(ctx context.Context, n *node.Node, version string
 	}
 
 	return versionPath, nil
+}
+
+// renameRevisionBack gives a revision that CreateRevision renamed to make room for a new one,
+// displaced, its name back, the one of revisionNode, after creating the new one failed. Its metadata
+// first, as CreateRevision renames them. It only logs what it can't rename: the error of
+// CreateRevision is the one to return.
+func (tp *Tree) renameRevisionBack(ctx context.Context, displaced, revisionNode *node.BaseNode) {
+	log := appctx.GetLogger(ctx)
+	if err := tp.lookup.MetadataBackend().Rename(displaced, revisionNode); err != nil {
+		log.Error().Err(err).Str("revision", displaced.ID).Msg("could not give the metadata of a revision its name back")
+		return
+	}
+	if err := os.Rename(displaced.InternalPath(), revisionNode.InternalPath()); err != nil {
+		log.Error().Err(err).Str("revision", displaced.ID).Msg("could not give a revision its name back")
+	}
+}
+
+// removeIncompleteRevision removes the files of a revision CreateRevision couldn't complete. It
+// only logs what it can't remove: the error of CreateRevision is the one to return.
+func (tp *Tree) removeIncompleteRevision(ctx context.Context, revisionNode *node.BaseNode) {
+	log := appctx.GetLogger(ctx)
+	for _, path := range []string{
+		revisionNode.InternalPath(),
+		tp.lookup.MetadataBackend().MetadataPath(revisionNode),
+		tp.lookup.MetadataBackend().LockfilePath(revisionNode),
+	} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Error().Err(err).Str("path", path).Msg("could not remove an incomplete revision")
+		}
+	}
+	if err := tp.lookup.MetadataBackend().Purge(ctx, revisionNode); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Error().Err(err).Str("revision", revisionNode.ID).Msg("could not remove the metadata of an incomplete revision")
+	}
 }
 
 // ListRevisions lists all revisions of n. It checks no permissions, see node.Tree.
@@ -468,6 +522,17 @@ func (tp *Tree) restoreInPlace(ctx context.Context, srcNode, targetNode metadata
 	}
 	if !os.SameFile(fi, wfi) {
 		return errors.Errorf("the restore of %s was aborted, the file was replaced meanwhile", target)
+	}
+	// Set the new mtime before touching the content: if the restore fails from here on, the target
+	// can be truncated or partially written, and its new mtime tells the caller that the content
+	// was replaced, so that it keeps the revision of what the target had
+	// (https://github.com/opencloud-eu/reva/issues/1154).
+	err = tp.lookup.MetadataBackend().SetMultiple(ctx, targetNode,
+		map[string][]byte{
+			prefixes.MTimeAttr: []byte(mtime.UTC().Format(time.RFC3339Nano)),
+		})
+	if err != nil {
+		return errtypes.InternalError("failed to set mtime attribute on node: " + err.Error())
 	}
 	if err := wf.Truncate(0); err != nil {
 		return err

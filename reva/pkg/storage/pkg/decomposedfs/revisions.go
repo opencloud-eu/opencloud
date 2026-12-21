@@ -19,10 +19,13 @@
 package decomposedfs
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -190,60 +193,94 @@ func (fs *Decomposedfs) RestoreRevision(ctx context.Context, ref *provider.Refer
 		return nil, err
 	}
 
+	// The revision of the current content is named after the mtime of the content it preserves,
+	// not after the time it is created; the revision cleanup goes by the time it is created, which
+	// CreateRevision records (see node.RevisionCreatedAttr).
+	newRevision := mtime.UTC().Format(time.RFC3339Nano)
+
 	// the blob id the node gets back, for the mark of the revision created below
 	restoredBlobID, err := fs.lu.MetadataBackend().Get(ctx, revisionNode, prefixes.BlobIDAttr)
 	if err != nil {
 		log.Warn().Err(err).Interface("ref", ref).Str("revisionKey", revisionKey).Msg("could not read the blob id of the revision, the revision of the replaced content won't be protected from the revision cleanup")
 	}
 
-	// create a revision of the current node
-	// It is named after the mtime of the content it preserves, not after the time it is
-	// created; the revision cleanup goes by the time it is created, which CreateRevision
-	// records (see node.RevisionCreatedAttr).
-	newRevision := mtime.UTC().Format(time.RFC3339Nano)
-	if _, err := fs.tp.CreateRevision(ctx, n, newRevision); err != nil {
-		return nil, err
-	}
-
 	// revision 5, current 10 (restore a smaller blob) -> 5-10 = -5
 	// revision 10, current 5 (restore a bigger blob) -> 10-5 = +5
+	// Read before the revision of the current content is created below, so that failing to read
+	// it leaves no revision behind.
 	revisionSize, err := fs.lu.MetadataBackend().GetInt64(ctx, revisionNode, prefixes.BlobsizeAttr)
 	if err != nil {
 		return nil, errtypes.InternalError("failed to read blob size xattr from old revision")
 	}
 	sizeDiff := revisionSize - n.Blobsize
 
-	// restore revision
-	restoredRevisionPath := fs.lu.InternalPath(spaceID, revisionKey)
-	if err := fs.tp.RestoreRevision(ctx, revisionNode, n, time.Now()); err != nil {
+	// what the node points to before the restore, to tell whether a restore that fails has
+	// replaced the content of the node already
+	before, err := fs.lu.MetadataBackend().Reload(ctx, n)
+	if err != nil {
 		return nil, err
 	}
 
-	// A restore is a deliberate user action: the revision cleanup must not drop the content the
-	// user just replaced, e.g. because its revision is older than the strategy allows, or as the
-	// 'auto' strategy thins out revisions that are close in time. Marked on disk, while the
-	// node is still locked, so that every cleanup sees it, see node.KeepAfterRestoreAttr. Not
-	// marking it doesn't fail the restore, which is done by now: the revision is only protected
-	// less.
-	if len(restoredBlobID) > 0 {
-		newRevisionNode := node.NewBaseNode(spaceID, n.ID+node.RevisionIDDelimiter+newRevision, fs.lu)
-		if err := fs.lu.MetadataBackend().Set(ctx, newRevisionNode, node.KeepAfterRestoreAttr, restoredBlobID); err != nil {
-			log.Error().Err(err).Interface("ref", ref).Str("revision", newRevisionNode.ID).Msg("could not mark the revision of the replaced content, the revision cleanup may delete it")
+	// create a revision of the current node
+	newRevisionNode := node.NewBaseNode(spaceID, n.ID+node.RevisionIDDelimiter+newRevision, fs.lu)
+	// A revision can have the name of the new one already, e.g. after an upload with the same mtime
+	// as the content before it: CreateRevision renames it to make room.
+	_, statErr := os.Stat(newRevisionNode.InternalPath())
+	nameTaken := statErr == nil
+	if _, err := fs.tp.CreateRevision(ctx, n, newRevision); err != nil {
+		return nil, err
+	}
+	// the revision to restore, which CreateRevision may have renamed
+	restoreFrom := revisionNode
+	// the revision CreateRevision renamed to make room, if it did
+	var displaced *node.BaseNode
+	if nameTaken {
+		displaced, err = fs.revisionRenamedToMakeRoom(newRevisionNode)
+		if err != nil {
+			if rerr := fs.removeRevisionFiles(ctx, newRevisionNode); rerr != nil {
+				log.Error().Err(rerr).Interface("ref", ref).Str("revision", newRevisionNode.ID).Msg("could not remove the revision of the current content after a failed restore")
+			}
+			return nil, err
+		}
+		if newRevision == kp[1] {
+			restoreFrom = displaced
 		}
 	}
 
+	// restore revision
+	if err := fs.tp.RestoreRevision(ctx, restoreFrom, n, time.Now()); err != nil {
+		// Without the restore, the revision created above holds the content the node still has:
+		// remove it, or every failed attempt would add a version of the current content
+		// (https://github.com/opencloud-eu/reva/issues/1154), and give the revision CreateRevision
+		// renamed to make room its name back, under which it can be listed and downloaded again.
+		// Only while the node still points to the content it had: a restore can fail after it
+		// replaced the content, e.g. on posix when updating the metadata cache fails after the
+		// rename, and the revision then holds the only copy of the replaced content.
+		unchanged, blobID := fs.contentUnchanged(ctx, n, before)
+		if unchanged {
+			if rerr := fs.removeRevisionFiles(ctx, newRevisionNode); rerr != nil {
+				log.Error().Err(rerr).Interface("ref", ref).Str("revision", newRevisionNode.ID).Msg("could not remove the revision of the current content after a failed restore")
+			} else if displaced != nil {
+				if rerr := fs.renameRevision(displaced, newRevisionNode); rerr != nil {
+					log.Error().Err(rerr).Interface("ref", ref).Str("revision", displaced.ID).Msg("could not give the revision its name back after a failed restore")
+				}
+			}
+		} else {
+			// Marked with the blob id the node has now, which needn't be the restored one: a
+			// restore in place that failed while writing leaves the node with the blob id it had.
+			if len(blobID) == 0 {
+				blobID = restoredBlobID
+			}
+			fs.keepAfterRestore(ctx, newRevisionNode, blobID)
+		}
+		return nil, err
+	}
+
+	fs.keepAfterRestore(ctx, newRevisionNode, restoredBlobID)
+
 	// drop old revision
-	if err := os.Remove(restoredRevisionPath); err != nil {
-		log.Warn().Err(err).Interface("ref", ref).Str("originalnode", kp[0]).Str("revisionKey", revisionKey).Msg("could not delete old revision, continuing")
-	}
-	if err := os.Remove(fs.lu.MetadataBackend().MetadataPath(revisionNode)); err != nil {
-		log.Warn().Err(err).Interface("ref", ref).Str("originalnode", kp[0]).Str("revisionKey", revisionKey).Msg("could not delete old revision metadata, continuing")
-	}
-	if err := os.Remove(fs.lu.MetadataBackend().LockfilePath(revisionNode)); err != nil {
-		log.Warn().Err(err).Interface("ref", ref).Str("originalnode", kp[0]).Str("revisionKey", revisionKey).Msg("could not delete old revision metadata lockfile, continuing")
-	}
-	if err := fs.lu.MetadataBackend().Purge(ctx, revisionNode); err != nil {
-		log.Warn().Err(err).Interface("ref", ref).Str("originalnode", kp[0]).Str("revisionKey", revisionKey).Msg("could not purge old revision from cache, continuing")
+	if err := fs.removeRevisionFiles(ctx, restoreFrom); err != nil {
+		log.Warn().Err(err).Interface("ref", ref).Str("originalnode", kp[0]).Str("revisionKey", revisionKey).Msg("could not delete the old revision completely, continuing")
 	}
 
 	if err := fs.tp.Propagate(ctx, n, sizeDiff); err != nil {
@@ -332,4 +369,92 @@ func (fs *Decomposedfs) getRevisionNode(ctx context.Context, ref *provider.Refer
 	storagespace.ContextSetSpaceOwner(ctx, n.SpaceOwnerOrManager(ctx))
 
 	return n, nil
+}
+
+// contentUnchanged tells whether the node still points to the content it had in before, the
+// attributes read before a restore: the same blob and the same mtime, both of which a restore
+// sets. They are read from disk, not from the metadata cache. When they can't be read, it
+// assumes that the content changed. It also returns the blob id the node has now, nil when it
+// can't be read.
+func (fs *Decomposedfs) contentUnchanged(ctx context.Context, n *node.Node, before map[string][]byte) (unchanged bool, blobID []byte) {
+	after, err := fs.lu.MetadataBackend().Reload(ctx, n)
+	if err != nil {
+		return false, nil
+	}
+	for _, attr := range []string{prefixes.BlobIDAttr, prefixes.MTimeAttr} {
+		if !bytes.Equal(before[attr], after[attr]) {
+			return false, after[prefixes.BlobIDAttr]
+		}
+	}
+	return true, after[prefixes.BlobIDAttr]
+}
+
+// revisionRenamedToMakeRoom returns the revision that CreateRevision renamed to make room for a new
+// revision with the name of revisionNode: of the revisions named like it with a number appended,
+// the one with the highest number. The caller must hold the lock of the node, so that no other
+// revision was created since.
+func (fs *Decomposedfs) revisionRenamedToMakeRoom(revisionNode *node.BaseNode) (*node.BaseNode, error) {
+	path := revisionNode.InternalPath()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	prefix := filepath.Base(path) + "."
+	highest := 0
+	for _, e := range entries {
+		// the metadata and lock files of a revision don't parse as a number
+		if num, err := strconv.Atoi(strings.TrimPrefix(e.Name(), prefix)); err == nil && strings.HasPrefix(e.Name(), prefix) && num > highest {
+			highest = num
+		}
+	}
+	if highest == 0 {
+		return nil, errtypes.InternalError("could not find the revision renamed to make room for " + revisionNode.ID)
+	}
+	return node.NewBaseNode(revisionNode.SpaceID, revisionNode.ID+"."+strconv.Itoa(highest), fs.lu), nil
+}
+
+// renameRevision renames a revision, its metadata first, as CreateRevision does.
+func (fs *Decomposedfs) renameRevision(from, to *node.BaseNode) error {
+	if err := fs.lu.MetadataBackend().Rename(from, to); err != nil {
+		return err
+	}
+	return os.Rename(from.InternalPath(), to.InternalPath())
+}
+
+// removeRevisionFiles removes a revision: its file, its metadata and its lock file, and its entry
+// in the metadata cache. It doesn't delete the blob of the revision.
+func (fs *Decomposedfs) removeRevisionFiles(ctx context.Context, revisionNode *node.BaseNode) error {
+	var errs []error
+	for _, path := range []string{
+		revisionNode.InternalPath(),
+		fs.lu.MetadataBackend().MetadataPath(revisionNode),
+		fs.lu.MetadataBackend().LockfilePath(revisionNode),
+	} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			errs = append(errs, err)
+		}
+	}
+	// the metadata file is gone by now, which Purge of the messagepack backend removes as well
+	if err := fs.lu.MetadataBackend().Purge(ctx, revisionNode); err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// keepAfterRestore marks the revision a restore created of the content it replaced, with the blob
+// id of the node after the restore: the cleanup keeps the revision while the node has that blob id.
+// A restore is a deliberate user action, and the revision cleanup must not drop the content the
+// user just replaced, e.g. because its revision is older than the strategy allows, or as the
+// 'auto' strategy thins out revisions that are close in time. Also after a restore that failed
+// once it had replaced the content: the revision then holds the only copy of the replaced
+// content, and is marked with the blob id the node has after the failure. Marked on disk, while
+// the node is still locked, so that every cleanup sees it, see node.KeepAfterRestoreAttr. Not
+// marking it doesn't fail the restore: the revision is only protected less.
+func (fs *Decomposedfs) keepAfterRestore(ctx context.Context, revisionNode *node.BaseNode, blobID []byte) {
+	if len(blobID) == 0 {
+		return
+	}
+	if err := fs.lu.MetadataBackend().Set(ctx, revisionNode, node.KeepAfterRestoreAttr, blobID); err != nil {
+		appctx.GetLogger(ctx).Error().Err(err).Str("revision", revisionNode.ID).Msg("could not mark the revision of the replaced content, the revision cleanup may delete it")
+	}
 }
