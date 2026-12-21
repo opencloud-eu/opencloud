@@ -383,47 +383,73 @@ func validateGeoKeys(nodes []ast.Node, groupKey string) error {
 }
 
 // PinnedRootID returns the single space root the query is pinned to via
-// top-level AND driveId/RootID conjuncts, or "". OR, NOT and group-nested
-// restrictions never pin: skipping a space would be wrong.
+// AND-joined driveId/RootID conjuncts, or "". A group of conjuncts counts like
+// its conjuncts. OR and NOT never pin: skipping a space would be wrong.
 func PinnedRootID(a *ast.Ast) string {
-	pinned := ""
+	pinned, _ := pinnedRootID(a.Nodes, "")
+	return pinned
+}
+
+// pinnedRootID returns the root the conjuncts agree on. ok is false where
+// they do not pin: next to an OR, negated, with a wildcard or with two roots.
+// A restriction without a key takes the key of the group around it.
+func pinnedRootID(nodes []ast.Node, groupKey string) (pinned string, ok bool) {
 	negated := false
-	for _, n := range a.Nodes {
+	for _, n := range nodes {
+		var (
+			key, value string
+			group      []ast.Node
+			isGroup    bool
+		)
 		switch node := n.(type) {
 		case *ast.OperatorNode:
 			if strings.EqualFold(node.Value, "OR") {
-				return ""
+				return "", false
 			}
 			negated = strings.EqualFold(node.Value, "NOT")
 			continue
 		case ast.OperatorNode:
 			if strings.EqualFold(node.Value, "OR") {
-				return ""
+				return "", false
 			}
 			negated = strings.EqualFold(node.Value, "NOT")
 			continue
-		}
-		var key, value string
-		switch node := n.(type) {
 		case *ast.StringNode:
 			key, value = node.Key, node.Value
 		case ast.StringNode:
 			key, value = node.Key, node.Value
+		case *ast.GroupNode:
+			key, group, isGroup = node.Key, node.Nodes, true
+		case ast.GroupNode:
+			key, group, isGroup = node.Key, node.Nodes, true
 		}
-		if isRootKey(key) {
+		if key == "" {
+			key = groupKey
+		}
+
+		root := ""
+		switch {
+		case isGroup:
+			// a group that does not pin says nothing about the spaces to search
+			if inner, ok := pinnedRootID(group, key); ok && !negated {
+				root = inner
+			}
+		case isRootKey(key):
 			// a negated or wildcard restriction cannot pin a single space
 			if negated || strings.ContainsAny(value, "*?") {
-				return ""
+				return "", false
 			}
-			v := CompleteRootID(value)
-			if pinned != "" && pinned != v {
-				return ""
+			root = CompleteRootID(value)
+		}
+		if root != "" {
+			if pinned != "" && pinned != root {
+				return "", false
 			}
-			pinned = v
+			pinned = root
 		}
 		negated = false
 	}
-	return pinned
+	return pinned, true
 }
 
 // ReplaceRootID returns a copy of the query in which every driveId/RootID
