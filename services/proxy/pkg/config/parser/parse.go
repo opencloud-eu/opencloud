@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jmespath-community/go-jmespath/pkg/parsing"
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
@@ -74,6 +75,42 @@ func Validate(cfg *config.Config) error {
 		return fmt.Errorf("invalid PROXY_TRUSTED_PROXIES in service %s: %w", cfg.Service.Name, err)
 	}
 
+	if cfg.UserOIDCClaim != "" {
+		if err := validateClaimExpression(cfg.UserOIDCClaim, "PROXY_USER_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+	if cfg.RoleAssignment.Driver == "oidc" {
+		if err := validateClaimExpression(cfg.RoleAssignment.OIDCRoleMapper.RoleClaim, "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+	if cfg.TenantOIDCClaim != "" {
+		if err := validateClaimExpression(cfg.TenantOIDCClaim, "PROXY_TENANT_OIDC_CLAIM", cfg.Service.Name); err != nil {
+			return err
+		}
+	}
+	if cfg.AutoprovisionAccounts {
+		claims := cfg.AutoProvisionClaims
+		for _, claim := range []struct {
+			expression string
+			envVar     string
+			optional   bool
+		}{
+			{expression: claims.Username, envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME"},
+			{expression: claims.DisplayName, envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME"},
+			{expression: claims.Email, envVar: "PROXY_AUTOPROVISION_CLAIM_EMAIL", optional: true},
+			{expression: claims.Groups, envVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", optional: true},
+		} {
+			if claim.optional && claim.expression == "" {
+				continue
+			}
+			if err := validateClaimExpression(claim.expression, claim.envVar, cfg.Service.Name); err != nil {
+				return err
+			}
+		}
+	}
+
 	if cfg.ServiceAccount.ServiceAccountID == "" {
 		return shared.MissingServiceAccountID(cfg.Service.Name)
 	}
@@ -87,4 +124,28 @@ func Validate(cfg *config.Config) error {
 	}
 
 	return nil
+}
+
+// validateClaimExpression checks JMESPath syntax and disallows arithmetic in claim expressions.
+func validateClaimExpression(expr, envVar, service string) error {
+	ast, err := parsing.NewParser().Parse(expr)
+	if err != nil {
+		return fmt.Errorf("invalid JMESPath expression '%s' for %s in service %s (keys with special characters must be quoted, e.g. '\"sub.roles\"'): %w", expr, envVar, service, err)
+	}
+	if hasArithmetic(ast) {
+		return fmt.Errorf("invalid JMESPath expression '%s' for %s in service %s: arithmetic is not supported in claim expressions; quote claim keys containing hyphens, e.g. 'resource_access.\"opencloud-web\".roles'", expr, envVar, service)
+	}
+	return nil
+}
+
+func hasArithmetic(node parsing.ASTNode) bool {
+	if node.NodeType == parsing.ASTArithmeticExpression || node.NodeType == parsing.ASTArithmeticUnaryExpression {
+		return true
+	}
+	for _, child := range node.Children {
+		if hasArithmetic(child) {
+			return true
+		}
+	}
+	return false
 }
