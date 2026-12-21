@@ -8,6 +8,8 @@
 
 ### 🐛 Bug Fixes
 
+- fix(posix): assimilate files with a newline in their name [[#1212](https://github.com/opencloud-eu/reva/pull/1212)]
+- fix(decomposedfs): don't leave a version behind when a restore fails [[#1193](https://github.com/opencloud-eu/reva/pull/1193)]
 - fix(posix): log at once when inotifywait can't watch a new directory [[#1211](https://github.com/opencloud-eu/reva/pull/1211)]
 - fix(logsafe): redact the public-token and oc-jwt-sig query parameters [[#1191](https://github.com/opencloud-eu/reva/pull/1191)]
 - fix(applicationauth): report NOT_FOUND for an unknown app password [[#1164](https://github.com/opencloud-eu/reva/pull/1164)]
