@@ -82,6 +82,8 @@ func DefaultConfig() *config.Config {
 				RolesMap: []config.RoleMapping{
 					{RoleName: "admin", ClaimValue: "opencloudAdmin"},
 					{RoleName: "spaceadmin", ClaimValue: "opencloudSpaceAdmin"},
+					{RoleName: "user-e2ee", ClaimValue: "opencloudUserE2EE"},
+					{RoleName: "user-e2ee-personal", ClaimValue: "opencloudUserE2EEPersonal"},
 					{RoleName: "user", ClaimValue: "opencloudUser"},
 					{RoleName: "user-light", ClaimValue: "opencloudGuest"},
 				},

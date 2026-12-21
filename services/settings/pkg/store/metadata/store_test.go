@@ -128,7 +128,7 @@ func TestAdminUserIDInit(t *testing.T) {
 	s := &Store{
 		cfg: defaults.DefaultConfig(),
 	}
-	s.cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles()
+	s.cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles(true)
 	s.cfg.AdminUserID = "admin"
 
 	// the first assignment is always happening during the initialisation of the metadata client
@@ -152,7 +152,7 @@ func TestAdminUserIDUpdate(t *testing.T) {
 	s := &Store{
 		cfg: defaults.DefaultConfig(),
 	}
-	s.cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles()
+	s.cfg.Bundles = rdefaults.GenerateBundlesDefaultRoles(true)
 	s.cfg.AdminUserID = "admin"
 
 	// the first assignment is always happening during the initialisation of the metadata client

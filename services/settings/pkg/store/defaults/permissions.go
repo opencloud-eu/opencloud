@@ -200,6 +200,25 @@ func CreateSpacesPermission(c settingsmsg.Permission_Constraint) *settingsmsg.Se
 	}
 }
 
+// CreateVaultsPermission is the permission to create end-to-end encrypted folders and spaces
+func CreateVaultsPermission(c settingsmsg.Permission_Constraint) *settingsmsg.Setting {
+	return &settingsmsg.Setting{
+		Id:          "50c9120a-1d85-44bc-92bb-e0226c03384a",
+		Name:        "Vaults.Create",
+		DisplayName: "Create end-to-end encrypted folders and spaces",
+		Description: "This permission allows creating end-to-end encrypted folders in the own personal space (constraint own), or in all spaces and creating end-to-end encrypted spaces (constraint all).",
+		Resource: &settingsmsg.Resource{
+			Type: settingsmsg.Resource_TYPE_SYSTEM,
+		},
+		Value: &settingsmsg.Setting_PermissionValue{
+			PermissionValue: &settingsmsg.Permission{
+				Operation:  settingsmsg.Permission_OPERATION_WRITE,
+				Constraint: c,
+			},
+		},
+	}
+}
+
 // DeletePersonalSpacesPermission is the permission to delete personal spaces
 func DeletePersonalSpacesPermission(c settingsmsg.Permission_Constraint) *settingsmsg.Setting {
 	return &settingsmsg.Setting{

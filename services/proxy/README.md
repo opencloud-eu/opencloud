@@ -281,7 +281,8 @@ to the user. So if e.g. a user's `opencloudRoles` claim has the values `myUserRo
 appears before `user` in the above sample configuration).
 
 If a user's claim values don't match any of the configured role mappings an error will be logged and
-the user will not be able to login.
+the user will not be able to login. A mapping to a role that does not exist does not count: the proxy logs a
+warning, skips it and uses the next matching mapping.
 
 The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The default `role_mapping` is:
 
@@ -290,11 +291,17 @@ The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The
   claim_value: opencloudAdmin
 - role_name: spaceadmin
   claim_value: opencloudSpaceAdmin
+- role_name: user-e2ee
+  claim_value: opencloudUserE2EE
+- role_name: user-e2ee-personal
+  claim_value: opencloudUserE2EEPersonal
 - role_name: user
   claim_value: opencloudUser
 - role_name: user-light
-  claim_value: opencloudcloudGuest
+  claim_value: opencloudGuest
 ```
+
+The roles `user-e2ee` and `user-e2ee-personal` exist once `SETTINGS_E2EE_FOR_USERS` of the settings service was set to `false`. Before that, the mappings to them are skipped, so give users the claim value `opencloudUserE2EE` or `opencloudUserE2EEPersonal` in addition to `opencloudUser`. Both roles are based on the `user` role, a guest with one of these claim values gets the permissions of a user.
 
 ## Recommendations for Production Deployments
 
