@@ -30,6 +30,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
@@ -198,6 +199,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 			Ref: &provider.Reference{
 				ResourceId: &scopedID,
 			},
+			FieldMask: &fieldmaskpb.FieldMask{Paths: []string{"id"}},
 		})
 		if err != nil {
 			return nil, err
