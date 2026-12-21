@@ -29,4 +29,11 @@ var (
 		Name: "reva_assimilation_active_tasks",
 		Help: "Number of active assimilation tasks in posixfs",
 	})
+
+	// inotifyWatchFailures counts how often the inotify watcher of posixfs could not watch a new directory while it
+	// runs, e.g. because the limit of inotify watches is reached. Changes in such a directory are not picked up.
+	inotifyWatchFailures = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "reva_inotify_watch_failures_total",
+		Help: "Number of times the inotify watcher of posixfs could not watch a new directory, changes in it are not picked up",
+	})
 )

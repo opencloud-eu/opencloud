@@ -9,6 +9,7 @@ import (
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/rs/zerolog"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
@@ -19,6 +20,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/storage"
 	"github.com/opencloud-eu/reva/v3/pkg/upload"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 // fakeResolver implements storage.UploadSessionResolver. Embedding storage.FS satisfies the
@@ -89,6 +91,32 @@ var _ = Describe("preFinishResponseCallback", func() {
 		Expect(resp.Header[net.HeaderOCPermissions]).To(HavePrefix("S"))
 	})
 
+	It("sets the file id and mtime of the finished upload", func() {
+		ri := editable(`"abc123"`, "other-owner")
+		ri.Id = &provider.ResourceId{SpaceId: "space-1", OpaqueId: "node-1"}
+		ri.Mtime = &typesv1beta1.Timestamp{Seconds: 1565237893}
+		fs := &fakeResolver{ri: ri, ctx: asExecutant}
+		h := hook
+		h.Upload.MetaData = tusd.MetaData{"providerID": "provider-1"}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(h)
+
+		Expect(err).ToNot(HaveOccurred())
+		// the storage driver does not know the provider id, it comes from the session
+		Expect(resp.Header[net.HeaderOCFileID]).To(Equal("provider-1$space-1!node-1"))
+		Expect(resp.Header[net.HeaderLastModified]).To(Equal("Thu, 08 Aug 2019 04:18:13 +0000"))
+	})
+
+	It("omits the file id and mtime when the resource has none", func() {
+		fs := &fakeResolver{ri: editable(`"abc123"`, "other-owner"), ctx: asExecutant}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(hook)
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderOCFileID))
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderLastModified))
+	})
+
 	It("omits the shared marker when the resource is owned by the resolving user", func() {
 		fs := &fakeResolver{ri: editable(`"abc123"`, "executant-1"), ctx: asExecutant}
 
@@ -97,6 +125,22 @@ var _ = Describe("preFinishResponseCallback", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resp.Header[net.HeaderOCPermissions]).ToNot(BeEmpty())
 		Expect(resp.Header[net.HeaderOCPermissions]).ToNot(HavePrefix("S"))
+	})
+
+	// public link and OCM auth log in as the user who shared the resource and
+	// record the real actor as the impersonating user
+	It("omits the permissions of an upload through a public link", func() {
+		owner := &userpb.User{
+			Id:     &userpb.UserId{Idp: "https://idp.example", OpaqueId: "owner"},
+			Opaque: utils.AppendJSONToOpaque(nil, "impersonating-user", &userpb.User{Username: "public"}),
+		}
+		fs := &fakeResolver{ri: editable(`"abc123"`, "owner"), ctx: ctxpkg.ContextSetUser(context.Background(), owner)}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(hook)
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderOCPermissions))
+		Expect(resp.Header[net.HeaderOCETag]).To(Equal(`"abc123"`))
 	})
 
 	It("is best-effort: no headers and no error when the resolve fails", func() {

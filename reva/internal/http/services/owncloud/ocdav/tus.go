@@ -26,7 +26,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -103,6 +102,11 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	if r.Header.Get(net.HeaderUploadLength) == "" {
 		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
+	uploadLength, err := strconv.ParseInt(r.Header.Get(net.HeaderUploadLength), 10, 64)
+	if err != nil || uploadLength < 0 {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if err := ValidateName(filename(meta["filename"]), s.nameValidators); err != nil {
@@ -192,12 +196,6 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 
-	uploadLength, err := strconv.ParseInt(r.Header.Get(net.HeaderUploadLength), 10, 64)
-	if err != nil {
-		log.Debug().Err(err).Msg("wrong request")
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
 	mtime := meta["mtime"]
 	if uploadLength == 0 {
 		opaque := &typespb.Opaque{}
@@ -305,7 +303,6 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 	// for creation-with-upload extension forward bytes to dataprovider
 	// TODO check this really streams
 	if r.Header.Get(net.HeaderContentType) == "application/offset+octet-stream" {
-		finishUpload := true
 		if uploadLength > 0 {
 			var httpRes *http.Response
 
@@ -350,65 +347,61 @@ func (s *svc) handleTusPost(ctx context.Context, w http.ResponseWriter, r *http.
 				w.Header().Set(net.HeaderOCMtime, httpRes.Header.Get(net.HeaderOCMtime))
 			}
 
-			if strings.HasPrefix(uReq.GetRef().GetPath(), "/public") && uReq.GetRef().GetResourceId() == nil {
-				// Use the path based request for the public link
-				sReq.Ref.Path = uReq.Ref.GetPath()
-				sReq.Ref.ResourceId = nil
-			} else {
-				// new files have no node id yet; keep the path-based ref instead
-				if resid, err := storagespace.ParseID(httpRes.Header.Get(net.HeaderOCFileID)); err == nil && resid.GetOpaqueId() != "" {
-					sReq.Ref = &provider.Reference{
-						ResourceId: &resid,
-					}
-				}
+			if httpRes.Header.Get(net.HeaderUploadOffset) == r.Header.Get(net.HeaderUploadLength) {
+				// The dataprovider returns the metadata of the finished upload. We
+				// don't stat the file again: a path based stat, as used for public
+				// links, can be served by another storage provider instance that
+				// does not see the new file yet.
+				copyUploadMetadataHeaders(ctx, w.Header(), httpRes.Header)
 			}
-			finishUpload = httpRes.Header.Get(net.HeaderUploadOffset) == r.Header.Get(net.HeaderUploadLength)
-		}
-
-		// check if upload was fully completed
-		if uploadLength == 0 || finishUpload {
-			// get uploaded file metadata
-
-			sRes, err := client.Stat(ctx, sReq)
-			if err != nil {
-				log.Error().Err(err).Msg("error sending grpc stat request")
-				w.WriteHeader(http.StatusInternalServerError)
-				return
+		} else {
+			// Only an empty upload of an existing file gets here, the storage
+			// provider finished it when it was initiated, so there is no
+			// dataprovider response to take the metadata from. The file existed
+			// before the upload, so every storage provider instance finds it.
+			sRes, err := client.Stat(ctx, &provider.StatRequest{Ref: uReq.GetRef()})
+			switch {
+			case err != nil:
+				log.Warn().Err(err).Msg("could not stat the emptied file, not setting metadata headers")
+			case sRes.GetStatus().GetCode() != rpc.Code_CODE_OK || sRes.GetInfo() == nil:
+				log.Warn().Interface("status", sRes.GetStatus()).Msg("could not stat the emptied file, not setting metadata headers")
+			default:
+				setUploadMetadataHeaders(ctx, w.Header(), sRes.GetInfo())
 			}
-
-			if sRes.Status.Code != rpc.Code_CODE_OK && sRes.Status.Code != rpc.Code_CODE_NOT_FOUND {
-				if sRes.Status.Code == rpc.Code_CODE_PERMISSION_DENIED {
-					// the token expired during upload, so the stat failed
-					// and we can't do anything about it.
-					// the clients will handle this gracefully by doing a propfind on the file
-					w.WriteHeader(http.StatusOK)
-					return
-				}
-
-				errors.HandleErrorStatus(&log, w, sRes.Status)
-				return
-			}
-
-			info := sRes.Info
-			if info == nil {
-				log.Error().Msg("No info found for uploaded file")
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-
-			permissions := net.WebDAVPermissions(ctx, info)
-
-			w.Header().Set(net.HeaderContentType, info.MimeType)
-			w.Header().Set(net.HeaderOCFileID, storagespace.FormatResourceID(info.Id))
-			w.Header().Set(net.HeaderOCETag, info.Etag)
-			w.Header().Set(net.HeaderETag, info.Etag)
-			w.Header().Set(net.HeaderOCPermissions, permissions)
-
-			t := utils.TSToTime(info.Mtime).UTC()
-			lastModifiedString := t.Format(time.RFC1123Z)
-			w.Header().Set(net.HeaderLastModified, lastModifiedString)
 		}
 	}
 
 	w.WriteHeader(http.StatusCreated)
+}
+
+// copyUploadMetadataHeaders copies the metadata of a finished upload from the
+// dataprovider response. The dataprovider reads the permissions as the
+// executant of the upload, which for a public link is the link owner, so for
+// public links they are derived from the link instead.
+func copyUploadMetadataHeaders(ctx context.Context, dst, src http.Header) {
+	for _, h := range []string{net.HeaderOCFileID, net.HeaderOCETag, net.HeaderETag, net.HeaderLastModified} {
+		if v := src.Get(h); v != "" {
+			dst.Set(h, v)
+		}
+	}
+	if tokenStatInfo, ok := TokenStatInfoFromContext(ctx); ok {
+		dst.Set(net.HeaderOCPermissions, net.WebDAVPermissions(ctx, &provider.ResourceInfo{
+			Type:          provider.ResourceType_RESOURCE_TYPE_FILE,
+			Owner:         tokenStatInfo.GetOwner(),
+			PermissionSet: tokenStatInfo.GetPermissionSet(),
+			Opaque:        tokenStatInfo.GetOpaque(),
+		}))
+	} else if v := src.Get(net.HeaderOCPermissions); v != "" {
+		dst.Set(net.HeaderOCPermissions, v)
+	}
+}
+
+// setUploadMetadataHeaders sets the metadata headers of an uploaded file from
+// a stat of it.
+func setUploadMetadataHeaders(ctx context.Context, dst http.Header, info *provider.ResourceInfo) {
+	dst.Set(net.HeaderOCFileID, storagespace.FormatResourceID(info.GetId()))
+	dst.Set(net.HeaderOCETag, info.GetEtag())
+	dst.Set(net.HeaderETag, info.GetEtag())
+	dst.Set(net.HeaderOCPermissions, net.WebDAVPermissions(ctx, info))
+	dst.Set(net.HeaderLastModified, net.RFC1123Z(info.GetMtime()))
 }

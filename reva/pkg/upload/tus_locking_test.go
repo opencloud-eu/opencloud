@@ -256,6 +256,21 @@ var _ = Describe("concurrent requests for one upload", func() {
 			bin = session.BinPath()
 		})
 
+		It("rejects both initial and resumed PATCH requests for a deferred PUT", func() {
+			session := emptySession(-1)
+			session.SetSizeIsDeferred(true)
+			Expect(session.Persist(ctx)).To(Succeed())
+			url = srv.URL + "/files/" + session.ID()
+			bin = session.BinPath()
+
+			Expect(patch(0, bytes.NewReader(src[:half]), half)).To(Equal(http.StatusNotFound))
+			Expect(stagedSize()).To(BeZero())
+			_, err := session.WriteChunk(ctx, 0, bytes.NewReader(src[:half]))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(patch(half, bytes.NewReader(src[half:]), size-half)).To(Equal(http.StatusNotFound))
+			Expect(stagedSize()).To(Equal(int64(half)))
+		})
+
 		It("resumes from the offset HEAD returns", func() {
 			Expect(patch(0, bytes.NewReader(src[:half]), half)).To(Equal(http.StatusNoContent))
 			offset := head()
