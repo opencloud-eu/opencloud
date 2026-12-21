@@ -697,7 +697,6 @@ def evaluateWorkflowStep(ctx):
 def cachePipeline(ctx, name, steps):
     return {
         "name": "cache-%s" % name,
-        "skip_clone": True,
         "steps": steps,
         "when": [
             {
