@@ -12,3 +12,5 @@ services:
       STORAGE_USERS_DECOMPOSEDS3_ACCESS_KEY: ${DECOMPOSEDS3_ACCESS_KEY:-opencloud}
       STORAGE_USERS_DECOMPOSEDS3_SECRET_KEY: ${DECOMPOSEDS3_SECRET_KEY:-opencloud-secret-key}
       STORAGE_USERS_DECOMPOSEDS3_BUCKET: ${DECOMPOSEDS3_BUCKET:-opencloud-bucket}
+      # Optional namespace within a shared bucket; migrate existing blobs first.
+      STORAGE_USERS_DECOMPOSEDS3_PREFIX: ${DECOMPOSEDS3_PREFIX:-}
