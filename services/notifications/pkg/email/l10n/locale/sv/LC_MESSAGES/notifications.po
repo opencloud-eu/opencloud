@@ -12,7 +12,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-12 23:15+0000\n"
+"POT-Creation-Date: 2026-12-21 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Daniel Nylander <po@danielnylander.se>, 2026\n"
 "Language-Team: Swedish (https://app.transifex.com/opencloud-eu/teams/204053/sv/)\n"
@@ -287,7 +287,7 @@ msgid ""
 msgstr ""
 "{ShareSharer} har slutat dela ”{ShareFolder}” med dig.\n"
 "\n"
-"Även om denna delning har återkallats kan du fortfarande ha åtkomst genom andra delningar och eller medlemskap i utrymmen."
+"Även om delningen har återkallats kan du fortfarande ha åtkomst via andra delningar eller medlemskap i arbetsytor."
 
 #. ShareCreated email template, Subject field (resolves directly)
 #. GuestLinkShareCreated email template, Subject field (resolves directly)
