@@ -294,6 +294,10 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 			SpaceId:   opaqueMap["grantSpaceID"],
 			OpaqueId:  opaqueMap["grantOpaqueID"],
 		})
+		// a folder shared with the user more than once has several mountpoints
+		if isDrive(mountpointMap[grantSpaceID], pinnedShare) {
+			continue
+		}
 		mountpointMap[grantSpaceID] = space.Id.OpaqueId
 	}
 
@@ -577,6 +581,15 @@ func isShareDrive(id *provider.ResourceId) bool {
 		id.GetOpaqueId() != "" && id.GetOpaqueId() != id.GetSpaceId()
 }
 
+// isDrive tells whether the ID of a mountpoint space names the given drive.
+func isDrive(mountpointID string, drive *provider.ResourceId) bool {
+	if drive == nil {
+		return false
+	}
+	mountpoint, err := storagespace.ParseID(mountpointID)
+	return err == nil && utils.ResourceIDEqual(&mountpoint, drive)
+}
+
 // mountedAt leaves the grant spaces of the share with the given drive.
 func mountedAt(spaces []*provider.StorageSpace, mountpoints map[string]string, drive *provider.ResourceId) []*provider.StorageSpace {
 	var grants []*provider.StorageSpace
@@ -584,7 +597,7 @@ func mountedAt(spaces []*provider.StorageSpace, mountpoints map[string]string, d
 		if space.GetSpaceType() != _spaceTypeGrant {
 			continue
 		}
-		if mountpoint, err := storagespace.ParseID(mountpoints[space.GetId().GetOpaqueId()]); err == nil && utils.ResourceIDEqual(&mountpoint, drive) {
+		if isDrive(mountpoints[space.GetId().GetOpaqueId()], drive) {
 			grants = append(grants, space)
 		}
 	}

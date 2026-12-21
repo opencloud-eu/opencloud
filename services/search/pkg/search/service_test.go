@@ -1381,10 +1381,12 @@ var _ = Describe("Searchprovider", func() {
 					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!spaceid"},
 					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
 				}
+				// "a-group" is a second share of the folder "a"
+				folderOf         = func(share string) string { return strings.TrimSuffix(share, "-group") }
 				pathForRecipient = func(shares []string, p string) string {
 					out := p
 					for _, s := range shares {
-						root := folders[s]
+						root := folders[folderOf(s)]
 						if p != root && !strings.HasPrefix(p, root+"/") {
 							continue
 						}
@@ -1394,8 +1396,9 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return out
 				}
-				mountpoint = func(folder string) string { return jail + "$" + jail + "!share-" + folder }
-				share      = func(folder string) []*sprovider.StorageSpace {
+				mountpoint = func(share string) string { return jail + "$" + jail + "!share-" + share }
+				share      = func(name string) []*sprovider.StorageSpace {
+					folder := folderOf(name)
 					return []*sprovider.StorageSpace{
 						{
 							SpaceType: "grant",
@@ -1406,8 +1409,8 @@ var _ = Describe("Searchprovider", func() {
 						{
 							SpaceType: "mountpoint",
 							Owner:     otherUser,
-							Id:        &sprovider.StorageSpaceId{OpaqueId: mountpoint(folder)},
-							Root:      &sprovider.ResourceId{StorageId: jail, SpaceId: jail, OpaqueId: "share-" + folder},
+							Id:        &sprovider.StorageSpaceId{OpaqueId: mountpoint(name)},
+							Root:      &sprovider.ResourceId{StorageId: jail, SpaceId: jail, OpaqueId: "share-" + name},
 							Opaque: &typesv1beta1.Opaque{
 								Map: map[string]*typesv1beta1.OpaqueEntry{
 									"grantStorageID": {Decoder: "plain", Value: []byte("storageproviderid")},
@@ -1452,8 +1455,8 @@ var _ = Describe("Searchprovider", func() {
 				if g.member {
 					spaces = append(spaces, projectSpace)
 				}
-				for _, folder := range g.shares {
-					spaces = append(spaces, share(folder)...)
+				for _, name := range g.shares {
+					spaces = append(spaces, share(name)...)
 				}
 				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
 					Status:        status.NewOK(ctx),
@@ -1462,10 +1465,10 @@ var _ = Describe("Searchprovider", func() {
 				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Unset()
 				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Return(
 					func(_ context.Context, in *collaborationv1beta1.GetReceivedShareRequest, _ ...grpc.CallOption) (*collaborationv1beta1.GetReceivedShareResponse, error) {
-						folder := strings.TrimPrefix(in.GetRef().GetId().GetOpaqueId(), "share-")
+						name := strings.TrimPrefix(in.GetRef().GetId().GetOpaqueId(), "share-")
 						return &collaborationv1beta1.GetReceivedShareResponse{
 							Status: status.NewOK(ctx),
-							Share:  &collaborationv1beta1.ReceivedShare{Hidden: slices.Contains(g.hidden, folder)},
+							Share:  &collaborationv1beta1.ReceivedShare{Hidden: slices.Contains(g.hidden, name)},
 						}, nil
 					})
 				gatewayClient.On("GetPath", mock.Anything, mock.Anything).Return(
@@ -1559,6 +1562,14 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through the named share for a member of its space",
 					given{member: true, shares: []string{"a"}, drive: "a"},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the named share of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the other share of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, drive: "a-group"},
+					"share-a-group ./sub/Song1.mp3", "share-a-group ./B/Song2.mp3"),
+				Entry("nowhere when the named share is hidden and the other one of the folder is not",
+					given{shares: []string{"a", "a-group"}, hidden: []string{"a"}, drive: "a"}),
 				Entry("nowhere when the scope lies outside the named share",
 					given{shares: []string{"a", "c"}, drive: "c", scope: "sub"}),
 				Entry("nowhere when the named share is hidden",
