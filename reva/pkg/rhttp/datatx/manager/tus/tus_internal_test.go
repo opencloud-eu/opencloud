@@ -20,6 +20,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/storage"
 	"github.com/opencloud-eu/reva/v3/pkg/upload"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 // fakeResolver implements storage.UploadSessionResolver. Embedding storage.FS satisfies the
@@ -124,6 +125,22 @@ var _ = Describe("preFinishResponseCallback", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resp.Header[net.HeaderOCPermissions]).ToNot(BeEmpty())
 		Expect(resp.Header[net.HeaderOCPermissions]).ToNot(HavePrefix("S"))
+	})
+
+	// public link and OCM auth log in as the user who shared the resource and
+	// record the real actor as the impersonating user
+	It("omits the permissions of an upload through a public link", func() {
+		owner := &userpb.User{
+			Id:     &userpb.UserId{Idp: "https://idp.example", OpaqueId: "owner"},
+			Opaque: utils.AppendJSONToOpaque(nil, "impersonating-user", &userpb.User{Username: "public"}),
+		}
+		fs := &fakeResolver{ri: editable(`"abc123"`, "owner"), ctx: ctxpkg.ContextSetUser(context.Background(), owner)}
+
+		resp, err := testManager().preFinishResponseCallback(fs)(hook)
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.Header).ToNot(HaveKey(net.HeaderOCPermissions))
+		Expect(resp.Header[net.HeaderOCETag]).To(Equal(`"abc123"`))
 	})
 
 	It("is best-effort: no headers and no error when the resolve fails", func() {
