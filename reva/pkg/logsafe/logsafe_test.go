@@ -41,6 +41,9 @@ func TestURL(t *testing.T) {
 		{"query keys are case-insensitive", "/x?oc-signature=a&ACCESS_TOKEN=b", "/x?oc-signature=***&ACCESS_TOKEN=***"},
 		{"wopi access token", "/wopi/files/abc?access_token=s3cr3t&access_token_ttl=0", "/wopi/files/abc?access_token=***&access_token_ttl=0"},
 		{"app token", "/auth-app/tokens?token=s3cr3t", "/auth-app/tokens?token=***"},
+		{"public link token in the query", "/archiver?public-token=aBcDeF&id=abc", "/archiver?public-token=***&id=abc"},
+		{"public link token in the query and the path", "/dav/public-files/aBcDeF/file.txt?public-token=aBcDeF", "/dav/public-files/***/file.txt?public-token=***"},
+		{"guest link signature", "/dav/files/alice/file.txt?oc-jwt-sig=" + jwt, "/dav/files/alice/file.txt?oc-jwt-sig=***"},
 		{"secret without a value", "/x?token&a=b", "/x?token=***&a=b"},
 		{"whole url", "https://cloud.example.com/s/aBcDeF?signature=s3cr3t#frag", "https://cloud.example.com/s/***?signature=***#frag"},
 		{"unparseable", "/s/aBcDeF/%zz?signature=s3cr3t", "/s/***/%zz"},
@@ -73,6 +76,7 @@ func TestQuery(t *testing.T) {
 		{"several secrets", "access_token=a&x=1&signature=b", "access_token=***&x=1&signature=***"},
 		{"escaped key", "OC%2DSignature=s3cr3t", "OC-Signature=***"},
 		{"repeated secret", "token=a&x=1&token=b", "token=***&x=1&token=***"},
+		{"link secrets are case-insensitive", "Public-Token=a&OC-JWT-SIG=b", "Public-Token=***&OC-JWT-SIG=***"},
 		{"other parameters are kept as they are", "a=%2F&token=s3cr3t&b&c=", "a=%2F&token=***&b&c="},
 	}
 	for _, tt := range tests {
