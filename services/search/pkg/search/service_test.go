@@ -1357,6 +1357,8 @@ var _ = Describe("Searchprovider", func() {
 				hidden []string
 				member bool
 				drive  string
+				// the drive in brackets instead of as a restriction of the whole query
+				nested bool
 				scope  string
 			}
 			var (
@@ -1500,7 +1502,10 @@ var _ = Describe("Searchprovider", func() {
 			DescribeTable("finds a file",
 				func(g given, want ...string) {
 					query := "foo"
-					if g.drive != "" {
+					switch {
+					case g.nested:
+						query += ` AND (bar OR driveId:"` + mountpoint(g.drive) + `")`
+					case g.drive != "":
 						query += ` AND driveId:"` + mountpoint(g.drive) + `"`
 					}
 
@@ -1516,7 +1521,7 @@ var _ = Describe("Searchprovider", func() {
 					}
 					Expect(found).To(ConsistOf(want))
 					Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
-					if g.scope != "" || g.drive != "" {
+					if g.scope != "" || (g.drive != "" && !g.nested) {
 						indexClient.AssertNumberOfCalls(GinkgoT(), "Search", min(len(want), 1))
 					}
 				},
@@ -1570,6 +1575,16 @@ var _ = Describe("Searchprovider", func() {
 					"share-a-group ./sub/Song1.mp3", "share-a-group ./B/Song2.mp3"),
 				Entry("nowhere when the named share is hidden and the other one of the folder is not",
 					given{shares: []string{"a", "a-group"}, hidden: []string{"a"}, drive: "a"}),
+				Entry("through the share a driveId in brackets names",
+					given{shares: []string{"a", "c"}, drive: "a", nested: true},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the share around the scope when a driveId in brackets names it",
+					given{shares: []string{"a", "c"}, drive: "a", nested: true, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
+				Entry("nowhere when a driveId in brackets names a hidden share",
+					given{shares: []string{"a", "c"}, hidden: []string{"a"}, drive: "a", nested: true}),
+				Entry("nowhere when a driveId in brackets names a share that is not one of the user's",
+					given{shares: []string{"a"}, drive: "x", nested: true}),
 				Entry("nowhere when the scope lies outside the named share",
 					given{shares: []string{"a", "c"}, drive: "c", scope: "sub"}),
 				Entry("nowhere when the named share is hidden",
@@ -1578,20 +1593,41 @@ var _ = Describe("Searchprovider", func() {
 					given{shares: []string{"a"}, drive: "x"}),
 			)
 
-			DescribeTable("leaves the drive of a share in the query where it does not pin",
+			// the drive the index gets asked for, by the path it is searched below
+			drivesAsked := func() map[string]string {
+				asked := map[string]string{}
+				for _, call := range indexClient.Calls {
+					if call.Method == "Search" {
+						q := call.Arguments.Get(1).(*search.IndexQuery)
+						asked[q.Ref.GetPath()] = driveOf(q.Query.Nodes)
+					}
+				}
+				return asked
+			}
+
+			DescribeTable("asks the share for the drive of the owner where the drive of the share does not pin",
 				func(query string) {
 					run(given{shares: []string{"a", "c"}}, fmt.Sprintf(query, mountpoint("a")))
 
-					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 3)
-					for _, call := range indexClient.Calls {
-						if call.Method == "Search" {
-							Expect(driveOf(call.Arguments.Get(1).(*search.IndexQuery).Query.Nodes)).To(Equal(mountpoint("a")))
-						}
-					}
+					Expect(drivesAsked()).To(Equal(map[string]string{
+						"":          mountpoint("a"),
+						"./Music/A": "storageproviderid$spaceid!spaceid",
+						"./Music/C": mountpoint("a"),
+					}))
 				},
 				Entry("joined with OR", `foo OR driveId:"%s"`),
 				Entry("negated", `foo AND NOT driveId:"%s"`),
 				Entry("inside a group", `foo AND (driveId:"%s")`),
+			)
+
+			DescribeTable("takes each mountpoint of a folder shared twice inside a group",
+				func(named string) {
+					run(given{shares: []string{"a", "a-group"}}, `foo AND (driveId:"`+mountpoint(named)+`")`)
+
+					Expect(drivesAsked()).To(HaveKeyWithValue("./Music/A", "storageproviderid$spaceid!spaceid"))
+				},
+				Entry("the first one", "a"),
+				Entry("the second one", "a-group"),
 			)
 		})
 

@@ -28,19 +28,26 @@ var _ = DescribeTable("PinnedRootID",
 	Entry("a wildcard space id does not pin", `driveId:"1$2*"`, ""),
 )
 
-var _ = DescribeTable("SetPinnedRootID",
+var _ = DescribeTable("ReplaceRootID",
 	func(query, want string) {
 		a := parse(query)
-		search.SetPinnedRootID(a, "5$6!6")
-		Expect(render(a.Nodes)).To(Equal(render(parse(want).Nodes)))
+		before := render(a.Nodes)
+
+		replaced := search.ReplaceRootID(a, "5$6!6", func(drive string) bool { return drive == "1$2!4" })
+
+		Expect(render(replaced.Nodes)).To(Equal(render(parse(want).Nodes)))
+		Expect(render(a.Nodes)).To(Equal(before), "the other spaces get the query as it was")
 	},
 	Entry("a top-level restriction", `driveId:"1$2!4" AND name:x`, `driveId:"5$6!6" AND name:x`),
-	Entry("RootID as well", `name:x AND RootID:"1$2"`, `name:x AND RootID:"5$6!6"`),
-	Entry("not inside a group", `driveId:"1$2!4" AND (driveId:"1$2!4" OR name:x)`, `driveId:"5$6!6" AND (driveId:"1$2!4" OR name:x)`),
+	Entry("RootID as well", `name:x AND RootID:"1$2!4"`, `name:x AND RootID:"5$6!6"`),
+	Entry("joined with OR", `driveId:"1$2!4" OR name:x`, `driveId:"5$6!6" OR name:x`),
+	Entry("negated", `name:x AND NOT driveId:"1$2!4"`, `name:x AND NOT driveId:"5$6!6"`),
+	Entry("inside groups", `name:x AND (name:y OR (driveId:"1$2!4" AND name:z))`, `name:x AND (name:y OR (driveId:"5$6!6" AND name:z))`),
+	Entry("as the key of a group", `driveId:("1$2!4" OR "7$8!8")`, `driveId:("5$6!6" OR "7$8!8")`),
+	Entry("every time it is named", `driveId:"1$2!4" AND (driveId:"1$2!4" OR name:x)`, `driveId:"5$6!6" AND (driveId:"5$6!6" OR name:x)`),
+	Entry("no other drive", `driveId:"7$8!8" OR driveId:"1$2!4"`, `driveId:"7$8!8" OR driveId:"5$6!6"`),
+	Entry("no other field", `name:"1$2!4" AND id:"1$2!4"`, `name:"1$2!4" AND id:"1$2!4"`),
 	Entry("nothing without a restriction", `name:x`, `name:x`),
-	Entry("not a negated restriction", `name:x AND NOT driveId:"1$2!4"`, `name:x AND NOT driveId:"1$2!4"`),
-	Entry("nothing next to an OR", `driveId:"1$2!4" OR name:x`, `driveId:"1$2!4" OR name:x`),
-	Entry("nothing with two roots", `driveId:"1$2!4" AND driveId:"7$8!8"`, `driveId:"1$2!4" AND driveId:"7$8!8"`),
 )
 
 var _ = DescribeTable("CompleteRootID",

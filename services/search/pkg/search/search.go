@@ -426,22 +426,40 @@ func PinnedRootID(a *ast.Ast) string {
 	return pinned
 }
 
-// SetPinnedRootID replaces the root PinnedRootID returns. A query that is not
-// pinned stays as it is.
-func SetPinnedRootID(a *ast.Ast, root string) {
-	if PinnedRootID(a) == "" {
-		return
+// ReplaceRootID returns a copy of the query in which every driveId/RootID
+// restriction that names one of the given drives names root instead, wherever
+// it stands.
+func ReplaceRootID(a *ast.Ast, root string, isDrive func(value string) bool) *ast.Ast {
+	c := &ast.Ast{Base: a.Base, Nodes: cloneNodes(a.Nodes, nil)}
+	replaceRootID(c.Nodes, root, isDrive, "")
+	return c
+}
+
+// replaceRootID works on a copy. A restriction without a key takes the key of
+// the group around it.
+func replaceRootID(nodes []ast.Node, root string, isDrive func(value string) bool, groupKey string) {
+	keyOf := func(key string) string {
+		if key == "" {
+			return groupKey
+		}
+		return key
 	}
-	for i, n := range a.Nodes {
+	for i, n := range nodes {
 		switch node := n.(type) {
+		case *ast.GroupNode:
+			replaceRootID(node.Nodes, root, isDrive, keyOf(node.Key))
+		case ast.GroupNode:
+			node.Nodes = cloneNodes(node.Nodes, nil)
+			replaceRootID(node.Nodes, root, isDrive, keyOf(node.Key))
+			nodes[i] = &node
 		case *ast.StringNode:
-			if isRootKey(node.Key) {
+			if isRootKey(keyOf(node.Key)) && isDrive(node.Value) {
 				node.Value = root
 			}
 		case ast.StringNode:
-			if isRootKey(node.Key) {
+			if isRootKey(keyOf(node.Key)) && isDrive(node.Value) {
 				node.Value = root
-				a.Nodes[i] = node
+				nodes[i] = &node
 			}
 		}
 	}
