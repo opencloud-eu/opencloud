@@ -166,9 +166,16 @@ type RoleAssignment struct {
 	OIDCRoleMapper OIDCRoleMapper `yaml:"oidc_role_mapper"`
 }
 
+// RoleClaimTenantPlaceholder is a path segment of the roles claim that stands
+// for the tenant of the user, read from the tenant claim. It allows a
+// multi-tenant instance to read the roles of the tenant the user signed in
+// with, e.g. from "organization.{tenant}.roles" when the identity provider
+// nests roles under the tenant (as Keycloak does with organization groups).
+const RoleClaimTenantPlaceholder = "{tenant}"
+
 // OIDCRoleMapper contains the configuration for the "oidc" role assignment driver
 type OIDCRoleMapper struct {
-	RoleClaim string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"The OIDC claim used to create the users role assignment." introductionVersion:"1.0.0"`
+	RoleClaim string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"The OIDC claim used to create the users role assignment. A path segment '{tenant}' is replaced with the value of the tenant claim (PROXY_TENANT_OIDC_CLAIM), e.g. 'organization.{tenant}.roles', so that a multi-tenant instance reads the roles of the tenant the user signed in with." introductionVersion:"1.0.0"`
 	RolesMap  []RoleMapping `yaml:"role_mapping" desc:"A list of mappings of OpenCloud role names to PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM claim values. This setting can only be configured in the configuration file and not via environment variables."`
 }
 

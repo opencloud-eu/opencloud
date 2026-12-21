@@ -11,6 +11,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"go-micro.dev/v4/metadata"
 )
@@ -31,7 +32,12 @@ func NewOIDCRoleAssigner(opts ...Option) UserRoleAssigner {
 	}
 }
 
-func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}, error) {
+// extractRoles reads the roles from the claims. A path segment that equals
+// config.RoleClaimTenantPlaceholder is replaced with the value of the tenant
+// claim before the path is walked. The account resolver verifies the tenant
+// claim against the tenant of the user before roles are assigned; reading it
+// here fails, and no roles are assigned, if it cannot be read.
+func extractRoles(rolesClaim, tenantClaim string, claims map[string]any) (map[string]struct{}, error) {
 
 	claimRoles := map[string]struct{}{}
 	// happy path
@@ -41,7 +47,25 @@ func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}
 		return claimRoles, nil
 	}
 
-	claim, err := oidc.WalkSegments(oidc.SplitWithEscaping(rolesClaim, ".", "\\"), claims)
+	segments := oidc.SplitWithEscaping(rolesClaim, ".", "\\")
+	for i, segment := range segments {
+		if segment != config.RoleClaimTenantPlaceholder {
+			continue
+		}
+		if tenantClaim == "" {
+			return nil, fmt.Errorf("the roles claim contains %s, but no tenant claim is configured", config.RoleClaimTenantPlaceholder)
+		}
+		tenant, err := oidc.ReadStringClaim(tenantClaim, claims)
+		if err != nil {
+			return nil, fmt.Errorf("no tenant in user claims: %w", err)
+		}
+		if tenant == "" {
+			return nil, errors.New("no tenant in user claims")
+		}
+		segments[i] = tenant
+	}
+
+	claim, err := oidc.WalkSegments(segments, claims)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +104,7 @@ func (ra oidcRoleAssigner) UpdateUserRoleAssignment(ctx context.Context, user *c
 		return nil, err
 	}
 
-	claimRoles, err := extractRoles(ra.rolesClaim, claims)
+	claimRoles, err := extractRoles(ra.rolesClaim, ra.tenantClaim, claims)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrRoleClaim, err)
 		logger.Error().Err(err).Msg("Error mapping role names to role ids")
