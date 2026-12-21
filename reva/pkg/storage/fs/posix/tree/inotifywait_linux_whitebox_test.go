@@ -8,6 +8,7 @@ package tree
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,8 +23,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/rs/zerolog"
 
+	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/ignore"
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/options"
 )
 
@@ -288,6 +291,85 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 
 		Expect(out.String()).To(BeEmpty())
 	})
+
+	// needs a user namespace in which it can change the limit of inotify watches, which Docker's default settings
+	// don't allow in a container, so it skips in the CI: the next spec, with a fake inotifywait, shows there that
+	// Watch logs the line at once
+	It("logs a new directory it can't watch while it runs, at once", func() {
+		real, err := exec.LookPath("inotifywait")
+		Expect(err).ToNot(HaveOccurred())
+		// the same as the wrapper below does: a runtime can allow user namespaces, but mount /proc/sys read-only
+		if out, err := exec.Command("unshare", "--user", "--map-root-user", "sh", "-c", "echo 5 > /proc/sys/user/max_inotify_watches").CombinedOutput(); err != nil {
+			Skip("cannot lower the limit of inotify watches in a user namespace: " + err.Error() + ": " + string(out))
+		}
+		// an inotifywait with a limit of 5 watches: the limit of inotify watches can be lowered by a regular user
+		// inside a user namespace of its own, which leaves the limit of the rest of the machine alone
+		bin := GinkgoT().TempDir()
+		wrapper := "#!/bin/sh\nexec unshare --user --map-root-user sh -c 'echo 5 > /proc/sys/user/max_inotify_watches && exec \"$0\" \"$@\"' " + real + " \"$@\"\n"
+		Expect(os.WriteFile(filepath.Join(bin, "inotifywait"), []byte(wrapper), 0700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		var out syncBuffer
+		log := zerolog.New(&out)
+		dir := GinkgoT().TempDir()
+		// a tree that ignores everything in dir, so that the watcher doesn't scan its new directories
+		o := &options.Options{}
+		o.UploadDirectory = dir
+		iw := &InotifyWatcher{tree: &Tree{Ignorer: ignore.NewIgnorer(o, &log)}, options: &options.Options{}, log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		watching := make(chan struct{})
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			iw.Watch(ctx, dir, sync.OnceFunc(func() { close(watching) }))
+		}()
+		// registered after TempDir, so it runs before dir is removed
+		DeferCleanup(func() {
+			cancel()
+			Eventually(watchDone).Should(BeClosed())
+		})
+		Eventually(watching).WithTimeout(10 * time.Second).Should(BeClosed())
+
+		// one watch for dir, and one for each of the first four new directories
+		for i := range 6 {
+			Expect(os.Mkdir(filepath.Join(dir, strconv.Itoa(i)), 0700)).To(Succeed())
+		}
+
+		Eventually(out.String).Should(ContainSubstring(filepath.Join(dir, "5")))
+		Expect(out.String()).To(ContainSubstring("fs.inotify.max_user_watches"))
+		Consistently(watchDone).ShouldNot(BeClosed(), "inotifywait keeps running")
+	})
+
+	It("logs a line inotifywait writes to stderr while it runs, at once", func() {
+		// a fake inotifywait that writes what inotifywait writes when it can't watch a new directory, and keeps
+		// running; exec, so that the end of the context ends it, and with it its stdout
+		bin := GinkgoT().TempDir()
+		fake := "#!/bin/sh\n" +
+			"echo 'Setting up watches.  Beware: since -r was given, this may take a while!' >&2\n" +
+			"echo 'Watches established.' >&2\n" +
+			"echo \"Couldn't watch new directory /fake/new/: No space left on device\" >&2\n" +
+			"exec sleep 600\n"
+		Expect(os.WriteFile(filepath.Join(bin, "inotifywait"), []byte(fake), 0700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		var out syncBuffer
+		log := zerolog.New(&out)
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			iw.Watch(ctx, GinkgoT().TempDir(), func() {})
+		}()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(watchDone).Should(BeClosed())
+		})
+
+		Eventually(out.String).Should(ContainSubstring(`"path":"/fake/new/"`))
+		Expect(out.String()).To(ContainSubstring("fs.inotify.max_user_watches"))
+		Expect(watchDone).ToNot(BeClosed(), "logged while inotifywait runs, not when it ends")
+	})
 })
 
 var _ = Describe("stderrTail", func() {
@@ -305,6 +387,18 @@ var _ = Describe("stderrTail", func() {
 		_, _ = s.Write([]byte("Failed to watch /x; upper "))
 		_, _ = s.Write([]byte("limit on inotify watches reached!\n\n"))
 		Expect(s.String()).To(Equal("Failed to watch /x; upper limit on inotify watches reached!"))
+	})
+
+	It("calls line with every line as it is written, also if it comes in pieces", func() {
+		var lines []string
+		s := stderrTail{line: func(l string) { lines = append(lines, l) }}
+		_, _ = s.Write([]byte("Couldn't watch new directory /root/a/: No space "))
+		Expect(lines).To(BeEmpty())
+		_, _ = s.Write([]byte("left on device\n\nCouldn't watch new directory /root/b/: No space left on device\n"))
+		Expect(lines).To(Equal([]string{
+			"Couldn't watch new directory /root/a/: No space left on device",
+			"Couldn't watch new directory /root/b/: No space left on device",
+		}))
 	})
 
 	It("calls established when inotifywait has set up its watches, also if the line comes in pieces", func() {
@@ -342,3 +436,115 @@ var _ = DescribeTable("parseInotifywaitLine fails",
 	Entry("too few fields", "/root/,CREATE"),
 	Entry("an unknown event", "/root/,BOGUS,file"),
 )
+
+var _ = Describe("InotifyWatcher.logStderrLine", func() {
+	var (
+		out bytes.Buffer
+		iw  *InotifyWatcher
+	)
+
+	BeforeEach(func() {
+		out.Reset()
+		log := zerolog.New(&out)
+		iw = &InotifyWatcher{options: &options.Options{}, log: &log}
+	})
+
+	// entries returns the logged entries
+	entries := func() []map[string]any {
+		var es []map[string]any
+		for l := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+			if l == "" {
+				continue
+			}
+			var e map[string]any
+			Expect(json.Unmarshal([]byte(l), &e)).To(Succeed())
+			es = append(es, e)
+		}
+		return es
+	}
+
+	It("logs a new directory that can't be watched at once, with its path, and counts it", func() {
+		before := testutil.ToFloat64(inotifyWatchFailures)
+
+		// a path with ": " in it, as the line has no quoting
+		iw.logStderrLine("Couldn't watch new directory /root/a: b/: No space left on device")
+
+		Expect(entries()).To(ConsistOf(SatisfyAll(
+			HaveKeyWithValue("level", "warn"),
+			HaveKeyWithValue("path", "/root/a: b/"),
+			HaveKeyWithValue("error", "No space left on device"),
+			HaveKeyWithValue("message", ContainSubstring("fs.inotify.max_user_watches")),
+		)))
+		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before + 1))
+	})
+
+	It("counts other errors too, without blaming the limit", func() {
+		before := testutil.ToFloat64(inotifyWatchFailures)
+
+		iw.logStderrLine("Couldn't watch new directory /root/a/: Permission denied")
+
+		Expect(entries()).To(ConsistOf(SatisfyAll(
+			HaveKeyWithValue("level", "warn"),
+			HaveKeyWithValue("path", "/root/a/"),
+			HaveKeyWithValue("error", "Permission denied"),
+			HaveKeyWithValue("message", Not(ContainSubstring("max_user_watches"))),
+		)))
+		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before + 1))
+	})
+
+	It("warns about and counts a line without the error it expects, as a whole", func() {
+		before := testutil.ToFloat64(inotifyWatchFailures)
+
+		iw.logStderrLine("Couldn't watch new directory /root/a/")
+
+		Expect(entries()).To(ConsistOf(SatisfyAll(
+			HaveKeyWithValue("level", "warn"),
+			HaveKeyWithValue("line", "Couldn't watch new directory /root/a/"),
+		)))
+		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before + 1))
+	})
+
+	It("neither warns about nor counts a new directory that is gone already", func() {
+		before := testutil.ToFloat64(inotifyWatchFailures)
+
+		iw.logStderrLine("Couldn't watch new directory /root/a/: No such file or directory")
+
+		Expect(entries()).To(ConsistOf(HaveKeyWithValue("level", "debug")))
+		Expect(testutil.ToFloat64(inotifyWatchFailures)).To(Equal(before))
+	})
+
+	It("logs the lines of the startup at debug level", func() {
+		iw.logStderrLine("Setting up watches.  Beware: since -r was given, this may take a while!")
+		iw.logStderrLine(watchesEstablished)
+
+		Expect(entries()).To(HaveEach(HaveKeyWithValue("level", "debug")))
+		Expect(entries()).To(HaveLen(2))
+	})
+
+	It("warns about any other line", func() {
+		iw.logStderrLine("Something unexpected happened")
+
+		Expect(entries()).To(ConsistOf(SatisfyAll(
+			HaveKeyWithValue("level", "warn"),
+			HaveKeyWithValue("line", "Something unexpected happened"),
+		)))
+	})
+})
+
+// syncBuffer is a bytes.Buffer that can be written and read concurrently.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

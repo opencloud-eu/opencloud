@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
@@ -85,9 +86,9 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		iw.log.Error().Err(err).Str("path", path).Msg("could not build the inotifywait command")
 		return
 	}
-	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached, and when it has set
-	// up its watches
-	stderr := &stderrTail{established: watching}
+	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached, when it has set up
+	// its watches, and while it runs, when it can't watch a new directory
+	stderr := &stderrTail{established: watching, line: iw.logStderrLine}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -135,6 +136,14 @@ const stderrTailLines = 5
 // does. It doesn't with -q, or with --syslog, where the line goes to syslog instead.
 const watchesEstablished = "Watches established."
 
+// settingUpWatches starts the line inotifywait writes to stderr with -r before it sets up its watches.
+const settingUpWatches = "Setting up watches."
+
+// couldntWatchNewDirectory starts the line inotifywait writes to stderr when it can't add the watch of a directory
+// created while it runs, "Couldn't watch new directory <path>: <error>", and goes on without it. The C version and the
+// Rust rewrite of 2026 write the same line.
+const couldntWatchNewDirectory = "Couldn't watch new directory "
+
 // stderrTail keeps the last lines written to it, see stderrTailLines.
 type stderrTail struct {
 	mu      sync.Mutex
@@ -142,6 +151,8 @@ type stderrTail struct {
 	partial []byte
 	// established is called when inotifywait writes watchesEstablished, if it is not nil
 	established func()
+	// line is called with every line as it is written, if it is not nil
+	line func(string)
 }
 
 // Write adds the complete lines of p, and keeps the rest until it is completed by the next Write.
@@ -170,6 +181,9 @@ func (s *stderrTail) add(line string) {
 	if line == "" {
 		return
 	}
+	if s.line != nil {
+		s.line(line)
+	}
 	if line == watchesEstablished && s.established != nil {
 		s.established()
 	}
@@ -188,6 +202,41 @@ func (s *stderrTail) String() string {
 		lines = append(lines, rest)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// logStderrLine logs a line inotifywait writes to stderr, as it is written: inotifywait keeps running when it can't
+// watch a new directory, so it would only be logged when inotifywait ends otherwise, see
+// https://github.com/opencloud-eu/reva/issues/1208
+func (iw *InotifyWatcher) logStderrLine(line string) {
+	switch {
+	case line == watchesEstablished || strings.HasPrefix(line, settingUpWatches):
+		iw.log.Debug().Str("line", line).Msg("inotifywait")
+	case strings.HasPrefix(line, couldntWatchNewDirectory):
+		// the error comes last, and has no ": " in it, unlike the path
+		rest := strings.TrimPrefix(line, couldntWatchNewDirectory)
+		i := strings.LastIndex(rest, ": ")
+		if i < 0 {
+			iw.log.Warn().Str("line", line).Msg("inotifywait could not watch a new directory, changes in it are not picked up")
+			inotifyWatchFailures.Inc()
+			return
+		}
+		dir, reason := rest[:i], rest[i+2:]
+		switch {
+		case strings.EqualFold(reason, syscall.ENOENT.Error()):
+			// the directory was removed before inotifywait got to it: nothing in it to pick up
+			iw.log.Debug().Str("path", dir).Str("error", reason).Msg("inotifywait could not watch a new directory that is gone already")
+		case strings.EqualFold(reason, syscall.ENOSPC.Error()):
+			iw.log.Warn().Str("path", dir).Str("error", reason).
+				Msg("inotifywait could not watch a new directory, as the limit of inotify watches is reached: changes in it are not picked up until the service restarts, raise fs.inotify.max_user_watches")
+			inotifyWatchFailures.Inc()
+		default:
+			iw.log.Warn().Str("path", dir).Str("error", reason).
+				Msg("inotifywait could not watch a new directory, changes in it are not picked up until the service restarts")
+			inotifyWatchFailures.Inc()
+		}
+	default:
+		iw.log.Warn().Str("line", line).Msg("inotifywait reported a problem")
+	}
 }
 
 // handleEvent scans filename for event e.
