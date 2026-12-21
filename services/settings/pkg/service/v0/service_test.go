@@ -463,7 +463,7 @@ func TestListRoleAssignmentsFilteredByRole(t *testing.T) {
 
 func TestTranslateBundlePostprocessingStepFinished(t *testing.T) {
 	po := gotext.NewPo()
-	po.Parse([]byte("msgid \"File rejected\"\nmsgstr \"Datei abgelehnt\"\n"))
+	po.Parse([]byte("msgid \"File rejected\"\nmsgstr \"Datei abgelehnt\"\nmsgid \"Notify when a file was rejected\"\nmsgstr \"Benachrichtigen, wenn eine Datei abgelehnt wurde\"\n"))
 	locale := gotext.NewLocale("", "de")
 	locale.AddTranslator(locale.GetDomain(), po)
 
@@ -471,8 +471,10 @@ func TestTranslateBundlePostprocessingStepFinished(t *testing.T) {
 		Settings: []*settingsmsg.Setting{{
 			Id:          defaults.SettingUUIDProfileEventPostprocessingStepFinished,
 			DisplayName: "File rejected",
+			Description: "Notify when a file was rejected",
 		}},
 	}, locale)
 
 	assert.Equal(t, "Datei abgelehnt", bundle.GetSettings()[0].GetDisplayName())
+	assert.Equal(t, "Benachrichtigen, wenn eine Datei abgelehnt wurde", bundle.GetSettings()[0].GetDescription())
 }
