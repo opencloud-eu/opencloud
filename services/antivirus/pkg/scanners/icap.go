@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/opencloud-eu/reva/v2/pkg/mime"
+	"github.com/opencloud-eu/opencloud/reva/pkg/mime"
 
 	ic "github.com/opencloud-eu/icap-client"
 )

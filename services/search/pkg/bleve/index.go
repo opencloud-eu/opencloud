@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,13 +24,18 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
-// bolt_timeout makes a second process on the same datapath fail after 5s
-// instead of blocking forever on the file lock.
-var openRuntimeConfig = map[string]any{"bolt_timeout": "5s"}
+var openRuntimeConfig = map[string]any{
+	// make a second process on the same datapath fail after 5s instead of
+	// blocking forever on the file lock
+	"bolt_timeout":           "5s",
+	"asyncErrorCallbackName": asyncErrorCallbackName,
+}
 
 // NewIndex opens (or creates) the bleve index at root and reconciles its schema
 // against NewMapping() via searchmapping.Reconcile.
 func NewIndex(root string, logger log.Logger) (bleve.Index, searchmapping.Classification, error) {
+	asyncErrors.logger.Store(&logger)
+
 	destination := filepath.Join(root, fmt.Sprintf("bleve-v%d", search.SchemaVersion))
 	index, err := bleve.OpenUsing(destination, openRuntimeConfig)
 	if errors.Is(err, bleve.ErrorIndexPathDoesNotExist) {
@@ -37,7 +43,8 @@ func NewIndex(root string, logger log.Logger) (bleve.Index, searchmapping.Classi
 		if err != nil {
 			return nil, searchmapping.Classification{}, err
 		}
-		index, err = bleve.New(destination, indexMapping)
+		// NewUsing adds create-only keys to the map it gets.
+		index, err = bleve.NewUsing(destination, indexMapping, bleve.Config.DefaultIndexType, bleve.Config.DefaultKVStore, maps.Clone(openRuntimeConfig))
 		if err != nil {
 			return nil, searchmapping.Classification{}, err
 		}
@@ -183,6 +190,7 @@ func NewMapping() (mapping.IndexMapping, error) {
 	if err != nil {
 		return nil, err
 	}
+	addGeohashFields(docMapping, overrides)
 
 	indexMapping := bleve.NewIndexMapping()
 	indexMapping.DefaultAnalyzer = keyword.Name
@@ -224,12 +232,8 @@ func NewMapping() (mapping.IndexMapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	// geohash: every prefix is a depth-tagged term (1/u, 2/u4, ...), so a terms
-	// facet with TermPrefix "<precision>/" is a geohash grid at that precision.
-	// No field uses it yet. It is part of the v5 schema so that #3272 can add
-	// its geohash field additively: new fields reconcile at startup, a changed
-	// analysis block does not (classifyStoredMapping), so the names and the
-	// config below must not change.
+	// geohash: every prefix is a depth-tagged term (1/u, 2/u4, ...), one per
+	// precision (see geohash.go)
 	err = indexMapping.AddCustomTokenizer("geohash_hierarchy", map[string]any{
 		"type":      hierarchy.Name,
 		"tag_depth": true,
@@ -237,7 +241,7 @@ func NewMapping() (mapping.IndexMapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = indexMapping.AddCustomAnalyzer("geohash", map[string]any{
+	err = indexMapping.AddCustomAnalyzer(geohashAnalyzer, map[string]any{
 		"type":      custom.Name,
 		"tokenizer": "geohash_hierarchy",
 	})
@@ -256,7 +260,7 @@ func searchResourceByID(id string, index bleve.Index) (*search.Resource, error) 
 		return nil, err
 	}
 	if res.Hits.Len() == 0 {
-		return nil, errors.New("entity not found")
+		return nil, search.ErrResourceNotFound
 	}
 
 	return matchToResource(res.Hits[0]), nil

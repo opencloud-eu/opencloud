@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/audit/pkg/types"
-	"github.com/opencloud-eu/reva/v2/pkg/events"
 
 	group "github.com/cs3org/go-cs3apis/cs3/identity/group/v1beta1"
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -114,6 +114,82 @@ var testCases = []struct {
 			require.Equal(t, "beshared-groupid", ev.ShareWith)
 			require.Equal(t, "sharing-userid", ev.ShareOwner)
 			require.Equal(t, "", ev.ShareToken) // token not filled for shares
+		},
+	}, {
+		Alias: "ShareUpdated - update mask",
+		SystemEvent: events.Event{
+			Event: events.ShareUpdated{
+				ShareID:       shareID("shareid"),
+				Sharer:        userID("sharing-userid"),
+				GranteeUserID: userID("beshared-userid"),
+				ItemID:        resourceID("provider-1", "storage-1", "itemid-1"),
+				Permissions:   sharePermissions("stat"),
+				MTime:         timestamp(10e8),
+				UpdateMask:    []string{"expiration", "permissions"},
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'expiration, permissions' of share 'shareid'", "share_updated")
+		},
+	}, {
+		Alias: "ShareUpdated - update mask with an unknown field",
+		SystemEvent: events.Event{
+			Event: events.ShareUpdated{
+				ShareID:       shareID("shareid"),
+				Sharer:        userID("sharing-userid"),
+				GranteeUserID: userID("beshared-userid"),
+				ItemID:        resourceID("provider-1", "storage-1", "itemid-1"),
+				Permissions:   sharePermissions("stat"),
+				MTime:         timestamp(10e8),
+				UpdateMask:    []string{"something_new", "expiration"},
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'something_new, expiration' of share 'shareid'", "share_expiration_updated")
+		},
+	}, {
+		Alias: "ShareUpdated - unknown field",
+		SystemEvent: events.Event{
+			Event: events.ShareUpdated{
+				ShareID:       shareID("shareid"),
+				Sharer:        userID("sharing-userid"),
+				GranteeUserID: userID("beshared-userid"),
+				ItemID:        resourceID("provider-1", "storage-1", "itemid-1"),
+				Permissions:   sharePermissions("stat"),
+				MTime:         timestamp(10e8),
+				UpdateMask:    []string{"something_new"},
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'something_new' of share 'shareid'", "share_updated")
+		},
+	}, {
+		Alias: "LinkUpdated - description",
+		SystemEvent: events.Event{
+			Event: events.LinkUpdated{
+				ShareID:      linkID("shareid"),
+				Sharer:       userID("sharing-userid"),
+				ItemID:       resourceID("provider-1", "storage-1", "itemid-1"),
+				Permissions:  linkPermissions("stat"),
+				MTime:        timestamp(10e8),
+				Token:        "token-123",
+				FieldUpdated: "TYPE_DESCRIPTION",
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "sharing-userid", "2001-09-09T01:46:40Z", "user 'sharing-userid' updated field 'TYPE_DESCRIPTION' of public link 'shareid'", "share_updated")
 		},
 	}, {
 		Alias: "LinkUpdated - permissions",
@@ -252,7 +328,7 @@ var testCases = []struct {
 				GranteeGroupID: nil,
 				Sharer:         userID("sharing-userid"),
 				MTime:          timestamp(10e8),
-				State:          "SHARE_STATE_DECLINED",
+				State:          "SHARE_STATE_REJECTED",
 			},
 		},
 		CheckAuditEvent: func(t *testing.T, b []byte) {
@@ -267,6 +343,25 @@ var testCases = []struct {
 			require.Equal(t, "", ev.ItemType)
 			require.Equal(t, "user", ev.ShareType)
 			require.Equal(t, "beshared-userid", ev.ShareWith)
+		},
+	}, {
+		Alias: "Share set back to pending",
+		SystemEvent: events.Event{
+			Event: events.ReceivedShareUpdated{
+				ShareID:       shareID("shareid"),
+				ItemID:        resourceID("provider-1", "storageid-1", "itemid-1"),
+				Permissions:   sharePermissions("get_quota"),
+				GranteeUserID: userID("beshared-userid"),
+				Sharer:        userID("sharing-userid"),
+				MTime:         timestamp(10e8),
+				State:         "SHARE_STATE_PENDING",
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventReceivedShareUpdated{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "beshared-userid", "2001-09-09T01:46:40Z", "user 'beshared-userid' set the state of share 'shareid' from user 'sharing-userid' to 'SHARE_STATE_PENDING'", "share_state_changed")
 		},
 	}, {
 		Alias: "Link accessed - success",
@@ -547,6 +642,7 @@ var testCases = []struct {
 			Event: events.SpaceDeleted{
 				Executant: userID("uid-123"),
 				ID:        &provider.StorageSpaceId{OpaqueId: "storage-1$space-123"},
+				SpaceName: "test-space",
 			},
 		},
 		CheckAuditEvent: func(t *testing.T, b []byte) {
@@ -554,8 +650,39 @@ var testCases = []struct {
 			require.NoError(t, json.Unmarshal(b, &ev))
 
 			// AuditEvent fields
-			checkBaseAuditEvent(t, ev.AuditEvent, "", "0001-01-01T00:00:00Z", "user 'uid-123' deleted the space 'space-123' (storage: 'storage-1')", "space_deleted")
+			checkBaseAuditEvent(t, ev.AuditEvent, "", "0001-01-01T00:00:00Z", "user 'uid-123' deleted the space 'space-123' with name 'test-space' (storage: 'storage-1')", "space_deleted")
 			// AuditEventSpaces fields
+			checkSpacesAuditEvent(t, ev.AuditEventSpaces, "storage-1$space-123")
+		},
+	}, {
+		Alias: "Space deleted - unicode name",
+		SystemEvent: events.Event{
+			Event: events.SpaceDeleted{
+				Executant: userID("uid-123"),
+				ID:        &provider.StorageSpaceId{OpaqueId: "storage-1$space-123"},
+				SpaceName: "Prüfung 📁 空间",
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventSpaceDeleted{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "", "0001-01-01T00:00:00Z", "user 'uid-123' deleted the space 'space-123' with name 'Prüfung 📁 空间' (storage: 'storage-1')", "space_deleted")
+			checkSpacesAuditEvent(t, ev.AuditEventSpaces, "storage-1$space-123")
+		},
+	}, {
+		Alias: "Space deleted - empty name",
+		SystemEvent: events.Event{
+			Event: events.SpaceDeleted{
+				Executant: userID("uid-123"),
+				ID:        &provider.StorageSpaceId{OpaqueId: "storage-1$space-123"},
+			},
+		},
+		CheckAuditEvent: func(t *testing.T, b []byte) {
+			ev := types.AuditEventSpaceDeleted{}
+			require.NoError(t, json.Unmarshal(b, &ev))
+
+			checkBaseAuditEvent(t, ev.AuditEvent, "", "0001-01-01T00:00:00Z", "user 'uid-123' deleted the space 'space-123' with name '' (storage: 'storage-1')", "space_deleted")
 			checkSpacesAuditEvent(t, ev.AuditEventSpaces, "storage-1$space-123")
 		},
 	},

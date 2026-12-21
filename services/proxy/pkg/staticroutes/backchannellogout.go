@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"net/http"
 
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/go-chi/render"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/pkg/errors"
 	"github.com/vmihailenco/msgpack/v5"
 	microstore "go-micro.dev/v4/store"
 
-	"github.com/opencloud-eu/reva/v2/pkg/events"
-	"github.com/opencloud-eu/reva/v2/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 )
@@ -50,6 +52,7 @@ func (s *StaticRouteHandler) backchannelLogout(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		msg := "failed to verify logout token"
 		logger.Warn().Err(err).Msg(msg)
+		s.auditLogout(r.Context(), nil, "", audit.OutcomeFailure, "invalid_token")
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, jse{Error: "invalid_request", ErrorDescription: msg})
 		return
@@ -73,17 +76,35 @@ func (s *StaticRouteHandler) backchannelLogout(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	lookupRecords, err := bcl.GetLogoutRecords(requestSubjectAndSession, s.UserInfoCache)
-	if errors.Is(err, microstore.ErrNotFound) || len(lookupRecords) == 0 {
-		render.Status(r, http.StatusOK)
-		render.JSON(w, r, nil)
-		return
-	}
-	if err != nil {
-		msg := "failed to read userinfo cache"
+	// The marker alone decides whether tokens are rejected, so it comes first.
+	// This also covers tokens the proxy has not seen yet.
+	if err := s.LogoutMarkers.Record(logoutToken.Subject, logoutToken.SessionId, logoutToken.IssuedAt.Time); err != nil {
+		// we have to return a 400 BadRequest when we fail to log out the session
+		// https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.8
+		msg := "failed to record logout"
 		logger.Error().Err(err).Msg(msg)
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, jse{Error: "invalid_request", ErrorDescription: msg})
+		return
+	}
+
+	s.notifyAndCleanUp(r.Context(), requestSubjectAndSession)
+
+	render.Status(r, http.StatusOK)
+	render.JSON(w, r, nil)
+}
+
+// notifyAndCleanUp tells connected clients about the logout and removes the cached records.
+// A failure here does not affect the logout, because the marker has already been written.
+func (s *StaticRouteHandler) notifyAndCleanUp(ctx context.Context, requestSubjectAndSession bcl.SuSe) {
+	logger := s.Logger.SubloggerWithRequestID(ctx)
+
+	lookupRecords, err := bcl.GetLogoutRecords(requestSubjectAndSession, s.UserInfoCache)
+	if errors.Is(err, microstore.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		logger.Error().Err(err).Msg("failed to read userinfo cache")
 		return
 	}
 
@@ -106,21 +127,19 @@ func (s *StaticRouteHandler) backchannelLogout(w http.ResponseWriter, r *http.Re
 		}
 
 		if requestSubjectAndSession.Mode() == bcl.LogoutModeSession {
-			if err := s.publishBackchannelLogoutEvent(r.Context(), session, value); err != nil {
+			if err := s.publishBackchannelLogoutEvent(ctx, session, value); err != nil {
 				s.Logger.Warn().Err(err).Msgf("failed to publish backchannel logout event for: %s", key)
-				continue
 			}
 		}
 
+		// resolve the user before the claims are deleted
+		user := s.logoutUser(ctx, value)
+		// the marker has ended the session, whether or not the cleanup below succeeds
+		s.auditLogout(ctx, user, session, audit.OutcomeSuccess, "")
+
 		err = s.UserInfoCache.Delete(value)
 		if err != nil && !errors.Is(err, microstore.ErrNotFound) {
-			// we have to return a 400 BadRequest when we fail to delete the session
-			// https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.8
-			msg := "failed to delete record"
-			s.Logger.Warn().Err(err).Msgf("%s for: %s", msg, key)
-			render.Status(r, http.StatusBadRequest)
-			render.JSON(w, r, jse{Error: "invalid_request", ErrorDescription: msg})
-			return
+			s.Logger.Warn().Err(err).Msgf("failed to delete record for: %s", key)
 		}
 
 		// we can ignore errors when deleting the lookup record
@@ -129,9 +148,6 @@ func (s *StaticRouteHandler) backchannelLogout(w http.ResponseWriter, r *http.Re
 			logger.Debug().Err(err).Msgf("failed to delete record for: %s", key)
 		}
 	}
-
-	render.Status(r, http.StatusOK)
-	render.JSON(w, r, nil)
 }
 
 // publishBackchannelLogoutEvent publishes a backchannel logout event when the callback revived from the identity provider
@@ -140,27 +156,9 @@ func (s *StaticRouteHandler) publishBackchannelLogoutEvent(ctx context.Context, 
 		return errors.New("events publisher not set")
 	}
 
-	claimRecords, err := s.UserInfoCache.Read(claimKey)
-	switch {
-	case err != nil:
-		return fmt.Errorf("failed to read userinfo cache: %w", err)
-	case len(claimRecords) == 0:
-		return fmt.Errorf("no claim found for key: %s", claimKey)
-	}
-
-	var claims map[string]any
-	if err = msgpack.Unmarshal(claimRecords[0].Value, &claims); err != nil {
-		return fmt.Errorf("failed to unmarshal claims: %w", err)
-	}
-
-	oidcClaim, ok := claims[s.Config.UserOIDCClaim].(string)
-	if !ok {
-		return fmt.Errorf("failed to get claim %w", err)
-	}
-
-	user, _, err := s.UserProvider.GetUserByClaims(ctx, s.Config.UserCS3Claim, oidcClaim)
-	if err != nil || user.GetId() == nil {
-		return fmt.Errorf("failed to get user by claims: %w", err)
+	user, err := s.userForClaimKey(ctx, claimKey)
+	if err != nil {
+		return err
 	}
 
 	e := events.BackchannelLogout{
@@ -173,4 +171,71 @@ func (s *StaticRouteHandler) publishBackchannelLogoutEvent(ctx context.Context, 
 		return fmt.Errorf("failed to publish user logout event %w", err)
 	}
 	return nil
+}
+
+// userForClaimKey resolves the user of a session from the claims stored for it.
+func (s *StaticRouteHandler) userForClaimKey(ctx context.Context, claimKey string) (*userpb.User, error) {
+	claimRecords, err := s.UserInfoCache.Read(claimKey)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("failed to read userinfo cache: %w", err)
+	case len(claimRecords) == 0:
+		return nil, fmt.Errorf("no claim found for key: %s", claimKey)
+	}
+
+	var cached bcl.TokenRecord
+	if err = msgpack.Unmarshal(claimRecords[0].Value, &cached); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal claims: %w", err)
+	}
+
+	oidcClaim, ok := cached.Claims[s.Config.UserOIDCClaim].(string)
+	if !ok {
+		return nil, fmt.Errorf("failed to get claim %w", err)
+	}
+
+	user, _, err := s.UserProvider.GetUserByClaims(ctx, s.Config.UserCS3Claim, oidcClaim)
+	if err != nil || user.GetId() == nil {
+		return nil, fmt.Errorf("failed to get user by claims: %w", err)
+	}
+	return user, nil
+}
+
+// logoutUser returns the user of a session for the audit log, nil if unknown.
+func (s *StaticRouteHandler) logoutUser(ctx context.Context, claimKey string) *userpb.User {
+	if _, off := s.AuditEmitter.(audit.Discard); off || s.AuditEmitter == nil {
+		return nil
+	}
+	user, err := s.userForClaimKey(ctx, claimKey)
+	if err != nil {
+		return nil
+	}
+	return user
+}
+
+// auditLogout reports a session the identity provider ended. The request
+// comes from the identity provider, the session belongs to the user.
+func (s *StaticRouteHandler) auditLogout(ctx context.Context, user *userpb.User, session string, outcome audit.Outcome, reason string) {
+	if s.AuditEmitter == nil {
+		return
+	}
+	ev := audit.Event{
+		Definition: audit.AuthBackchannelLogout,
+		Outcome:    outcome,
+		Reason:     reason,
+		Actor:      &audit.Actor{Type: audit.ActorAnonymous},
+		Target:     audit.Target{ID: "unknown"},
+	}
+	if user != nil {
+		ev.Actor = &audit.Actor{Type: audit.ActorUser, ID: user.GetId().GetOpaqueId(), Name: user.GetDisplayName()}
+		ev.Target = audit.Target{ID: user.GetId().GetOpaqueId(), Name: user.GetUsername()}
+		ev.Tenant = user.GetId().GetTenantId()
+	}
+	if session != "" {
+		rc, _ := audit.ContextGetRequest(ctx)
+		rc.SessionID = session
+		ctx = audit.ContextSetRequest(ctx, rc)
+	}
+	if err := s.AuditEmitter.Emit(ctx, ev); err != nil {
+		s.Logger.Error().Err(err).Msg("could not emit audit event")
+	}
 }

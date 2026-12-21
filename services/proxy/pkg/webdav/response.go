@@ -70,6 +70,19 @@ func Encode(w io.Writer, e Exception) error {
 	})
 }
 
+// EncodeRevaException writes the error format used by Reva's DAV handler.
+// It uses lowercase element names and carries a machine-readable error code.
+func EncodeRevaException(w io.Writer, e Exception, errorCode string) error {
+	return EncodeXML(w, &revaErrorXML{
+		Xmlnsd:    "DAV",
+		Xmlnss:    "http://sabredav.org/ns",
+		Exception: codesEnum[e.Code],
+		Message:   e.Message,
+		ErrorCode: errorCode,
+		Header:    e.Header,
+	})
+}
+
 // EncodeXML writes v as an XML document, including the XML header, to w.
 func EncodeXML(w io.Writer, v any) error {
 	if _, err := io.WriteString(w, xml.Header); err != nil {
@@ -87,6 +100,16 @@ type errorXML struct {
 	Message   string   `xml:"s:Message"`
 	InnerXML  []byte   `xml:",innerxml"`
 	Header    string   `xml:"s:Header,omitempty"`
+}
+
+type revaErrorXML struct {
+	XMLName   xml.Name `xml:"d:error"`
+	Xmlnsd    string   `xml:"xmlns:d,attr"`
+	Xmlnss    string   `xml:"xmlns:s,attr"`
+	Exception string   `xml:"s:exception"`
+	Message   string   `xml:"s:message"`
+	ErrorCode string   `xml:"s:errorcode"`
+	Header    string   `xml:"s:header,omitempty"`
 }
 
 func HandleWebdavError(w http.ResponseWriter, b []byte, err error) {

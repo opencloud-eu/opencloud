@@ -9,7 +9,7 @@ Feature: create auth-app token
 
   Scenario: user creates auth-app token
     When user "Alice" creates app token with expiration time "72h" using the auth-app API
-    Then the HTTP status code should be "200"
+    Then the HTTP status code should be "201"
     And the JSON data of the response should match
       """
       {
@@ -26,6 +26,31 @@ Feature: create auth-app token
           },
           "label": {
             "const": "Generated via API"
+          }
+        }
+      }
+      """
+
+
+  Scenario: user creates auth-app token with a custom label
+    When user "Alice" creates app token with expiration time "72h" and label "WebDAV sync" using the auth-app API
+    Then the HTTP status code should be "201"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": [
+          "token",
+          "expiration_date",
+          "created_date",
+          "label"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^([a-z-]+ ){5}[a-z-]+$"
+          },
+          "label": {
+            "const": "WebDAV sync"
           }
         }
       }
@@ -108,7 +133,7 @@ Feature: create auth-app token
   Scenario: admin creates auth-app token for other user
     Given the config "AUTH_APP_ENABLE_IMPERSONATION" has been set to "true"
     When the administrator creates app token for user "Alice" with expiration time "72h" using the auth-app API
-    Then the HTTP status code should be "200"
+    Then the HTTP status code should be "201"
     And the JSON data of the response should match
       """
       {
@@ -129,3 +154,35 @@ Feature: create auth-app token
         }
       }
       """
+
+  @env-config
+  Scenario: admin creates auth-app token with a custom label for other user
+    Given the config "AUTH_APP_ENABLE_IMPERSONATION" has been set to "true"
+    When the administrator creates app token for user "Alice" with expiration time "72h" and label "WebDAV sync" using the auth-app API
+    Then the HTTP status code should be "201"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": [
+          "token",
+          "expiration_date",
+          "created_date",
+          "label"
+        ],
+        "properties": {
+          "token": {
+            "pattern": "^([a-z-]+ ){5}[a-z-]+$"
+          },
+          "label": {
+            "const": "WebDAV sync (Impersonation)"
+          }
+        }
+      }
+      """
+
+  @env-config
+  Scenario: admin tries to create auth-app token for a user that does not exist
+    Given the config "AUTH_APP_ENABLE_IMPERSONATION" has been set to "true"
+    When the administrator creates app token for user "nonexistent" with expiration time "72h" using the auth-app API
+    Then the HTTP status code should be "404"

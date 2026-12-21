@@ -730,6 +730,10 @@ type RefErrUnsupportedDetail = v1.RefErrUnsupportedDetail
 // invalid key type, etc.)
 type RefErrInvalidDetail = v1.RefErrInvalidDetail
 
+// RefErrIndexOutOfBoundsDetail describes an undefined reference error where an
+// array with a known length is indexed outside of its bounds.
+type RefErrIndexOutOfBoundsDetail = v1.RefErrIndexOutOfBoundsDetail
+
 // Compare returns an integer indicating whether two AST values are less than,
 // equal to, or greater than each other.
 //
@@ -1021,8 +1025,9 @@ const (
 	RegoV1 = v1.RegoV1
 )
 
+// Deprecated: Use RegoVersionFromIntStrict in the v1 package, which reports unknown values as an error.
 func RegoVersionFromInt(i int) RegoVersion {
-	return v1.RegoVersionFromInt(i)
+	return v1.RegoVersionFromInt(i) //nolint:staticcheck // kept for v0 compatibility
 }
 
 // Parser is used to parse Rego statements.

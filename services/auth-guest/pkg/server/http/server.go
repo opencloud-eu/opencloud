@@ -4,6 +4,7 @@
 package http
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -62,11 +63,12 @@ func Server(opts ...Option) (ohttp.Service, error) {
 		r.Post("/v1beta1/extensions/org.libregraph/guestLinks/verify/token", VerifyTokenHandler(options.Logger, options.Service, options.Config))
 		r.Post("/v1beta1/extensions/org.libregraph/guestLinks/renew", RenewHandler(options.Logger, options.Service, options.Config))
 		r.Post("/v1beta1/extensions/org.libregraph/guestLinks/verify/pin", VerifyPinHandler(options.Logger, options.Service, options.Config))
+		r.Post("/v1beta1/extensions/org.libregraph/guestLinks/logout", LogoutHandler(options.Config))
 	})
 
 	err = micro.RegisterHandler(newService.Server(), mux)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("failed to register the handler")
+		return ohttp.Service{}, fmt.Errorf("failed to register the handler: %w", err)
 	}
 
 	newService.Init()

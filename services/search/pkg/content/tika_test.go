@@ -1,17 +1,23 @@
 package content_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/mock"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -28,6 +34,11 @@ var _ = Describe("Tika", func() {
 			language      string
 			tika4Language bool
 			version       string
+			rmetaStatus   int
+			rmetaHangs    bool
+			versionHangs  bool
+			rmetaPath     string
+			rmetaBytes    int
 			srv           *httptest.Server
 			tika          *content.Tika
 		)
@@ -38,10 +49,17 @@ var _ = Describe("Tika", func() {
 			tika4Language = false
 			version = ""
 			fullResponse = ""
+			rmetaStatus = 0
+			rmetaHangs = false
+			versionHangs = false
 			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				out := ""
 				switch req.URL.Path {
 				case "/version":
+					if versionHangs {
+						<-req.Context().Done()
+						return
+					}
 					out = version
 				case "/language":
 					if tika4Language {
@@ -52,7 +70,20 @@ var _ = Describe("Tika", func() {
 					}
 				case "/language/string":
 					out = language
-				case "/rmeta/text":
+				case "/rmeta/text", "/rmeta/ignore":
+					rmetaPath = req.URL.Path
+					if rmetaHangs {
+						// the server notices the client leaving only once the body is read
+						_, _ = io.Copy(io.Discard, req.Body)
+						<-req.Context().Done()
+						return
+					}
+					received, _ := io.ReadAll(req.Body)
+					rmetaBytes = len(received)
+					if rmetaStatus != 0 {
+						w.WriteHeader(rmetaStatus)
+						return
+					}
 					if fullResponse != "" {
 						out = fullResponse
 					} else {
@@ -97,6 +128,144 @@ var _ = Describe("Tika", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(doc.Content).To(Equal(body))
+		})
+
+		It("fails when tika returns no metadata for a file with content", func() {
+			fullResponse = "[]"
+
+			_, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+				Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+				Name: "report.pdf",
+				Size: 1,
+			})
+			Expect(err).To(MatchError(content.ErrUnparsable))
+			Expect(err).To(MatchError(ContainSubstring("report.pdf")))
+		})
+
+		DescribeTable("fails when tika could not parse the file",
+			func(response string) {
+				fullResponse = response
+
+				doc, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+					Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+					Name: "scan.png",
+					Size: 1,
+				})
+				Expect(err).To(MatchError(content.ErrUnparsable))
+				Expect(err).To(MatchError(And(ContainSubstring("scan.png"), ContainSubstring("bad exit value 1"))))
+				Expect(err.Error()).ToNot(ContainSubstring("at org.apache"))
+				Expect(doc.Name).To(Equal("scan.png"))
+			},
+			Entry("tika 4", `[{"tk:content": "", "tk:exception:container-exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.doOCR"}]`),
+			Entry("tika 3", `[{"X-TIKA:content": "", "X-TIKA:EXCEPTION:container_exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.doOCR"}]`),
+		)
+
+		DescribeTable("tells an unreachable tika from a request it rejects",
+			func(status int, unreachable bool) {
+				rmetaStatus = status
+
+				_, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+					Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+					Size: 1,
+				})
+				Expect(err).To(HaveOccurred())
+				Expect(errors.Is(err, content.ErrUnreachable)).To(Equal(unreachable))
+			},
+			Entry("server error", http.StatusServiceUnavailable, true),
+			Entry("too many requests", http.StatusTooManyRequests, true),
+			Entry("unprocessable file", http.StatusUnprocessableEntity, false),
+		)
+
+		It("counts a tika that does not answer in time as a failure of the file", func() {
+			rmetaHangs = true
+			tika.Timeout = 10 * time.Millisecond
+
+			_, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+				Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+				Size: 1,
+			})
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+			Expect(errors.Is(err, content.ErrUnreachable)).To(BeFalse())
+		})
+
+		It("counts a tika that does not even answer its version as unreachable", func() {
+			DeferCleanup(content.SetProbeTimeout(10 * time.Millisecond))
+			rmetaHangs, versionHangs = true, true
+			tika.Timeout = 10 * time.Millisecond
+
+			_, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+				Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+				Size: 1,
+			})
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+			Expect(errors.Is(err, content.ErrUnreachable)).To(BeTrue())
+		})
+
+		Context("with a file over the content extraction size limit", func() {
+			oversized := &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_FILE, Size: 8_000_000}
+
+			BeforeEach(func() {
+				body = strings.Repeat("x", 100)
+				tika.ContentExtractionSizeLimit = 10
+				retriever := &contentMocks.Retriever{}
+				retriever.On("Retrieve", mock.Anything, mock.Anything, mock.Anything).Return(io.NopCloser(strings.NewReader(body)), nil)
+				tika.Retriever = retriever
+			})
+
+			It("extracts the metadata from the head of the file, without the content", func() {
+				fullResponse = `[{"Content-Type": "image/jpeg", "tiff:Make": "Google", "tiff:ImageWidth": "4080", "tiff:ImageLength": "3072", "tk:content": "not asked for"}]`
+
+				doc, err := tika.Extract(context.TODO(), oversized)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(rmetaPath).To(Equal("/rmeta/ignore"))
+				Expect(rmetaBytes).To(Equal(10))
+				Expect(doc.Photo.CameraMake).To(Equal(libregraph.PtrString("Google")))
+				Expect(doc.Image.Width).To(Equal(libregraph.PtrInt32(4080)))
+				Expect(doc.Content).To(BeEmpty())
+			})
+
+			It("keeps the metadata when tika fails on the cut", func() {
+				fullResponse = `[{"Content-Type": "image/jpeg", "tiff:ImageWidth": "4080", "tk:exception:container-exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1 err msg: Premature end of JPEG file"}]`
+
+				doc, err := tika.Extract(context.TODO(), oversized)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(doc.Image.Width).To(Equal(libregraph.PtrInt32(4080)))
+			})
+
+			It("does not count a head tika rejects as a failure of the file", func() {
+				rmetaStatus = http.StatusUnprocessableEntity
+
+				_, err := tika.Extract(context.TODO(), oversized)
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("still reports an unreachable tika", func() {
+				rmetaStatus = http.StatusServiceUnavailable
+
+				_, err := tika.Extract(context.TODO(), oversized)
+				Expect(err).To(MatchError(content.ErrUnreachable))
+			})
+		})
+
+		DescribeTable("sends only files with content to tika",
+			func(info *provider.ResourceInfo, remote bool) {
+				Expect(tika.Remote(info)).To(Equal(remote))
+			},
+			Entry("file", &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_FILE, Size: 1}, true),
+			Entry("empty file", &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_FILE}, false),
+			Entry("file over the limit", &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_FILE, Size: math.MaxInt64}, true),
+			Entry("folder", &provider.ResourceInfo{Type: provider.ResourceType_RESOURCE_TYPE_CONTAINER, Size: 1}, false),
+		)
+
+		It("probes a tika that answers its version", func() {
+			Expect(tika.Probe(context.TODO())).To(Succeed())
+		})
+
+		It("probes a tika that hangs as unreachable", func() {
+			DeferCleanup(content.SetProbeTimeout(10 * time.Millisecond))
+			versionHangs = true
+
+			Expect(tika.Probe(context.TODO())).To(MatchError(content.ErrUnreachable))
 		})
 
 		It("adds the title", func() {
@@ -253,6 +422,102 @@ var _ = Describe("Tika", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(doc.Content).To(Equal(body))
+		})
+
+		DescribeTable("cuts the extracted text at the text limit",
+			func(response string, limit uint64, want string) {
+				fullResponse = response
+				tika.ContentExtractionTextLimit = limit
+
+				doc, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+					Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+					Size: 1,
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(doc.Content).To(Equal(want))
+			},
+			Entry("text within the limit", `[{"tk:content": "one two"}]`, uint64(7), "one two"),
+			Entry("no limit", `[{"tk:content": "one two"}]`, uint64(0), "one two"),
+			Entry("before the cut word", `[{"tk:content": "one two three"}]`, uint64(10), "one two"),
+			Entry("at a space", `[{"tk:content": "one two three"}]`, uint64(7), "one two"),
+			Entry("the joined text of all meta entries", `[{"tk:content": "one two"}, {"tk:content": "three"}]`, uint64(9), "one two"),
+			Entry("without splitting a character", `[{"tk:content": "grüße"}]`, uint64(3), "gr"),
+			Entry("a long stretch without a space", `[{"tk:content": "a `+strings.Repeat("x", 200)+`"}]`, uint64(150), "a "+strings.Repeat("x", 148)),
+		)
+	})
+
+	Describe("start", func() {
+		newExtractor := func(url string) (*content.Tika, error) {
+			cfg := conf.DefaultConfig()
+			cfg.Extractor.Tika.TikaURL = url
+			return content.NewTikaExtractor(nil, log.NopLogger(), cfg)
+		}
+
+		It("starts while tika is not up yet and extracts once it is", func() {
+			var up atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if !up.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if req.URL.Path == "/rmeta/text" {
+					_, _ = w.Write([]byte(`[{"X-TIKA:content":"any body"}]`))
+				}
+			}))
+			DeferCleanup(srv.Close)
+
+			tika, err := newExtractor(srv.URL)
+			Expect(err).ToNot(HaveOccurred())
+
+			retriever := &contentMocks.Retriever{}
+			retriever.On("Retrieve", mock.Anything, mock.Anything, mock.Anything).Return(io.NopCloser(strings.NewReader("any body")), nil)
+			tika.Retriever = retriever
+
+			up.Store(true)
+			doc, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+				Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+				Size: 1,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Content).To(Equal("any body"))
+		})
+
+		It("does not log the password of the tika url", func() {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+			u := strings.Replace(srv.URL, "http://", "http://user:secret@", 1)
+
+			var out bytes.Buffer
+			cfg := conf.DefaultConfig()
+			cfg.Extractor.Tika.TikaURL = u
+			_, err := content.NewTikaExtractor(nil, log.Logger{Logger: zerolog.New(&out)}, cfg)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("could not get the tika version"))
+			Expect(out.String()).To(ContainSubstring("user:xxxxx@"))
+			Expect(out.String()).ToNot(ContainSubstring("secret"))
+		})
+
+		It("starts when nothing listens on the tika url", func() {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+
+			_, err := newExtractor(srv.URL)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("does not wait for a hanging tika", func() {
+			DeferCleanup(content.SetProbeTimeout(10 * time.Millisecond))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				<-req.Context().Done()
+			}))
+			DeferCleanup(srv.Close)
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := newExtractor(srv.URL)
+				done <- err
+			}()
+			Eventually(done, 5*time.Second).Should(Receive(BeNil()))
 		})
 	})
 })

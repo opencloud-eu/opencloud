@@ -40,6 +40,11 @@ type Resource struct {
 type Request struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
+	// ContentLength is the length of the request body, nil if unknown (e.g. chunked transfer encoding).
+	// It is left out of the policy input then, so policies can tell an unknown length from an empty body.
+	ContentLength *uint64 `json:"content_length,omitempty"`
+	// UploadLength is the total size of an upload as declared by the TUS Upload-Length header, nil if absent.
+	UploadLength *uint64 `json:"upload_length,omitempty"`
 }
 
 // Environment contains every data that is needed to decide if the request should pass or not
@@ -61,6 +66,12 @@ func NewEnvironmentFromPB(pEnv *v0.Environment) (Environment, error) {
 
 	if err := json.Unmarshal(rData, &env); err != nil {
 		return env, err
+	}
+
+	// protojson encodes uint64 as strings with camelCase keys, so copy the lengths explicitly
+	if pReq := pEnv.GetRequest(); pReq != nil {
+		env.Request.ContentLength = pReq.ContentLength
+		env.Request.UploadLength = pReq.UploadLength
 	}
 
 	switch pEnv.Stage {

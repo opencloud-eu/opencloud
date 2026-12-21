@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/opencloud-eu/reva/v2/pkg/events"
-	"github.com/opencloud-eu/reva/v2/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 )
 
 // short identifiers for audit actions
@@ -19,6 +19,8 @@ const (
 	ActionShareRemoved            = "file_unshared"
 	ActionShareAccepted           = "share_accepted"
 	ActionShareDeclined           = "share_declined"
+	ActionShareStateChanged       = "share_state_changed"
+	ActionShareUpdated            = "share_updated"
 	ActionLinkAccessed            = "public_link_accessed"
 
 	// Files
@@ -96,6 +98,11 @@ func MessageShareDeclined(userid, shareID, sharerID string) string {
 	return fmt.Sprintf("user '%s' declined share '%s' from user '%s'", userid, shareID, sharerID)
 }
 
+// MessageShareStateChanged returns the human-readable string that describes the action
+func MessageShareStateChanged(userid, shareID, sharerID, state string) string {
+	return fmt.Sprintf("user '%s' set the state of share '%s' from user '%s' to '%s'", userid, shareID, sharerID, state)
+}
+
 // MessageLinkAccessed returns the human-readable string that describes the action
 func MessageLinkAccessed(token string, success bool) string {
 	return fmt.Sprintf("link with token '%s' was accessed. Success: %v", token, success)
@@ -166,9 +173,9 @@ func MessageSpaceEnabled(executant, spaceID string) string {
 }
 
 // MessageSpaceDeleted returns the human-readable string that describes the action
-func MessageSpaceDeleted(executant, spaceID string) string {
+func MessageSpaceDeleted(executant, spaceID, name string) string {
 	storagID, spaceID := storagespace.SplitStorageID(spaceID)
-	return fmt.Sprintf("user '%s' deleted the space '%s' (storage: '%s')", executant, spaceID, storagID)
+	return fmt.Sprintf("user '%s' deleted the space '%s' with name '%s' (storage: '%s')", executant, spaceID, name, storagID)
 }
 
 // MessageSpaceShared returns the human-readable string that describes the action

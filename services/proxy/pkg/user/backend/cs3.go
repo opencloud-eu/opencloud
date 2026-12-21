@@ -14,11 +14,11 @@ import (
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	utils "github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
-	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
-	utils "github.com/opencloud-eu/reva/v2/pkg/utils"
 	"go-micro.dev/v4/selector"
 )
 
@@ -257,8 +257,13 @@ func (c cs3backend) UpdateUserIfNeeded(ctx context.Context, user *cs3.User, clai
 	return nil
 }
 
-// SyncGroupMemberships maintains a users group memberships based on an OIDC claim
+// SyncGroupMemberships maintains a users group memberships based on an OIDC claim.
+// Memberships are left untouched when no groups claim is configured.
 func (c cs3backend) SyncGroupMemberships(ctx context.Context, user *cs3.User, claims map[string]any) error {
+	if c.autoProvisionClaims.Groups == "" {
+		return nil
+	}
+
 	gatewayClient, err := c.gatewaySelector.Next()
 	if err != nil {
 		c.logger.Error().Err(err).Msg("could not select next gateway client")

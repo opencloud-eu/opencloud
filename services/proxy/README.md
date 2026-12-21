@@ -194,6 +194,9 @@ somewhat costly operation, especially if the user is a member of a large number 
 groups. If the group memberships of a user are changed in the IDP after the
 first login, it can take up to 5 minutes until the changes are reflected in OpenCloud.
 
+When `PROXY_AUTOPROVISION_CLAIM_GROUPS` is set to an empty string, group
+memberships are not synced at all.
+
 ### Claim Updates
 
 OpenID Connect (OIDC) scopes are used by an application during authentication to authorize access to a user's detail, like name, email or picture information. A scope can also contain among other things groups, roles, and permissions data. Each scope returns a set of attributes, which are called claims. The scopes an application requests, depends on which  attributes the application needs. Once the user authorizes the requested scopes, the claims are returned in a token.
@@ -300,11 +303,51 @@ In a production deployment, you want to have basic authentication (`PROXY_ENABLE
 Configure `PROXY_OIDC_AUDIENCES` as described in [OIDC Access Token Audiences](#oidc-access-token-audiences).
 Enabling this check is strongly recommended for production deployments.
 
+Check `PROXY_TRUSTED_PROXIES` as described in [Trusted Reverse Proxies](#trusted-reverse-proxies) if your reverse proxy is not in a private network.
+
+If a reverse proxy terminates HTTPS in front of OpenCloud, make sure that the `Strict-Transport-Security` header is sent, see [Strict Transport Security](#strict-transport-security).
+
+### Trusted Reverse Proxies
+
+Behind a reverse proxy, the proxy service sees the address of the reverse proxy, the address of the client comes in the `X-Forwarded-For` header. Any client can send this header, so the proxy service only uses it when the request comes from a trusted reverse proxy. The client address is used in the access log and in the audit log.
+
+`PROXY_TRUSTED_PROXIES` takes a list of IP addresses and CIDR ranges. The default trusts the loopback and the private network ranges: `127.0.0.0/8`, `::1/128`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`. This works for a reverse proxy in the same Docker network or a Kubernetes ingress.
+
+Change the setting in these cases:
+
+- Your reverse proxy reaches OpenCloud from a public address, e.g. Cloudflare, a load balancer of a cloud provider or a proxy on another server. With the default its headers are ignored, every request then has the address of the reverse proxy. Add the addresses of your reverse proxy, for Cloudflare its published IP ranges.
+- Clients can reach OpenCloud from a private network without passing your reverse proxy. With the default they can set their address themselves. Set the addresses of your reverse proxies only.
+
+`PROXY_TRUSTED_PROXIES` replaces the default, list the loopback and private ranges again if you still need them.
+
+`X-Forwarded-For` is read from the right: the first address that is not a trusted proxy is the client, addresses a client added in front of it are ignored. If all addresses are trusted, e.g. for a client in your company network, the leftmost one is the client. If your reverse proxy sends the client address in another header, e.g. `X-Real-IP` or `CF-Connecting-IP`, set `PROXY_CLIENT_IP_HEADER`. A request from a trusted proxy without a usable header gets the address of the proxy.
+
+The proxy service passes the client address on to the other services in `X-Forwarded-For` and, if set, in the header from `PROXY_CLIENT_IP_HEADER`.
+
+`OC_TRUSTED_PROXIES` and `OC_CLIENT_IP_HEADER` set both values for the proxy and the collaboration service.
+
+### Strict Transport Security
+
+The [`Strict-Transport-Security` (HSTS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) header tells browsers to use only HTTPS for OpenCloud and its subdomains from then on, also when a user types a plain `http://` address or follows such a link. The proxy service sends it as `max-age=315360000; includeSubDomains; preload`. By default, it only sends it on responses to HTTPS requests: the standard, [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797), says that servers must not send it over plain HTTP ([section 7.2](https://www.rfc-editor.org/rfc/rfc6797#section-7.2)), and that browsers must ignore it there ([section 8.1](https://www.rfc-editor.org/rfc/rfc6797#section-8.1)).
+
+Behind a reverse proxy that terminates HTTPS, with `PROXY_TLS=false`, the proxy service only receives plain HTTP requests from the reverse proxy and therefore never sends the header. There are two ways to send it anyway:
+
+-   Set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY=true`: the proxy service then sends the header on every response, and the reverse proxy passes it on to the browser over HTTPS. A client that reaches the proxy service directly over plain HTTP gets the header too, which does no harm: browsers ignore it there.
+-   Let the reverse proxy add the header itself, e.g. with `add_header Strict-Transport-Security "max-age=315360000; includeSubDomains; preload" always;` in nginx. Use this if you need other values than the ones above: the proxy service always sends these.
+
+Use one of them, not both, so that the response doesn't carry the header twice. Some reverse proxies and ingress controllers already send it by default: check yours before you set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY`.
+
+The values of the header have long-lasting effects:
+
+-   `max-age=315360000`: browsers that received the header keep using only HTTPS for ten years, even if you remove the header later.
+-   `includeSubDomains`: this applies to all subdomains of the OpenCloud domain too. Make sure that every service on them is reachable over HTTPS.
+-   `preload`: the domain agrees to be added to the [HSTS preload list](https://hstspreload.org/) that browsers ship with, so that they use only HTTPS for it even on the first visit. Only a main domain (e.g. `example.com`) can be added, when someone submits it, and only if it sends the header itself: this matters if OpenCloud runs on the main domain rather than on a subdomain like `cloud.example.com`. The list then covers all subdomains of the main domain, including internal ones, and removing a domain from it again is slow.
+
 ### Content Security Policy
 
 For OpenCloud, external resources like an IDP (e.g. Keycloak) or when using web office documents or web apps, require defining a CSP. If not defined, the referenced services will not work.
 
-To create a Content Security Policy (CSP), you need to create a yaml file containing the CSP definitions. To activate the settings, reference the file as value in the `PROXY_CSP_CONFIG_FILE_LOCATION` environment variable. For each change, a restart of the OpenCloud deployment or the proxy service is required.
+To create a Content Security Policy (CSP), you need to create a yaml file containing the CSP definitions. To activate the settings, reference the file as value in the `PROXY_CSP_CONFIG_FILE_LOCATION` environment variable. The value can also be a comma-separated list, where each element is either a path or a glob pattern, for example `/etc/opencloud/csp.yaml,/web/apps/*/csp.yaml`. In the yaml config, use a yaml list instead. All matching files are merged into the default CSP in the given order, with the matches of a pattern sorted by name. A pattern without matches is ignored, while a path to a file that does not exist prevents the proxy from starting. This allows each web app to ship its own CSP file. Be aware that a pattern like `/web/apps/*/csp.yaml` hands control of the CSP to whoever can write into the matching directories: merging only adds sources, so every file found there can loosen the policy, for example by extending `script-src`. Only use patterns for directories whose content you trust. To replace the default CSP instead of extending it, use `PROXY_CSP_CONFIG_FILE_OVERRIDE_LOCATION`. It accepts the same list syntax, the files are merged with each other in the given order, at least one of them needs to exist, and `PROXY_CSP_CONFIG_FILE_LOCATION` is ignored. For each change, a restart of the OpenCloud deployment or the proxy service is required.
 
 A working example for a CSP can be found in a sub path of the `config` directory of the [opencloud-compose](https://github.com/opencloud-eu/opencloud-compose/tree/main/config) deployment example.
 
@@ -314,7 +357,6 @@ See the [Content Security Policy (CSP) Quick Reference Guide](https://content-se
 
 The `proxy` service can use a configured store via `PROXY_OIDC_USERINFO_CACHE_STORE`. Possible stores are:
   -   `memory`: Basic in-memory store and the default.
-  -   `redis-sentinel`: Stores data in a configured Redis Sentinel cluster.
   -   `nats-js-kv`: Stores data using key-value-store feature of [nats jetstream](https://docs.nats.io/nats-concepts/jetstream/key-value-store)
   -   `noop`: Stores nothing. Useful for testing. Not recommended in production environments.
 
@@ -325,16 +367,32 @@ Note: The service can only be scaled if not using `memory` store and the stores 
 Note that if you have used one of the deprecated stores, you should reconfigure to one of the supported ones as the deprecated stores will be removed in a later version.
 
 Store specific notes:
-  -   When using `redis-sentinel`, the Redis master to use is configured via e.g. `OC_CACHE_STORE_NODES` in the form of `<sentinel-host>:<sentinel-port>/<redis-master>` like `10.10.0.200:26379/mymaster`.
   -   When using `nats-js-kv` it is recommended to set `OC_CACHE_STORE_NODES` to the same value as `OC_EVENTS_ENDPOINT`. That way the cache uses the same nats instance as the event bus.
   -   When using the `nats-js-kv` store, it is possible to set `OC_CACHE_DISABLE_PERSISTENCE` to instruct nats to not persist cache data on disc.
+
+### Backchannel Logout
+
+When the IDP sends a backchannel logout, the `proxy` service stores a logout marker and checks it on every authenticated request. Tokens issued at or before the logout are rejected, even if the service has not seen them before. Tokens issued later stay valid, because the IDP only issues them for sessions it still considers alive, for example for a client with an offline token.
+
+This requires the following:
+  -   `PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD` must be set to `jwt`.
+  -   Access tokens must contain the `sid`, `sub` and `iat` claims. A token without `sid` is not covered by a logout of its session. A token without `iat` is rejected if a logout covers its session or subject.
+  -   The IDP must support backchannel logout for the client, and the client must be configured with the `/backchannel_logout` URL of the `proxy` service.
+  -   `PROXY_OIDC_SKIP_USER_INFO` must be `false`, which is the default. The IDP is then asked about every token that is not in the cache, so it can still reject a logged out token whose marker is lost, has expired or cannot be read. With `true`, only the markers reject a token.
+
+Logout markers use the store configured via `PROXY_OIDC_USERINFO_CACHE_STORE`, in a separate database named after the cache database with the suffix `-logout-markers`. With the `noop` store, they are kept in memory. With the `memory` store, they are lost on restart and not shared between instances.
+
+Markers are kept for `PROXY_OIDC_MAX_ACCESS_TOKEN_LIFETIME` plus a small buffer, so this value must not be shorter than the access token lifetime configured at the IDP. An access token with a longer lifetime or without an expiration can outlive its marker. Such a token is accepted, and the service logs a warning. With the `nats-js-kv` store, this retention is a setting of the bucket of the markers. It is applied at every start of the service, also to markers that already exist. Before lowering `PROXY_OIDC_MAX_ACCESS_TOKEN_LIFETIME`, wait until the access tokens with the longer lifetime have expired.
+
+If the store of the markers cannot be read, the service does not use the cached claims and asks the userinfo endpoint of the IDP about each request instead. With `PROXY_OIDC_SKIP_USER_INFO=true` there is no such check, so the request is rejected and an outage of the store causes authentication failures.
+
+The IDP decides when a logout is sent. For example, Keycloak does not send one for clients without a backchannel logout URL or for a realm-wide logout of all sessions.
 
 
 ## Presigned Urls
 
 To authenticate presigned URLs the proxy service needs to read signing keys from a store that is populated by the ocs service. Possible stores are:
   -   `nats-js-kv`: Stores data using key-value-store feature of [nats jetstream](https://docs.nats.io/nats-concepts/jetstream/key-value-store)
-  -   `redis-sentinel`: Stores data in a configured Redis Sentinel cluster.
   -   `opencloudstoreservice`:  Stores data in the legacy OpenCloud store service. Requires setting `PROXY_PRESIGNEDURL_SIGNING_KEYS_STORE_NODES` to `eu.opencloud.api.store`.
 
 The `memory` store cannot be used as it does not share the memory from the ocs service signing key memory store, even in a single process.
@@ -342,7 +400,6 @@ The `memory` store cannot be used as it does not share the memory from the ocs s
 Make sure to configure the same store in the ocs service.
 
 Store specific notes:
-  -   When using `redis-sentinel`, the Redis master to use is configured via e.g. `OC_CACHE_STORE_NODES` in the form of `<sentinel-host>:<sentinel-port>/<redis-master>` like `10.10.0.200:26379/mymaster`.
   -   When using `nats-js-kv` it is recommended to set `OCS_PRESIGNEDURL_SIGNING_KEYS_STORE_NODES` to the same value as `PROXY_PRESIGNEDURL_SIGNING_KEYS_STORE_NODES`. That way the ocs uses the same nats instance as the proxy service.
   -   When using the `nats-js-kv` store, it is possible to set `PROXY_PRESIGNEDURL_SIGNING_KEYS_STORE_DISABLE_PERSISTENCE` to instruct nats to not persist signing key data on disc.
   -   When using `opencloudstoreservice` the `PROXY_PRESIGNEDURL_SIGNING_KEYS_STORE_NODES` must be set to the service name `eu.opencloud.api.store`. It does not support TTL and stores the presigning keys indefinitely. Also, the store service needs to be started.

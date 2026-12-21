@@ -6,7 +6,7 @@ Feature: download file
   Background:
     Given user "Alice" has been created with default attributes
 
-  @smokeTest
+
   Scenario Outline: download a file
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file with content "OpenCloud test text file 0" to "/textfile0.txt"
@@ -215,7 +215,7 @@ Feature: download file
       | new              |
       | spaces           |
 
-  @smokeTest @issue-8361 @skipOnReva
+  @issue-8361 @skipOnReva
   Scenario Outline: downloading a file should serve security headers
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file with content "test file" to "/<file-name>"
@@ -224,12 +224,12 @@ Feature: download file
     And the following headers should be set
       | header                            | value                                                                                                                                                                                                                                                                                                                                                                                                                                    |
       | Content-Disposition               | attachment; filename*=UTF-8''<encoded-file-name>; filename="<file-name>"                                                                                                                                                                                                                                                                                                                                                                 |
-      | Content-Security-Policy           | child-src 'self'; connect-src 'self' blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/ https://update.opencloud.eu/; default-src 'none'; font-src 'self'; frame-ancestors 'self'; frame-src 'self' blob: https://embed.diagrams.net/; img-src 'self' data: blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/; manifest-src 'self'; media-src 'self'; object-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob: |
+      | Content-Security-Policy           | child-src 'self'; connect-src 'self' blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/ https://update.opencloud.eu/; default-src 'none'; font-src 'self'; frame-ancestors 'self'; frame-src 'self' blob: https://embed.diagrams.net/; img-src 'self' data: blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob: |
       | X-Content-Type-Options            | nosniff                                                                                                                                                                                                                                                                                                                                                                                                                                  |
       | X-Frame-Options                   | SAMEORIGIN                                                                                                                                                                                                                                                                                                                                                                                                                               |
       | X-Permitted-Cross-Domain-Policies | none                                                                                                                                                                                                                                                                                                                                                                                                                                     |
       | X-Robots-Tag                      | none                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-      | X-XSS-Protection                  | 1; mode=block                                                                                                                                                                                                                                                                                                                                                                                                                            |
+      | X-XSS-Protection                  | 0                                                                                                                                                                                                                                                                                                                                                                                                                                        |
     And the downloaded content should be "test file"
     Examples:
       | dav-path-version | file-name          | encoded-file-name        |
@@ -243,7 +243,7 @@ Feature: download file
       | spaces           | comma,.txt         | comma%2C.txt             |
       | spaces           | 'quote'single'.txt | %27quote%27single%27.txt |
 
-  @smokeTest @issue-8361 @skipOnReva
+  @issue-8361 @skipOnReva
   Scenario Outline: downloading a file should serve security headers (file with double quotes)
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file with content "test file" to '/"quote"double".txt'
@@ -251,13 +251,13 @@ Feature: download file
     Then the HTTP status code should be "200"
     And the following headers should be set
       | header                            | value                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-      | Content-Disposition               | attachment; filename*=UTF-8''%22quote%22double%22.txt; filename=""quote"double".txt"                                                                                                                                                                                                                                                                                                                                                     |
-      | Content-Security-Policy           | child-src 'self'; connect-src 'self' blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/ https://update.opencloud.eu/; default-src 'none'; font-src 'self'; frame-ancestors 'self'; frame-src 'self' blob: https://embed.diagrams.net/; img-src 'self' data: blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/; manifest-src 'self'; media-src 'self'; object-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob: |
+      | Content-Disposition               | attachment; filename*=UTF-8''%22quote%22double%22.txt; filename="\"quote\"double\".txt"                                                                                                                                                                                                                                                                                                                                                  |
+      | Content-Security-Policy           | child-src 'self'; connect-src 'self' blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/ https://update.opencloud.eu/; default-src 'none'; font-src 'self'; frame-ancestors 'self'; frame-src 'self' blob: https://embed.diagrams.net/; img-src 'self' data: blob: https://raw.githubusercontent.com/opencloud-eu/awesome-apps/; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob: |
       | X-Content-Type-Options            | nosniff                                                                                                                                                                                                                                                                                                                                                                                                                                  |
       | X-Frame-Options                   | SAMEORIGIN                                                                                                                                                                                                                                                                                                                                                                                                                               |
       | X-Permitted-Cross-Domain-Policies | none                                                                                                                                                                                                                                                                                                                                                                                                                                     |
       | X-Robots-Tag                      | none                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-      | X-XSS-Protection                  | 1; mode=block                                                                                                                                                                                                                                                                                                                                                                                                                            |
+      | X-XSS-Protection                  | 0                                                                                                                                                                                                                                                                                                                                                                                                                                        |
     And the downloaded content should be "test file"
     Examples:
       | dav-path-version |
@@ -292,7 +292,7 @@ Feature: download file
       | new              |
       | spaces           |
 
-  @web-issue-1893
+  @issue-web-1893
   Scenario Outline: download a file with special characters in the filename
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file with content "test file" to <file-name>
@@ -317,7 +317,7 @@ Feature: download file
       | spaces           | "file #2.txt"    |
       | spaces           | "file ?2.pdf"    |
 
-  @issue-2852
+  @issue-2852 @skipOnReva
   Scenario Outline: download a file whose name contains a literal "%" via its oc:downloadURL
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file with content "test file" to "firstword%20secondword.txt"

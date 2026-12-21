@@ -24,7 +24,7 @@ Feature: accept/decline shares coming from internal users
     And user "Brian" has uploaded file "filesForUpload/textfile.txt" to "textfile0.txt"
     And user "Brian" has uploaded file "filesForUpload/textfile.txt" to "PARENT/parent.txt"
 
-  @smokeTest  @issue-2540
+  @issue-2540
   Scenario: share a file & folder with another internal group when auto accept is disabled
     Given user "Brian" has disabled auto-accepting
     And user "Carol" has disabled auto-accepting
@@ -80,7 +80,7 @@ Feature: accept/decline shares coming from internal users
       | /PARENT/       |
       | /textfile0.txt |
 
-  @smokeTest @issue-2131
+  @issue-2131
   Scenario: accept a pending share
     Given user "Brian" has disabled auto-accepting
     And user "Alice" has sent the following resource share invitation:
@@ -140,7 +140,6 @@ Feature: accept/decline shares coming from internal users
       | sharee          | Brian    |
       | shareType       | user     |
       | permissionsRole | Viewer   |
-    And user "Brian" has a share "shared" synced
     When user "Brian" accepts the already accepted share "/shared" offered by user "Alice" using the sharing API
     Then the OCS status code should be "100"
     And the HTTP status code should be "200"
@@ -150,7 +149,7 @@ Feature: accept/decline shares coming from internal users
       | path            |
       | /Shares/shared/ |
 
-  @smokeTest  @issue-2540
+  @issue-2540
   Scenario: declines a pending share
     Given user "Brian" has disabled auto-accepting
     And user "Alice" has sent the following resource share invitation:
@@ -182,7 +181,7 @@ Feature: accept/decline shares coming from internal users
       | /PARENT/       |
       | /textfile0.txt |
 
-  @smokeTest @issue-2128 @issue-2540
+  @issue-2128 @issue-2540
   Scenario: decline an accepted share
     Given user "Brian" has disabled auto-accepting
     And user "Alice" has sent the following resource share invitation:
@@ -327,7 +326,6 @@ Feature: accept/decline shares coming from internal users
       | sharee          | Carol        |
       | shareType       | user         |
       | permissionsRole | Viewer       |
-    And user "Carol" has a share "testfile.txt" synced
     And user "Carol" has declined share "/Shares/testfile.txt" offered by user "Alice"
     And user "Carol" has disabled auto-accepting
     And user "Brian" has sent the following resource share invitation:

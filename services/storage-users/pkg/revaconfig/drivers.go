@@ -87,6 +87,7 @@ func Local(cfg *config.Config) map[string]any {
 // Posix is the config mapping for the Posix storage driver
 func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any {
 	return map[string]any{
+		"mount_id":                    cfg.MountID,
 		"root":                        cfg.Drivers.Posix.Root,
 		"personalspacepath_template":  cfg.Drivers.Posix.PersonalSpacePathTemplate,
 		"personalspacealias_template": cfg.Drivers.Posix.PersonalSpaceAliasTemplate,
@@ -103,6 +104,15 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 		"metadata_prefix":             cfg.Drivers.Posix.MetadataPrefix,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 		"propagator":                  cfg.Drivers.Posix.Propagator,
+
+		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
+		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
+		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
+		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
+		"revisions_cleanup_async_queue_full":         cfg.RevisionsCleanup.AsyncQueueFull,
+		"revisions_cleanup_async_queue_full_timeout": cfg.RevisionsCleanup.AsyncQueueFullTimeout,
 		"async_propagator_options": map[string]any{
 			"propagation_delay": cfg.Drivers.Posix.AsyncPropagatorOptions.PropagationDelay,
 		},
@@ -134,7 +144,9 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 			"cache_tls_root_ca_certificate": cfg.FilemetadataCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -183,6 +195,7 @@ func OwnCloudSQL(cfg *config.Config) map[string]any {
 // Decomposed is the config mapping for the Decomposed storage driver
 func Decomposed(cfg *config.Config) map[string]any {
 	return map[string]any{
+		"mount_id":         cfg.MountID,
 		"metadata_backend": "messagepack",
 		"metadata_prefix":  cfg.Drivers.Decomposed.MetadataPrefix,
 		"propagator":       cfg.Drivers.Decomposed.Propagator,
@@ -207,6 +220,15 @@ func Decomposed(cfg *config.Config) map[string]any {
 		"max_quota":                   cfg.Drivers.Decomposed.MaxQuota,
 		"disable_versioning":          cfg.Drivers.Decomposed.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
+
+		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
+		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
+		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
+		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
+		"revisions_cleanup_async_queue_full":         cfg.RevisionsCleanup.AsyncQueueFull,
+		"revisions_cleanup_async_queue_full_timeout": cfg.RevisionsCleanup.AsyncQueueFullTimeout,
 		"filemetadatacache": map[string]any{
 			"cache_store":                   cfg.FilemetadataCache.Store,
 			"cache_nodes":                   cfg.FilemetadataCache.Nodes,
@@ -232,7 +254,9 @@ func Decomposed(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -243,6 +267,7 @@ func Decomposed(cfg *config.Config) map[string]any {
 // DecomposedsNoEvents is the config mapping for the Decomposed storage driver emitting no events
 func DecomposedNoEvents(cfg *config.Config) map[string]any {
 	return map[string]any{
+		"mount_id":         cfg.MountID,
 		"metadata_backend": "messagepack",
 		"metadata_prefix":  cfg.Drivers.Decomposed.MetadataPrefix,
 		"propagator":       cfg.Drivers.Decomposed.Propagator,
@@ -266,6 +291,15 @@ func DecomposedNoEvents(cfg *config.Config) map[string]any {
 		"max_quota":                   cfg.Drivers.Decomposed.MaxQuota,
 		"disable_versioning":          cfg.Drivers.Decomposed.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
+
+		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
+		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
+		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
+		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
+		"revisions_cleanup_async_queue_full":         cfg.RevisionsCleanup.AsyncQueueFull,
+		"revisions_cleanup_async_queue_full_timeout": cfg.RevisionsCleanup.AsyncQueueFullTimeout,
 		"filemetadatacache": map[string]any{
 			"cache_store":                   cfg.FilemetadataCache.Store,
 			"cache_nodes":                   cfg.FilemetadataCache.Nodes,
@@ -296,6 +330,7 @@ func DecomposedNoEvents(cfg *config.Config) map[string]any {
 // DecomposedS3 is the config mapping for the decomposeds3 storage driver
 func DecomposedS3(cfg *config.Config) map[string]any {
 	return map[string]any{
+		"mount_id":         cfg.MountID,
 		"metadata_backend": "messagepack",
 		"metadata_prefix":  cfg.Drivers.DecomposedS3.MetadataPrefix,
 		"propagator":       cfg.Drivers.DecomposedS3.Propagator,
@@ -331,6 +366,15 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 		"disable_versioning":          cfg.Drivers.DecomposedS3.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 		"asyncfileuploads":            cfg.Drivers.DecomposedS3.AsyncUploads,
+
+		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
+		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
+		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
+		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
+		"revisions_cleanup_async_queue_full":         cfg.RevisionsCleanup.AsyncQueueFull,
+		"revisions_cleanup_async_queue_full_timeout": cfg.RevisionsCleanup.AsyncQueueFullTimeout,
 		"filemetadatacache": map[string]any{
 			"cache_store":                   cfg.FilemetadataCache.Store,
 			"cache_nodes":                   cfg.FilemetadataCache.Nodes,
@@ -356,7 +400,9 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -367,6 +413,7 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 // DecomposedS3NoEvents is the config mapping for the decomposeds3 storage driver emitting no events
 func DecomposedS3NoEvents(cfg *config.Config) map[string]any {
 	return map[string]any{
+		"mount_id":         cfg.MountID,
 		"metadata_backend": "messagepack",
 		"metadata_prefix":  cfg.Drivers.DecomposedS3.MetadataPrefix,
 		"propagator":       cfg.Drivers.DecomposedS3.Propagator,
@@ -395,6 +442,15 @@ func DecomposedS3NoEvents(cfg *config.Config) map[string]any {
 		"disable_versioning":          cfg.Drivers.DecomposedS3.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 		"lock_cycle_duration_factor":  cfg.Drivers.DecomposedS3.LockCycleDurationFactor,
+
+		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
+		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
+		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
+		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
+		"revisions_cleanup_async_queue_full":         cfg.RevisionsCleanup.AsyncQueueFull,
+		"revisions_cleanup_async_queue_full_timeout": cfg.RevisionsCleanup.AsyncQueueFullTimeout,
 		"filemetadatacache": map[string]any{
 			"cache_store":                   cfg.FilemetadataCache.Store,
 			"cache_nodes":                   cfg.FilemetadataCache.Nodes,

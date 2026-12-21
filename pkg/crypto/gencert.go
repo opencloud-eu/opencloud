@@ -42,11 +42,11 @@ func GenCert(certName string, keyName string, l log.Logger) error {
 	}
 
 	if err := persistCertificate(certName, l, pk); err != nil {
-		l.Fatal().Err(err).Msg("failed to store certificate")
+		return fmt.Errorf("failed to store certificate: %w", err)
 	}
 
 	if err := persistKey(keyName, l, pk); err != nil {
-		l.Fatal().Err(err).Msg("failed to store key")
+		return fmt.Errorf("failed to store key: %w", err)
 	}
 
 	return nil
@@ -115,7 +115,11 @@ func persistKey(destination string, l log.Logger, pk any) error {
 	if err != nil {
 		return fmt.Errorf("failed to open %v for writing", destination)
 	}
-	err = pem.Encode(keyOut, pemBlockForKey(pk, l))
+	block, err := pemBlockForKey(pk)
+	if err != nil {
+		return err
+	}
+	err = pem.Encode(keyOut, block)
 	if err != nil {
 		return fmt.Errorf("failed to encode key")
 	}
@@ -140,18 +144,18 @@ func publicKey(pk any) any {
 	}
 }
 
-func pemBlockForKey(pk any, l log.Logger) *pem.Block {
+func pemBlockForKey(pk any) (*pem.Block, error) {
 	switch k := pk.(type) {
 	case *rsa.PrivateKey:
-		return &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}
+		return &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}, nil
 	case *ecdsa.PrivateKey:
 		b, err := x509.MarshalECPrivateKey(k)
 		if err != nil {
-			l.Fatal().Err(err).Msg("Unable to marshal ECDSA private key")
+			return nil, fmt.Errorf("unable to marshal ECDSA private key: %w", err)
 		}
-		return &pem.Block{Type: "EC PRIVATE KEY", Bytes: b}
+		return &pem.Block{Type: "EC PRIVATE KEY", Bytes: b}, nil
 	default:
-		return nil
+		return nil, nil
 	}
 }
 

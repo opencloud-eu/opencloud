@@ -5,21 +5,22 @@ import (
 	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/shared"
-	"github.com/opencloud-eu/reva/v2/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 )
 
 // Config combines all available configuration parts.
 type Config struct {
-	Commons        *shared.Commons       `yaml:"-"` // don't use this directly as configuration for a service
-	GRPC           GRPC                  `yaml:"grpc"`
-	Service        Service               `yaml:"-"`
-	Debug          Debug                 `yaml:"debug"`
-	Events         Events                `yaml:"events"`
-	GRPCClientTLS  *shared.GRPCClientTLS `yaml:"grpc_client_tls"`
-	Context        context.Context       `yaml:"-"`
-	LogLevel       string                `yaml:"loglevel" env:"OC_LOG_LEVEL;POLICIES_LOG_LEVEL" desc:"The log level. Valid values are: 'panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace'." introductionVersion:"1.0.0"`
-	Engine         Engine                `yaml:"engine"`
-	Postprocessing Postprocessing        `yaml:"postprocessing"`
+	Commons           *shared.Commons           `yaml:"-"` // don't use this directly as configuration for a service
+	GRPC              GRPC                      `yaml:"grpc"`
+	Service           Service                   `yaml:"-"`
+	Debug             Debug                     `yaml:"debug"`
+	Events            Events                    `yaml:"events"`
+	GRPCClientTLS     *shared.GRPCClientTLS     `yaml:"grpc_client_tls"`
+	GRPCClientOptions *shared.GRPCClientOptions `yaml:"grpc_client_options"`
+	Context           context.Context           `yaml:"-"`
+	LogLevel          string                    `yaml:"loglevel" env:"OC_LOG_LEVEL;POLICIES_LOG_LEVEL" desc:"The log level. Valid values are: 'panic', 'fatal', 'error', 'warn', 'info', 'debug', 'trace'." introductionVersion:"1.0.0"`
+	Engine            Engine                    `yaml:"engine"`
+	Postprocessing    Postprocessing            `yaml:"postprocessing"`
 }
 
 // Service defines the available service configuration.

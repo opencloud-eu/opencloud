@@ -9,11 +9,13 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	policiessvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/policies/v0"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
+	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles"
-	"github.com/opencloud-eu/reva/v2/pkg/events"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
 	"go-micro.dev/v4/store"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -23,6 +25,11 @@ type Option func(o *Options)
 
 // Options defines the available options for this package.
 type Options struct {
+	// AuditEmitter reports logins and failed logins
+	AuditEmitter audit.Emitter
+	// AuditLoginStore keeps the OIDC sessions already recorded as logins, the
+	// UserInfoCache if not set
+	AuditLoginStore store.Store
 	// Logger to use for logging, must be set
 	Logger log.Logger
 	// PolicySelectorConfig for using the policy selector
@@ -60,6 +67,10 @@ type Options struct {
 	DefaultAccessTokenTTL time.Duration
 	// UserInfoCache sets the access token cache store
 	UserInfoCache store.Store
+	// LogoutMarkers holds the verified backchannel logouts that access tokens are checked against
+	LogoutMarkers *bcl.LogoutMarkers
+	// MaxAccessTokenLifetime is the longest accepted lifetime of a JWT access token
+	MaxAccessTokenLifetime time.Duration
 	// CredentialsByUserAgent sets the auth challenges on a per user-agent basis
 	CredentialsByUserAgent map[string]string
 	// AccessTokenVerifyMethod configures how access_tokens should be verified but the oidc_auth middleware.
@@ -209,6 +220,20 @@ func DefaultAccessTokenTTL(ttl time.Duration) Option {
 	}
 }
 
+// LogoutMarkers provides a function to set the LogoutMarkers
+func LogoutMarkers(val *bcl.LogoutMarkers) Option {
+	return func(o *Options) {
+		o.LogoutMarkers = val
+	}
+}
+
+// MaxAccessTokenLifetime provides a function to set the MaxAccessTokenLifetime
+func MaxAccessTokenLifetime(val time.Duration) Option {
+	return func(o *Options) {
+		o.MaxAccessTokenLifetime = val
+	}
+}
+
 // UserInfoCache provides a function to set the UserInfoCache
 func UserInfoCache(val store.Store) Option {
 	return func(o *Options) {
@@ -278,6 +303,20 @@ func ServiceAccount(sa config.ServiceAccount) Option {
 func TenantIDMappingEnabled(val bool) Option {
 	return func(o *Options) {
 		o.TenantIDMappingEnabled = val
+	}
+}
+
+// AuditEmitter sets the emitter for audit events.
+func AuditEmitter(e audit.Emitter) Option {
+	return func(o *Options) {
+		o.AuditEmitter = e
+	}
+}
+
+// AuditLoginStore sets the store for the OIDC sessions already recorded as logins.
+func AuditLoginStore(s store.Store) Option {
+	return func(o *Options) {
+		o.AuditLoginStore = s
 	}
 }
 

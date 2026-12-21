@@ -6,16 +6,8 @@ import (
 	"github.com/gookit/goutil/comdef"
 )
 
-// Reverse any T slice.
-//
-// eg: []string{"site", "user", "info", "0"} -> []string{"0", "info", "user", "site"}
-func Reverse[T any](ls []T) {
-	ln := len(ls)
-	for i := 0; i < ln/2; i++ {
-		li := ln - i - 1
-		ls[i], ls[li] = ls[li], ls[i]
-	}
-}
+// NOTE: Reverse and IndexOf live in slices_go121.go and slices_legacy.go,
+// they use the slices package on go1.21+.
 
 // Remove give element from slice []T.
 //
@@ -38,10 +30,8 @@ func Filter[T any](ls []T, filter ...comdef.MatchFunc[T]) []T {
 		fn = filter[0]
 	} else {
 		fn = func(el T) bool {
-			// if el == nil { // Filter nil value
-			// 	return false
-			// }
-			return !reflect.ValueOf(el).IsZero()
+			value := reflect.ValueOf(el)
+			return value.IsValid() && !value.IsZero()
 		}
 	}
 
@@ -89,14 +79,15 @@ func Map1[T, R any](list []T, mapFn func(t T) R) []R {
 // Column collect sub elements from list. alias of Map func
 //
 // Example:
-//   list := []map[string]any{
-//     {"id": 1, "name": "one", "age": 23},
-//     {"id": 2, "name": "two", "age": 23},
-//     {"id": 3, "name": "three", "age": 23},
-//   }
-//   names := arrutil.Column(list, func(el map[string]any) string {
-//     return el["name"].(string)
-//   })
+//
+//	list := []map[string]any{
+//	  {"id": 1, "name": "one", "age": 23},
+//	  {"id": 2, "name": "two", "age": 23},
+//	  {"id": 3, "name": "three", "age": 23},
+//	}
+//	names := arrutil.Column(list, func(el map[string]any) string {
+//	  return el["name"].(string)
+//	})
 func Column[T any, V any](list []T, mapFn func(obj T) (val V, find bool)) []V {
 	return Map(list, mapFn)
 }
@@ -117,16 +108,6 @@ func Unique[T comdef.NumberOrString](list []T) []T {
 		}
 	}
 	return uniArr
-}
-
-// IndexOf value in given slice.
-func IndexOf[T comdef.NumberOrString](val T, list []T) int {
-	for i, v := range list {
-		if v == val {
-			return i
-		}
-	}
-	return -1
 }
 
 // FirstOr get first value of slice, if slice is empty, return the default value.
@@ -171,21 +152,22 @@ func Chunk[T any](list []T, size int) [][]T {
 // ChunkBy split slice to chunks by size, and with custom chunk function.
 //
 // Example:
-//   list := []map[string]any{
-//     {"id": 1, "name": "one", "age": 23},
-//     {"id": 2, "name": "two", "age": 23},
-//     {"id": 3, "name": "three", "age": 23},
-//   }
-//   chunks := arrutil.ChunkBy(list, 2, func(el map[string]any) map[string]any {
-//     return map[string]any{
-//       "id": el["id"],
-//       "name": el["name"],
-//     }
-//   })
-// 	Output: [
-// 		[{"id": 1, "name": "one"}, {"id": 2, "name": "two"}],
-// 		[{"id": 3, "name": "three"}]
-// 	]
+//
+//	  list := []map[string]any{
+//	    {"id": 1, "name": "one", "age": 23},
+//	    {"id": 2, "name": "two", "age": 23},
+//	    {"id": 3, "name": "three", "age": 23},
+//	  }
+//	  chunks := arrutil.ChunkBy(list, 2, func(el map[string]any) map[string]any {
+//	    return map[string]any{
+//	      "id": el["id"],
+//	      "name": el["name"],
+//	    }
+//	  })
+//		Output: [
+//			[{"id": 1, "name": "one"}, {"id": 2, "name": "two"}],
+//			[{"id": 3, "name": "three"}]
+//		]
 func ChunkBy[T, R any](list []T, size int, mapFn func(el T) R) [][]R {
 	if size <= 0 {
 		return nil
@@ -211,7 +193,7 @@ func ChunkBy[T, R any](list []T, size int, mapFn func(el T) R) [][]R {
 		}
 
 		// 创建当前块的切片
-		currentChunk := make([]R, 0, size)
+		currentChunk := make([]R, 0, end-i)
 		for j := i; j < end; j++ {
 			currentChunk = append(currentChunk, mapFn(list[j]))
 		}

@@ -7,7 +7,7 @@ Feature: set file properties
     Given using OCS API version "1"
     And user "Alice" has been created with default attributes
 
-  @smokeTest @issue-1263
+  @issue-1263
   Scenario Outline: setting custom DAV property and reading it
     Given using <dav-path-version> DAV path
     And user "Alice" has uploaded file "filesForUpload/textfile.txt" to "testcustomprop.txt"
@@ -72,7 +72,6 @@ Feature: set file properties
       | sharee          | Brian                    |
       | shareType       | user                     |
       | permissionsRole | File Editor              |
-    And user "Brian" has a share "testcustompropshared.txt" synced
     When user "Alice" sets property "very-custom-prop" of file "testcustompropshared.txt" to "valueForSharetest"
     Then the HTTP status code should be "207"
     And the xml response should contain a property "very-custom-prop"

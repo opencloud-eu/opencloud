@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/signal"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
@@ -23,7 +22,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var cancel context.CancelFunc
@@ -43,8 +42,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			{
 				svc, err := service.NewAntivirus(cfg, logger, traceProvider)
 				if err != nil {
-					logger.Error().Err(err).Str("server", "antivirus").Msg("Failed to initialize antivirus service")
-					os.Exit(1)
+					return fmt.Errorf("failed to initialize antivirus service: %w", err)
 				}
 
 				gr.Add(runner.New(cfg.Service.Name+".svc", func() error {

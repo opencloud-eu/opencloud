@@ -3,6 +3,7 @@ package revaconfig
 import (
 	"math"
 	"net/url"
+	"path/filepath"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config"
@@ -94,8 +95,9 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"expose_recipient_display_name": cfg.OCMD.ExposeRecipientDisplayName,
 				},
 				"dataprovider": map[string]any{
-					"prefix": "data",
-					"driver": "ocmreceived",
+					"prefix":           "data",
+					"driver":           "ocmreceived",
+					"upload_directory": filepath.Join(cfg.OCMStorageProvider.StorageRoot, "uploads"),
 					"drivers": map[string]any{
 						"ocmreceived": map[string]any{
 							"insecure":               cfg.OCMStorageProvider.Insecure,
@@ -160,11 +162,12 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 							"file": cfg.OCMShareProvider.Drivers.JSON.File,
 						},
 					},
-					"gatewaysvc":      cfg.Reva.Address,
-					"provider_domain": providerDomain,
-					"webdav_endpoint": cfg.Commons.OpenCloudURL,
-					"webapp_template": cfg.OCMShareProvider.WebappTemplate,
-					"client_insecure": cfg.OCMShareProvider.Insecure,
+					"gatewaysvc":              cfg.Reva.Address,
+					"provider_domain":         providerDomain,
+					"webdav_endpoint":         cfg.Commons.OpenCloudURL,
+					"webapp_template":         cfg.OCMShareProvider.WebappTemplate,
+					"client_insecure":         cfg.OCMShareProvider.Insecure,
+					"disable_new_user_shares": cfg.OCMShareProvider.DisableNewUserShares,
 				},
 				"ocmcore": map[string]any{
 					"driver": cfg.OCMCore.Driver,
@@ -173,9 +176,19 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 							"file": cfg.OCMCore.Drivers.JSON.File,
 						},
 					},
+					"events": map[string]any{
+						"natsaddress":          cfg.Events.Endpoint,
+						"natsclusterid":        cfg.Events.Cluster,
+						"enabletls":            cfg.Events.EnableTLS,
+						"tlsinsecure":          cfg.Events.TLSInsecure,
+						"tlsrootcacertificate": cfg.Events.TLSRootCACertificate,
+						"authusername":         cfg.Events.AuthUsername,
+						"authpassword":         cfg.Events.AuthPassword,
+					},
 				},
 				"storageprovider": map[string]any{
-					"driver": "ocmreceived",
+					"driver":           "ocmreceived",
+					"upload_directory": filepath.Join(cfg.OCMStorageProvider.StorageRoot, "uploads"),
 					"drivers": map[string]any{
 						"ocmreceived": map[string]any{
 							"insecure":     cfg.OCMStorageProvider.Insecure,

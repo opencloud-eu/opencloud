@@ -25,8 +25,7 @@ func Server(opts ...Option) (http.Service, error) {
 		if os.IsNotExist(certErr) || os.IsNotExist(keyErr) {
 			options.Logger.Info().Msgf("Generating certs")
 			if err := pkgcrypto.GenCert(options.Config.HTTP.TLSCert, options.Config.HTTP.TLSKey, options.Logger); err != nil {
-				options.Logger.Fatal().Err(err).Msg("Could not setup TLS")
-				os.Exit(1)
+				return http.Service{}, fmt.Errorf("could not setup TLS: %w", err)
 			}
 		}
 	}
@@ -53,11 +52,10 @@ func Server(opts ...Option) (http.Service, error) {
 		return http.Service{}, fmt.Errorf("could not initialize http service: %w", err)
 	}
 
-	handle := svc.NewService(
+	handle, err := svc.NewService(
 		svc.Logger(options.Logger),
 		svc.Config(options.Config),
 		svc.Middleware(
-			chimiddleware.RealIP,
 			chimiddleware.RequestID,
 			middleware.TraceContext,
 			middleware.NoCache,
@@ -71,6 +69,9 @@ func Server(opts ...Option) (http.Service, error) {
 		),
 		svc.TraceProvider(options.TraceProvider),
 	)
+	if err != nil {
+		return http.Service{}, err
+	}
 
 	{
 		handle = svc.NewInstrument(handle, options.Metrics)

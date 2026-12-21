@@ -19,7 +19,7 @@ services/*/bin
 /opencloud/dist/
 services/*/assets
 opencloud/opencloud
-opencloud/cmd/opencloud/__debug_bin
+opencloud/cmd/opencloud/__debug_bin*
 opencloud/cmd/opencloud/config/
 
 # docs
@@ -30,9 +30,7 @@ opencloud/cmd/opencloud/config/
 .idea
 
 # Composer - used for API acceptance tests
-composer.lock
 vendor-bin/**/vendor
-vendor-bin/**/composer.lock
 vendor-php
 
 # API acceptance tests - auto-generated files

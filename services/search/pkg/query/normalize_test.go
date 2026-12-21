@@ -6,6 +6,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // This is the single place the shared KQL lowering pass is tested (field
@@ -14,19 +15,8 @@ import (
 // it.
 
 func norm(nodes ...ast.Node) []ast.Node {
-	return query.Normalize(&ast.Ast{Nodes: nodes}, query.ResolveField).Nodes
+	return query.Normalize(&ast.Ast{Nodes: nodes}, search.ResolveField).Nodes
 }
-
-var _ = Describe("ResolveField", func() {
-	It("resolves keys to canonical field names", func() {
-		Expect(query.ResolveField("")).To(Equal("Name"))                             // empty -> free-text default
-		Expect(query.ResolveField("NAME")).To(Equal("Name"))                         // canonical, case-insensitive key match
-		Expect(query.ResolveField("tag")).To(Equal("Tags"))                          // singular alias
-		Expect(query.ResolveField("mimetype")).To(Equal("MimeType"))                 // real field
-		Expect(query.ResolveField("photo.CAMERAMAKE")).To(Equal("photo.cameraMake")) // facet, case-insensitive key match
-		Expect(query.ResolveField("unknown.field")).To(Equal("unknown.field"))       // unknown key: unchanged, becomes a dead query
-	})
-})
 
 var _ = Describe("FieldIsCaseInsensitive", func() {
 	It("reports the CaseInsensitive override fields", func() {
@@ -52,6 +42,36 @@ var _ = Describe("FieldIsWordBroken", func() {
 		}
 	})
 })
+
+var _ = Describe("FieldIsNumeric and FieldIsDatetime", func() {
+	It("report the field type, facets included", func() {
+		for _, f := range []string{"Size", "Type", "audio.duration", "photo.iso", "location.altitude"} {
+			Expect(query.FieldIsNumeric(f)).To(BeTrue(), f)
+			Expect(query.FieldIsDatetime(f)).To(BeFalse(), f)
+		}
+		Expect(query.FieldIsDatetime("Mtime")).To(BeTrue())
+		for _, f := range []string{"Name", "Tags", "Hidden", "Content", "Path", "unknown"} {
+			Expect(query.FieldIsNumeric(f)).To(BeFalse(), f)
+			Expect(query.FieldIsDatetime(f)).To(BeFalse(), f)
+		}
+	})
+})
+
+var _ = DescribeTable("ParseNumber",
+	func(value string, want float64, wantOK bool) {
+		got, ok := query.ParseNumber(value)
+		Expect(ok).To(Equal(wantOK))
+		Expect(got).To(Equal(want))
+	},
+	Entry("an integer", "50", 50.0, true),
+	Entry("a decimal", "1.5", 1.5, true),
+	Entry("a comparison", ">100", 0.0, false),
+	Entry("a range", "50..500", 0.0, false),
+	Entry("a wildcard", "5*", 0.0, false),
+	Entry("a word", "long", 0.0, false),
+	Entry("not a finite number", "NaN", 0.0, false),
+	Entry("nothing", "", 0.0, false),
+)
 
 var _ = Describe("Normalize", func() {
 	It("resolves fields and expands mediatype", func() {
@@ -126,6 +146,27 @@ var _ = Describe("Normalize", func() {
 			}},
 		}))
 	})
+
+	DescribeTable("normalizes path values to the stored relative form",
+		func(in, want string) {
+			got := norm(&ast.StringNode{Key: "path", Value: in})
+			Expect(got).To(Equal([]ast.Node{&ast.StringNode{Key: "Path", Value: want}}))
+		},
+		Entry("relative", "./parent", "./parent"),
+		Entry("trailing slash", "./parent/", "./parent"),
+		Entry("absolute", "/parent", "./parent"),
+		Entry("bare", "parent", "./parent"),
+		Entry("nested bare", "parent/child.jpg", "./parent/child.jpg"),
+		Entry("root", "/", "."),
+		Entry("empty", "", "."),
+		Entry("dot", ".", "."),
+		Entry("wildcard", "./par*/", "./par*"),
+		Entry("bare wildcard", "parent/*", "./parent/*"),
+		Entry("leading wildcard", "*child*", "*child*"),
+		Entry("leading wildcard covers the prefix", "*/parent", "*/parent"),
+		Entry("leading single-char wildcard covers the prefix", "?/parent", "?/parent"),
+		Entry("leading wildcard trailing slash", "*/parent/", "*/parent"),
+	)
 
 	It("converts value nodes to pointers", func() {
 		got := norm(

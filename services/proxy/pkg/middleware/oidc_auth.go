@@ -16,7 +16,9 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 )
@@ -30,15 +32,24 @@ const (
 func NewOIDCAuthenticator(opts ...Option) *OIDCAuthenticator {
 	options := newOptions(opts...)
 
+	loginStore := options.AuditLoginStore
+	if loginStore == nil {
+		loginStore = options.UserInfoCache
+	}
+
 	return &OIDCAuthenticator{
 		Logger:                  options.Logger,
 		userInfoCache:           options.UserInfoCache,
+		loginStore:              loginStore,
 		HTTPClient:              options.HTTPClient,
 		OIDCIss:                 options.OIDCIss,
 		DefaultTokenCacheTTL:    options.DefaultAccessTokenTTL,
 		oidcClient:              options.OIDCClient,
 		AccessTokenVerifyMethod: options.AccessTokenVerifyMethod,
 		skipUserInfo:            options.SkipUserInfo,
+		logoutMarkers:           options.LogoutMarkers,
+		maxAccessTokenLifetime:  options.MaxAccessTokenLifetime,
+		auditLogins:             auditEnabled(options.AuditEmitter),
 		TimeFunc:                time.Now,
 	}
 }
@@ -53,7 +64,13 @@ type OIDCAuthenticator struct {
 	oidcClient              oidc.OIDCClient
 	AccessTokenVerifyMethod string
 	skipUserInfo            bool
-	TimeFunc                func() time.Time
+	logoutMarkers           *bcl.LogoutMarkers
+	maxAccessTokenLifetime  time.Duration
+	// auditLogins makes the authenticator tell new logins from renewed tokens
+	auditLogins bool
+	// loginStore keeps the sessions already recorded as logins
+	loginStore store.Store
+	TimeFunc   func() time.Time
 }
 
 func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[string]any, bool, error) {
@@ -69,20 +86,55 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		m.Logger.Error().Err(err).Msg("could not read from userinfo cache")
 	}
 	if len(record) > 0 {
-		if err = msgpack.Unmarshal(record[0].Value, &claims); err == nil {
-			m.Logger.Debug().Interface("claims", claims).Msg("cache hit for userinfo")
-			if verifyExpiresAt(claims, m.TimeFunc()) {
-				return claims, false, nil
+		var cached bcl.TokenRecord
+		if err = msgpack.Unmarshal(record[0].Value, &cached); err == nil {
+			m.Logger.Debug().Interface("claims", cached.Claims).Msg("cache hit for userinfo")
+			if verifyExpiresAt(cached.Claims, m.TimeFunc()) {
+				markerErr := m.verifyNotLoggedOut(cached.Subject, cached.SessionID, cached.IssuedAt)
+				if markerErr == nil {
+					return cached.Claims, false, nil
+				}
+				if !m.canFallBackToUserInfo(markerErr) {
+					return nil, false, markerErr
+				}
+				// The markers cannot be read, so the cached claims prove nothing.
+				// The token is verified again below and the IDP is asked about it.
+			} else {
+				m.Logger.Debug().Msg("cached userinfo claims expired, ignoring cache")
 			}
-			m.Logger.Debug().Msg("cached userinfo claims expired, ignoring cache")
 		} else {
 			m.Logger.Error().Err(err).Msg("failed to unmarshal cached userinfo, ignoring cache")
 		}
 	}
 
-	aClaims, claims, err := m.oidcClient.VerifyAccessToken(req.Context(), token)
+	tokenClaims, err := m.oidcClient.VerifyAccessToken(req.Context(), token)
 	if err != nil {
 		return nil, false, errors.Wrap(err, "failed to verify access token")
+	}
+
+	// Logout checks and the cache expiry rely on what the IDP signed. These
+	// values are read before the userinfo is merged into the claims below, as
+	// the userinfo may overwrite their keys.
+	signed, err := signedValuesOf(tokenClaims)
+	if err != nil {
+		return nil, false, errors.Wrap(err, "failed to read access token claims")
+	}
+	claims = tokenClaims
+	if claims == nil {
+		claims = map[string]any{}
+	}
+
+	m.warnAboutLifetime(signed)
+
+	issuedAt := int64(0)
+	if signed.issuedAt != nil {
+		issuedAt = signed.issuedAt.Unix()
+	}
+	if err := m.verifyNotLoggedOut(signed.subject, signed.sessionID, issuedAt); err != nil {
+		if !m.canFallBackToUserInfo(err) {
+			return nil, false, err
+		}
+		m.Logger.Warn().Err(err).Msg("could not read the backchannel logout markers, asking the userinfo endpoint instead")
 	}
 
 	if !m.skipUserInfo {
@@ -102,11 +154,16 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		}
 	}
 
-	expiration := m.extractExpiration(aClaims)
+	expiration := m.extractExpiration(signed)
 	// always set an exp claim
 	claims["exp"] = expiration.Unix()
 
-	d, err := msgpack.Marshal(claims)
+	d, err := msgpack.Marshal(bcl.TokenRecord{
+		Claims:    claims,
+		Subject:   signed.subject,
+		SessionID: signed.sessionID,
+		IssuedAt:  issuedAt,
+	})
 	if err != nil {
 		m.Logger.Error().Err(err).Msg("failed to marshal claims for userinfo cache")
 
@@ -130,10 +187,10 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		// ok: {key: "subject."}
 		// ok: {key: "subject.sessionId"}
 		// fail: {key: "."}
-		subjectSessionKey, err := bcl.NewKey(aClaims.Subject, aClaims.SessionID)
+		subjectSessionKey, err := bcl.NewKey(signed.subject, signed.sessionID)
 		switch {
 		// fails if the verify method is set to `none`, in that case the oidc client verification returns
-		// an empty oidcclient.RegClaimsWithSID but no err.
+		// empty oidc.AccessTokenClaims but no err.
 		//
 		// revisit once:
 		//   - Authelia OpenID Connect Back-Channel Logout 1.0 is implemented,
@@ -162,14 +219,79 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 	return claims, true, nil
 }
 
+// signedValues are the claims of the verified access token that the logout
+// checks and the cache expiry rely on.
+type signedValues struct {
+	subject   string
+	sessionID string
+	issuedAt  *jwt.NumericDate
+	expiresAt *jwt.NumericDate
+}
+
+func signedValuesOf(claims oidc.AccessTokenClaims) (signedValues, error) {
+	var err error
+	signed := signedValues{sessionID: claims.SessionID()}
+	if signed.subject, err = claims.GetSubject(); err != nil {
+		return signedValues{}, err
+	}
+	if signed.issuedAt, err = claims.GetIssuedAt(); err != nil {
+		return signedValues{}, err
+	}
+	if signed.expiresAt, err = claims.GetExpirationTime(); err != nil {
+		return signedValues{}, err
+	}
+	return signed, nil
+}
+
+// verifyNotLoggedOut returns an error for a token that is covered by a backchannel
+// logout, and for a token whose markers cannot be read.
+func (m *OIDCAuthenticator) verifyNotLoggedOut(subject, session string, issuedAt int64) error {
+	if m.logoutMarkers == nil {
+		return nil
+	}
+	return m.logoutMarkers.Verify(subject, session, issuedAt)
+}
+
+// canFallBackToUserInfo reports whether the userinfo endpoint can decide about a
+// token instead of the markers. That is the case if the marker store cannot be
+// read and the userinfo lookup is enabled. Without the lookup there is no other
+// check, so a store failure must not make a logged out token valid again.
+func (m *OIDCAuthenticator) canFallBackToUserInfo(err error) bool {
+	return !m.skipUserInfo && errors.Is(err, bcl.ErrMarkersUnavailable)
+}
+
+// warnAboutLifetime logs a warning for JWT access tokens that can outlive the
+// logout markers. Markers are only kept for the maximum lifetime, so a
+// longer-lived token could become valid again after its marker has expired.
+func (m *OIDCAuthenticator) warnAboutLifetime(signed signedValues) {
+	if m.logoutMarkers == nil || m.maxAccessTokenLifetime <= 0 || m.AccessTokenVerifyMethod != config.AccessTokenVerificationJWT {
+		return
+	}
+	if signed.expiresAt == nil {
+		m.Logger.Warn().Msg("access token has no expiration, a backchannel logout might not cover it for its whole lifetime")
+		return
+	}
+
+	start := m.TimeFunc()
+	if signed.issuedAt != nil {
+		start = signed.issuedAt.Time
+	}
+	if lifetime := signed.expiresAt.Sub(start); lifetime > m.maxAccessTokenLifetime {
+		m.Logger.Warn().
+			Str("lifetime", lifetime.String()).
+			Str("max_lifetime", m.maxAccessTokenLifetime.String()).
+			Msg("access token lifetime exceeds PROXY_OIDC_MAX_ACCESS_TOKEN_LIFETIME, a backchannel logout might not cover it for its whole lifetime")
+	}
+}
+
 // extractExpiration tries to extract the expriration time from the access token
 // If the access token does not have an exp claim it will fallback to the configured
 // default expiration
-func (m OIDCAuthenticator) extractExpiration(aClaims oidc.RegClaimsWithSID) time.Time {
+func (m OIDCAuthenticator) extractExpiration(signed signedValues) time.Time {
 	defaultExpiration := time.Now().Add(m.DefaultTokenCacheTTL)
-	if aClaims.ExpiresAt != nil {
-		m.Logger.Debug().Str("exp", aClaims.ExpiresAt.String()).Msg("Expiration Time from access_token")
-		return aClaims.ExpiresAt.Time
+	if signed.expiresAt != nil {
+		m.Logger.Debug().Str("exp", signed.expiresAt.String()).Msg("Expiration Time from access_token")
+		return signed.expiresAt.Time
 	}
 	return defaultExpiration
 }
@@ -192,6 +314,14 @@ func verifyExpiresAt(claims map[string]any, cmp time.Time) bool {
 // the normal token renewal cycle and should not be logged at error level.
 func isExpectedTokenTimeError(err error) bool {
 	return errors.Is(err, jwt.ErrTokenExpired) || errors.Is(err, jwt.ErrTokenNotValidYet)
+}
+
+// isExpectedTokenError reports whether the error is caused by a token that
+// failed its time validation or was issued before a backchannel logout. A
+// client that has not renewed its token yet runs into both, so they should not
+// be logged at error level.
+func isExpectedTokenError(err error) bool {
+	return isExpectedTokenTimeError(err) || errors.Is(err, bcl.ErrLoggedOut)
 }
 
 func (m OIDCAuthenticator) shouldServe(req *http.Request) bool {
@@ -226,7 +356,7 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		// past its expiry, receives a 401 challenge and refreshes. This is not
 		// a failure of the proxy, so we log it at debug level to avoid noise.
 		logEvent := m.Logger.Debug()
-		if !isExpectedTokenTimeError(err) {
+		if !isExpectedTokenError(err) {
 			logEvent = m.Logger.Error()
 		}
 
@@ -235,7 +365,7 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 			Str("authenticator", "oidc").
 			Str("path", r.URL.Path).
 			Str("user_agent", r.UserAgent()).
-			Str("client.address", r.Header.Get("X-Forwarded-For")).
+			Str("client.address", ocmiddleware.ClientAddress(r)).
 			Str("network.peer.address", host).
 			Str("network.peer.port", port).
 			Msg("failed to authenticate the request")
@@ -249,7 +379,67 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 	ctx := r.Context()
 	if newSession {
 		ctx = oidc.NewContextSessionFlag(ctx, true)
+		if m.auditLogins && m.newLogin(claims) {
+			ctx = contextSetNewLogin(ctx)
+		}
 	}
 
 	return Succeeded(r.WithContext(oidc.NewContext(ctx, claims)))
+}
+
+// AuditLoginTTL is how long a session counts as logged in for the audit log.
+// It only has to outlive the session at the identity provider; a session that
+// lasts longer is recorded as a new login once a day. Stores that only support
+// a TTL per bucket, like nats-js-kv, need it as the TTL of the login store.
+const AuditLoginTTL = 24 * time.Hour
+
+// newLogin reports whether a new access token starts a login for the audit
+// log. A token with a session ID, as Keycloak issues them, renews the session
+// of its client: only the first token of a session and client is a login.
+// Without a session ID every new token counts, as before.
+func (m *OIDCAuthenticator) newLogin(claims map[string]any) bool {
+	sid := stringClaim(claims, "sid")
+	if sid == "" {
+		return true
+	}
+	key := loginKey(sid, oidcClientID(claims))
+	records, err := m.loginStore.Read(key)
+	switch {
+	case err == nil && len(records) > 0:
+		return false
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		m.Logger.Error().Err(err).Msg("could not read the login record, recording a login")
+	}
+	if err := m.loginStore.Write(&store.Record{Key: key, Value: []byte{1}, Expiry: AuditLoginTTL}); err != nil {
+		m.Logger.Error().Err(err).Msg("could not write the login record")
+	}
+	return true
+}
+
+// loginKey is the cache key of a session and client. It has no dot, so the
+// backchannel logout, which looks up "subject.session" keys, never finds it.
+func loginKey(sid, client string) string {
+	hash := make([]byte, 32)
+	sha3.ShakeSum256(hash, []byte(sid+"\x00"+client))
+	return "auditlogin-" + base64.RawURLEncoding.EncodeToString(hash)
+}
+
+type newLoginKey struct{}
+
+func contextSetNewLogin(ctx context.Context) context.Context {
+	return context.WithValue(ctx, newLoginKey{}, true)
+}
+
+// newLoginFromContext reports whether the request starts a login for the audit log.
+func newLoginFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(newLoginKey{}).(bool)
+	return v
+}
+
+func auditEnabled(e audit.Emitter) bool {
+	if e == nil {
+		return false
+	}
+	_, off := e.(audit.Discard)
+	return !off
 }

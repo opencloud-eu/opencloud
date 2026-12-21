@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	ocdefaults "github.com/opencloud-eu/opencloud/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/structs"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
@@ -70,10 +71,11 @@ func DefaultConfig() *config.Config {
 			DisplayName: "OpenCloud",
 		},
 		API: config.API{
-			GroupMembersPatchLimit:  20,
-			UsernameMatch:           "default",
-			AssignDefaultUserRole:   true,
-			IdentitySearchMinLength: 3,
+			GroupMembersPatchLimit:      20,
+			UsernameMatch:               "default",
+			AssignDefaultUserRole:       true,
+			IdentitySearchMinLength:     3,
+			ExportPersonalDataRateLimit: 5,
 		},
 		Reva: shared.DefaultRevaConfig(),
 		Spaces: config.Spaces{
@@ -87,6 +89,9 @@ func DefaultConfig() *config.Config {
 			GroupsCacheTTL: 60,
 			// 1 minute
 			UsersCacheTTL: 60,
+		},
+		Thumbnails: config.Thumbnails{
+			SpaceImageMaxInputImageFileSize: ocdefaults.ThumbnailsMaxInputImageFileSize,
 		},
 		Identity: config.Identity{
 			Backend: "ldap",
@@ -138,15 +143,22 @@ func DefaultConfig() *config.Config {
 			Database: "cache-roles",
 			TTL:      time.Hour * 24,
 		},
+		Audit: config.Audit{
+			Mode: "best_effort",
+		},
 		Events: config.Events{
 			DisabledConsumer: false,
 			Endpoint:         "127.0.0.1:9233",
 			Cluster:          "opencloud-cluster",
 			EnableTLS:        false,
 		},
-		MaxConcurrency: 20,
+		MaxConcurrency:            20,
+		ReceivedSharesStatTimeout: 10 * time.Second,
 		UnifiedRoles: config.UnifiedRoles{
 			AvailableRoles: nil, // will be populated with defaults in EnsureDefaults
+		},
+		Validation: config.Validation{
+			MaxTagLength: ocdefaults.MaxTagLength,
 		},
 		Metadata: config.Metadata{
 			GatewayAddress: "eu.opencloud.api.storage-system",
@@ -186,6 +198,9 @@ func EnsureDefaults(cfg *config.Config) {
 
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
+	}
+	if cfg.GRPCClientOptions == nil && cfg.Commons != nil {
+		cfg.GRPCClientOptions = structs.CopyOrZeroValue(cfg.Commons.GRPCClientOptions)
 	}
 
 	if cfg.Commons != nil {

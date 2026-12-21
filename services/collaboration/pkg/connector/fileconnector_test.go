@@ -21,10 +21,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	ctxpkg "github.com/opencloud-eu/reva/v2/pkg/ctx"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v2/pkg/utils"
-	cs3mocks "github.com/opencloud-eu/reva/v2/tests/cs3mocks/mocks"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 
@@ -2371,6 +2371,71 @@ var _ = Describe("FileConnector", func() {
 				lastModified, perr := time.Parse("2006-01-02T15:04:05.0000000Z", response.Body.(*fileinfo.OnlyOffice).LastModifiedTime)
 				Expect(perr).ToNot(HaveOccurred())
 				Expect(lastModified).To(BeTemporally("~", time.Now().UTC(), time.Minute))
+			})
+		})
+
+		Describe("SupportsLinkAccess", func() {
+			statFile := func(ctx context.Context, filePath string) {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  filePath,
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					},
+				}, nil)
+			}
+
+			var ctx context.Context
+
+			BeforeEach(func() {
+				ctx = middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{}) // guest path, no CheckPermission
+				cfg.App.Name = "Collabora"
+				cfg.App.Product = "Collabora"
+			})
+
+			It("is set for a presentation", func() {
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeTrue())
+			})
+
+			It("is not set for a text document", func() {
+				statFile(ctx, "/path/to/letter.odt")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+
+			It("is not set for a view that cannot change the document", func() {
+				readOnly := wopiCtx
+				readOnly.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY
+				ctx = middleware.WopiContextToCtx(ctx, readOnly)
+				statFile(ctx, "/path/to/presentation.odp")
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).SupportsLinkAccess).To(BeFalse())
+			})
+
+			It("sends LastModifiedTime in whole seconds, like linkaccess", func() {
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &providerv1beta1.ResourceInfo{
+						Owner: &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+						Path:  "/path/to/presentation.odp",
+						Id:    &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+						Mtime: &typesv1beta1.Timestamp{Seconds: uint64(16273849), Nanos: uint32(500)},
+					},
+				}, nil)
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Body.(*fileinfo.Collabora).LastModifiedTime).To(Equal("1970-07-08T08:30:49.0000000Z"))
 			})
 		})
 

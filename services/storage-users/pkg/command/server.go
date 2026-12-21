@@ -9,15 +9,16 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/runner"
+	"github.com/opencloud-eu/opencloud/pkg/storage"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/event"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/revaconfig"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/server/debug"
-	"github.com/opencloud-eu/reva/v2/cmd/revad/runtime"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
 
 	"github.com/spf13/cobra"
 )
@@ -28,10 +29,13 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
+			if driver := storage.EffectiveDriver(cfg.Driver); driver != cfg.Driver {
+				logger.Warn().Str("driver", cfg.Driver).Str("effective_driver", driver).Str("metadata_prefix", storage.LegacyMetadataPrefix()).Msg("deprecated storage driver alias; retain the metadata prefix when switching driver names")
+			}
 			traceProvider, err := tracing.GetTraceProvider(cmd.Context(), cfg.Commons.TracesExporter, cfg.Service.Name)
 			if err != nil {
 				return err
@@ -81,13 +85,13 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			{
 				stream, err := event.NewStream(cfg)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("can't connect to nats")
+					return fmt.Errorf("can't connect to nats: %w", err)
 				}
 
 				selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
@@ -95,17 +99,13 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
-				eventSVC, err := event.NewService(ctx, selector, stream, logger, *cfg)
+				eventCtx, cancelEvents := context.WithCancel(ctx)
+				eventSVC, err := event.NewService(eventCtx, selector, stream, logger, *cfg)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("can't create event handler")
+					cancelEvents()
+					return fmt.Errorf("can't create event handler: %w", err)
 				}
-				// The event service Run() function handles the stop signal itself
-				go func() {
-					err := eventSVC.Run()
-					if err != nil {
-						logger.Fatal().Err(err).Msg("can't run event server")
-					}
-				}()
+				gr.Add(runner.New(cfg.Service.Name+".event", eventSVC.Run, func() { cancelEvents() }))
 			}
 
 			grResults := gr.Run(ctx)

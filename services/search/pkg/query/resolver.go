@@ -1,31 +1,15 @@
 package query
 
 import (
+	"math"
 	"reflect"
-	"strings"
+	"strconv"
 	"sync"
 
+	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
-
-// aliases are KQL spellings the derived index can't produce (fields are plural).
-var aliases = map[string]string{
-	"tag":      "Tags",
-	"favorite": "Favorites",
-	"driveid":  "RootID",
-}
-
-// fieldIndex maps a lowercased KQL key to its canonical field name ("" is the
-// bare-search default).
-var fieldIndex = sync.OnceValue(func() map[string]string {
-	idx := mapping.FieldNameIndex(reflect.TypeFor[search.Resource](), search.Resource{}.SearchFieldOverrides())
-	for k, v := range aliases {
-		idx[k] = v
-	}
-	idx[""] = idx["name"]
-	return idx
-})
 
 // siblingFields lists which search siblings every field carries, from the
 // resource struct and its overrides.
@@ -55,14 +39,6 @@ var fulltextFields = sync.OnceValue(func() map[string]struct{} {
 	}
 	return out
 })
-
-// ResolveField maps a KQL key to its canonical field name; unknown keys pass through.
-func ResolveField(name string) string {
-	if v, ok := fieldIndex()[strings.ToLower(name)]; ok {
-		return v
-	}
-	return name
-}
 
 // normalizedValueFields have their stored values normalized to lowercase at
 // index time, so query values fold to match even though the fields themselves
@@ -101,4 +77,34 @@ func FieldIsFulltext(field string) bool {
 // without a wildcard matches it as a phrase of those words instead of as a whole.
 func FieldIsWordBroken(field string) bool {
 	return siblingFields()[field].Words
+}
+
+// FieldIsNumeric reports whether a field is indexed as a number, so a range
+// restriction can target it.
+func FieldIsNumeric(field string) bool {
+	return search.FieldType(field) == mapping.TypeNumeric
+}
+
+// FieldIsDatetime reports whether a field holds a point in time.
+func FieldIsDatetime(field string) bool {
+	return search.FieldType(field) == mapping.TypeDatetime
+}
+
+// ParseNumber reads the value of a restriction on a numeric field. ok is false
+// for anything but a finite number, ">100" and "50..500" included.
+func ParseNumber(value string) (float64, bool) {
+	v, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+// GeopointField names the indexed geopoint sibling of a field, erroring when
+// the field is not a geopoint.
+func GeopointField(field string) (string, error) {
+	if !search.FieldIsGeopoint(field) {
+		return "", &kql.GeoFieldError{Key: field}
+	}
+	return field + mapping.GeopointSuffix, nil
 }

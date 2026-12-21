@@ -4,17 +4,16 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"sync"
 
 	"github.com/google/uuid"
 	olog "github.com/opencloud-eu/opencloud/pkg/log"
 	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
 	"github.com/opencloud-eu/opencloud/services/settings/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/settings/pkg/settings"
 	"github.com/opencloud-eu/opencloud/services/settings/pkg/store/defaults"
-	"github.com/opencloud-eu/reva/v2/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/utils/metadata"
 )
 
 var (
@@ -61,8 +60,13 @@ func (s *Store) Init() {
 		return
 	}
 
+	next, err := NewMetadataClient(s.cfg.Metadata)
+	if err != nil {
+		s.Logger.Error().Err(err).Msg("error connecting to mdc")
+		return
+	}
 	mdc := &CachedMDC{
-		next:   NewMetadataClient(s.cfg.Metadata),
+		next:   next,
 		cfg:    s.cfg,
 		logger: s.Logger,
 	}
@@ -83,13 +87,8 @@ func New(cfg *config.Config) settings.Manager {
 }
 
 // NewMetadataClient returns the MetadataClient
-func NewMetadataClient(cfg config.Metadata) MetadataClient {
-	mdc, err := metadata.NewCS3Storage(cfg.GatewayAddress, cfg.StorageAddress, cfg.SystemUserID, cfg.SystemUserIDP, cfg.SystemUserAPIKey)
-	if err != nil {
-		log.Fatal("error connecting to mdc:", err)
-	}
-	return mdc
-
+func NewMetadataClient(cfg config.Metadata) (MetadataClient, error) {
+	return metadata.NewCS3Storage(cfg.GatewayAddress, cfg.StorageAddress, cfg.SystemUserID, cfg.SystemUserIDP, cfg.SystemUserAPIKey)
 }
 
 // we need to lazy initialize the MetadataClient because metadata service might not be ready

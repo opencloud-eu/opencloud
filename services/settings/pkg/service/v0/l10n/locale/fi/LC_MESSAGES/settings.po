@@ -11,7 +11,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-10-08 23:16+0000\n"
+"POT-Creation-Date: 2026-12-12 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Jiri Grönroos <jiri.gronroos@iki.fi>, 2026\n"
 "Language-Team: Finnish (https://app.transifex.com/opencloud-eu/teams/204053/fi/)\n"
@@ -24,7 +24,7 @@ msgstr ""
 #. name of the notification option 'Space Shared'
 #: pkg/store/defaults/templates.go:24
 msgid "Added as space member"
-msgstr "Lisätty avaruuden jäseneksi"
+msgstr "Lisätty tilan jäseneksi"
 
 #. translation for the 'daily' email interval option
 #: pkg/store/defaults/templates.go:54
@@ -59,12 +59,12 @@ msgstr "Ilmoita resurssimaininnoista"
 #. description of the notification option 'Space Shared'
 #: pkg/store/defaults/templates.go:26
 msgid "Notify when I have been added as a member to a space"
-msgstr "Ilmoita kun minut lisätty jäseneksi avaruuteen"
+msgstr "Ilmoita kun minut lisätty jäseneksi tilaan"
 
 #. description of the notification option 'Space Unshared'
 #: pkg/store/defaults/templates.go:30
 msgid "Notify when I have been removed as member from a space"
-msgstr "Ilmoita kun jäsenyyteni avaruudesta on poistettu"
+msgstr "Ilmoita kun jäsenyyteni tilasta on poistettu"
 
 #. description of the notification option 'Share Received'
 #: pkg/store/defaults/templates.go:10
@@ -93,22 +93,22 @@ msgstr "Ilmoita kun vastaanotettu jako on vanhentunut"
 #. description of the notification option 'Space Deleted'
 #: pkg/store/defaults/templates.go:42
 msgid "Notify when a space I am member of has been deleted"
-msgstr "Ilmoita, kun avaruus, jonka jäsen olen, on poistettu"
+msgstr "Ilmoita, kun tila, jonka jäsen olen, on poistettu"
 
 #. description of the notification option 'Space Disabled'
 #: pkg/store/defaults/templates.go:38
 msgid "Notify when a space I am member of has been disabled"
-msgstr "Ilmoita, kun avaruus, jonka jäsen olen, on poistettu käytöstä"
+msgstr "Ilmoita, kun tila, jonka jäsen olen, on poistettu käytöstä"
 
 #. description of the notification option 'Space Membership Expired'
 #: pkg/store/defaults/templates.go:34
 msgid "Notify when a space membership has expired"
-msgstr "Ilmoita, kun avaruuden jäsenyys on vanhentunut"
+msgstr "Ilmoita, kun tilan jäsenyys on vanhentunut"
 
 #. name of the notification option 'Space Unshared'
 #: pkg/store/defaults/templates.go:28
 msgid "Removed as space member"
-msgstr "Poistettu avaruuden jäsenyydestä"
+msgstr "Poistettu tilan jäsenyydestä"
 
 #. name of the notification option 'Resource Mention'
 #: pkg/store/defaults/templates.go:16
@@ -138,17 +138,17 @@ msgstr "Jako poistettu"
 #. name of the notification option 'Space Deleted'
 #: pkg/store/defaults/templates.go:40
 msgid "Space deleted"
-msgstr "Avaruus poistettu"
+msgstr "Tila poistettu"
 
 #. name of the notification option 'Space Disabled'
 #: pkg/store/defaults/templates.go:36
 msgid "Space disabled"
-msgstr "Avaruus poistettu käytöstä"
+msgstr "Tila poistettu käytöstä"
 
 #. name of the notification option 'Space Membership Expired'
 #: pkg/store/defaults/templates.go:32
 msgid "Space membership expired"
-msgstr "Avaruuden jäsenyys vanhentunut"
+msgstr "Tilan jäsenyys vanhentunut"
 
 #. translation for the 'weekly' email interval option
 #: pkg/store/defaults/templates.go:56

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -456,27 +457,14 @@ var _ = Describe("FileCache", func() {
 		Expect(original).To(Equal([]byte("original")))
 	})
 
-	It("should be idempotent - Put is no-op if file already exists", func() {
+	It("should overwrite existing keys", func() {
 		key := "ab/cd/ef1234567890/400x400.jpg"
-		err := cache.Put(key, []byte("v1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		info1, err := os.Stat(filepath.Join(tmpdir, "ab", "cd", "ef1234567890", "400x400.jpg"))
-		Expect(err).ToNot(HaveOccurred())
-		modTime1 := info1.ModTime()
-
-		time.Sleep(10 * time.Millisecond)
-
-		err = cache.Put(key, []byte("v2"))
-		Expect(err).ToNot(HaveOccurred())
+		Expect(cache.Put(key, []byte("v1"))).To(Succeed())
+		Expect(cache.Put(key, []byte("v2"))).To(Succeed())
 
 		data, err := cache.Get(key)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(data).To(Equal([]byte("v1")))
-
-		info2, err := os.Stat(filepath.Join(tmpdir, "ab", "cd", "ef1234567890", "400x400.jpg"))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(info2.ModTime()).To(Equal(modTime1))
+		Expect(data).To(Equal([]byte("v2")), "a key whose value can change has to be replaceable")
 	})
 
 	It("should handle empty data", func() {
@@ -496,8 +484,10 @@ var _ = Describe("FileCache", func() {
 		Expect(os.MkdirAll(watchDir, 0700)).To(Succeed())
 
 		done := make(chan struct{})
-		sawTempFile := false
+		watcherStopped := make(chan struct{})
+		var sawTempFile atomic.Bool
 		go func() {
+			defer close(watcherStopped)
 			for {
 				select {
 				case <-done:
@@ -506,7 +496,7 @@ var _ = Describe("FileCache", func() {
 					entries, _ := os.ReadDir(watchDir)
 					for _, e := range entries {
 						if strings.HasPrefix(e.Name(), "tmpthumb") {
-							sawTempFile = true
+							sawTempFile.Store(true)
 						}
 					}
 					time.Sleep(1 * time.Millisecond)
@@ -518,11 +508,12 @@ var _ = Describe("FileCache", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		close(done)
+		<-watcherStopped
 
 		data, err := cache.Get(key)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(len(data)).To(Equal(1024 * 1024))
-		_ = sawTempFile
+		_ = sawTempFile.Load()
 	})
 
 	It("should handle disk write error gracefully", func() {

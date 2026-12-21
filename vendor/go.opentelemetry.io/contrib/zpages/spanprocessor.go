@@ -20,10 +20,26 @@ package zpages
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+)
+
+const (
+	// maxSpanNames is the maximum number of unique span names for which
+	// completed span samples are retained.
+	maxSpanNames = 2000
+
+	// maxActiveSpans is the maximum number of concurrently active spans
+	// retained in memory across all shards.
+	maxActiveSpans = 2000
+
+	// activeSpanShards is the number of shards in activeSpanStore.
+	// Must be a power of two that evenly divides maxActiveSpans.
+	activeSpanShards       = 16
+	maxActiveSpansPerShard = maxActiveSpans / activeSpanShards
 )
 
 var _ sdktrace.SpanProcessor = (*SpanProcessor)(nil)
@@ -35,48 +51,141 @@ type perMethodSummary struct {
 	errorSpans   int
 }
 
-// SpanProcessor is an sdktrace.SpanProcessor implementation that exposes zpages functionality for opentelemetry-go.
-//
-// It tracks all active spans, and stores samples of spans based on latency for non errored spans,
-// and samples for errored spans.
-type SpanProcessor struct {
+type spanState struct {
 	// Cannot keep track of the active Spans per name because the Span interface,
 	// allows the name to be changed, and that will leak memory.
-	activeSpansStore sync.Map
+	activeSpansStore activeSpanStore
 	spanSampleStores sync.Map
+	sampleMu         sync.Mutex
+	spanNamesCount   atomic.Int64
+}
+
+// stoppedState is a sentinel stored in SpanProcessor.state after Shutdown.
+var stoppedState = new(spanState)
+
+// SpanProcessor is an sdktrace.SpanProcessor implementation that exposes zpages functionality for opentelemetry-go.
+//
+// It tracks up to 2000 active spans across sharded FIFO queues and stores latency
+// and error samples for up to 2000 unique span names.
+// Once a shard reaches capacity, newly started spans evict the oldest active spans
+// in that shard (including long-running spans if leaked spans fill that shard), so
+// active counts reported by tracez may undercount once a shard limit is reached.
+// Once 2000 unique span names are admitted, those names are retained until Shutdown
+// (never evicted) and ended spans with unseen names are not sampled.
+type SpanProcessor struct {
+	state atomic.Pointer[spanState]
 }
 
 // NewSpanProcessor returns a new SpanProcessor.
 func NewSpanProcessor() *SpanProcessor {
-	return &SpanProcessor{}
+	sp := &SpanProcessor{}
+	sp.state.Store(&spanState{})
+	return sp
 }
 
-// OnStart adds span as active and reports it with zpages.
+// loadState returns the active spanState, initializing one lazily for a
+// zero-value SpanProcessor. It returns nil after Shutdown.
+func (ssm *SpanProcessor) loadState() *spanState {
+	st := ssm.state.Load()
+	if st == nil {
+		fresh := &spanState{}
+		if ssm.state.CompareAndSwap(nil, fresh) {
+			return fresh
+		}
+		st = ssm.state.Load()
+	}
+	if st == stoppedState {
+		return nil
+	}
+	return st
+}
+
+// currentState returns the active spanState without initializing one.
+// It returns nil for an uninitialized zero-value SpanProcessor or after Shutdown.
+func (ssm *SpanProcessor) currentState() *spanState {
+	st := ssm.state.Load()
+	if st == nil || st == stoppedState {
+		return nil
+	}
+	return st
+}
+
+// OnStart adds span as active and reports it with zpages, evicting the oldest
+// active span in its shard when the per-shard active span limit is reached.
+// Calls after Shutdown are ignored.
 func (ssm *SpanProcessor) OnStart(_ context.Context, span sdktrace.ReadWriteSpan) {
+	st := ssm.loadState()
+	if st == nil {
+		return
+	}
 	sc := span.SpanContext()
 	if sc.IsValid() {
-		ssm.activeSpansStore.Store(spanKey(sc), span)
+		st.activeSpansStore.add(spanKey(sc), span)
 	}
 }
 
-// OnEnd processes all spans and reports them with zpages.
+// OnEnd removes span from active tracking and samples it for zpages unless
+// the unique span name limit has been reached for an unseen name.
+// Calls after Shutdown are ignored.
 func (ssm *SpanProcessor) OnEnd(span sdktrace.ReadOnlySpan) {
+	st := ssm.loadState()
+	if st == nil {
+		return
+	}
 	sc := span.SpanContext()
 	if sc.IsValid() {
-		ssm.activeSpansStore.Delete(spanKey(sc))
+		st.activeSpansStore.remove(spanKey(sc))
 	}
 
-	name := span.Name()
-	value, ok := ssm.spanSampleStores.Load(name)
-	if !ok {
-		value, _ = ssm.spanSampleStores.LoadOrStore(name, newSampleStore(defaultBucketCapacity, defaultBucketCapacity))
+	store := st.getOrCreateSampleStore(span.Name())
+	if store == nil {
+		return
 	}
-	value.(*sampleStore).sampleSpan(span)
+	store.sampleSpan(span)
 }
 
-// Shutdown does nothing.
-func (*SpanProcessor) Shutdown(context.Context) error {
-	// Do nothing
+func (st *spanState) getOrCreateSampleStore(name string) *sampleStore {
+	// Check capacity before the map lookup. Because Store happens-before
+	// Add(1), observing full here guarantees all maxSpanNames stores are
+	// visible to the subsequent Load, so a miss cannot race with the
+	// insertion of an accepted span name.
+	full := st.spanNamesCount.Load() >= maxSpanNames
+	if value, ok := st.spanSampleStores.Load(name); ok {
+		return value.(*sampleStore)
+	}
+	if full {
+		return nil
+	}
+
+	st.sampleMu.Lock()
+	defer st.sampleMu.Unlock()
+
+	if value, ok := st.spanSampleStores.Load(name); ok {
+		return value.(*sampleStore)
+	}
+	if st.spanNamesCount.Load() >= maxSpanNames {
+		return nil
+	}
+
+	store := newSampleStore(defaultBucketCapacity, defaultBucketCapacity)
+	// Store before incrementing spanNamesCount so observing
+	// spanNamesCount >= maxSpanNames implies all stored names are visible.
+	st.spanSampleStores.Store(name, store)
+	st.spanNamesCount.Add(1)
+	return store
+}
+
+// Shutdown stops processing span lifecycle events and releases all stored
+// active and completed span state.
+//
+// Calls to OnStart and OnEnd after Shutdown are ignored. Subsequent calls to
+// Shutdown are no-ops.
+func (ssm *SpanProcessor) Shutdown(context.Context) error {
+	prev := ssm.state.Swap(stoppedState)
+	if prev != nil && prev != stoppedState {
+		prev.activeSpansStore.Clear()
+		prev.spanSampleStores.Clear()
+	}
 	return nil
 }
 
@@ -90,7 +199,11 @@ func (*SpanProcessor) ForceFlush(context.Context) error {
 //
 // It returns nil if it doesn't exist.
 func (ssm *SpanProcessor) spanStoreForName(name string) *sampleStore {
-	if value, ok := ssm.spanSampleStores.Load(name); ok {
+	st := ssm.currentState()
+	if st == nil {
+		return nil
+	}
+	if value, ok := st.spanSampleStores.Load(name); ok {
 		return value.(*sampleStore)
 	}
 	return nil
@@ -99,32 +212,40 @@ func (ssm *SpanProcessor) spanStoreForName(name string) *sampleStore {
 // spansPerMethod returns a summary of what spans are being stored for each span name.
 func (ssm *SpanProcessor) spansPerMethod() map[string]*perMethodSummary {
 	out := make(map[string]*perMethodSummary)
-	ssm.spanSampleStores.Range(func(name, s any) bool {
+	st := ssm.currentState()
+	if st == nil {
+		return out
+	}
+	st.spanSampleStores.Range(func(name, s any) bool {
 		out[name.(string)] = s.(*sampleStore).perMethodSummary()
 		return true
 	})
-	ssm.activeSpansStore.Range(func(_, sp any) bool {
-		span := sp.(sdktrace.ReadOnlySpan)
-		if pms, ok := out[span.Name()]; ok {
+	for _, span := range st.activeSpansStore.snapshot() {
+		name := span.Name()
+		if pms, ok := out[name]; ok {
 			pms.activeSpans++
-			return true
+			continue
 		}
-		out[span.Name()] = &perMethodSummary{activeSpans: 1}
-		return true
-	})
+		out[name] = &perMethodSummary{
+			activeSpans:  1,
+			latencySpans: make([]int, defaultBoundaries.numBuckets()),
+		}
+	}
 	return out
 }
 
 // activeSpans returns the active spans for the given name.
 func (ssm *SpanProcessor) activeSpans(name string) []sdktrace.ReadOnlySpan {
 	var out []sdktrace.ReadOnlySpan
-	ssm.activeSpansStore.Range(func(_, sp any) bool {
-		span := sp.(sdktrace.ReadOnlySpan)
+	st := ssm.currentState()
+	if st == nil {
+		return out
+	}
+	for _, span := range st.activeSpansStore.snapshot() {
 		if span.Name() == name {
 			out = append(out, span)
 		}
-		return true
-	})
+	}
 	return out
 }
 
@@ -139,8 +260,7 @@ func (ssm *SpanProcessor) errorSpans(name string) []sdktrace.ReadOnlySpan {
 
 // spansByLatency returns a sample of successful spans.
 //
-// minLatency is the minimum latency of spans to be returned.
-// maxDuration, if nonzero, is the maximum latency of spans to be returned.
+// latencyBucketIndex selects the latency bucket to return.
 func (ssm *SpanProcessor) spansByLatency(name string, latencyBucketIndex int) []sdktrace.ReadOnlySpan {
 	s := ssm.spanStoreForName(name)
 	if s == nil {
@@ -149,7 +269,7 @@ func (ssm *SpanProcessor) spansByLatency(name string, latencyBucketIndex int) []
 	return s.spansByLatency(latencyBucketIndex)
 }
 
-// sampleStore stores a sampled of spans for a particular span name.
+// sampleStore stores samples of spans for a particular span name.
 //
 // It contains sample of spans for error requests (status code is codes.Error);
 // and a sample of spans for successful requests, bucketed by latency.
@@ -197,7 +317,7 @@ func (ss *sampleStore) errorSpans() []sdktrace.ReadOnlySpan {
 	return ss.errors.spans()
 }
 
-// sampleSpan removes adds to the corresponding latency or error bucket.
+// sampleSpan adds a span to the corresponding latency or error bucket.
 func (ss *sampleStore) sampleSpan(span sdktrace.ReadOnlySpan) {
 	code := span.Status().Code
 
@@ -211,6 +331,142 @@ func (ss *sampleStore) sampleSpan(span sdktrace.ReadOnlySpan) {
 	// In case of time skew or wrong time, sample as 0 latency.
 	latency := max(span.EndTime().Sub(span.StartTime()), 0)
 	ss.latency[defaultBoundaries.getBucketIndex(latency)].add(span)
+}
+
+// activeSpanEntry is a doubly-linked list node storing an active span.
+type activeSpanEntry struct {
+	key  [24]byte
+	span sdktrace.ReadOnlySpan
+	prev *activeSpanEntry
+	next *activeSpanEntry
+}
+
+// activeSpanShard is one shard of activeSpanStore with its own mutex and FIFO cap.
+type activeSpanShard struct {
+	mu      sync.Mutex
+	entries map[[24]byte]*activeSpanEntry
+	head    *activeSpanEntry // oldest active span
+	tail    *activeSpanEntry // newest active span
+	_       [32]byte         // prevent false sharing across cache lines
+}
+
+// activeSpanStore is a sharded, bounded, concurrency-safe store of active spans.
+// When a shard reaches its per-shard cap, adding a new span evicts the oldest
+// active span in that shard.
+type activeSpanStore struct {
+	shards [activeSpanShards]activeSpanShard
+}
+
+func (s *activeSpanStore) shardFor(key [24]byte) *activeSpanShard {
+	return &s.shards[(key[0]^key[16]^key[23])&(activeSpanShards-1)]
+}
+
+func (s *activeSpanStore) add(key [24]byte, span sdktrace.ReadOnlySpan) {
+	s.shardFor(key).add(key, span)
+}
+
+func (s *activeSpanStore) remove(key [24]byte) {
+	s.shardFor(key).remove(key)
+}
+
+func (s *activeSpanStore) snapshot() []sdktrace.ReadOnlySpan {
+	var out []sdktrace.ReadOnlySpan
+	for i := range s.shards {
+		out = s.shards[i].appendSnapshot(out)
+	}
+	return out
+}
+
+func (s *activeSpanStore) Clear() {
+	for i := range s.shards {
+		shard := &s.shards[i]
+		shard.mu.Lock()
+		shard.entries = nil
+		shard.head = nil
+		shard.tail = nil
+		shard.mu.Unlock()
+	}
+}
+
+func (s *activeSpanShard) add(key [24]byte, span sdktrace.ReadOnlySpan) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.entries == nil {
+		s.entries = make(map[[24]byte]*activeSpanEntry)
+	}
+
+	if e, ok := s.entries[key]; ok {
+		e.span = span
+		if e != s.tail {
+			s.unlink(e)
+			s.pushBack(e)
+		}
+		return
+	}
+
+	var e *activeSpanEntry
+	if len(s.entries) >= maxActiveSpansPerShard {
+		e = s.head
+		delete(s.entries, e.key)
+		s.unlink(e)
+		e.key = key
+		e.span = span
+	} else {
+		e = &activeSpanEntry{key: key, span: span}
+	}
+
+	s.pushBack(e)
+	s.entries[key] = e
+}
+
+func (s *activeSpanShard) remove(key [24]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.entries[key]
+	if !ok {
+		return
+	}
+	delete(s.entries, key)
+	s.unlink(e)
+	e.span = nil
+}
+
+func (s *activeSpanShard) appendSnapshot(out []sdktrace.ReadOnlySpan) []sdktrace.ReadOnlySpan {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for e := s.head; e != nil; e = e.next {
+		out = append(out, e.span)
+	}
+	return out
+}
+
+func (s *activeSpanShard) unlink(e *activeSpanEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		s.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		s.tail = e.prev
+	}
+	e.prev = nil
+	e.next = nil
+}
+
+func (s *activeSpanShard) pushBack(e *activeSpanEntry) {
+	e.prev = s.tail
+	e.next = nil
+	if s.tail != nil {
+		s.tail.next = e
+	} else {
+		s.head = e
+	}
+	s.tail = e
 }
 
 func spanKey(sc trace.SpanContext) [24]byte {

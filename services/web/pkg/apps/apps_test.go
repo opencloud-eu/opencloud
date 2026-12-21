@@ -121,6 +121,66 @@ func TestBuild(t *testing.T) {
 			"k1": "1", "k2": "overwritten-from-config.json", "k3": "overwritten-from-apps.yaml", "injected_from_config_json": "11", "injected_from_apps_yaml": "22",
 		}))
 	}
+
+	{
+		disabled := true
+		application, err := apps.Build(fstest.MapFS{
+			"app":               dir,
+			"app/entrypoint.js": &fstest.MapFile{},
+			"app/manifest.json": &fstest.MapFile{
+				Data: []byte(`{"id":"app", "entrypoint":"entrypoint.js"}`),
+			},
+		}, "app", config.App{Disabled: &disabled})
+		g.Expect(err).ToNot(gomega.HaveOccurred())
+		g.Expect(application.Disabled).To(gomega.BeTrue())
+	}
+
+	{
+		disabled := true
+		application, err := apps.Build(fstest.MapFS{
+			"app":               dir,
+			"app/entrypoint.js": &fstest.MapFile{},
+			"app/manifest.json": &fstest.MapFile{
+				Data: []byte(`{"id":"app", "entrypoint":"entrypoint.js"}`),
+			},
+			"app/config.json": &fstest.MapFile{
+				Data: []byte(`{"config": {"k1": "1"}}`),
+			},
+		}, "app", config.App{Disabled: &disabled})
+		g.Expect(err).ToNot(gomega.HaveOccurred())
+		g.Expect(application.Disabled).To(gomega.BeTrue())
+	}
+
+	{
+		disabled := true
+		application, err := apps.Build(fstest.MapFS{
+			"app":               dir,
+			"app/entrypoint.js": &fstest.MapFile{},
+			"app/manifest.json": &fstest.MapFile{
+				Data: []byte(`{"id":"app", "entrypoint":"entrypoint.js"}`),
+			},
+			"app/config.json": &fstest.MapFile{
+				Data: []byte(`{"disabled": false}`),
+			},
+		}, "app", config.App{Disabled: &disabled})
+		g.Expect(err).ToNot(gomega.HaveOccurred())
+		g.Expect(application.Disabled).To(gomega.BeFalse())
+	}
+
+	{
+		application, err := apps.Build(fstest.MapFS{
+			"app":               dir,
+			"app/entrypoint.js": &fstest.MapFile{},
+			"app/manifest.json": &fstest.MapFile{
+				Data: []byte(`{"id":"app", "entrypoint":"entrypoint.js"}`),
+			},
+			"app/config.json": &fstest.MapFile{
+				Data: []byte(`{"disabled": true}`),
+			},
+		}, "app", config.App{})
+		g.Expect(err).ToNot(gomega.HaveOccurred())
+		g.Expect(application.Disabled).To(gomega.BeTrue())
+	}
 }
 
 func TestList(t *testing.T) {
@@ -139,9 +199,10 @@ func TestList(t *testing.T) {
 		Mode: fs.ModeDir,
 	}
 
+	disabled := true
 	applications = apps.List(log.NopLogger(), map[string]config.App{
 		"app": {
-			Disabled: true,
+			Disabled: &disabled,
 		},
 	}, fstest.MapFS{
 		"app": dir,

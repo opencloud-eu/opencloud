@@ -4,52 +4,31 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/opencloud-eu/opencloud/pkg/config/binder"
 	"gotest.tools/v3/assert"
 )
 
-type TestConfig struct {
-	A string `yaml:"a"`
-	B string `yaml:"b"`
-	C string `yaml:"c"`
-}
-
-func TestBindSourcesToStructs(t *testing.T) {
+func TestBindSourcesToStructs_GRPCClientTLSInsecure(t *testing.T) {
 	// setup test env
 	yaml := `
-a: "${FOO_VAR|no-foo}"
-b: "${BAR_VAR|no-bar}"
-c: "${CODE_VAR|code}"
+grpc_client_tls:
+  mode: insecure
+  insecure: true
 `
 	filePath := "etc/opencloud/foo.yaml"
 	fs := fstest.MapFS{
 		filePath: {Data: []byte(yaml)},
 	}
 	// perform test
-	c := TestConfig{}
-	err := bindSourcesToStructs(fs, filePath, "foo", &c)
+	c := Config{}
+	err := binder.BindSourcesToStructsFS(fs, filePath, "foo", &c)
 	if err != nil {
 		t.Error(err)
 	}
 
-	assert.Equal(t, c.A, "no-foo")
-	assert.Equal(t, c.B, "no-bar")
-	assert.Equal(t, c.C, "code")
-}
-
-func TestBindSourcesToStructs_UnknownFile(t *testing.T) {
-	// setup test env
-	filePath := "etc/opencloud/foo.yaml"
-	fs := fstest.MapFS{}
-	// perform test
-	c := TestConfig{}
-	err := bindSourcesToStructs(fs, filePath, "foo", &c)
-	if err != nil {
-		t.Error(err)
-	}
-
-	assert.Equal(t, c.A, "")
-	assert.Equal(t, c.B, "")
-	assert.Equal(t, c.C, "")
+	assert.Assert(t, c.GRPCClientTLS != nil)
+	assert.Equal(t, c.GRPCClientTLS.Mode, "insecure")
+	assert.Equal(t, c.GRPCClientTLS.Insecure, true)
 }
 
 func TestBindSourcesToStructs_NoEnvVar(t *testing.T) {
@@ -180,10 +159,37 @@ clientlog:
 	}
 	// perform test
 	c := Config{}
-	err := bindSourcesToStructs(fs, filePath, "foo", &c)
+	err := binder.BindSourcesToStructsFS(fs, filePath, "foo", &c)
 	if err != nil {
 		t.Error(err)
 	}
 
 	assert.Equal(t, c.Graph.Identity.LDAP.BindPassword, "$ZZ8fSJR&YA02jBBPx6IRCzW0kVZ#cBO")
+}
+
+func TestBindSourcesToStructs_Registry(t *testing.T) {
+	// setup test env
+	yaml := `
+service_registry:
+  addresses:
+  - nats-1:9233
+  - nats-2:9233
+  auth_username: registry-user
+  auth_password: registry-password
+`
+	filePath := "etc/opencloud/opencloud.yaml"
+	fs := fstest.MapFS{
+		filePath: {Data: []byte(yaml)},
+	}
+	// perform test
+	c := DefaultConfig()
+	err := binder.BindSourcesToStructsFS(fs, filePath, "opencloud", c)
+	if err != nil {
+		t.Error(err)
+	}
+
+	assert.Equal(t, c.ServiceRegistry.Type, "nats-js-kv")
+	assert.DeepEqual(t, c.ServiceRegistry.Addresses, []string{"nats-1:9233", "nats-2:9233"})
+	assert.Equal(t, c.ServiceRegistry.AuthUsername, "registry-user")
+	assert.Equal(t, c.ServiceRegistry.AuthPassword, "registry-password")
 }

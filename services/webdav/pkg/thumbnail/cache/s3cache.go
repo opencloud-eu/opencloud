@@ -15,7 +15,7 @@ import (
 	minio "github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/minio/minio-go/v7/pkg/encrypt"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/utils/s3utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/s3utils"
 )
 
 // S3CacheConfig holds the configuration for an S3 cache backend.

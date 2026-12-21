@@ -3,7 +3,6 @@ package convert
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,27 +117,44 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 			return osu.NewTermQuery[bool](node.Key).Value(b), nil
 		}
 
-		field, value := node.Key, node.Value
-		if query.FieldIsPath(node.Key) {
-			value = strings.TrimSuffix(value, "/")
+		// a numeric field takes a number, which : and = both match as a whole.
+		// Anything else matches nothing instead of failing the search:
+		// size:>100 is the value ">100" and not the range size>100
+		if query.FieldIsNumeric(node.Key) {
+			v, ok := query.ParseNumber(node.Value)
+			if !ok {
+				return osu.NewMatchNoneQuery(), nil
+			}
+			return osu.NewTermQuery[float64](node.Key).Value(v), nil
 		}
+
+		// a date arrives as a date node, text on a date field is none
+		if query.FieldIsDatetime(node.Key) {
+			return osu.NewMatchNoneQuery(), nil
+		}
+
+		field, value := node.Key, node.Value
 		if node.CaseInsensitive {
 			field += mapping.LowercaseSuffix
 			value = strings.ToLower(value)
 		}
 
 		if isWildcard := strings.ContainsAny(value, "*?"); isWildcard {
+			// a backslash escapes the next character in a wildcard pattern, the
+			// value means a plain one
+			pattern := strings.ReplaceAll(value, `\`, `\\`)
+
 			// a wildcard on a word-broken field forgives a missing extension:
 			// *report also matches Report.txt
 			if query.FieldIsWordBroken(node.Key) && !strings.HasSuffix(value, "*") {
 				return osu.NewBoolQuery().
 					Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
 					Should(
-						osu.NewWildcardQuery(field).Value(value),
-						osu.NewWildcardQuery(field).Value(value+".*"),
+						osu.NewWildcardQuery(field).Value(pattern),
+						osu.NewWildcardQuery(field).Value(pattern+".*"),
 					), nil
 			}
-			return osu.NewWildcardQuery(field).Value(value), nil
+			return osu.NewWildcardQuery(field).Value(pattern), nil
 		}
 
 		// = matches the whole value, on the lowercased sibling for
@@ -186,6 +202,31 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 		}
 
 		return group, nil
+	case *ast.GeoDistanceNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		return osu.NewGeoDistanceQuery(field).
+			Distance(strconv.FormatFloat(node.Radius, 'f', -1, 64)+"m").
+			Point(node.Lat, node.Lon), nil
+	case *ast.GeoBoundingBoxNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		return osu.NewGeoBoundingBoxQuery(field).
+			Box(node.MinLat, node.MinLon, node.MaxLat, node.MaxLon), nil
+	case *ast.GeoPolygonNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		q := osu.NewGeoPolygonQuery(field)
+		for _, p := range node.Points {
+			q.Point(p.Lat, p.Lon)
+		}
+		return q, nil
 	}
 
 	return nil, fmt.Errorf("%w: %T", ErrUnsupportedNodeType, node)
@@ -218,7 +259,7 @@ func numberNodeQuery(node *ast.NumberNode) (osu.Builder, error) {
 		return nil, fmt.Errorf("number node without operator: %w", ErrUnsupportedNodeType)
 	}
 
-	if !slices.Contains([]string{"Size", "Type"}, node.Key) {
+	if !query.FieldIsNumeric(node.Key) {
 		return osu.NewMatchNoneQuery(), nil
 	}
 

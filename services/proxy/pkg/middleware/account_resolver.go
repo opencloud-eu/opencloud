@@ -11,6 +11,7 @@ import (
 	tenantpb "github.com/cs3org/go-cs3apis/cs3/identity/tenant/v1beta1"
 	rpcpb "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/jellydator/ttlcache/v3"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles"
@@ -20,11 +21,11 @@ import (
 	cs3user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
-	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
-	"github.com/opencloud-eu/reva/v2/pkg/events"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v2/pkg/utils"
 )
 
 // AccountResolver provides a middleware which mints a jwt and adds it to the proxied request based
@@ -64,6 +65,7 @@ func AccountResolver(optionSetters ...Option) func(next http.Handler) http.Handl
 			lastGroupSyncCache:     lastGroupSyncCache,
 			tenantIDCache:          tenantIDCache,
 			eventsPublisher:        options.EventsPublisher,
+			auditEmitter:           options.AuditEmitter,
 		}
 	}
 }
@@ -89,6 +91,7 @@ type accountResolver struct {
 	// tenantIDCache maps external tenant IDs (from OIDC claims) to internal tenant IDs.
 	tenantIDCache   *ttlcache.Cache[string, string]
 	eventsPublisher events.Publisher
+	auditEmitter    audit.Emitter
 }
 
 func readStringClaim(path string, claims map[string]any) (string, error) {
@@ -215,6 +218,19 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
+				// refresh the user and token so that the request is processed with the updated group memberships
+				userID := user.GetId().GetOpaqueId()
+				user, token, err = m.userProvider.GetUserByClaims(req.Context(), "userid", userID)
+				switch {
+				case errors.Is(err, backend.ErrAccountNotFound), errors.Is(err, backend.ErrAccountDisabled):
+					m.logger.Debug().Err(err).Str("userid", userID).Msg("User not found or disabled after group membership synchronization")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				case err != nil:
+					m.logger.Error().Err(err).Str("userid", userID).Msg("Could not refresh user after group membership synchronization")
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 				m.lastGroupSyncCache.Set(user.GetId().GetOpaqueId(), struct{}{}, ttlcache.DefaultTTL)
 			}
 		}
@@ -223,18 +239,28 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		user, err = m.userRoleAssigner.UpdateUserRoleAssignment(ctx, user, claims)
 		if err != nil {
 			m.logger.Error().Err(err).Msg("Could not get user roles")
+			if errors.Is(err, userroles.ErrRoleClaim) {
+				// the token has no usable role claim: the user is not authorized, OpenCloud did not fail
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 
 		// If this is a new session, publish user login event
-		if newSession := oidc.NewSessionFlagFromContext(ctx); newSession && m.eventsPublisher != nil {
-			event := events.UserSignedIn{
-				Executant: user.Id,
-				Timestamp: utils.TimeToTS(time.Now()),
+		if newSession := oidc.NewSessionFlagFromContext(ctx); newSession {
+			if m.eventsPublisher != nil {
+				event := events.UserSignedIn{
+					Executant: user.Id,
+					Timestamp: utils.TimeToTS(time.Now()),
+				}
+				if err := events.Publish(req.Context(), m.eventsPublisher, event); err != nil {
+					m.logger.Error().Err(err).Msg("could not publish user signin event.")
+				}
 			}
-			if err := events.Publish(req.Context(), m.eventsPublisher, event); err != nil {
-				m.logger.Error().Err(err).Msg("could not publish user signin event.")
+			if newLoginFromContext(ctx) {
+				auditLogin(revactx.ContextSetUser(ctx, user), m.auditEmitter, user)
 			}
 		}
 
@@ -271,9 +297,6 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	span.SetAttributes(attribute.String("enduser.id", user.GetId().GetOpaqueId()))
 
 	ri := router.ContextRoutingInfo(ctx)
-	if ri.RemoteUserHeader() != "" {
-		req.Header.Set(ri.RemoteUserHeader(), user.GetId().GetOpaqueId())
-	}
 	if !ri.SkipXAccessToken() {
 		req.Header.Set(revactx.TokenHeader, token)
 	}

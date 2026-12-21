@@ -17,14 +17,14 @@ import (
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	revactx "github.com/opencloud-eu/reva/v2/pkg/ctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v2/pkg/share"
-	"github.com/opencloud-eu/reva/v2/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v2/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/share"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
@@ -75,7 +75,7 @@ func (g BaseGraphService) CS3ReceivedSharesToDriveItems(ctx context.Context, rec
 		return nil, err
 	}
 
-	return cs3ReceivedSharesToDriveItems(ctx, g.logger, gatewayClient, g.identityCache, receivedShares, g.availableRoles)
+	return cs3ReceivedSharesToDriveItems(ctx, g.logger, gatewayClient, g.identityCache, receivedShares, g.availableRoles, g.config.ReceivedSharesStatTimeout)
 }
 
 func (g BaseGraphService) CS3ReceivedOCMSharesToDriveItems(ctx context.Context, receivedShares []*ocm.ReceivedShare) ([]libregraph.DriveItem, error) {
@@ -216,7 +216,7 @@ func (g BaseGraphService) cs3SpacePermissionsToLibreGraph(ctx context.Context, s
 	return permissions, len(permissions)
 }
 
-func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(createdLink *link.PublicShare) (*libregraph.Permission, error) {
+func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(ctx context.Context, createdLink *link.PublicShare) (*libregraph.Permission, error) {
 	webURL, err := url.Parse(g.config.Spaces.WebDavBase)
 	if err != nil {
 		g.logger.Error().
@@ -250,6 +250,20 @@ func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(createdLink *li
 
 	perm.SetHasPassword(createdLink.GetPasswordProtected())
 
+	if creator := createdLink.GetCreator(); creator != nil {
+		identity, err := cs3UserIdToIdentity(ctx, g.identityCache, creator)
+		if err != nil {
+			g.logger.Warn().Err(err).Str("userid", creator.GetOpaqueId()).Msg("could not get creator of the link")
+		}
+		perm.SetInvitation(
+			libregraph.SharingInvitation{
+				InvitedBy: &libregraph.IdentitySet{
+					User: &identity,
+				},
+			},
+		)
+	}
+
 	return perm, nil
 }
 
@@ -267,7 +281,8 @@ func (g BaseGraphService) listSpaceRootUserShares(ctx context.Context, filters [
 func (g BaseGraphService) listSharesWithSpaceRootFilter(ctx context.Context, spaceRoot bool, filters []*collaboration.Filter, driveItems driveItemsByResourceID) (driveItemsByResourceID, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Error().Err(err).Msg("could not select next gateway client")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Msg("could not select next gateway client")
 		return driveItems, errorcode.New(errorcode.GeneralException, err.Error())
 	}
 
@@ -299,7 +314,8 @@ func (g BaseGraphService) listSharesWithSpaceRootFilter(ctx context.Context, spa
 func (g BaseGraphService) listOCMShares(ctx context.Context, filters []*ocm.ListOCMSharesRequest_Filter, driveItems driveItemsByResourceID) (driveItemsByResourceID, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Error().Err(err).Msg("could not select next gateway client")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Msg("could not select next gateway client")
 		return driveItems, errorcode.New(errorcode.GeneralException, err.Error())
 	}
 
@@ -328,7 +344,8 @@ func (g BaseGraphService) listPublicShares(ctx context.Context, filters []*link.
 
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Error().Err(err).Msg("could not select next gateway client")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Msg("could not select next gateway client")
 		return driveItems, errorcode.New(errorcode.GeneralException, err.Error())
 	}
 
@@ -439,18 +456,18 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil
@@ -539,18 +556,18 @@ func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares [
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil
@@ -616,7 +633,11 @@ func (g BaseGraphService) cs3UserShareToPermission(ctx context.Context, share *c
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -701,7 +722,11 @@ func (g BaseGraphService) cs3OCMShareToPermission(ctx context.Context, share *oc
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -766,7 +791,7 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 				}
 				for _, share := range sharesByResource.Shares {
 
-					perm, err := g.libreGraphPermissionFromCS3PublicShare(share)
+					perm, err := g.libreGraphPermissionFromCS3PublicShare(ctx, share)
 					if err != nil {
 						g.logger.Error().Err(err).Interface("Link", sharesByResource.ResourceID).Msg("could not convert link to libregraph")
 						return err
@@ -787,18 +812,18 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil
@@ -815,7 +840,8 @@ func (g BaseGraphService) getLinkPermissionResourceID(ctx context.Context, permi
 func (g BaseGraphService) getCS3PublicShareByID(ctx context.Context, permissionID string) (*link.PublicShare, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, err
 	}
 
@@ -840,7 +866,8 @@ func (g BaseGraphService) getCS3PublicShareByID(ctx context.Context, permissionI
 func (g BaseGraphService) removeOCMPermission(ctx context.Context, permissionID string) error {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return err
 	}
 
@@ -866,7 +893,8 @@ func (g BaseGraphService) removeOCMPermission(ctx context.Context, permissionID 
 func (g BaseGraphService) removePublicShare(ctx context.Context, permissionID string) error {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return err
 	}
 
@@ -892,7 +920,8 @@ func (g BaseGraphService) removePublicShare(ctx context.Context, permissionID st
 func (g BaseGraphService) removeUserShare(ctx context.Context, permissionID string) error {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return err
 	}
 
@@ -927,7 +956,8 @@ func (g BaseGraphService) getOCMPermissionResourceID(ctx context.Context, permis
 func (g BaseGraphService) getCS3OCMShareByID(ctx context.Context, permissionID string) (*ocm.Share, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, err
 	}
 
@@ -961,7 +991,8 @@ func (g BaseGraphService) getUserPermissionResourceID(ctx context.Context, permi
 func (g BaseGraphService) getCS3UserShareByID(ctx context.Context, permissionID string) (*collaboration.Share, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, err
 	}
 
@@ -986,7 +1017,8 @@ func (g BaseGraphService) getCS3UserShareByID(ctx context.Context, permissionID 
 func (g BaseGraphService) getOCMPermissionByID(ctx context.Context, permissionID string, itemID *storageprovider.ResourceId) (*libregraph.Permission, *storageprovider.ResourceId, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelevtor failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, nil, err
 	}
 
@@ -1016,14 +1048,15 @@ func (g BaseGraphService) getOCMPermissionByID(ctx context.Context, permissionID
 func (g BaseGraphService) getPermissionByID(ctx context.Context, permissionID string, itemID *storageprovider.ResourceId) (*libregraph.Permission, *storageprovider.ResourceId, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, nil, err
 	}
 	publicShare, err := g.getCS3PublicShareByID(ctx, permissionID)
 	switch {
 	case err == nil:
 		// the id is referencing a public share
-		permission, err := g.libreGraphPermissionFromCS3PublicShare(publicShare)
+		permission, err := g.libreGraphPermissionFromCS3PublicShare(ctx, publicShare)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1075,7 +1108,8 @@ func (g BaseGraphService) getPermissionByID(ctx context.Context, permissionID st
 func (g BaseGraphService) updateOCMPermission(ctx context.Context, permissionID string, itemID *storageprovider.ResourceId, newPermission *libregraph.Permission) (*libregraph.Permission, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, err
 	}
 
@@ -1181,7 +1215,8 @@ func (g BaseGraphService) updateOCMPermission(ctx context.Context, permissionID 
 func (g BaseGraphService) updateUserShare(ctx context.Context, permissionID string, itemID *storageprovider.ResourceId, newPermission *libregraph.Permission) (*libregraph.Permission, error) {
 	gatewayClient, err := g.gatewaySelector.Next()
 	if err != nil {
-		g.logger.Debug().Err(err).Msg("selecting gatewaySelector failed")
+		logger := g.logger.SubloggerWithRequestID(ctx)
+		logger.Error().Err(err).Str(_logKeyPermissionID, permissionID).Msg("selecting gatewaySelector failed")
 		return nil, err
 	}
 

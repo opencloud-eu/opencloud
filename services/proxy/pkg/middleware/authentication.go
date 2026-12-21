@@ -153,7 +153,19 @@ func Authentication(auths []Authenticator, opts ...Option) func(next http.Handle
 			defer span.End()
 
 			ri := router.ContextRoutingInfo(ctx)
-			if isOIDCTokenAuth(r) || ri.IsRouteUnprotected() || r.Method == "OPTIONS" {
+			passThrough := isOIDCTokenAuth(r) || ri.IsRouteUnprotected() || r.Method == http.MethodOptions
+			public := isPublicPath(r.URL.Path) || isPublicShareArchive(r) || isPublicShareAppOpen(r)
+			if (passThrough || public) && !isCanonicalPath(r.URL.Path) {
+				// the RejectNonCanonicalPath middleware has verified the
+				// escaped path, so escaped separators form the dot segments or
+				// repeated slashes here. A backend that cleans the decoded
+				// path would route the request elsewhere than we decided to
+				// let it through without a user.
+				span.SetAttributes(attribute.Bool("ambiguouspath", true))
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if passThrough {
 				// Either this is a request that does not need any authentication or
 				// the authentication for this request is handled by the IdP.
 				span.SetAttributes(attribute.Bool("routeunprotected", true))
@@ -164,12 +176,18 @@ func Authentication(auths []Authenticator, opts ...Option) func(next http.Handle
 
 			suppressAuthenticationChallenge := false
 			var terminalResult AuthenticationResult
+			// the first authenticator that rejected the credentials, for the audit log
+			var failedAuth Authenticator
+			var failedResult AuthenticationResult
 			for _, a := range auths {
 				result := a.Authenticate(r)
 				if result.State == AuthenticationSucceeded {
 					span.End()
-					next.ServeHTTP(w, result.Request)
+					next.ServeHTTP(w, withAuthMethod(result.Request, a))
 					return
+				}
+				if result.State == AuthenticationFailed && failedAuth == nil {
+					failedAuth, failedResult = a, result
 				}
 				if suppressor, ok := a.(authenticationChallengeSuppressor); ok && suppressor.SuppressAuthenticationChallenge(r) {
 					suppressAuthenticationChallenge = true
@@ -178,6 +196,10 @@ func Authentication(auths []Authenticator, opts ...Option) func(next http.Handle
 					terminalResult = result
 					break
 				}
+			}
+
+			if failedAuth != nil {
+				auditLoginFailure(r, options.AuditEmitter, failedAuth, failedResult)
 			}
 
 			// Handle terminal failures with error details (e.g., expired guest sessions).
@@ -358,6 +380,8 @@ func renderErrorDetails(w http.ResponseWriter, r *http.Request, details ErrorDet
 			return renderDAVExpired(w, d.PermissionID)
 		}
 		return renderJSONExpired(w, d.PermissionID)
+	case publicShareFailureDetails:
+		return renderPublicShareFailure(w, r, d)
 	default:
 		w.WriteHeader(http.StatusUnauthorized)
 		return nil

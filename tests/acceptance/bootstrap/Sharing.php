@@ -29,6 +29,7 @@ use TestHelpers\SharingHelper;
 use TestHelpers\HttpRequestHelper;
 use TestHelpers\TranslationHelper;
 use TestHelpers\WebDavHelper;
+use TestHelpers\WaitHelper;
 use GuzzleHttp\Exception\GuzzleException;
 use Behat\Step\Given;
 use Behat\Step\Then;
@@ -2039,32 +2040,34 @@ trait Sharing {
 		$user = $this->getActualUsername($user);
 		$offeredBy = $this->getActualUsername($offeredBy);
 
-		$response = $this->getAllSharesSharedWithUser($user);
-		$shareId = null;
-		foreach ($response as $shareElement) {
-			// SharingHelper::SHARE_STATES has the mapping between the words for share states
-			// like "accepted", "pending",... and the integer constants 0, 1,... that are in
-			// the "state" field of the share data.
-			if ($state === '') {
-				// Any share state is OK
-				$matchesShareState = true;
-			} else {
-				$requiredStateCode = SharingHelper::SHARE_STATES[$state];
-				if ($shareElement['state'] === $requiredStateCode) {
+		$findShareId = function () use ($user, $share, $offeredBy, $state): ?string {
+			foreach ($this->getAllSharesSharedWithUser($user) as $shareElement) {
+				// SharingHelper::SHARE_STATES has the mapping between the words for share states
+				// like "accepted", "pending",... and the integer constants 0, 1,... that are in
+				// the "state" field of the share data.
+				if ($state === '') {
+					// Any share state is OK
 					$matchesShareState = true;
 				} else {
-					$matchesShareState = false;
+					$requiredStateCode = SharingHelper::SHARE_STATES[$state];
+					$matchesShareState = $shareElement['state'] === $requiredStateCode;
+				}
+
+				if ($matchesShareState
+					&& (string) $shareElement['uid_owner'] === $offeredBy
+					&& (string) $shareElement['path'] === $share
+				) {
+					return (string) $shareElement['id'];
 				}
 			}
-
-			if ($matchesShareState
-				&& (string) $shareElement['uid_owner'] === $offeredBy
-				&& (string) $shareElement['path'] === $share
-			) {
-				$shareId = (string) $shareElement['id'];
-				break;
-			}
-		}
+			return null;
+		};
+		// shares are synced (auto-accepted) asynchronously by the sharing service,
+		// so right after sharing, the share might not be listed with the expected path yet
+		$shareId = WaitHelper::waitUntil(
+			$findShareId,
+			fn (?string $shareId) => $shareId !== null
+		);
 		Assert::assertNotNull(
 			$shareId,
 			__METHOD__ . " could not find share $share, offered by $offeredBy to $user"

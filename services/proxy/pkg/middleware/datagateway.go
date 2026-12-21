@@ -42,6 +42,9 @@ func NewDataGatewayMiddleware(prefix, secret string, timeout time.Duration) *Dat
 // Handler returns the middleware handler function.
 func (m *DataGatewayMiddleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Take the host of the client before the request phase replaces it
+		// with the host of the storage backend.
+		externalBaseURL := getExternalBaseURL(r)
 
 		// --- REQUEST PHASE: Handle /data requests ---
 		// Not only the TUS PATCH requests by clients need to be rewritten.
@@ -75,6 +78,12 @@ func (m *DataGatewayMiddleware) Handler(next http.Handler) http.Handler {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			// The target goes directly to the storage backend without routing.
+			// Reject signed targets the backend could resolve differently.
+			if !isCanonicalPath(targetURL.Path) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 
 			r.URL.Scheme = targetURL.Scheme
 			r.URL.Host = targetURL.Host
@@ -99,7 +108,7 @@ func (m *DataGatewayMiddleware) Handler(next http.Handler) http.Handler {
 		isTusPostResponse := r.Method == http.MethodPost && rw.statusCode == 201 && r.Header.Get("Tus-Resumable") == "1.0.0"
 		if isTusPostResponse {
 			loc := rw.Header().Get("Location")
-			newLoc := rewriteInternalDataURL(loc, getExternalBaseURL(r), m.Secret)
+			newLoc := rewriteInternalDataURL(loc, externalBaseURL, m.Secret)
 			if newLoc != loc {
 				rw.Header().Set("Location", newLoc)
 			}
@@ -118,6 +127,13 @@ type responseWriter struct {
 }
 
 func (rw *responseWriter) WriteHeader(code int) {
+	// An informational response (1xx), e.g. 100 Continue from the backend,
+	// goes out right away: the final status follows. 101 Switching Protocols
+	// is a final status. See https://github.com/opencloud-eu/opencloud/issues/4284
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		rw.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !rw.wroteHeader {
 		rw.statusCode = code
 		rw.wroteHeader = true

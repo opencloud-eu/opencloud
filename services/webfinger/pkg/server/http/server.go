@@ -2,6 +2,7 @@ package http
 
 import (
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -45,7 +46,6 @@ func Server(opts ...Option) (ohttp.Service, error) {
 
 	mux := chi.NewMux()
 
-	mux.Use(chimiddleware.RealIP)
 	mux.Use(chimiddleware.RequestID)
 	mux.Use(middleware.TraceContext)
 	mux.Use(middleware.NoCache)
@@ -100,7 +100,7 @@ func Server(opts ...Option) (ohttp.Service, error) {
 
 	err = micro.RegisterHandler(newService.Server(), mux)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("failed to register the handler")
+		return ohttp.Service{}, fmt.Errorf("failed to register the handler: %w", err)
 	}
 
 	newService.Init()

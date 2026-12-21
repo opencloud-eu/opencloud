@@ -2,10 +2,10 @@ package router
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"path"
 	"regexp"
 	"strings"
 
@@ -20,8 +20,11 @@ type routingInfoCtxKey struct{}
 var noInfo = RoutingInfo{}
 
 // Middleware returns a HTTP middleware containing the router.
-func Middleware(serviceSelector selector.Selector, policySelectorCfg *config.PolicySelector, policies []config.Policy, onFailedRouting func(r *http.Request), logger log.Logger) func(http.Handler) http.Handler {
-	router := New(serviceSelector, policySelectorCfg, policies, logger)
+func Middleware(serviceSelector selector.Selector, policySelectorCfg *config.PolicySelector, policies []config.Policy, onFailedRouting func(r *http.Request), logger log.Logger) (func(http.Handler) http.Handler, error) {
+	router, err := New(serviceSelector, policySelectorCfg, policies, logger)
+	if err != nil {
+		return nil, err
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ri, ok := router.Route(r)
@@ -32,12 +35,12 @@ func Middleware(serviceSelector selector.Selector, policySelectorCfg *config.Pol
 			}
 			next.ServeHTTP(w, r.WithContext(SetRoutingInfo(r.Context(), ri)))
 		})
-	}
+	}, nil
 }
 
 // New creates a new request router.
 // It initializes the routes before returning the router.
-func New(serviceSelector selector.Selector, policySelectorCfg *config.PolicySelector, policies []config.Policy, logger log.Logger) Router {
+func New(serviceSelector selector.Selector, policySelectorCfg *config.PolicySelector, policies []config.Policy, logger log.Logger) (Router, error) {
 	if policySelectorCfg == nil {
 		firstPolicy := policies[0].Name
 		logger.Warn().Str("policy", firstPolicy).Msg("policy-selector not configured. Will always use first policy")
@@ -54,7 +57,7 @@ func New(serviceSelector selector.Selector, policySelectorCfg *config.PolicySele
 
 	policySelector, err := policy.LoadSelector(policySelectorCfg)
 	if err != nil {
-		logger.Fatal().Err(err).Msg("Could not load policy-selector")
+		return Router{}, fmt.Errorf("could not load policy-selector: %w", err)
 	}
 
 	r := Router{
@@ -68,22 +71,18 @@ func New(serviceSelector selector.Selector, policySelectorCfg *config.PolicySele
 			logger.Debug().Str("fwd: ", route.Endpoint)
 
 			if route.Backend == "" && route.Service == "" {
-				logger.Fatal().Interface("route", route).Msg("neither Backend nor Service is set")
+				return Router{}, fmt.Errorf("neither backend nor service is set for route %q", route.Endpoint)
 			}
 			uri, err2 := url.Parse(route.Backend)
 			if err2 != nil {
-				logger.
-					Fatal(). // fail early on misconfiguration
-					Err(err2).
-					Str("backend", route.Backend).
-					Msg("malformed url")
+				return Router{}, fmt.Errorf("malformed backend url %q: %w", route.Backend, err2)
 			}
 
 			// here the backend is used as a uri
 			r.addHost(pol.Name, uri, route)
 		}
 	}
-	return r
+	return r, nil
 }
 
 // RoutingInfo contains the proxy rewrite hook and some information about the route.
@@ -257,10 +256,10 @@ func (rt Router) Route(r *http.Request) (RoutingInfo, bool) {
 	}
 
 	// override default rewrite hook with root. If any
-	if ri := rt.rewriters[pol][config.PrefixRoute][method][0]; ri.endpoint == "/" { // try specific method
-		return ri, true
-	} else if ri := rt.rewriters[pol][config.PrefixRoute][""][0]; ri.endpoint == "/" { // fallback to unspecific method
-		return ri, true
+	for _, m := range []string{method, ""} {
+		if routes := rt.rewriters[pol][config.PrefixRoute][m]; len(routes) > 0 && routes[0].endpoint == "/" {
+			return routes[0], true
+		}
 	}
 
 	rt.logger.
@@ -280,11 +279,10 @@ func (rt Router) regexRouteMatcher(pattern string, target url.URL) bool {
 }
 
 func prefixRouteMatcher(prefix string, target url.URL) bool {
-	cleanTarget := path.Clean(target.Path)
-	if strings.HasSuffix(target.Path, "/") {
-		cleanTarget += "/"
-	}
-	return strings.HasPrefix(cleanTarget, prefix) && prefix != "/"
+	// Match the path as is. Authentication matches it the same way, cleaning
+	// it here would let both disagree about the request, see
+	// RejectNonCanonicalPath for repeated slashes and dot segments.
+	return strings.HasPrefix(target.Path, prefix) && prefix != "/"
 }
 
 func singleJoiningSlash(a, b string) string {
@@ -301,7 +299,7 @@ func singleJoiningSlash(a, b string) string {
 
 func queryRouteMatcher(endpoint string, target url.URL) bool {
 	u, _ := url.Parse(endpoint)
-	if !strings.HasPrefix(path.Clean(target.Path), u.Path) || endpoint == "/" {
+	if !strings.HasPrefix(target.Path, u.Path) || endpoint == "/" {
 		return false
 	}
 	q := u.Query()

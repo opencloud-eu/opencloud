@@ -25,7 +25,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
@@ -56,7 +56,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			if cfg.Nats.EnableTLS {
 				// Generate a self-signing cert if no certificate is present
 				if err := pkgcrypto.GenCert(cfg.Nats.TLSCert, cfg.Nats.TLSKey, logger); err != nil {
-					logger.Fatal().Err(err).Msgf("Could not generate test-certificate")
+					return fmt.Errorf("could not generate test-certificate: %w", err)
 				}
 
 				crt, err := tls.LoadX509KeyPair(cfg.Nats.TLSCert, cfg.Nats.TLSKey)

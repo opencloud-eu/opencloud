@@ -189,8 +189,13 @@ func (js *jetStream) streamSnapshotV2(store StreamStore, state *StreamState, w i
 					errCh <- fmt.Errorf("failed to get consumer state for '%s > %s'", sa.Config.Name, ca.Name)
 					return
 				}
+				// Ephemeral clustered consumers are named by their assignment. Their
+				// original config may not carry that generated name, but snapshots
+				// need it both for the archive entry and for restoration.
+				config := *ca.Config
+				config.Name = ca.Name
 				if err := writeConsumerMsg(SnapshotConsumerState{
-					ConsumerConfig: ca.Config,
+					ConsumerConfig: &config,
 					ConsumerState:  consumerStateFromInfo(ci),
 				}); err != nil {
 					errCh <- err
@@ -397,6 +402,19 @@ func (a *Account) RestoreStreamV2(ncfg *StreamConfig, r io.Reader) (retMset *str
 		mset.store.FastState(&state)
 		mset.mu.Lock()
 		mset.lseq = state.LastSeq
+		// The stream was created before its messages were restored, so the
+		// dedupe state built at creation time is empty and must be rebuilt.
+		mset.ddMu.Lock()
+		if mset.ddtmr != nil {
+			mset.ddtmr.Stop()
+			mset.ddtmr = nil
+		}
+		mset.ddmap = nil
+		mset.ddarr = nil
+		mset.ddindex = 0
+		mset.lmsgId = _EMPTY_
+		mset.rebuildDedupe()
+		mset.ddMu.Unlock()
 		mset.mu.Unlock()
 		if err := mset.completeRestore(); err != nil {
 			if err = fmt.Errorf("failed to activate stream %q: %w", cfg.Name, err); retErr == nil {

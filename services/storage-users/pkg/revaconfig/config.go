@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/opencloud-eu/opencloud/pkg/generators"
+	"github.com/opencloud-eu/opencloud/pkg/storage"
+	"github.com/opencloud-eu/opencloud/pkg/version"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 )
 
@@ -33,7 +35,7 @@ func StorageUsersConfigFromStruct(cfg *config.Config) map[string]any {
 			// TODO build services dynamically
 			"services": map[string]any{
 				"storageprovider": map[string]any{
-					"driver":             cfg.Driver,
+					"driver":             storage.EffectiveDriver(cfg.Driver),
 					"drivers":            StorageProviderDrivers(cfg),
 					"mount_id":           cfg.MountID,
 					"expose_data_server": true,
@@ -52,16 +54,20 @@ func StorageUsersConfigFromStruct(cfg *config.Config) map[string]any {
 			},
 			"interceptors": map[string]any{
 				"eventsmiddleware": map[string]any{
-					"group":            "sharing",
-					"type":             "nats",
-					"address":          cfg.Events.Addr,
-					"clusterID":        cfg.Events.ClusterID,
-					"tls-insecure":     cfg.Events.TLSInsecure,
-					"tls-root-ca-cert": cfg.Events.TLSRootCaCertPath,
-					"enable-tls":       cfg.Events.EnableTLS,
-					"name":             generators.GenerateConnectionName(cfg.Service.Name, generators.NTypeBus),
-					"username":         cfg.Events.AuthUsername,
-					"password":         cfg.Events.AuthPassword,
+					"group":                 "sharing",
+					"type":                  "nats",
+					"address":               cfg.Events.Addr,
+					"clusterID":             cfg.Events.ClusterID,
+					"tls-insecure":          cfg.Events.TLSInsecure,
+					"tls-root-ca-cert":      cfg.Events.TLSRootCaCertPath,
+					"enable-tls":            cfg.Events.EnableTLS,
+					"name":                  generators.GenerateConnectionName(cfg.Service.Name, generators.NTypeBus),
+					"username":              cfg.Events.AuthUsername,
+					"password":              cfg.Events.AuthPassword,
+					"audit_enabled":         cfg.Audit.Enabled,
+					"audit_mode":            cfg.Audit.Mode,
+					"audit_service":         cfg.Service.Name,
+					"audit_service_version": version.GetString(),
 				},
 				"prometheus": map[string]any{
 					"namespace": "opencloud",
@@ -79,8 +85,9 @@ func StorageUsersConfigFromStruct(cfg *config.Config) map[string]any {
 			"services": map[string]any{
 				"dataprovider": map[string]any{
 					"prefix":                 cfg.HTTP.Prefix,
-					"driver":                 cfg.Driver,
+					"driver":                 storage.EffectiveDriver(cfg.Driver),
 					"drivers":                DataProviderDrivers(cfg),
+					"mount_id":               cfg.MountID,
 					"nats_address":           cfg.Events.Addr,
 					"nats_clusterID":         cfg.Events.ClusterID,
 					"nats_tls_insecure":      cfg.Events.TLSInsecure,
@@ -88,6 +95,10 @@ func StorageUsersConfigFromStruct(cfg *config.Config) map[string]any {
 					"nats_enable_tls":        cfg.Events.EnableTLS,
 					"nats_username":          cfg.Events.AuthUsername,
 					"nats_password":          cfg.Events.AuthPassword,
+					"audit_enabled":          cfg.Audit.Enabled,
+					"audit_mode":             cfg.Audit.Mode,
+					"audit_service":          cfg.Service.Name,
+					"audit_service_version":  version.GetString(),
 					"data_txs": map[string]any{
 						"simple": map[string]any{
 							"cache_store":    "noop",

@@ -33,5 +33,8 @@ func ParseConfig(cfg *config.Config) error {
 }
 
 func Validate(cfg *config.Config) error {
+	if cfg.TikaThumbnailPreset == "" {
+		return errors.New("OC_TIKA_THUMBNAIL_PRESET must not be empty")
+	}
 	return nil
 }

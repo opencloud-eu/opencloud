@@ -138,4 +138,24 @@ class OcConfigHelper {
 		$url = self::getWrapperUrl() . "/start";
 		return self::sendRequest($url, "POST");
 	}
+
+	/**
+	 * the audit records the server wrote since the last clearAuditRecords()
+	 *
+	 * @return ResponseInterface
+	 * @throws GuzzleException
+	 */
+	public static function getAuditRecords(): ResponseInterface {
+		$url = self::getWrapperUrl() . "/audit";
+		return self::sendRequest($url, "GET");
+	}
+
+	/**
+	 * @return ResponseInterface
+	 * @throws GuzzleException
+	 */
+	public static function clearAuditRecords(): ResponseInterface {
+		$url = self::getWrapperUrl() . "/audit";
+		return self::sendRequest($url, "DELETE");
+	}
 }

@@ -201,6 +201,7 @@ default:
         - NotificationContext:
         - GuestLinkContext:
         - OcConfigContext:
+        - WebDavPropertiesContext:
 
     apiAntivirus:
       paths:
@@ -217,6 +218,24 @@ default:
         - OcConfigContext:
         - PublicWebDavContext:
         - SharingNgContext:
+
+    apiAudit:
+      paths:
+        - "%paths.base%/../features/apiAudit"
+      context: *common_ldap_suite_context
+      contexts:
+        - FeatureContext: *common_feature_context_params
+        - AuditContext:
+        - AuthContext:
+        - SpacesContext:
+        - OCSContext:
+        - GraphContext:
+        - SettingsContext:
+        - OcConfigContext:
+        - PublicWebDavContext:
+        - SharingNgContext:
+        - SpacesTUSContext:
+        - TUSContext:
 
     apiDownloads:
       paths:
@@ -458,6 +477,7 @@ default:
       contexts:
         - FeatureContext: *common_feature_context_params
         - AuthAppContext:
+        - AuthContext:
         - CliContext:
         - OcConfigContext:
 
@@ -493,6 +513,7 @@ default:
         - OcConfigContext:
         - SharingNgContext:
         - PublicWebDavContext:
+        - FilesVersionsContext:
 
     coreApiMain:
       paths:

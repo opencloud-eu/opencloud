@@ -163,6 +163,13 @@ type Config struct {
 	// When set, a context deadline is applied to each individual request attempt
 	// (including each retry). This bounds the maximum time a single RoundTrip
 	// can block, preventing indefinite hangs on stalled connections.
+	// A timeout also marks the node, so the next request to it carries
+	// Request.Close and net/http retires the pooled connection: no new requests
+	// are put on it, the streams already there finish, and it is closed when the
+	// last one does. Otherwise an HTTP/2 retry would be multiplexed onto the
+	// same stalled connection and never dial. A caller's own expiring context
+	// deadline does not mark anything: that reports the caller gave up, not that
+	// the connection is bad. See [Connection.drainingConn].
 	// 0 = no per-attempt timeout (default), >0 = explicit timeout.
 	RequestTimeout time.Duration
 
@@ -446,6 +453,10 @@ type Client struct {
 	// The cwnd is updated by pollNodeStats after each full poll cycle and read
 	// atomically by poolRouter.Eval.
 	clusterSearch clusterSearchAIMD
+
+	// Cluster mean write-coordination rate, updated by pollNodeStats after
+	// each full poll cycle and read by the no-index branch of the routers.
+	clusterCoord clusterCoordLoad
 
 	healthCheck HealthCheckFunc
 
@@ -1074,6 +1085,7 @@ func New(cfg Config) (*Client, error) {
 			observer:                        client.observer.Load(),
 			poolInfoReady:                   &client.poolInfoReady,
 			clusterSearchCwnd:               &client.clusterSearch.cwnd,
+			clusterCoord:                    &client.clusterCoord,
 			activeListCap:                   client.activeListCapConfig,
 			standbyPromotionChecks:          client.standbyPromotionChecks,
 			includeDedicatedClusterManagers: client.includeDedicatedClusterManagers,
@@ -1218,10 +1230,11 @@ func (c *Client) Perform(req *http.Request) (*http.Response, error) {
 // after a retryable status was received). Callers must therefore treat
 // resp == nil, not err != nil, as the signal for a hard transport failure.
 //
-// Stream mutates req.URL to point at the selected backend (Scheme/Host) so
-// that signing, retry, and routing all see the resolved address. It performs
-// retry, signing, header injection, request-body compression, metrics, and
-// the seed URL fallback identically to [Client.Perform]; the only difference
+// Stream resolves the request to the selected backend (Scheme/Host) so that
+// signing, retry, and routing all see the resolved address. Each attempt
+// operates on its own copy of req, so the caller's req is left unmodified. It
+// performs retry, signing, header injection, request-body compression, metrics,
+// and the seed URL fallback identically to [Client.Perform]; the only difference
 // is that Stream returns the raw RoundTrip body instead of buffering it.
 //
 // Pairs with [github.com/opensearch-project/opensearch-go/v4.Do]: use Do[T]
@@ -1242,8 +1255,9 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 	c.setReqGlobalHeader(req)
 
 	if req.Body != nil && req.Body != http.NoBody {
+		origBody := req.Body
 		if c.compressRequestBody {
-			buf, err := c.pooledGzipCompressor.compress(req.Body)
+			buf, err := c.pooledGzipCompressor.compress(origBody)
 			defer c.pooledGzipCompressor.collectBuffer(buf)
 			if err != nil {
 				return nil, fmt.Errorf("failed to compress request body: %w", err)
@@ -1263,7 +1277,7 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 			if !c.disableRetry || (c.logger != nil && c.logger.RequestBodyEnabled()) {
 				var buf bytes.Buffer
 				//nolint:errcheck // ignored as this is only for logging
-				buf.ReadFrom(req.Body)
+				buf.ReadFrom(origBody)
 				req.GetBody = func() (io.ReadCloser, error) {
 					// Return a new reader each time
 					reader := bytes.NewReader(buf.Bytes())
@@ -1273,14 +1287,46 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 				req.Body, _ = req.GetBody()
 			}
 		}
+		if req.Body != origBody {
+			// RoundTrip closes the Body attached at send time, which is now a
+			// NopCloser over the snapshot. Close the original so a file or
+			// tracing wrapper is not leaked.
+			_ = origBody.Close()
+		}
 	}
 
+	// setReqURL prepends the selected node's base path and keeps no memory of
+	// the original, so a retry cloned from the previous attempt would stack the
+	// prefix (/prefix/prefix/_search). Capture the caller's path once and put it
+	// back on each copy. Two string headers, no allocation.
+	origPath, origRawPath := req.URL.Path, req.URL.RawPath
+
 	for i := 0; i <= c.maxRetries; i++ {
+		// Retry from a copy, rebinding req so routing, the rest of the loop, and
+		// the seed fallback after it all work on this attempt's request. Clone
+		// deep-copies URL and Header, which is what a retry must not share: the
+		// HTTP/2 transport encodes request headers on a goroutine it spawns
+		// (internal/http2 roundTrip -> doRequest -> encodeRequestHeaders), and
+		// that goroutine reads the URL and Header of the request it was handed. A
+		// cancelled attempt returns here while that goroutine may still be
+		// reading, so rewriting the request it holds is a data race. Cloning only
+		// reads it, which is safe.
+		//
+		// The copy carries the previous attempt's prefixed path, so it needs the
+		// caller path back before Route() classifies it. The first attempt needs
+		// neither: nothing holds its request yet, and its path is still pristine,
+		// so a request that succeeds first time never pays for the clone.
+		if i > 0 {
+			req = req.Clone(req.Context())
+			restoreReqPath(req, origPath, origRawPath)
+		}
+
 		var (
 			conn            *Connection
 			poolName        string
 			shouldRetry     bool
 			shouldCloseBody bool
+			adaptiveShards  int
 		)
 
 		if c.router != nil {
@@ -1289,12 +1335,12 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 			conn = hop.Conn
 			poolName = hop.PoolName
 
-			// Inject adaptive max_concurrent_shard_requests when the
-			// routing layer computed a value and the caller didn't
-			// already set one. This respects explicit caller overrides.
-			if hop.MaxConcurrentShardRequests > 0 {
-				appendAdaptiveConcurrency(req, hop.MaxConcurrentShardRequests)
-			}
+			// Recorded here, applied to this attempt's own request below.
+			// Injecting it into the caller's req would both mutate the caller's
+			// value and race the HTTP/2 transport, which reads RawQuery through
+			// URL.RequestURI when encoding headers -- on a goroutine that can
+			// outlive a cancelled RoundTrip.
+			adaptiveShards = hop.MaxConcurrentShardRequests
 		} else {
 			c.mu.RLock()
 			pool := c.mu.connectionPool
@@ -1320,19 +1366,31 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 
-		// Update request
-		c.setReqURL(conn.URL, req)
-		c.setReqAuth(conn.URL, req)
+		// The first attempt rewrites the caller's request in place; a retry
+		// already holds its own copy from the top of the loop.
+		attemptReq := req
 
-		if !c.disableRetry && i > 0 && req.Body != nil && req.Body != http.NoBody {
-			body, err := req.GetBody()
+		// Inject adaptive max_concurrent_shard_requests when the routing layer
+		// computed a value and the caller didn't already set one. This respects
+		// explicit caller overrides.
+		if adaptiveShards > 0 {
+			appendAdaptiveConcurrency(attemptReq, adaptiveShards)
+		}
+
+		c.setReqURL(conn.URL, attemptReq)
+		c.setReqAuth(conn.URL, attemptReq)
+
+		// Clone copies the Body reference, so a retry needs a fresh reader from
+		// GetBody rather than the already-consumed one.
+		if !c.disableRetry && i > 0 && attemptReq.Body != nil && attemptReq.Body != http.NoBody {
+			body, err := attemptReq.GetBody()
 			if err != nil {
 				return nil, fmt.Errorf("cannot get request body: %w", err)
 			}
-			req.Body = body
+			attemptReq.Body = body
 		}
 
-		if err = c.signRequest(req); err != nil {
+		if err = c.signRequest(attemptReq); err != nil {
 			return nil, fmt.Errorf("failed to sign request: %w", err)
 		}
 
@@ -1340,20 +1398,22 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 		if poolName != "" {
 			conn.addInFlight(poolName)
 		}
-		start := time.Now().UTC()
+		// Do not call UTC() here: it strips the monotonic reading, and
+		// time.Since then uses the wall clock. On Windows that clock is
+		// coarse enough that a fast localhost RoundTrip reports 0.
+		start := time.Now()
 
 		// Apply per-attempt timeout if configured. This creates a child context
 		// with a deadline so that each individual RoundTrip is bounded, preventing
-		// indefinite hangs on stalled TCP connections.
-		attemptReq := req
+		// indefinite hangs on stalled TCP connections. Derived after signing so
+		// the timeout budget covers the round-trip, not request preparation.
 		var attemptCancel context.CancelFunc
+		attemptCtx := req.Context()
 		if c.requestTimeout > 0 {
-			var attemptCtx context.Context
-			attemptCtx, attemptCancel = context.WithTimeout(req.Context(), c.requestTimeout)
-			attemptReq = req.WithContext(attemptCtx)
+			attemptCtx, attemptCancel = context.WithTimeout(attemptCtx, c.requestTimeout)
 		}
 
-		res, err = c.transport.RoundTrip(attemptReq)
+		res, err = c.roundTripAttempt(attemptReq, attemptCtx, req.Context(), conn)
 
 		if attemptCancel != nil {
 			// If the response body is non-nil, the caller is responsible for
@@ -1376,13 +1436,20 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 			conn.releaseInFlight(poolName)
 		}
 
-		// Log request and response
+		// Log request and response. attemptReq carries the URL actually
+		// contacted, so it is what the log should report.
 		if c.logger != nil {
-			if c.logger.RequestBodyEnabled() && req.Body != nil && req.Body != http.NoBody {
+			logReq := attemptReq
+			if c.logger.RequestBodyEnabled() && req.Body != nil && req.Body != http.NoBody && req.GetBody != nil {
+				// Refill a copy rather than attemptReq itself: the transport may
+				// still be reading attemptReq on the goroutine that writes the
+				// request, and this runs after a cancelled RoundTrip has
+				// returned.
+				logReq = attemptReq.Clone(req.Context())
 				//nolint:errcheck // ignored as this is only for logging
-				req.Body, _ = req.GetBody()
+				logReq.Body, _ = req.GetBody()
 			}
-			c.logRoundTrip(req, res, err, start, dur)
+			c.logRoundTrip(logReq, res, err, start.UTC(), dur)
 		}
 
 		if err != nil {
@@ -1411,9 +1478,12 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 				}
 				// Mark draining so OnSuccess from concurrent requests won't resurrect
 				// this connection. Requires defaultDrainingQuiescingChecks consecutive
-				// successful health checks before resurrection.
+				// successful health checks before resurrection. This is a
+				// connection-health signal, independent of whether this request retries.
 				conn.drainingQuiescingRemaining.Store(defaultDrainingQuiescingChecks)
-				shouldRetry = true
+				if !c.disableRetry {
+					shouldRetry = true
+				}
 			}
 
 			// Report the connection as unsuccessful. This is ordered after the
@@ -1448,8 +1518,12 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 			}
 			c.requestCatRefresh()
 
-			// Retry on EOF errors (connection closed by peer)
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			// Retry on EOF errors (connection closed by peer). DisableRetry
+			// must win here the same way it does for net.Error and retryable
+			// HTTP statuses: a POST that already landed can surface as EOF
+			// when the connection drops while the response is in flight, and
+			// retrying it would duplicate the write.
+			if !c.disableRetry && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
 				shouldRetry = true
 			}
 
@@ -1561,11 +1635,130 @@ func (c *Client) Stream(req *http.Request) (*http.Response, error) {
 
 	// Seed URL fallback: absolute last resort when the entire retry loop
 	// failed to obtain a connection from any router policy or pool.
+	//
+	// req still carries the caller path, which performSeedFallback depends on
+	// because it prepends through setReqURL as well. The loop does rewrite req in
+	// place on its first attempt, but the cascade only reaches here when an
+	// attempt could not obtain a connection, which happens before setReqURL runs;
+	// a retry restores the caller path before routing for the same reason.
 	if err != nil && errors.Is(err, ErrNoConnections) && !c.seedFallbackDisabled && c.seedFallbackPool != nil {
 		res, err = c.performSeedFallback(req.Context(), req)
 	}
 
-	// TODO: Consider wrapping the error with request context.
+	// Wrap the error with the request method and a credential-redacted URL so
+	// callers debugging a failure don't have to correlate it back to the
+	// request by hand. Skipped when err is nil (the common case) since that
+	// would otherwise turn a successful response into a non-nil error.
+	if err != nil {
+		err = fmt.Errorf(streamErrorFormat, req.Method, redactedRequestURL(req), err)
+	}
+	return res, err
+}
+
+const (
+	// streamErrorPrefixFormat is the fmt template for the request-context
+	// prefix stream() prepends to a wrapped error: `"METHOD" "url": `. Defined
+	// once so production and the tests that assert the prefix stay in sync.
+	streamErrorPrefixFormat = "%q %q: "
+	// streamErrorFormat wraps a stream() error with that prefix, keeping the
+	// original cause reachable through errors.Is/errors.As via %w.
+	streamErrorFormat = streamErrorPrefixFormat + "%w"
+)
+
+// redactedRequestURL renders req.URL for inclusion in error messages, with
+// userinfo and the query string stripped.
+//
+// setReqURL only ever copies Scheme/Host/Path from the connection URL onto
+// req.URL, never User, so basic-auth credentials configured on a connection
+// (e.g. https://user:pass@host:9200) do not normally reach req.URL. Userinfo
+// is still stripped here as a defense in depth, since req.URL is caller
+// input: it is whatever *http.Request was passed to Stream/Request, which a
+// caller building requests directly against Transport (bypassing
+// opensearchapi) could construct with embedded credentials.
+//
+// The query string is dropped unconditionally because it routinely carries
+// secrets that never touch userinfo -- SigV4 presigned requests place the
+// signature and credential scope in query parameters (e.g. X-Amz-Signature,
+// X-Amz-Credential), and some deployments accept API keys as a query
+// parameter. Method, scheme, host, and path are enough to identify which
+// request failed without risking a leak into logs or error-tracking systems.
+//
+// Clearing the query also clears ForceQuery, so the emptied query renders
+// without a trailing "?"; the fragment is dropped too, since it never reaches
+// the server and only adds noise to the identifier.
+func redactedRequestURL(req *http.Request) string {
+	if req == nil || req.URL == nil {
+		return "<no url>"
+	}
+	u := *req.URL
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+// roundTripAttempt performs one attempt's RoundTrip, carrying a drain conn has
+// pending and asking for a fresh one when this client's own timeout fires. Both
+// halves of [Connection.drainingConn] live here so the pickup cannot drift away
+// from the round trip it belongs to: the pickup consumes the mark, so a caller
+// that failed to prepare its request must not reach this function at all, and
+// every caller that does reach it is about to go to the wire.
+//
+// attemptReq is the request to send and attemptCtx its context, already carrying
+// any per-attempt timeout. callerCtx is the caller's own context, consulted only
+// to tell a caller cancellation apart from a timeout this client generated.
+//
+// Nothing is closed here. Draining is net/http's job, asked for with
+// Request.Close.
+func (c *Client) roundTripAttempt(
+	attemptReq *http.Request,
+	attemptCtx, callerCtx context.Context,
+	conn *Connection,
+) (*http.Response, error) {
+	// A previous timeout on this node asked for its pooled connection to be
+	// drained. Request.Close is how that is spelled: net/http's HTTP/2 transport
+	// sets doNotReuse on the connection this request is assigned, which stops it
+	// being offered to new requests, lets the streams already on it finish, and
+	// closes it when the last one does.
+	if caught := conn.drainingConn.Swap(0); caught > 0 {
+		if dl := loadDebugLogger(); dl != nil {
+			dl.Logf("Draining pooled connection for %q (%d timed out)\n", conn.URLString, caught)
+		}
+		attemptReq.Close = true
+	}
+
+	// Rebuild the request only when a timeout actually derived a new context, so
+	// the default path allocates nothing. WithContext shallow-copies, so it
+	// carries the Close set above.
+	if attemptCtx != callerCtx {
+		attemptReq = attemptReq.WithContext(attemptCtx)
+	}
+
+	res, err := c.transport.RoundTrip(attemptReq)
+
+	// Ask for a drain only for a timeout we generated. context.DeadlineExceeded
+	// reports Timeout() == true, so a caller's own expiring deadline arrives
+	// here looking like a timeout; it implicates the caller rather than the
+	// connection, and it propagates into the attempt context, so a non-nil
+	// callerCtx Err means the cancellation came from above and the connection is
+	// left alone. If the caller's deadline expires between our timeout firing
+	// and this check the connection is spared, which is the safe direction.
+	//
+	// netErr is declared inside the branch rather than beside it: errors.As takes
+	// it as an any, so the variable escapes, and a function-scope declaration
+	// would heap it on every round trip including the ones that succeed.
+	if err != nil && callerCtx.Err() == nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			caught := conn.drainingConn.Add(1)
+			if dl := loadDebugLogger(); dl != nil {
+				dl.Logf("Timed out on %q (%d so far); asking the next request to drain this node's connection\n",
+					conn.URLString, caught)
+			}
+		}
+	}
 	return res, err
 }
 
@@ -1591,34 +1784,38 @@ func (c *Client) performSeedFallback(ctx context.Context, req *http.Request) (*h
 		dl.Logf("Seed fallback: attempting request via %s\n", conn.URL)
 	}
 
-	c.setReqURL(conn.URL, req)
-	c.setReqAuth(conn.URL, req)
+	// Its own request, for the same reason as in stream: the rewrites below must
+	// not touch a request the transport may still be reading, and the caller's
+	// value must come back unmodified. ctx is req.Context() at the only call
+	// site, so the clone carries the same deadline and cancellation.
+	attemptReq := req.Clone(ctx)
+
+	c.setReqURL(conn.URL, attemptReq)
+	c.setReqAuth(conn.URL, attemptReq)
 
 	// Reset body for the fallback attempt.
-	if req.Body != nil && req.Body != http.NoBody && req.GetBody != nil {
-		body, err := req.GetBody()
+	if attemptReq.Body != nil && attemptReq.Body != http.NoBody && attemptReq.GetBody != nil {
+		body, err := attemptReq.GetBody()
 		if err != nil {
 			return nil, fmt.Errorf("cannot get request body for seed fallback: %w", err)
 		}
-		req.Body = body
+		attemptReq.Body = body
 	}
 
-	if err := c.signRequest(req); err != nil {
+	if err := c.signRequest(attemptReq); err != nil {
 		return nil, fmt.Errorf("failed to sign seed fallback request: %w", err)
 	}
 
-	start := time.Now().UTC()
+	start := time.Now()
 
 	// Apply per-attempt timeout if configured.
-	attemptReq := req
 	var attemptCancel context.CancelFunc
+	attemptCtx := ctx
 	if c.requestTimeout > 0 {
-		var attemptCtx context.Context
-		attemptCtx, attemptCancel = context.WithTimeout(req.Context(), c.requestTimeout)
-		attemptReq = req.WithContext(attemptCtx) //nolint:contextcheck // child of req.Context()
+		attemptCtx, attemptCancel = context.WithTimeout(attemptCtx, c.requestTimeout)
 	}
 
-	res, err := c.transport.RoundTrip(attemptReq)
+	res, err := c.roundTripAttempt(attemptReq, attemptCtx, ctx, conn)
 
 	if attemptCancel != nil {
 		if err != nil || res == nil {
@@ -1630,7 +1827,9 @@ func (c *Client) performSeedFallback(ctx context.Context, req *http.Request) (*h
 	dur := time.Since(start)
 
 	if c.logger != nil {
-		c.logRoundTrip(req, res, err, start, dur)
+		// attemptReq, not req: it carries the seed URL actually contacted, which
+		// is what the log should report. Matches the loop in stream.
+		c.logRoundTrip(attemptReq, res, err, start.UTC(), dur)
 	}
 
 	if err != nil {
@@ -1736,6 +1935,24 @@ func (c *Client) URLs() []*url.URL {
 	return c.mu.connectionPool.URLs()
 }
 
+// restoreReqPath puts the caller-supplied path back on a retry's copy, which
+// carries the previous attempt's node prefix. See the capture in stream() and
+// the contract in [Client.setReqURL].
+func restoreReqPath(req *http.Request, path, rawPath string) {
+	req.URL.Path = path
+	req.URL.RawPath = rawPath
+}
+
+// setReqURL rewrites req.URL to target connection u, prepending u's base path
+// onto the current Path/RawPath. It does not remember the original, so it must
+// be given a request that still carries the caller-supplied path. stream()
+// guarantees that by restoring the captured path onto each retry's copy: without
+// a pristine path, a prefixed address (https://host/prefix) would become
+// /prefix/prefix/_search on the next attempt, and a prefix-less discovered node
+// would keep the leftover prefix (setReqURL returns early without assigning Path
+// when the connection has no base path). Route() matches on Path, and leftover
+// /prefix/_search is not a miss: the mux treats it as /{index}/_search with
+// index "prefix", so the retry would be classified against the wrong index.
 func (c *Client) setReqURL(u *url.URL, req *http.Request) {
 	req.URL.Scheme = u.Scheme
 	req.URL.Host = u.Host
@@ -1776,6 +1993,33 @@ func (c *Client) setReqAuth(u *url.URL, req *http.Request) {
 			return
 		}
 	}
+}
+
+// prepareInternalRequest applies the same decoration the stream() path
+// uses -- URL rewrite, User-Agent, Config.Header, basic auth, and the
+// configured Signer -- to a request that will be dispatched via raw
+// RoundTrip rather than stream(). Background health-check, discovery,
+// and node-stats pollers must go through this so SigV4 (and Config.Header)
+// apply to them the same way they apply to user traffic.
+//
+// setReqGlobalHeader runs before setReqAuth, matching stream(). Both are
+// add-if-absent, so a Config.Header Authorization wins over Transport
+// username/password or URL userinfo.
+//
+// applyModifier, if non-nil, runs after header injection and before
+// signing so any headers it adds are included in the signature.
+func (c *Client) prepareInternalRequest(u *url.URL, req *http.Request, applyModifier func(*http.Request)) error {
+	c.setReqURL(u, req)
+	c.setReqUserAgent(req)
+	c.setReqGlobalHeader(req)
+	c.setReqAuth(u, req)
+	if applyModifier != nil {
+		applyModifier(req)
+	}
+	if err := c.signRequest(req); err != nil {
+		return fmt.Errorf("failed to sign request: %w", err)
+	}
+	return nil
 }
 
 func (c *Client) signRequest(req *http.Request) error {
@@ -1938,12 +2182,8 @@ func (c *Client) baselineHealthCheck(ctx context.Context, u *url.URL, applyModif
 		return nil, fmt.Errorf("%w: %w", errHealthCheckFailed, err)
 	}
 
-	c.setReqURL(u, req)
-	c.setReqAuth(u, req)
-	c.setReqUserAgent(req)
-
-	if applyModifier != nil {
-		applyModifier(req)
+	if err = c.prepareInternalRequest(u, req, applyModifier); err != nil {
+		return nil, fmt.Errorf("%w: %w", errHealthCheckFailed, err)
 	}
 
 	res, err := c.transport.RoundTrip(req)
@@ -2017,12 +2257,8 @@ func (c *Client) hardwareInfoHealthCheck(
 		return c.baselineHealthCheck(ctx, u, applyModifier)
 	}
 
-	c.setReqURL(u, req)
-	c.setReqAuth(u, req)
-	c.setReqUserAgent(req)
-
-	if applyModifier != nil {
-		applyModifier(req)
+	if err = c.prepareInternalRequest(u, req, applyModifier); err != nil {
+		return nil, fmt.Errorf("%w: %w", errHealthCheckFailed, err)
 	}
 
 	res, err := c.transport.RoundTrip(req)
@@ -2147,12 +2383,8 @@ func (c *Client) fetchClusterHealth(ctx context.Context, u *url.URL, applyModifi
 
 	req.URL.RawQuery = "local=true"
 
-	c.setReqURL(u, req)
-	c.setReqAuth(u, req)
-	c.setReqUserAgent(req)
-
-	if applyModifier != nil {
-		applyModifier(req)
+	if err = c.prepareInternalRequest(u, req, applyModifier); err != nil {
+		return nil, 0, err
 	}
 
 	res, err := c.transport.RoundTrip(req)

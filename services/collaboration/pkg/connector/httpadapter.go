@@ -9,10 +9,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/connector/utf7"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/locks"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
 	"github.com/rs/zerolog"
 	"go-micro.dev/v4/selector"
 	microstore "go-micro.dev/v4/store"
@@ -156,6 +156,29 @@ func (h *HttpAdapter) CheckFileInfo(w http.ResponseWriter, r *http.Request) {
 	response, err := fileCon.CheckFileInfo(r.Context())
 
 	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	h.writeConnectorResponse(w, r, response)
+}
+
+// upper bound for the linkaccess body, a persistent link has at most 1 KiB
+const maxLinkAccessBodySize = 1 << 20
+
+// LinkAccess adapts the "linkaccess" operation of Collabora's remote links.
+func (h *HttpAdapter) LinkAccess(w http.ResponseWriter, r *http.Request) {
+	var req LinkAccessRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLinkAccessBodySize)).Decode(&req); err != nil {
+		zerolog.Ctx(r.Context()).Error().Err(err).Msg("LinkAccess: malformed request body")
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
+	fileCon := h.con.GetFileConnector()
+	response, err := fileCon.LinkAccess(r.Context(), req.PersistentLinks)
+	if err != nil {
+		zerolog.Ctx(r.Context()).Error().Err(err).Msg("LinkAccess failed")
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}

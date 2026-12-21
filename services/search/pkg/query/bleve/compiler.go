@@ -2,12 +2,13 @@ package bleve
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/geo"
 	bleveQuery "github.com/blevesearch/bleve/v2/search/query"
+
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
@@ -16,7 +17,9 @@ import (
 
 // The following quoted string enumerates the characters which may be escaped: "+-=&|><!(){}[]^\"~*?:\\/ "
 // based on bleve docs https://blevesearch.com/docs/Query-String-Query/
-// Wildcards * and ? are excluded
+// Wildcards * and ? are excluded. So is /, it is a plain character in a term
+// and escaping it would not keep a value wrapped in slashes from being read as
+// a regular expression, see fieldQuery.
 var bleveEscaper = strings.NewReplacer(
 	`+`, `\+`,
 	`-`, `\-`,
@@ -37,9 +40,42 @@ var bleveEscaper = strings.NewReplacer(
 	`~`, `\~`,
 	`:`, `\:`,
 	`\`, `\\`,
-	`/`, `\/`,
 	` `, `\ `,
 )
+
+// phraseEscaper escapes a value for a quoted bleve phrase, where only the
+// quote and the backslash are special
+var phraseEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`"`, `\"`,
+)
+
+// fieldQuery matches value on field through the query string field:value, so
+// a value with * or ? is a wildcard and a number also matches a numeric field.
+// A query string can't carry an empty value, and it reads a value wrapped in
+// slashes as a regular expression whether escaped or not; those two get the
+// match or wildcard query the string stands for built directly. A bare * asks
+// whether the field has a value: a wildcard scores a match by how rare its
+// value is, a boost of zero keeps that out of the ranking.
+func fieldQuery(field, value string) bleveQuery.Query {
+	if value == "*" {
+		q := bleveQuery.NewWildcardQuery(value)
+		q.SetField(field)
+		q.SetBoost(0)
+		return q
+	}
+
+	if value != "" && !(strings.HasPrefix(value, "/") && strings.HasSuffix(value, "/")) {
+		return bleveQuery.NewQueryStringQuery(field + ":" + bleveEscaper.Replace(value))
+	}
+
+	var q bleveQuery.FieldableQuery = bleveQuery.NewMatchQuery(value)
+	if strings.ContainsAny(value, "*?") {
+		q = bleveQuery.NewWildcardQuery(value)
+	}
+	q.SetField(field)
+	return q
+}
 
 // Compiler represents a KQL query search string to the bleve query formatter.
 type Compiler struct{}
@@ -72,16 +108,8 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 	for i := offset; i < len(nodes); i++ {
 		switch n := nodes[i].(type) {
 		case *ast.StringNode:
-			// hidden takes bool words only; anything else matches nothing
-			if n.Key == "Hidden" {
-				var q bleveQuery.Query
-				if b, err := strconv.ParseBool(n.Value); err == nil {
-					bq := bleveQuery.NewBoolFieldQuery(b)
-					bq.SetField(n.Key)
-					q = bq
-				} else {
-					q = bleveQuery.NewMatchNoneQuery()
-				}
+			// a field that is not text takes values of its own type only
+			if q := typedFieldQuery(n); q != nil {
 				if prev == nil {
 					prev = q
 				} else {
@@ -90,38 +118,17 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				break
 			}
 
-			// keys are resolved and media-type expanded by normalize. MimeType
-			// skips the escaper so the category wildcards (image/*) keep their `*`;
-			// bleve treats `/` and `+` as literals mid-term, so a literal MIME like
-			// image/svg+xml still matches exactly.
+			// keys are resolved and media-type expanded by normalize
 			val := n.Value
-			if searchQuery.FieldIsPath(n.Key) {
-				val = strings.TrimSuffix(val, "/")
-			}
 			k := n.Key
-			v := val
-			if k != "ID" && k != "Size" && k != "MimeType" {
-				v = bleveEscaper.Replace(val)
-			}
 			if n.CaseInsensitive {
 				k += mapping.LowercaseSuffix
-				v = strings.ToLower(v)
 				val = strings.ToLower(val)
 			}
 
 			isWildcard := strings.ContainsAny(val, "*?")
 
-			// a word-broken field matches the value as a phrase of its words on the
-			// _words sibling (a quoted query string term is a match phrase query
-			// run through the field's analyzer); wildcards stay on _lowercase.
-			// A fulltext field is its own words field, the phrase runs on it.
-			if searchQuery.FieldIsWordBroken(n.Key) && !isWildcard && !n.Exact {
-				k, v = n.Key+mapping.WordsSuffix, `"`+strings.ReplaceAll(val, `"`, `\"`)+`"`
-			} else if searchQuery.FieldIsFulltext(n.Key) && !isWildcard && !n.Exact {
-				v = `"` + strings.ReplaceAll(val, `"`, `\"`) + `"`
-			}
-
-			var q bleveQuery.Query = bleveQuery.NewQueryStringQuery(k + ":" + v)
+			var q bleveQuery.Query
 			switch {
 			case searchQuery.FieldIsPath(n.Key) && !isWildcard:
 				// the folder term matches the folder itself and its descendants
@@ -136,16 +143,23 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				tq := bleveQuery.NewTermQuery(val)
 				tq.SetField(k)
 				q = tq
+			case searchQuery.FieldIsWordBroken(n.Key) && !isWildcard:
+				// a word-broken field matches the value as a phrase of its words on the
+				// _words sibling (a quoted query string term is a match phrase query
+				// run through the field's analyzer); wildcards stay on _lowercase.
+				q = bleveQuery.NewQueryStringQuery(n.Key + mapping.WordsSuffix + `:"` + phraseEscaper.Replace(val) + `"`)
+			case searchQuery.FieldIsFulltext(n.Key) && !isWildcard:
+				// a fulltext field is its own words field, the phrase runs on it
+				q = bleveQuery.NewQueryStringQuery(k + `:"` + phraseEscaper.Replace(val) + `"`)
 			case isWildcard && searchQuery.FieldIsWordBroken(n.Key) && !strings.HasSuffix(val, "*"):
 				// a wildcard on a word-broken field forgives a missing extension:
 				// *report also matches Report.txt
 				bq := bleve.NewBooleanQuery()
-				bq.AddShould(
-					bleveQuery.NewQueryStringQuery(k+":"+v),
-					bleveQuery.NewQueryStringQuery(k+":"+v+".*"),
-				)
+				bq.AddShould(fieldQuery(k, val), fieldQuery(k, val+".*"))
 				bq.SetMinShould(1)
 				q = bq
+			default:
+				q = fieldQuery(k, val)
 			}
 			if prev == nil {
 				prev = q
@@ -189,11 +203,11 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 			}
 		case *ast.NumberNode:
 			var q bleveQuery.Query
-			if field := n.Key; slices.Contains([]string{"Size", "Type"}, field) {
+			if field := n.Key; searchQuery.FieldIsNumeric(field) {
 				q = numberRange(field, n.Operator, n.Value)
 			} else {
-				// same answer as the OpenSearch backend: unknown numeric keys
-				// match nothing instead of querying an arbitrary field
+				// same answer as the OpenSearch backend: a range on a non-numeric key
+				// matches nothing instead of querying an arbitrary field
 				q = bleveQuery.NewMatchNoneQuery()
 			}
 			if q == nil {
@@ -222,6 +236,47 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 			if prev == nil {
 				prev = q
 				isGroup = true
+			} else {
+				next = q
+			}
+		case *ast.GeoDistanceNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			q := bleveQuery.NewGeoDistanceQuery(n.Lon, n.Lat, strconv.FormatFloat(n.Radius, 'f', -1, 64)+"m")
+			q.SetField(field)
+			if prev == nil {
+				prev = q
+			} else {
+				next = q
+			}
+		case *ast.GeoBoundingBoxNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			// bleve takes the top-left and bottom-right corners.
+			q := bleveQuery.NewGeoBoundingBoxQuery(n.MinLon, n.MaxLat, n.MaxLon, n.MinLat)
+			q.SetField(field)
+			if prev == nil {
+				prev = q
+			} else {
+				next = q
+			}
+		case *ast.GeoPolygonNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			points := make([]geo.Point, 0, len(n.Points))
+			for _, p := range n.Points {
+				points = append(points, geo.Point{Lon: p.Lon, Lat: p.Lat})
+			}
+			q := bleveQuery.NewGeoBoundingPolygonQuery(points)
+			q.SetField(field)
+			if prev == nil {
+				prev = q
 			} else {
 				next = q
 			}
@@ -264,6 +319,10 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 }
 
 func nextNode(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
+	if offset >= len(nodes) {
+		return nil, 0, fmt.Errorf("operator without an operand")
+	}
+
 	if n, ok := nodes[offset].(*ast.GroupNode); ok {
 		// keys are resolved and group keys propagated by normalize
 		gq, _, err := walk(0, n.Nodes)
@@ -325,6 +384,37 @@ func mapBinary(operator *ast.OperatorNode, ln, rn bleveQuery.Query, leftIsGroup 
 		ln,
 		rn,
 	})
+}
+
+// typedFieldQuery answers a text restriction on a field that is not text; nil
+// for every other field. Hidden takes bool words and a numeric field takes a
+// number, which : and = both match as a whole. A date arrives as a date node,
+// so text on a date field is none. Anything else matches nothing, the same
+// answer the OpenSearch backend gives: size:>100 is the value ">100" on a
+// numeric field and not the range size>100.
+func typedFieldQuery(n *ast.StringNode) bleveQuery.Query {
+	switch {
+	case n.Key == "Hidden":
+		b, err := strconv.ParseBool(n.Value)
+		if err != nil {
+			return bleveQuery.NewMatchNoneQuery()
+		}
+		q := bleveQuery.NewBoolFieldQuery(b)
+		q.SetField(n.Key)
+		return q
+	case searchQuery.FieldIsNumeric(n.Key):
+		v, ok := searchQuery.ParseNumber(n.Value)
+		if !ok {
+			return bleveQuery.NewMatchNoneQuery()
+		}
+		inclusive := true
+		q := bleveQuery.NewNumericRangeInclusiveQuery(&v, &v, &inclusive, &inclusive)
+		q.SetField(n.Key)
+		return q
+	case searchQuery.FieldIsDatetime(n.Key):
+		return bleveQuery.NewMatchNoneQuery()
+	}
+	return nil
 }
 
 func numberRange(field string, operator *ast.OperatorNode, value float64) bleveQuery.Query {

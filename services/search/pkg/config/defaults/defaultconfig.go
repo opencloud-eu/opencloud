@@ -10,6 +10,9 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/config"
 )
 
+// the task timeout of tika server 3, tika 4 allows up to an hour per file
+const defaultTikaTimeout = 5 * time.Minute
+
 // FullDefaultConfig returns a fully initialized default configuration
 func FullDefaultConfig() *config.Config {
 	cfg := DefaultConfig()
@@ -51,6 +54,7 @@ func DefaultConfig() *config.Config {
 			Tika: config.ExtractorTika{
 				TikaURL:        "http://127.0.0.1:9998",
 				CleanStopWords: false,
+				Timeout:        defaultTikaTimeout,
 			},
 		},
 		Events: config.Events{
@@ -62,8 +66,11 @@ func DefaultConfig() *config.Config {
 			EnableTLS:        false,
 			MaxAckPending:    1000,
 			AckWait:          1 * time.Minute,
+			IndexRetryDelay:  2 * time.Minute,
+			IndexMaxRuns:     5,
 		},
 		ContentExtractionSizeLimit: 20 * 1024 * 1024, // Limit content extraction to <20MB files by default
+		ContentExtractionTextLimit: 16 * 1024 * 1024, // as much text as one index batch holds
 		BatchSize:                  50,
 		ReindexMaxConcurrency:      3,
 		QueryTemplate:              "(" + config.QueryPlaceholder + `) AND (NOT path:"./.space" AND NOT id:` + config.PersonalSpaceRootPlaceholder + `)`,
@@ -89,6 +96,9 @@ func EnsureDefaults(cfg *config.Config) {
 	}
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
+	}
+	if cfg.GRPCClientOptions == nil && cfg.Commons != nil {
+		cfg.GRPCClientOptions = structs.CopyOrZeroValue(cfg.Commons.GRPCClientOptions)
 	}
 	if cfg.GRPC.TLS == nil && cfg.Commons != nil {
 		cfg.GRPC.TLS = structs.CopyOrZeroValue(cfg.Commons.GRPCServiceTLS)

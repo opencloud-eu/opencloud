@@ -7,7 +7,7 @@ Feature: sharing
   Background:
     Given user "Alice" has been created with default attributes
 
-  @smokeTest
+
   Scenario Outline: creating a share of a file with a user, the default permissions are read(1)+update(2)
     Given using OCS API version "<ocs-api-version>"
     And user "Brian" has been created with default attributes
@@ -34,7 +34,7 @@ Feature: sharing
       | 1               | 100             |
       | 2               | 200             |
 
-  @smokeTest @issue-2133
+  @issue-2133
   Scenario Outline: creating a share of a file containing commas in the filename, with a user, the default permissions are read(1)+update(2)+can-share(16)
     Given using OCS API version "<ocs-api-version>"
     And user "Brian" has been created with default attributes
@@ -202,7 +202,7 @@ Feature: sharing
       | 1               | 100             |
       | 2               | 200             |
 
-  @smokeTest
+
   Scenario: share of folder to a group
     Given these users have been created with default attributes:
       | username |
@@ -232,7 +232,7 @@ Feature: sharing
     Then user "Alice" should see the following elements
       | /Shares/PARENT |
 
-  @smokeTest
+
   Scenario: user included in multiple groups, shares a folder with a group
     Given these users have been created with default attributes:
       | username |
@@ -481,8 +481,6 @@ Feature: sharing
       | sharee          | grp1          |
       | shareType       | group         |
       | permissionsRole | File Editor   |
-    And user "Brian" has a share "textfile0.txt" synced
-    And user "Carol" has a share "textfile0.txt" synced
     When user "Alice" sends HTTP method "GET" to OCS API endpoint "/apps/files_sharing/api/v1/shares"
     Then the OCS status code should be "<ocs-status-code>"
     And the HTTP status code should be "200"
@@ -523,15 +521,12 @@ Feature: sharing
       | sharee          | grp1     |
       | shareType       | group    |
       | permissionsRole | Viewer   |
-    And user "Brian" has a share "common" synced
-    And user "Carol" has a share "common" synced
     And user "Alice" has sent the following resource share invitation:
       | resource        | textfile0.txt |
       | space           | Personal      |
       | sharee          | Carol         |
       | shareType       | user          |
       | permissionsRole | File Editor   |
-    And user "Carol" has a share "textfile0.txt" synced
     And user "Alice" has moved file "/textfile0.txt" to "/common/textfile0.txt"
     And user "Alice" has moved file "/common/textfile0.txt" to "/common/sub/textfile0.txt"
     When user "Carol" uploads file "filesForUpload/file_to_overwrite.txt" to "/Shares/textfile0.txt" using the WebDAV API
@@ -548,7 +543,7 @@ Feature: sharing
       | old              |
       | new              |
 
-  @smokeTest
+
   Scenario Outline: creating a share of a renamed file
     Given using OCS API version "<ocs-api-version>"
     And user "Brian" has been created with default attributes

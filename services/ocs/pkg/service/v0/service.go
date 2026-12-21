@@ -23,7 +23,7 @@ type Service interface {
 }
 
 // NewService returns a service implementation for Service.
-func NewService(opts ...Option) Service {
+func NewService(opts ...Option) (Service, error) {
 	options := newOptions(opts...)
 
 	m := chi.NewMux()
@@ -36,13 +36,18 @@ func NewService(opts ...Option) Service {
 		store:  options.Store,
 	}
 
+	accountUUID, err := opkgm.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	m.Route(options.Config.HTTP.Root, func(r chi.Router) {
 		r.NotFound(svc.NotFound)
 		r.Use(middleware.StripSlashes)
-		r.Use(opkgm.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret)),
-		)
+		r.Use(accountUUID)
 		r.Use(ocsm.OCSFormatCtx) // updates request Accept header according to format=(json|xml) query parameter
 		r.Route("/v{version:(1|2)}.php", func(r chi.Router) {
 			r.Use(response.VersionCtx) // stores version in context
@@ -55,7 +60,7 @@ func NewService(opts ...Option) Service {
 		return nil
 	})
 
-	return svc
+	return svc, nil
 }
 
 // Ocs defines implements the business logic for Service.

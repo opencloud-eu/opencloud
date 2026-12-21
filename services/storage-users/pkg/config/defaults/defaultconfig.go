@@ -157,10 +157,15 @@ func DefaultConfig() *config.Config {
 				InotifyStatsFrequency:      5 * time.Minute,
 			},
 		},
+		Audit: config.Audit{
+			Mode: "best_effort",
+		},
 		Events: config.Events{
-			Addr:      "127.0.0.1:9233",
-			ClusterID: "opencloud-cluster",
-			EnableTLS: false,
+			Addr:               "127.0.0.1:9233",
+			ClusterID:          "opencloud-cluster",
+			EnableTLS:          false,
+			CommitMaxRetries:   3,
+			CommitRetryBackoff: 5 * time.Second,
 		},
 		FilemetadataCache: config.FilemetadataCache{
 			Store:    "memory",
@@ -172,6 +177,15 @@ func DefaultConfig() *config.Config {
 			Store:    "nats-js-kv",
 			Nodes:    []string{"127.0.0.1:9233"},
 			Database: "ids-storage-users",
+		},
+		RevisionsCleanup: config.RevisionsCleanup{
+			Strategy:              "disabled",
+			Async:                 true,
+			AsyncQueueFull:        "drop",
+			AsyncQueueFullTimeout: 5 * time.Second,
+			Metrics: config.RevisionsCleanupMetrics{
+				Job: "opencloud-revisions-cleanup",
+			},
 		},
 		Tasks: config.Tasks{
 			PurgeTrashBin: config.PurgeTrashBin{

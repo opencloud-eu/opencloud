@@ -12,6 +12,10 @@ import (
 // SetByPath set sub-map value by key path.
 // Supports dot syntax to set deep values.
 //
+// A nil value is stored as a nil value, it does NOT delete the key. When the
+// destination type cannot hold nil (eg. a `map[string]string` value) an error is
+// returned and the old value is kept. Use DeleteByPath to delete a value.
+//
 // For example:
 //
 //	SetByPath("name.first", "Mat")
@@ -21,6 +25,8 @@ func SetByPath(mp *map[string]any, path string, val any) error {
 
 // SetByKeys set sub-map value by path keys.
 // Supports dot syntax to set deep values.
+//
+// See SetByPath for the nil value rules.
 //
 // For example:
 //
@@ -38,18 +44,27 @@ func SetByKeys(mp *map[string]any, keys []string, val any) (err error) {
 	}
 
 	topK := keys[0]
-	if kln == 1 {
+	// the top key may contain a slice index. eg: "list[1]"
+	hasArrKey := hasArrIndex(topK)
+	if kln == 1 && !hasArrKey {
 		mpv[topK] = val
 		return nil
 	}
 
-	if _, ok := mpv[topK]; !ok {
-		mpv[topK] = MakeByKeys(keys[1:], val)
-		return nil
+	if !hasArrKey {
+		if _, ok := mpv[topK]; !ok {
+			mpv[topK] = MakeByKeys(keys[1:], val)
+			return nil
+		}
 	}
 
+	nv := reflect.ValueOf(val)
+	if !nv.IsValid() {
+		// Keep an explicit nil value; an invalid map value deletes the key.
+		nv = reflect.ValueOf(&val).Elem()
+	}
 	rv := reflect.ValueOf(mp).Elem()
-	return setMapByKeys(rv, keys, reflect.ValueOf(val))
+	return setMapByKeys(rv, keys, nv)
 }
 
 func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error) {
@@ -76,6 +91,12 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 		if pos := strings.IndexRune(key, '['); pos > 0 {
 			var realKey string
 			if realKey, idx, ok = parseArrKeyIndex(key); ok {
+				// the slice index must not be negative
+				if idx < 0 {
+					err = fmt.Errorf("invalid slice index %d in key %q, must not be negative", idx, key)
+					break
+				}
+
 				// update value
 				key = realKey
 				if !isMap {
@@ -91,20 +112,29 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 				rftK := reflect.ValueOf(key)
 				tmpV := rv.MapIndex(rftK)
 				if !tmpV.IsValid() {
+					var sliVal reflect.Value
 					if isLast {
-						sliVal := reflect.MakeSlice(reflect.SliceOf(nv.Type()), idx+1, idx+1)
+						sliTyp := reflect.SliceOf(nv.Type())
+						if rv.Type().Elem().Kind() == reflect.Slice {
+							sliTyp = rv.Type().Elem()
+						}
+						if nv, err = setElemValue(nv, sliTyp.Elem()); err != nil {
+							break
+						}
+						sliVal = reflect.MakeSlice(sliTyp, idx+1, idx+1)
 						sliVal.Index(idx).Set(nv)
-						rv.SetMapIndex(rftK, sliVal)
 					} else {
 						// deep make map by keys
 						newVal := MakeByKeys(keys[i+1:], nv.Interface())
 						mpVal := reflect.ValueOf(newVal)
 
-						sliVal := reflect.MakeSlice(reflect.SliceOf(mpVal.Type()), idx+1, idx+1)
+						sliVal = reflect.MakeSlice(reflect.SliceOf(mpVal.Type()), idx+1, idx+1)
 						sliVal.Index(idx).Set(mpVal)
-
-						rv.SetMapIndex(rftK, sliVal)
 					}
+					if sliVal, err = setTypedValue(sliVal, rv.Type().Elem(), "map value"); err != nil {
+						break
+					}
+					rv.SetMapIndex(rftK, sliVal)
 					break
 				}
 
@@ -137,24 +167,17 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 				}
 
 				if !isLast {
-					if elemTyp.Kind() == reflect.Map {
-						err := setMapByKeys(tmpV.Index(idx), keys[i+1:], nv)
-						if err != nil {
-							return err
-						}
-
-						// tmpV.Index(idx).Set(elemV)
-						rv.SetMapIndex(rftK, tmpV)
-					} else {
-						err = fmt.Errorf(
-							"key %s[%d] elem must be map for set sub-value by remain path: %s",
-							key,
-							idx,
-							strings.Join(keys[i:], "."),
-						)
+					if err = setSliceElemByKeys(tmpV, idx, keys[i+1:], nv); err != nil {
+						err = fmt.Errorf("key %s[%d]: %w", key, idx, err)
+						break
 					}
+					rv.SetMapIndex(rftK, tmpV)
 				} else {
 					// last - set value
+					if nv, err = setElemValue(nv, tmpV.Type().Elem()); err != nil {
+						break
+					}
+
 					tmpV.Index(idx).Set(nv)
 					rv.SetMapIndex(rftK, tmpV)
 				}
@@ -165,17 +188,24 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 		// set value on last key
 		if isLast {
 			if isMap {
+				if nv, err = setTypedValue(nv, rv.Type().Elem(), "map value"); err != nil {
+					break
+				}
 				rv.SetMapIndex(reflect.ValueOf(key), nv)
 				break
 			}
 
 			if isSlice {
 				// key is slice index
-				if strutil.IsInt(key) {
-					idx, _ = strconv.Atoi(key)
+				if v, e2 := parseIndexKey(key); e2 == nil {
+					idx = v
 				}
 
 				if idx > -1 {
+					if nv, err = setElemValue(nv, rv.Type().Elem()); err != nil {
+						break
+					}
+
 					wantLen := idx + 1
 					sliLen := rv.Len()
 
@@ -232,7 +262,17 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 					// next key is index number.
 					nxtKey := keys[i+1]
 					if strutil.IsInt(nxtKey) {
-						idx, _ = strconv.Atoi(nxtKey)
+						if idx, err = parseIndexKey(nxtKey); err != nil {
+							break
+						}
+
+						// the elem value will be set directly on the last key
+						if i+1 == maxI {
+							if nv, err = setElemValue(nv, tmpV.Type().Elem()); err != nil {
+								break
+							}
+						}
+
 						sliLen := tmpV.Len()
 						wantLen := idx + 1
 
@@ -246,14 +286,11 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 							tmpV = reflect.AppendSlice(tmpV, newAdd)
 						}
 
-						// rv = tmpV.Index(idx) // TODO
 						if i+1 == maxI {
 							tmpV.Index(idx).Set(nv)
-						} else {
-							err := setMapByKeys(tmpV.Index(idx), keys[i+1:], nv)
-							if err != nil {
-								return err
-							}
+						} else if err = setSliceElemByKeys(tmpV, idx, keys[i+2:], nv); err != nil {
+							err = fmt.Errorf("key %s.%d: %w", key, idx, err)
+							break
 						}
 
 						rv.SetMapIndex(rftK, tmpV)
@@ -270,13 +307,19 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 				}
 			} else {
 				// deep make map by keys
-				newVal := MakeByKeys(keys[i+1:], nv.Interface())
-				rv.SetMapIndex(rftK, reflect.ValueOf(newVal))
+				newVal := reflect.ValueOf(MakeByKeys(keys[i+1:], nv.Interface()))
+				if newVal, err = setTypedValue(newVal, rv.Type().Elem(), "map value"); err != nil {
+					break
+				}
+				rv.SetMapIndex(rftK, newVal)
 			}
 
 			break
 		} else if isSlice && strutil.IsInt(key) { // (E). slice from ptr slice
-			idx, _ = strconv.Atoi(key)
+			if idx, err = parseIndexKey(key); err != nil {
+				break
+			}
+
 			sliLen := rv.Len()
 			wantLen := idx + 1
 
@@ -302,6 +345,33 @@ func setMapByKeys(rv reflect.Value, keys []string, nv reflect.Value) (err error)
 	return
 }
 
+// setSliceElemByKeys sets the value by the remaining keys in the map at index idx
+// of the slice. The elem may be a map, or an any/pointer holding one, like the
+// []any values decoded from JSON or YAML. An empty elem gets a new map.
+func setSliceElemByKeys(sli reflect.Value, idx int, keys []string, nv reflect.Value) error {
+	elem := sli.Index(idx)
+	realV, _ := getRealVal(elem)
+	if realV.Kind() == reflect.Map && !realV.IsNil() {
+		return setMapByKeys(realV, keys, nv)
+	}
+
+	if !realV.IsValid() || realV.IsZero() {
+		newVal := reflect.ValueOf(MakeByKeys(keys, nv.Interface()))
+		if !newVal.Type().AssignableTo(elem.Type()) {
+			return fmt.Errorf("cannot set %s value to a %s slice elem", newVal.Type(), elem.Type())
+		}
+		elem.Set(newVal)
+		return nil
+	}
+
+	return fmt.Errorf(
+		"slice elem#%d type is %s, cannot set sub-value by path %q",
+		idx,
+		realV.Kind(),
+		strings.Join(keys, "."),
+	)
+}
+
 func getRealVal(rv reflect.Value) (reflect.Value, bool) {
 	// get real type: any -> map
 	if rv.Kind() == reflect.Interface {
@@ -315,6 +385,48 @@ func getRealVal(rv reflect.Value) (reflect.Value, bool) {
 	}
 
 	return rv, isPtr
+}
+
+// hasArrIndex check the key contains a slice index. eg: "arr[2]"
+func hasArrIndex(key string) bool {
+	pos := strings.IndexRune(key, '[')
+	return pos > 0 && strings.HasSuffix(key, "]")
+}
+
+// setElemValue returns the value to be set to the slice elem of the given type,
+// and checks the value can be set to it. a nil value is turned into the zero value
+// of the elem type, so it can be set to a nil-able elem type.
+func setElemValue(nv reflect.Value, elemTyp reflect.Type) (reflect.Value, error) {
+	return setTypedValue(nv, elemTyp, "slice elem")
+}
+
+func setTypedValue(nv reflect.Value, elemTyp reflect.Type, target string) (reflect.Value, error) {
+	if !nv.IsValid() || nv.Kind() == reflect.Interface && nv.IsNil() {
+		switch elemTyp.Kind() {
+		case reflect.Interface, reflect.Ptr, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
+			return reflect.Zero(elemTyp), nil
+		}
+		return nv, fmt.Errorf("cannot set a nil value to a %s %s", elemTyp, target)
+	}
+
+	if !nv.Type().AssignableTo(elemTyp) {
+		return nv, fmt.Errorf("cannot set %s value to a %s %s", nv.Type(), elemTyp, target)
+	}
+	return nv, nil
+}
+
+// parseIndexKey parse the slice index from the given key.
+// The index must be a non-negative integer.
+func parseIndexKey(key string) (int, error) {
+	idx, err := strconv.Atoi(key)
+	if err != nil {
+		return 0, fmt.Errorf("invalid slice index %q", key)
+	}
+
+	if idx < 0 {
+		return 0, fmt.Errorf("invalid slice index %d, must not be negative", idx)
+	}
+	return idx, nil
 }
 
 // "arr[2]" => "arr", 2, true

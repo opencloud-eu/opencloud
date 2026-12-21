@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vmihailenco/msgpack/v5"
@@ -18,6 +17,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	oidcmocks "github.com/opencloud-eu/opencloud/pkg/oidc/mocks"
+	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 )
 
 func TestOIDCCacheTokenVerification(t *testing.T) {
@@ -25,20 +25,17 @@ func TestOIDCCacheTokenVerification(t *testing.T) {
 		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
 			client := &oidcmocks.OIDCClient{}
 			expiresAt := time.Now().Add(time.Hour)
-			claims := jwt.MapClaims{"sub": "alice", "exp": expiresAt.Unix()}
+			claims := oidc.AccessTokenClaims{"sub": "alice", "sid": "session", "exp": float64(expiresAt.Unix())}
 			if !cached {
-				client.On("VerifyAccessToken", mock.Anything, "token").Return(oidc.RegClaimsWithSID{
-					SessionID: "session",
-					RegisteredClaims: jwt.RegisteredClaims{
-						Subject: "alice", ExpiresAt: jwt.NewNumericDate(expiresAt),
-					},
-				}, claims, nil).Once()
+				client.On("VerifyAccessToken", mock.Anything, "token").Return(claims, nil).Once()
 			}
 			cache := store.NewMemoryStore()
 			if cached {
 				hash := make([]byte, 64)
 				sha3.ShakeSum256(hash, []byte("token"))
-				data, err := msgpack.Marshal(claims)
+				// the proxy always caches exp as int64
+				cachedClaims := map[string]any{"sub": "alice", "sid": "session", "exp": expiresAt.Unix()}
+				data, err := msgpack.Marshal(bcl.TokenRecord{Claims: cachedClaims, Subject: "alice", SessionID: "session"})
 				require.NoError(t, err)
 				require.NoError(t, cache.Write(&store.Record{
 					Key: base64.URLEncoding.EncodeToString(hash), Value: data,

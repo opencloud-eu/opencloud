@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -21,17 +22,14 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 	var authenticator Authenticator
 
 	oc := oidcmocks.OIDCClient{}
+	// a new map for every call, like the client returns it: the proxy changes the claims it gets
 	oc.On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-		oidc.RegClaimsWithSID{
-			SessionID: "a-session-id",
-			RegisteredClaims: jwt.RegisteredClaims{
-				ExpiresAt: jwt.NewNumericDate(time.Unix(1147483647, 0)),
-			},
-		}, jwt.MapClaims{
-			"sid": "a-session-id",
-			"exp": 1147483647,
+		func(context.Context, string) (oidc.AccessTokenClaims, error) {
+			return oidc.AccessTokenClaims{
+				"sid": "a-session-id",
+				"exp": float64(1147483647),
+			}, nil
 		},
-		nil,
 	)
 	/*
 		// to test with skipUserInfo:  true, we need to also use an interface so we can mock the UserInfo.Claim call
@@ -121,7 +119,7 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 
 		BeforeEach(func() {
 			expiredAuthenticator.oidcClient.(*oidcmocks.OIDCClient).On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-				oidc.RegClaimsWithSID{}, jwt.MapClaims{}, jwt.ErrTokenExpired,
+				oidc.AccessTokenClaims{}, jwt.ErrTokenExpired,
 			)
 		})
 
@@ -158,7 +156,7 @@ var _ = Describe("Authenticating requests", Label("OIDCAuthenticator"), func() {
 
 		BeforeEach(func() {
 			failingAuthenticator.oidcClient.(*oidcmocks.OIDCClient).On("VerifyAccessToken", mock.Anything, mock.Anything).Return(
-				oidc.RegClaimsWithSID{}, jwt.MapClaims{}, jwt.ErrTokenMalformed,
+				oidc.AccessTokenClaims{}, jwt.ErrTokenMalformed,
 			)
 		})
 

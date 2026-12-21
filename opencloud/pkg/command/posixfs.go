@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,15 +13,16 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/pkg/x/path/filepathx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/ignore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/spaceidindex"
 	storageUsersParser "github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/event"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/revaconfig"
-	"github.com/opencloud-eu/reva/v2/pkg/events"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/fs/posix/ignore"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/fs/posix/options"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/fs/registry"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v2/pkg/storage/utils/decomposedfs/spaceidindex"
 
 	"github.com/pkg/xattr"
 	"github.com/spf13/cobra"
@@ -82,13 +84,16 @@ the command is aborted with an error before performing any scanning.`,
 			// Parse storage users config
 			ocCfg.StorageUsers.Commons = ocCfg.Commons
 
-			return configlog.ReturnFatal(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
+			return configlog.ReturnError(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			log, err := logger(cmd, "posixfs")
+			if err != nil {
+				return err
+			}
 			cfg := ocCfg.StorageUsers
 			if cfg.Driver != "posix" {
-				fmt.Fprintf(os.Stderr, "This command is only available when using the 'posix' driver. Current driver: '%s'\n", cfg.Driver)
-				os.Exit(1)
+				return fmt.Errorf("this command is only available when using the 'posix' driver. Current driver: '%s'", cfg.Driver)
 			}
 
 			haltOnError, err := cmd.Flags().GetBool("halt-on-error")
@@ -96,45 +101,56 @@ the command is aborted with an error before performing any scanning.`,
 				return err
 			}
 
-			storageRoot := cfg.Drivers.Posix.Root
+			storageRoot, err := filepath.Abs(cfg.Drivers.Posix.Root)
+			if err != nil {
+				return fmt.Errorf("failed to make the posixfs root %q absolute: %w", cfg.Drivers.Posix.Root, err)
+			}
 			paths := []string{storageRoot}
 			if len(args) > 0 {
 				paths = []string{}
 				for _, v := range args {
 					path := v
 					if !filepath.IsAbs(path) {
-						if v, err := filepath.Abs(path); err != nil {
-							fmt.Fprintf(os.Stderr, "Failed to make the specified path %q absolute: %v\n", v, err)
-							os.Exit(1)
-						} else {
-							path = v
+						abs, err := filepath.Abs(path)
+						if err != nil {
+							return fmt.Errorf("failed to make the specified path %q absolute: %w", path, err)
 						}
+						path = abs
 					}
-					// not ensuring whether the path is under the storage root here, will be done when iterating over them
+					// checkStorageRoot below makes sure the path is in the configured storage
 					path = filepath.Clean(path)
 					paths = append(paths, path)
 				}
 			}
 
+			if err := checkStorageRoot(storageRoot, paths); err != nil {
+				return err
+			}
+
 			var scan func(path string) error = nil
+			var ignorer *ignore.Ignorer
 			{
 				// We want to initialize the driver but disable scanfs on boot, so we can trigger it manually afterwards
 				drivers := revaconfig.StorageProviderDrivers(cfg)
 				drivers["posix"] = revaconfig.Posix(cfg, false, false)
+				// Clean up revisions without background workers: the command could exit before
+				// they are done, and stop the cleanup of a file midway.
+				drivers["posix"].(map[string]any)["revisions_cleanup_async"] = false
+				opts, err := options.New(drivers["posix"].(map[string]any))
+				if err != nil {
+					return err
+				}
 
 				var fsStream events.Stream
-				var err error
 				fsStream, err = event.NewStream(cfg)
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "Failed to create event stream for posix driver: %v\n", err)
-					os.Exit(1)
+					return fmt.Errorf("failed to create event stream for posix driver: %w", err)
 				}
-				log := logger("posixfs")
+				ignorer = ignore.NewIgnorer(opts, &log)
 
 				f, ok := registry.NewFuncs["posix"]
 				if !ok {
-					fmt.Fprintf(os.Stderr, "posix driver not found in registry\n")
-					os.Exit(1)
+					return errors.New("posix driver not found in registry")
 				}
 
 				fs, err := f(drivers["posix"].(map[string]any), fsStream, &log)
@@ -145,8 +161,7 @@ the command is aborted with an error before performing any scanning.`,
 
 				cacher, ok := fs.(IDCacher)
 				if !ok {
-					fmt.Fprintf(os.Stderr, "The posix driver does not expose WarmupIDCache.\n")
-					os.Exit(1)
+					return errors.New("the posix driver does not expose WarmupIDCache")
 				}
 
 				scan = func(path string) error {
@@ -158,15 +173,7 @@ the command is aborted with an error before performing any scanning.`,
 				}
 			}
 
-			errors := processPosixFsResources(paths, !haltOnError,
-				func(path string) error {
-					fmt.Println("Scanning personal spaces...")
-					return scan(path)
-				},
-				func(path string) error {
-					fmt.Println("Scanning project spaces...")
-					return scan(path)
-				},
+			errs := processPosixFsResources(paths, ignorer, !haltOnError,
 				func(path string) error {
 					fmt.Printf("Scanning space '%s'...\n", path)
 					return scan(path)
@@ -177,23 +184,24 @@ the command is aborted with an error before performing any scanning.`,
 				},
 			)
 
-			if len(errors) == 0 {
+			if len(errs) == 0 {
 				fmt.Println("Scan completed successfully.")
 				return nil
 			} else {
 				plural := "s"
-				if len(errors) == 1 {
+				if len(errs) == 1 {
 					plural = ""
 				}
 				verb := "completed"
 				if haltOnError {
 					verb = "aborted"
 				}
-				return fmt.Errorf("scan %s with %d error%s", verb, len(errors), plural)
+				return fmt.Errorf("scan %s with %d error%s", verb, len(errs), plural)
 			}
 		},
 	}
 	scanCmd.Flags().BoolP("halt-on-error", "E", false, "Halt at once when an error occurs when processing one of the paths (default behaviour is to keep going and attempt to process all paths).")
+	addLogLevelFlag(scanCmd)
 	return scanCmd
 }
 
@@ -363,14 +371,27 @@ The provided arguments determines the scope of the check:
 			// Parse storage users config
 			ocCfg.StorageUsers.Commons = ocCfg.Commons
 
-			return configlog.ReturnFatal(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
+			return configlog.ReturnError(storageUsersParser.ParseConfig(ocCfg.StorageUsers))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := ocCfg.StorageUsers
 			if len(args) == 0 {
 				args = []string{cfg.Drivers.Posix.Root}
 			}
-			log := logger("posixfs")
+			for i, arg := range args {
+				abs, err := filepath.Abs(arg)
+				if err != nil {
+					return fmt.Errorf("failed to make the path %q absolute: %w", arg, err)
+				}
+				args[i] = abs
+			}
+			if err := checkStorageRoot(cfg.Drivers.Posix.Root, args); err != nil {
+				return err
+			}
+			log, err := logger(cmd, "posixfs")
+			if err != nil {
+				return err
+			}
 			recalculateChecksums, err := cmd.Flags().GetBool("fix-checksums")
 			if err != nil {
 				return err
@@ -394,6 +415,7 @@ The provided arguments determines the scope of the check:
 		},
 	}
 	consCmd.Flags().Bool("fix-checksums", false, "Recalculate and fix the file checksums. This reads every file and can be slow on large storages.")
+	addLogLevelFlag(consCmd)
 	return consCmd
 }
 
@@ -411,11 +433,8 @@ func logFailure(message string, args ...any) {
 func findStorageRoot(path string) (string, error) {
 	current := path
 	for {
-		indexesPath := filepath.Join(current, "indexes")
-		if info, err := os.Stat(indexesPath); err == nil && info.IsDir() {
-			if id, err := xattr.Get(indexesPath, prefixes.IDAttr); err != nil || len(id) == 0 {
-				return current, nil
-			}
+		if isStorageRoot(current) {
+			return current, nil
 		}
 
 		parent := filepath.Dir(current)
@@ -426,11 +445,81 @@ func findStorageRoot(path string) (string, error) {
 	}
 }
 
+func isStorageRoot(dir string) bool {
+	indexesPath := filepath.Join(dir, "indexes")
+	// the driver creates these indexes, a user directory named indexes has neither
+	for _, index := range []string{indexesPath, filepath.Join(indexesPath, "by-type"), filepath.Join(indexesPath, "by-user-id")} {
+		if info, err := os.Stat(index); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	id, err := xattr.Get(indexesPath, prefixes.IDAttr)
+	return err != nil || len(id) == 0
+}
+
+// isStorageInternal reports whether dir is one of the internal directories of
+// the storage that hold no spaces. The ignorer owns that list, so ask it.
+func isStorageInternal(ignorer *ignore.Ignorer, dir string) bool {
+	return ignorer.IsIndex(dir) || ignorer.IsChanges(dir) || ignorer.IsUpload(dir)
+}
+
+// isPurgeTombstone reports whether dir is a space root that was renamed to be
+// purged. It is about to be deleted, so there is nothing to scan or fix in it.
+// IsPurging only knows the default template base directories, so check the
+// name as well to cover spaces wherever the templates put them.
+func isPurgeTombstone(ignorer *ignore.Ignorer, dir string) bool {
+	return strings.HasPrefix(filepath.Base(dir), lookup.PurgeDirPrefix) || ignorer.IsPurging(dir)
+}
+
+// checkStorageRoot returns an error if a path is not inside the configured
+// posixfs storage, spelled the way the configuration spells it. The commands
+// build their ignore rules and the driver from the configured root, and those
+// compare plain path strings. A path in another storage, or one reached through
+// a symlink, would not have its internal directories (.Trash, .oc-nodes,
+// .oc-tmp) recognised, and node attributes would be written onto them. Paths
+// must be absolute. Paths outside any storage are left to the caller, which
+// reports them.
+func checkStorageRoot(configured string, paths []string) error {
+	if _, err := os.Stat(configured); err != nil {
+		return fmt.Errorf("the configured posixfs root '%s' is not accessible: %w", configured, err)
+	}
+	configured, err := filepath.Abs(configured)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("'%s' is not an absolute path", path)
+		}
+		root, err := findStorageRoot(path)
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(root) != configured {
+			return fmt.Errorf("'%s' is not under the configured posixfs root '%s' (it looks like part of a storage at '%s'). "+
+				"Pass a path under '%s', or set STORAGE_USERS_POSIX_ROOT to the storage you mean", path, configured, root, configured)
+		}
+	}
+	return nil
+}
+
 // isSpaceRoot reports whether the given path is a space root, which is
 // identified by the presence of the space ID attribute.
 func isSpaceRoot(path string) bool {
+	return spaceIDOf(path) != ""
+}
+
+// spaceIDOf returns the space ID of the given path if it is a space root, or ""
+func spaceIDOf(path string) string {
 	spaceID, err := xattr.Get(path, prefixes.SpaceIDAttr)
-	return err == nil && len(spaceID) > 0
+	if err != nil {
+		return ""
+	}
+	// every node in a space has the space ID, but only the root has it as its node ID
+	if id, err := xattr.Get(path, prefixes.IDAttr); err != nil || string(id) != string(spaceID) {
+		return ""
+	}
+	return string(spaceID)
 }
 
 // iterates over a list of paths and processes them all, using the appropriate function
@@ -440,9 +529,8 @@ func isSpaceRoot(path string) bool {
 // subsequent paths, and then returns a slice of errors at the end (or an empty slice
 // if no errors occured)
 func processPosixFsResources(paths []string,
+	ignorer *ignore.Ignorer,
 	keepGoing bool,
-	personalSpaceDir func(string) error,
-	projectSpaceDir func(string) error,
 	spaceRoot func(string) error,
 	entity func(string) error,
 ) []error {
@@ -474,16 +562,96 @@ func processPosixFsResources(paths []string,
 
 		switch {
 		case path == rootPath:
-			if err := personalSpaceDir(filepath.Join(path, "users")); err != nil {
-				errors = append(errors, err)
-				if !keepGoing {
-					return errors
+			// the path templates decide where the spaces are, so look for them
+			// instead of assuming the default users/ and projects/ directories.
+			// a copy of a space, e.g. in a backup directory, has the same
+			// space ID, so collect the spaces first and skip duplicates
+			spaceIDs := []string{}
+			spacesByID := map[string][]string{}
+			// WalkDir does not follow symlinks, so walk a symlinked directory
+			// (e.g. users -> /mnt/disk2/users) on its own. Only follow links
+			// out of the storage, a link inside it is an alias.
+			realRoot, _ := filepath.EvalSymlinks(rootPath)
+			seen := map[string]bool{}
+			var walk func(dir string) error
+			visit := func(p string, d os.DirEntry, err error) error {
+				if err != nil {
+					logFailure("error reading '%s': %v", p, err)
+					errors = append(errors, err)
+					if !keepGoing {
+						return err
+					}
+					return nil
 				}
+				p = filepath.Clean(p)
+				if d.Type()&os.ModeSymlink != 0 {
+					target, err := filepath.EvalSymlinks(p)
+					if err != nil || seen[target] {
+						return nil
+					}
+					if in, _ := filepathx.IsSameOrContainedBy(realRoot, target); in {
+						return nil
+					}
+					if info, err := os.Stat(target); err != nil || !info.IsDir() {
+						return nil
+					}
+					seen[target] = true
+					// the trailing separator makes WalkDir follow the link
+					return walk(p + string(filepath.Separator))
+				}
+				if !d.IsDir() {
+					return nil
+				}
+				if p != rootPath && (isStorageInternal(ignorer, p) || isPurgeTombstone(ignorer, p)) {
+					return filepath.SkipDir
+				}
+				if id := spaceIDOf(p); id != "" {
+					if spacesByID[id] == nil {
+						spaceIDs = append(spaceIDs, id)
+					}
+					spacesByID[id] = append(spacesByID[id], p)
+					return filepath.SkipDir
+				}
+				// a space can contain a directory named indexes, so look for
+				// nested storages only outside of spaces
+				if p != rootPath && isStorageRoot(p) {
+					return filepath.SkipDir
+				}
+				// every space keeps its metadata in this directory, so this
+				// is a space that lost its space ID
+				if info, err := os.Stat(filepath.Join(p, lookup.MetadataDir)); err == nil && info.IsDir() {
+					err := fmt.Errorf("the directory '%s' looks like a space root, but it is missing the '%s' attribute", p, prefixes.SpaceIDAttr)
+					logFailure(err.Error())
+					errors = append(errors, err)
+					if !keepGoing {
+						return err
+					}
+					return filepath.SkipDir
+				}
+				return nil
 			}
-			if err := projectSpaceDir(filepath.Join(path, "projects")); err != nil {
-				errors = append(errors, err)
-				if !keepGoing {
-					return errors
+			walk = func(dir string) error { return filepath.WalkDir(dir, visit) }
+			// The trailing separator makes WalkDir follow a symlinked root.
+			err := walk(path + string(filepath.Separator))
+			if err != nil {
+				return errors
+			}
+			for _, id := range spaceIDs {
+				roots := spacesByID[id]
+				if len(roots) > 1 {
+					err := fmt.Errorf("the space ID '%s' is on more than one directory, skipping all of them: '%s'", id, strings.Join(roots, "', '"))
+					logFailure(err.Error())
+					errors = append(errors, err)
+					if !keepGoing {
+						return errors
+					}
+					continue
+				}
+				if err := spaceRoot(roots[0]); err != nil {
+					errors = append(errors, err)
+					if !keepGoing {
+						return errors
+					}
 				}
 			}
 		case isSpaceRoot(path):

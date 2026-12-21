@@ -3,7 +3,6 @@ package init
 import (
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -31,17 +30,17 @@ func backupOpenCloudConfigFile(configPath string) (string, error) {
 	targetBackupConfig := path.Join(configPath, configFilename+"."+time.Now().Format("2006-01-02-15-04-05")+".backup")
 	source, err := os.Open(sourceConfig)
 	if err != nil {
-		log.Fatalf("Could not read %s (%s)", sourceConfig, err)
+		return "", fmt.Errorf("could not read %s: %w", sourceConfig, err)
 	}
 	defer source.Close()
 	target, err := os.Create(targetBackupConfig)
 	if err != nil {
-		log.Fatalf("Could not generate backup %s (%s)", targetBackupConfig, err)
+		return "", fmt.Errorf("could not generate backup %s: %w", targetBackupConfig, err)
 	}
 	defer target.Close()
 	_, err = io.Copy(target, source)
 	if err != nil {
-		log.Fatalf("Could not write backup %s (%s)", targetBackupConfig, err)
+		return "", fmt.Errorf("could not write backup %s: %w", targetBackupConfig, err)
 	}
 	return targetBackupConfig, nil
 }
