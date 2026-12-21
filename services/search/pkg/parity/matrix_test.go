@@ -364,6 +364,10 @@ func fixtureFields(f search.Resource, withID bool) string {
 		add("Mtime = %s", f.Mtime.Format(time.RFC3339))
 	}
 
+	if f.Audio != nil && f.Audio.Artist != nil {
+		add("audio.artist = %q", *f.Audio.Artist)
+	}
+
 	if f.Audio != nil && f.Audio.Duration != nil {
 		add("audio.duration = %d", *f.Audio.Duration)
 	}

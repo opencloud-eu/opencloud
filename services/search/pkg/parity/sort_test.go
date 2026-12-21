@@ -53,6 +53,10 @@ func takenPhoto(name string, taken string) search.Resource {
 	return fixtureDoc(name, withMime("image/jpeg"), withPhoto(&libregraph.Photo{TakenDateTime: &t}))
 }
 
+func byArtist(name, artist string) search.Resource {
+	return fixtureDoc(name, withMime("audio/mpeg"), withAudio(&libregraph.Audio{Artist: libregraph.PtrString(artist)}))
+}
+
 func sortGroups() []sortGroup {
 	return []sortGroup{
 		{
@@ -101,6 +105,20 @@ func sortGroups() []sortGroup {
 					reads: "a field with several values is not sortable", wantBadRequest: true},
 				{id: 11, query: `mediatype:audio`, orderBy: []*searchService.SortProperty{asc("nonexistent")},
 					reads: "an unknown field is not sortable", wantBadRequest: true},
+			},
+		},
+		{
+			name: "ranking",
+			fixtures: []search.Resource{
+				byArtist("a.mp3", "Common"),
+				byArtist("b.mp3", "Common"),
+				byArtist("c.mp3", "Rare"),
+				fixtureDoc("d.mp3", withMime("audio/mpeg")),
+			},
+			cases: []sortCase{
+				{id: 12, query: `mediatype:audio AND audio.artist:*`,
+					reads: "a field with any value narrows and does not rank",
+					want:  []string{"a.mp3", "b.mp3", "c.mp3"}},
 			},
 		},
 	}
