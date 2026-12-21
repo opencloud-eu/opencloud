@@ -41,6 +41,7 @@ func TestMoveResultPropagation(t *testing.T) {
 		{name: "driver without metadata", code: rpc.Code_CODE_OK},
 		{name: "failed move", result: result, err: errtypes.NotFound("source"), code: rpc.Code_CODE_NOT_FOUND},
 		{name: "internal error", err: errors.New("move failed"), code: rpc.Code_CODE_INTERNAL},
+		{name: "quota exceeded", err: errtypes.InsufficientStorage("quota exceeded"), code: rpc.Code_CODE_INSUFFICIENT_STORAGE},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := storagespace.ContextRegisterMoveResultSlot(context.Background())
