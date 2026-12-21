@@ -14,11 +14,11 @@ import (
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	utils "github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	utils "github.com/opencloud-eu/reva/v3/pkg/utils"
 	"go-micro.dev/v4/selector"
 )
 

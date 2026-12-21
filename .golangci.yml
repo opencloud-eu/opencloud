@@ -82,6 +82,7 @@ linters:
       - third_party$
       - builtin$
       - examples$
+      - ^reva/ # has its own configuration, see reva/.golangci.yaml
 severity:
   default: error
 formatters:
@@ -98,3 +99,4 @@ formatters:
       - third_party$
       - builtin$
       - examples$
+      - ^reva/ # has its own configuration, see reva/.golangci.yaml

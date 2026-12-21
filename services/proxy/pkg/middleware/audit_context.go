@@ -7,7 +7,7 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 )
 
 // Values of audit.RequestContext.AuthMethod, one per authenticator.

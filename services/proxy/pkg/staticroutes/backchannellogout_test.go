@@ -29,13 +29,13 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
 	backendmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend/mocks"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 )
 
 func TestBackchannelLogoutRejectsEveryCoveredToken(t *testing.T) {

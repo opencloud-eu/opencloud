@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver"
-	"github.com/opencloud-eu/reva/v3/pkg/logger"
+	"github.com/opencloud-eu/opencloud/reva/pkg/logger"
 )
 
 const (
