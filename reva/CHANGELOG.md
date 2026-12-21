@@ -4,16 +4,11 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @dschmidt, @pbleser-oc, @rhafer, @treee111, @v-scharf
-
-### 📈 Enhancement
-
-- feat(ocdav): support WebDAV PUT requests without a known content length (e.g. Transfer-Encoding: chunked) [[#1209](https://github.com/opencloud-eu/reva/pull/1209)]
-- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
-- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @austinclamon, @butonic, @dschmidt, @pbleser-oc, @rhafer, @treee111, @v-scharf
 
 ### 🐛 Bug Fixes
 
+- fix(decomposedfs): require PurgeRecycle to empty a space's trash bin [[#1230](https://github.com/opencloud-eu/reva/pull/1230)]
 - fix(tus): don't return permissions for public link uploads [[#1197](https://github.com/opencloud-eu/reva/pull/1197)]
 - fix(ocm): report the locks of received shares [[#1126](https://github.com/opencloud-eu/reva/pull/1126)]
 - fix(mime): map flac to audio/flac [[#1216](https://github.com/opencloud-eu/reva/pull/1216)]
@@ -47,6 +42,12 @@
 - fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
 - fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
 - perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
+### 📈 Enhancement
+
+- feat(ocdav): support WebDAV PUT requests without a known content length (e.g. Transfer-Encoding: chunked) [[#1209](https://github.com/opencloud-eu/reva/pull/1209)]
+- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ### ✅ Tests
 
