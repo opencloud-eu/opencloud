@@ -47,6 +47,9 @@ export default {
   ],
   useVersionPrefixV: true,
   getLatestTag: ({ exec }) => {
+    // the only hook that runs before the plugin lists the commits since the latest tag
+    hideRevaHistory(exec);
+
     // the plugin uses the latest tag to determine the next version
     // and the changes that are included in the upcoming release.
     const branch = getBranch(exec);
@@ -112,6 +115,30 @@ const parseVersion = (tag: string) => {
   const [main, pre] = version.split("-");
   const [major, minor, patch] = main.split(".").map(Number);
   return { major, minor, patch, pre };
+};
+
+// The merge of reva (#4405) brought about 6700 commits of the reva history into main.
+// The plugin asks GitHub for the pull request of every commit since the latest tag,
+// one request each, and stops at the first error of the API. None of these commits is
+// the merge commit of a pull request of this repository, so the plugin skips them anyway.
+// Graft the merge commit onto its first parent, only in the clone of the CI, so that
+// git log no longer walks into the history of reva. The merge commit itself stays.
+// Remove this once a release is tagged after the merge.
+const REVA_MERGE_COMMIT = "fcaadea6e3e08111adb7d8277b2943076f75b7a8";
+
+const hideRevaHistory = (exec: any) => {
+  const firstParent = exec(
+    `git rev-parse --verify --quiet ${REVA_MERGE_COMMIT}^1`,
+    { silent: true }
+  );
+  if (firstParent.code !== 0) {
+    // not in this clone, e.g. on a stable branch
+    return;
+  }
+  exec(
+    `git replace -f --graft ${REVA_MERGE_COMMIT} ${firstParent.stdout.trim()}`,
+    { silent: true }
+  );
 };
 
 const getBranch = (exec: any): string => {
