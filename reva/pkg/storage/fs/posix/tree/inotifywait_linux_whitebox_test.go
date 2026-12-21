@@ -8,8 +8,10 @@ package tree
 import (
 	"bytes"
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -372,6 +374,48 @@ var _ = Describe("InotifyWatcher.Watch", func() {
 	})
 })
 
+var _ = Describe("InotifyWatcher.Watch with a fake inotifywait", func() {
+	// fakeInotifywait puts a fake inotifywait running script first in PATH
+	fakeInotifywait := func(script string) {
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "inotifywait"), []byte("#!/bin/sh\n"+script), 0700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+
+	It("reads on after a record it can't parse", func() {
+		// a bare quote is a CSV error, the record after it only has too few fields: neither needs a tree to get
+		// logged, and the second is only logged if the watcher reads on after the first
+		fakeInotifywait("echo '/root/,CREATE,a\"b'\n" +
+			"echo '/root/,CREATE'\n")
+		var out bytes.Buffer
+		log := zerolog.New(&out)
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+
+		iw.Watch(GinkgoT().Context(), GinkgoT().TempDir(), func() {})
+
+		Expect(out.String()).To(ContainSubstring("in non-quoted-field"), "the CSV error is logged")
+		Expect(out.String()).To(ContainSubstring("expected 3 fields, got 2"), "the record after it is read too")
+	})
+
+	It("ends with its context while inotifywait writes nothing", func() {
+		// exec, so that the end of the context ends the process that holds stdout
+		fakeInotifywait("exec sleep 600\n")
+		log := zerolog.Nop()
+		iw := &InotifyWatcher{options: &options.Options{}, log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			iw.Watch(ctx, GinkgoT().TempDir(), func() {})
+		}()
+		Consistently(watchDone).WithTimeout(200 * time.Millisecond).ShouldNot(BeClosed())
+
+		cancel()
+
+		Eventually(watchDone).WithTimeout(5 * time.Second).Should(BeClosed())
+	})
+})
+
 var _ = Describe("stderrTail", func() {
 	It("keeps the last lines, also an incomplete one", func() {
 		var s stderrTail
@@ -413,9 +457,16 @@ var _ = Describe("stderrTail", func() {
 	})
 })
 
-var _ = DescribeTable("parseInotifywaitLine",
-	func(line, filename string, events []inotifywaitgo.EVENT, isDir bool) {
-		f, e, d, err := parseInotifywaitLine(line)
+// readInotifywaitRecord reads the first record of output with the reader of the watcher
+func readInotifywaitRecord(output string) []string {
+	record, err := newInotifywaitReader(strings.NewReader(output)).Read()
+	Expect(err).ToNot(HaveOccurred())
+	return record
+}
+
+var _ = DescribeTable("parseInotifywaitRecord",
+	func(output, filename string, events []inotifywaitgo.EVENT, isDir bool) {
+		f, e, d, err := parseInotifywaitRecord(readInotifywaitRecord(output))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(f).To(Equal(filename))
 		Expect(e).To(Equal(events))
@@ -426,11 +477,37 @@ var _ = DescribeTable("parseInotifywaitLine",
 	Entry("several events", `/root/dir/,"CLOSE_WRITE,CLOSE",file.txt`, "/root/dir/file.txt", []inotifywaitgo.EVENT{inotifywaitgo.CLOSE_WRITE, inotifywaitgo.CLOSE}, false),
 	Entry("a directory", `/root/,"CREATE,ISDIR",new dir`, "/root/new dir", []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, true),
 	Entry("a name with a comma", `/root/,CREATE,"a,b.txt"`, "/root/a,b.txt", []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, false),
+	// inotifywait quotes a name with a newline as a field that spans two lines
+	Entry("a name with a newline", "/root/,CREATE,\"nl\nname\"\n", "/root/nl\nname", []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, false),
+	Entry("a name with a quote", `/root/,CREATE,"a""b.txt"`, `/root/a"b.txt`, []inotifywaitgo.EVENT{inotifywaitgo.CREATE}, false),
 )
 
-var _ = DescribeTable("parseInotifywaitLine fails",
-	func(line string) {
-		_, _, _, err := parseInotifywaitLine(line)
+var _ = Describe("newInotifywaitReader", func() {
+	It("reads every record of the output, also those with a name that spans lines", func() {
+		// as inotifywait -c writes it, see https://github.com/opencloud-eu/reva/issues/1207
+		output := "/root/,CREATE,\"nl\nname\"\n" +
+			"/root/,\"CLOSE_WRITE,CLOSE\",\"nl\nname\"\n" +
+			"/root/,\"CREATE,ISDIR\",\"a\nb\nc\"\n" +
+			"/root/,DELETE,plain.txt\n"
+		records := newInotifywaitReader(strings.NewReader(output))
+		var filenames []string
+		for {
+			record, err := records.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			Expect(err).ToNot(HaveOccurred())
+			filename, _, _, err := parseInotifywaitRecord(record)
+			Expect(err).ToNot(HaveOccurred())
+			filenames = append(filenames, filename)
+		}
+		Expect(filenames).To(Equal([]string{"/root/nl\nname", "/root/nl\nname", "/root/a\nb\nc", "/root/plain.txt"}))
+	})
+})
+
+var _ = DescribeTable("parseInotifywaitRecord fails",
+	func(output string) {
+		_, _, _, err := parseInotifywaitRecord(readInotifywaitRecord(output))
 		Expect(err).To(HaveOccurred())
 	},
 	Entry("too few fields", "/root/,CREATE"),

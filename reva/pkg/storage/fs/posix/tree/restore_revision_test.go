@@ -13,9 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/pkg/xattr"
+	"github.com/stretchr/testify/mock"
 
 	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore"
 	helpers "github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/testhelpers"
@@ -61,6 +63,26 @@ var _ = Describe("Restoring revisions", func() {
 		entries, _ := os.ReadDir(filepath.Join(renv.Lookup.InternalSpaceRoot(renv.SpaceRootRes.SpaceId), blobstore.TMPDir))
 		return entries
 	}
+
+	// https://github.com/opencloud-eu/reva/issues/1154
+	Describe("CreateRevision", func() {
+		It("leaves no revision behind when it fails, also when retried", func() {
+			n := createFile("file.txt", []byte("content"))
+			// reading the content fails with a directory in place of the file
+			Expect(os.Remove(n.InternalPath())).To(Succeed())
+			Expect(os.Mkdir(n.InternalPath(), 0700)).To(Succeed())
+			version := "2020-01-01T00:00:00Z"
+			rev := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+version, renv.Lookup)
+
+			for range 2 {
+				_, err := renv.Tree.CreateRevision(renv.Ctx, n, version)
+				Expect(err).To(HaveOccurred())
+
+				Expect(rev.InternalPath()).ToNot(BeAnExistingFile())
+				Expect(renv.Tree.ListRevisions(renv.Ctx, n)).To(BeEmpty())
+			}
+		})
+	})
 
 	Describe("RestoreRevision", func() {
 		It("restores the content and the blob metadata of the revision", func() {
@@ -235,6 +257,50 @@ var _ = Describe("Restoring revisions", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(blobsize).To(Equal(int64(len("old content"))))
 			Expect(tmpDirEntries()).To(BeEmpty())
+		})
+
+		// https://github.com/opencloud-eu/reva/issues/1154: a failed restore in place has already
+		// written into the target, so the revision of what it had must stay
+		It("keeps the revision of the replaced content when a restore in place fails after writing", func() {
+			call := renv.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+				Stat:               true,
+				ListFileVersions:   true,
+				RestoreFileVersion: true,
+			}, nil)
+			DeferCleanup(call.Unset)
+			n := createFile("file.txt", []byte("old content"))
+			version := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+			rev := createRevision(n, version)
+			// the content the restore brings back
+			Expect(renv.Lookup.MetadataBackend().Set(renv.Ctx, rev, prefixes.BlobIDAttr, []byte("restored-blobid"))).To(Succeed())
+			Expect(os.WriteFile(n.InternalPath(), []byte("new content"), 0600)).To(Succeed())
+			setACL(n.InternalPath(), "system.posix_acl_access")
+			renv.Tree.SetXattrSetForTest(func(path, name string, value []byte) error {
+				err := aclRefusedOnTempFile(path, name, value)
+				if err != nil {
+					// the restore in place copies the blob metadata of the revision after it wrote its
+					// content into the target: with the revision gone, that fails
+					_ = os.Remove(rev.InternalPath())
+					_ = renv.Lookup.MetadataBackend().InvalidateCache(renv.Ctx, rev)
+				}
+				return err
+			})
+
+			ref := &provider.Reference{ResourceId: &provider.ResourceId{SpaceId: n.SpaceID, OpaqueId: n.ID}}
+			_, err := renv.Fs.RestoreRevision(renv.Ctx, ref, n.ID+node.RevisionIDDelimiter+version)
+			Expect(err).To(HaveOccurred())
+
+			Expect(os.ReadFile(n.InternalPath())).To(Equal([]byte("old content")))
+			revs, err := renv.Tree.ListRevisions(renv.Ctx, n)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(revs).To(HaveLen(1), "the revision of the replaced content")
+			rn := node.NewBaseNode(n.SpaceID, revs[0].Key, renv.Lookup)
+			Expect(os.ReadFile(rn.InternalPath())).To(Equal([]byte("new content")))
+			// kept by the revision cleanup while the node has the blob id it had: the restore failed
+			// before it set the restored one
+			keep, err := renv.Lookup.MetadataBackend().Get(renv.Ctx, rn, node.KeepAfterRestoreAttr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(keep)).To(Equal("blobid-file.txt"))
 		})
 
 		It("refuses to restore where it can't keep the ACL of the target, with require_atomic_restore", func() {
