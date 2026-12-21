@@ -626,13 +626,6 @@ def main(ctx):
 
     test_pipelines.append(
         pipelineDependsOn(
-            purgeTracingCache(ctx),
-            testPipelines(ctx),
-        ),
-    )
-
-    test_pipelines.append(
-        pipelineDependsOn(
             purgeOpencloudWebBuildCache(ctx),
             testPipelines(ctx),
         ),
@@ -641,13 +634,6 @@ def main(ctx):
     test_pipelines.append(
         pipelineDependsOn(
             purgeGoBinCache(ctx),
-            testPipelines(ctx),
-        ),
-    )
-
-    test_pipelines.append(
-        pipelineDependsOn(
-            purgePipelineInfoCache(),
             testPipelines(ctx),
         ),
     )
@@ -2846,17 +2832,11 @@ def purgeBuildArtifactCache(ctx):
 def purgeBrowserCache(ctx):
     return purgeCache("purge_browser_build_cache", "dev/web", 14)
 
-def purgeTracingCache(ctx):
-    return purgeCache("purge_playwright_tracing_cache", "public/web/tracing", 14)
-
 def purgeOpencloudWebBuildCache(ctx):
     return purgeCache("purge_opencloud_web_build_cache", "dev/opencloud/web-test-runner", 14)
 
 def purgeGoBinCache(ctx):
     return purgeCache("purge_go_bin_cache", "dev/opencloud/go-bin", 14)
-
-def purgePipelineInfoCache():
-    return purgeCache("purge_pipeline_info_cache", "public/opencloud/pipelines", 14)
 
 def pipelineSanityChecks(pipelines):
     """pipelineSanityChecks helps the CI developers to find errors before running it
