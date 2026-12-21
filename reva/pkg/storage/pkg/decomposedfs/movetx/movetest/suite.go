@@ -502,6 +502,22 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 					Expect(err).ToNot(HaveOccurred())
 					Expect(lock.GetLockId()).To(Equal("the-lock"))
 				})
+
+				It(fmt.Sprintf("moves a folder with a file below locked by the user %s", pr.name), func() {
+					s = setup()
+					src := pr.src(s)
+					srcPath := treeFixture.build(s, src)
+					dst, dstPath := pr.dst(s)
+					_, err := s.env.FS().SetLock(s.env.Ctx(), ref(src, srcPath+"/sub/b.bin"), &provider.Lock{
+						LockId: "the-lock", Type: provider.LockType_LOCK_TYPE_EXCL, User: ownerID(s),
+					})
+					Expect(err).ToNot(HaveOccurred())
+					s.lockID = "the-lock"
+					Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+					lock, err := s.env.FS().GetLock(s.env.Ctx(), ref(dst, dstPath+"/sub/b.bin"))
+					Expect(err).ToNot(HaveOccurred())
+					Expect(lock.GetLockId()).To(Equal("the-lock"))
+				})
 			}
 
 			It("keeps trashed children of a moved folder restorable", func() {

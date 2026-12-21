@@ -124,7 +124,11 @@ func (fs *Decomposedfs) relookup(ctx context.Context, ref *provider.Reference, n
 }
 
 func (fs *Decomposedfs) checkSource(ctx context.Context, oldNode *node.Node, oldRef *provider.Reference) error {
-	if err := oldNode.CheckLock(ctx); err != nil {
+	check := oldNode.CheckLock
+	if oldNode.IsDir(ctx) {
+		check = func(ctx context.Context) error { return checkLockInTree(ctx, oldNode) }
+	}
+	if err := check(ctx); err != nil {
 		return err
 	}
 	if oldNode.IsProcessing(ctx) {
@@ -170,7 +174,7 @@ func (fs *Decomposedfs) checkMovableAcrossSpaces(ctx context.Context, n, target 
 		if n.IsProcessing(ctx) {
 			return errtypes.ResourceProcessing(n.ID)
 		}
-		if err := n.CheckLock(ctx); err != nil {
+		if err := checkLockInTree(ctx, n); err != nil {
 			return err
 		}
 		if !n.IsDir(ctx) {
@@ -208,6 +212,13 @@ func (fs *Decomposedfs) checkMovableAcrossSpaces(ctx context.Context, n, target 
 	}
 	_, err = node.CheckSpaceQuota(ctx, target.SpaceRoot, target.Exists, replacedSize, size)
 	return err
+}
+
+func checkLockInTree(ctx context.Context, n *node.Node) error {
+	if lock, _ := n.ReadLock(ctx, false); lock == nil {
+		return nil
+	}
+	return n.CheckLock(ctx)
 }
 
 func nodeSize(ctx context.Context, n *node.Node) (uint64, error) {
