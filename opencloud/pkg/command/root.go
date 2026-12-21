@@ -40,9 +40,14 @@ func Execute() error {
 		app.AddCommand(command)
 	}
 	app.SetArgs(os.Args[1:])
-	ctx, stop := signal.NotifyContext(context.Background(), stopSignals(signal.Ignored(syscall.SIGHUP))...)
+	ctx, stop := signalContext()
 	defer stop()
 	return app.ExecuteContext(ctx)
+}
+
+// signalContext returns the context of a command, cancelled when one of stopSignals arrives.
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), stopSignals(signal.Ignored(syscall.SIGHUP))...)
 }
 
 // stopSignals returns the signals that cancel the context of a command. SIGHUP is left out

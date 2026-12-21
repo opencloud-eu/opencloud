@@ -1,10 +1,16 @@
 package command
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
@@ -82,5 +88,63 @@ func TestStopSignals(t *testing.T) {
 				t.Errorf("stopSignals(%v) = %v, want %v", tt.hupIgnored, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestSignalContext sends real signals, so each case runs in a child process and the test
+// process keeps its signal handling.
+func TestSignalContext(t *testing.T) {
+	if c := os.Getenv("OC_TEST_SIGNAL_CONTEXT"); c != "" {
+		signalContextChild(c)
+		return
+	}
+	tests := []struct {
+		name  string
+		nohup bool
+		then  syscall.Signal // sent after SIGHUP, 0 for none
+		want  string
+	}{
+		{name: "nohup ignores SIGHUP, SIGTERM cancels", nohup: true, then: syscall.SIGTERM, want: "terminated signal received"},
+		{name: "nohup ignores SIGHUP, SIGINT cancels", nohup: true, then: syscall.SIGINT, want: "interrupt signal received"},
+		{name: "SIGHUP cancels", want: "hangup signal received"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !tt.nohup && signal.Ignored(syscall.SIGHUP) {
+				t.Skip("SIGHUP is ignored, e.g. under nohup")
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestSignalContext$")
+			cmd.Env = append(os.Environ(), fmt.Sprintf("OC_TEST_SIGNAL_CONTEXT=%t %d", tt.nohup, int(tt.then)))
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "cause: "+tt.want+"\n") {
+				t.Errorf("child: %v\n%s\nwant cause %q", err, out, tt.want)
+			}
+		})
+	}
+}
+
+// signalContextChild ignores SIGHUP like nohup if asked, sends SIGHUP and then the other
+// signal to its own process, and prints why the context of signalContext was cancelled.
+func signalContextChild(c string) {
+	var nohup bool
+	var then int
+	if _, err := fmt.Sscanf(c, "%t %d", &nohup, &then); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if nohup {
+		signal.Ignore(syscall.SIGHUP)
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+	if then != 0 {
+		_ = syscall.Kill(os.Getpid(), syscall.Signal(then))
+	}
+	select {
+	case <-ctx.Done():
+		fmt.Printf("cause: %v\n", context.Cause(ctx))
+	case <-time.After(10 * time.Second):
+		fmt.Println("context not cancelled")
 	}
 }
