@@ -69,6 +69,7 @@
 
 ### 📦️ Dependencies
 
+- [full-ci] Merge reva into this repository [[#4405](https://github.com/opencloud-eu/opencloud/pull/4405)]
 - build(deps): bump the go-dependencies group with 19 updates [[#4388](https://github.com/opencloud-eu/opencloud/pull/4388)]
 - build(deps): bump go.etcd.io/bbolt from 1.5.0 to 1.5.1 [[#4384](https://github.com/opencloud-eu/opencloud/pull/4384)]
 - build(deps): bump go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc from 0.23.0 to 0.24.0 [[#4383](https://github.com/opencloud-eu/opencloud/pull/4383)]
