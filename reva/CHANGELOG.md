@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-18
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-21
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -8,6 +8,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(tus): don't return permissions for public link uploads [[#1197](https://github.com/opencloud-eu/reva/pull/1197)]
 - fix(ocm): report the locks of received shares [[#1126](https://github.com/opencloud-eu/reva/pull/1126)]
 - fix(mime): map flac to audio/flac [[#1216](https://github.com/opencloud-eu/reva/pull/1216)]
 - fix(mime): map the opus extension [[#1213](https://github.com/opencloud-eu/reva/pull/1213)]
