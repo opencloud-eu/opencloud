@@ -95,3 +95,54 @@ func TestSSECHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestListAndDeleteOmitSSECHeaders(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{42}, 32))
+	bs, err := New("https://s3.example.com", "us-east-1", "bucket", "ak", "sk", key, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deleted bool
+	bs.client, err = minio.New("s3.example.com", &minio.Options{
+		Region: "us-east-1", Secure: true,
+		Creds: credentials.NewStaticV4("ak", "sk", ""),
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			for name := range r.Header {
+				if strings.HasPrefix(strings.ToLower(name), "x-amz-server-side-encryption-customer-") {
+					t.Errorf("%s unexpectedly sent %s", r.Method, name)
+				}
+			}
+			resp := &http.Response{Request: r, Header: http.Header{}, Body: http.NoBody}
+			switch r.Method {
+			case http.MethodGet:
+				const listing = "<ListBucketResult><Contents><Key>space/blob</Key></Contents></ListBucketResult>"
+				resp.StatusCode = http.StatusOK
+				resp.Body = io.NopCloser(strings.NewReader(listing))
+				resp.ContentLength = int64(len(listing))
+			case http.MethodDelete:
+				deleted = true
+				resp.StatusCode = http.StatusNoContent
+			default:
+				t.Errorf("unexpected method %s", r.Method)
+				resp.StatusCode = http.StatusBadRequest
+			}
+			return resp, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs, err := bs.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blobs) != 1 || blobs[0].SpaceID != "space" || blobs[0].BlobID != "blob" {
+		t.Fatalf("unexpected listing: %v", blobs)
+	}
+	if err := bs.Delete(blobs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted {
+		t.Fatal("Delete did not send a DELETE request")
+	}
+}
