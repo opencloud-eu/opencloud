@@ -5,7 +5,6 @@ package cache
 
 import (
 	"bytes"
-	"crypto/md5"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestS3CacheSSECValidation(t *testing.T) {
@@ -91,9 +91,9 @@ func TestS3CacheSSECRoundTrip(t *testing.T) {
 					return
 				}
 				if encrypted {
-					decoded, _ := base64.StdEncoding.DecodeString(key)
-					sum := md5.Sum(decoded)
-					if r.Header.Get("X-Amz-Server-Side-Encryption-Customer-Algorithm") != "AES256" || r.Header.Get("X-Amz-Server-Side-Encryption-Customer-Key-MD5") != base64.StdEncoding.EncodeToString(sum[:]) {
+					// S3 customer-key checksum for the fixed 32-byte key of 0x2a.
+					const wantChecksum = "SaaDheEjzuynJH8eW6AEpQ=="
+					if r.Header.Get("X-Amz-Server-Side-Encryption-Customer-Algorithm") != "AES256" || r.Header.Get("X-Amz-Server-Side-Encryption-Customer-Key-MD5") != wantChecksum {
 						t.Error("invalid SSE-C headers")
 						w.WriteHeader(http.StatusBadRequest)
 						return
@@ -107,8 +107,9 @@ func TestS3CacheSSECRoundTrip(t *testing.T) {
 				case http.MethodPut:
 					data, _ = io.ReadAll(r.Body)
 				case http.MethodGet:
-					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-					w.Write(data)
+					w.Header().Set("Content-Type", "application/octet-stream")
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					http.ServeContent(w, r, "preview.jpg", time.Time{}, bytes.NewReader(data))
 				case http.MethodHead:
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 				default:
