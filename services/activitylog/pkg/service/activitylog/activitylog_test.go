@@ -165,6 +165,36 @@ var _ = Describe("ActivitylogService", func() {
 				})
 			}
 		})
+
+		Describe("MoveActivities", func() {
+			var (
+				tree = map[string]*provider.ResourceInfo{
+					"base":    resourceInfo("base", "spaceid"),
+					"spaceid": resourceInfo("spaceid", "spaceid"),
+				}
+				getResource = func(_ context.Context, ref *provider.Reference) (*provider.ResourceInfo, error) {
+					return tree[ref.GetResourceId().GetOpaqueId()], nil
+				}
+				movedID = &provider.ResourceId{StorageId: "storageid", SpaceId: "otherspace", OpaqueId: "base"}
+			)
+
+			It("moves the activities to the new id and keeps those already there", func() {
+				Expect(alog.AddActivity(context.Background(), reference("base"), nil, "activity1", time.Time{}, getResource)).To(Succeed())
+				Expect(alog.AddActivity(context.Background(), reference("base"), nil, "activity2", time.Time{}, getResource)).To(Succeed())
+				Expect(alog.StoreActivity("storageid$otherspace!base", activitites("moved", 0))).To(Succeed())
+
+				Expect(alog.MoveActivities(resourceID("base"), movedID)).To(Succeed())
+
+				Expect(alog.Activities(movedID)).To(ConsistOf(activitites("activity1", 0, "activity2", 0, "moved", 0)))
+				Expect(alog.Activities(resourceID("base"))).To(BeEmpty())
+				Expect(alog.Activities(resourceID("spaceid"))).To(ConsistOf(activitites("activity1", 1, "activity2", 1)))
+			})
+
+			It("does nothing when the resource has no activities", func() {
+				Expect(alog.MoveActivities(resourceID("base"), movedID)).To(Succeed())
+				Expect(alog.Activities(movedID)).To(BeEmpty())
+			})
+		})
 	})
 
 	Context("with a debouncing debouncer", func() {

@@ -292,6 +292,47 @@ func (a *ActivityLog) enforceMaxActivities(ctx context.Context, resourceID strin
 	subspan.End()
 }
 
+// MoveActivities moves the activities of a resource to another resource id
+func (a *ActivityLog) MoveActivities(from, to *provider.ResourceId) error {
+	if from == nil || to == nil {
+		return fmt.Errorf("resource ids are required")
+	}
+
+	a.lock.Lock()
+	defer a.lock.Unlock()
+
+	fromPrefix := base32.StdEncoding.EncodeToString([]byte(storagespace.FormatResourceID(from)))
+	toPrefix := base32.StdEncoding.EncodeToString([]byte(storagespace.FormatResourceID(to)))
+
+	watcher, err := a.natskv.Watch(fromPrefix+".>", nats.IgnoreDeletes())
+	if err != nil {
+		return err
+	}
+	defer watcher.Stop()
+
+	var batches []nats.KeyValueEntry
+	for update := range watcher.Updates() {
+		if update == nil {
+			break
+		}
+		batches = append(batches, update)
+	}
+
+	for _, b := range batches {
+		if _, err := a.natskv.Put(toPrefix+strings.TrimPrefix(b.Key(), fromPrefix), b.Value()); err != nil {
+			return fmt.Errorf("could not move activities of %s: %w", storagespace.FormatResourceID(from), err)
+		}
+		if err := a.natskv.Delete(b.Key()); err != nil {
+			return fmt.Errorf("could not move activities of %s: %w", storagespace.FormatResourceID(from), err)
+		}
+	}
+
+	if len(batches) > 0 {
+		a.enforceMaxActivities(context.Background(), storagespace.FormatResourceID(to))
+	}
+	return nil
+}
+
 func (a *ActivityLog) InvalidateCachedParentID(purgeId *provider.ResourceId) {
 	// The parent id cache is populated lazily and its entries expire, so a
 	// missing key is the expected case rather than an error.
