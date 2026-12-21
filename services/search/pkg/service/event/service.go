@@ -217,7 +217,7 @@ func (s Service) processEvent(e raw.Event) error {
 	case events.TrashbinPurged:
 		err = s.index.PurgeDeleted(getSpaceID(ev.Ref))
 	case events.ItemMoved:
-		s.index.MoveItem(ev.Ref)
+		s.index.MoveItem(ev.Ref, ev.OldReference)
 		debounce(getSpaceID(ev.Ref), false)
 	case events.ItemRestored:
 		s.index.RestoreItem(ev.Ref)

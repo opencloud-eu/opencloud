@@ -801,6 +801,49 @@ var _ = Describe("Searchprovider", func() {
 		})
 	})
 
+	Describe("MoveItem", func() {
+		var (
+			newRef = &sprovider.Reference{
+				ResourceId: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "newspace", OpaqueId: "newspace"},
+				Path:       "./target/moved",
+			}
+			moved = &sprovider.ResourceInfo{
+				Id:       &sprovider.ResourceId{StorageId: "storageid", SpaceId: "newspace", OpaqueId: "movedid"},
+				ParentId: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "newspace", OpaqueId: "targetid"},
+				Path:     "moved",
+			}
+		)
+
+		BeforeEach(func() {
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   moved,
+			}, nil)
+		})
+
+		It("moves the entry within its space", func() {
+			indexClient.On("Move", "storageid$newspace!movedid", "storageid$newspace!targetid", "./target/moved").Return(nil)
+
+			s.MoveItem(newRef, &sprovider.Reference{
+				ResourceId: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "newspace", OpaqueId: "newspace"},
+				Path:       "./source/moved",
+			})
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Move", 1)
+			indexClient.AssertNotCalled(GinkgoT(), "Purge", mock.Anything, mock.Anything)
+		})
+
+		It("purges the entries under the old id when the item moved into another space", func() {
+			indexClient.On("Purge", "storageid$oldspace!movedid", false).Return(nil)
+
+			s.MoveItem(newRef, &sprovider.Reference{
+				ResourceId: &sprovider.ResourceId{StorageId: "storageid", SpaceId: "oldspace", OpaqueId: "oldspace"},
+				Path:       "./source/moved",
+			})
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Purge", 1)
+			indexClient.AssertNotCalled(GinkgoT(), "Move", mock.Anything, mock.Anything, mock.Anything)
+		})
+	})
+
 	Describe("Search", func() {
 		It("fails when an empty query is given", func() {
 			res, err := s.Search(ctx, &searchsvc.SearchRequest{

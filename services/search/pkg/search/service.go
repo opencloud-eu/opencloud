@@ -71,7 +71,7 @@ type Searcher interface {
 	PurgeItem(ref *provider.Reference)
 	UpdateMetadata(ref *provider.Reference)
 	RestoreItem(ref *provider.Reference)
-	MoveItem(ref *provider.Reference)
+	MoveItem(ref, oldRef *provider.Reference)
 }
 
 // Service is responsible for indexing spaces and pass on a search
@@ -892,7 +892,7 @@ func (s *Service) RestoreItem(ref *provider.Reference) {
 }
 
 // MoveItem updates the resource location and all of its necessary fields.
-func (s *Service) MoveItem(ref *provider.Reference) {
+func (s *Service) MoveItem(ref, oldRef *provider.Reference) {
 	ctx, err := getAuthContext(s.serviceAccountID, s.gatewaySelector, s.serviceAccountSecret, s.logger)
 	if err != nil {
 		s.logger.Error().Err(err).Msg("failed to get auth context")
@@ -903,7 +903,16 @@ func (s *Service) MoveItem(ref *provider.Reference) {
 		return
 	}
 
-	if err := s.engine.Move(storagespace.FormatResourceID(stat.GetInfo().GetId()), storagespace.FormatResourceID(stat.GetInfo().GetParentId()), path); err != nil {
+	id := stat.GetInfo().GetId()
+	if oldSpaceID := oldRef.GetResourceId().GetSpaceId(); oldSpaceID != "" && oldSpaceID != id.GetSpaceId() {
+		oldID := &provider.ResourceId{StorageId: id.GetStorageId(), SpaceId: oldSpaceID, OpaqueId: id.GetOpaqueId()}
+		if err := s.engine.Purge(storagespace.FormatResourceID(oldID), false); err != nil {
+			s.logger.Error().Err(err).Msg("failed to remove the resource moved into another space from the index")
+		}
+		return
+	}
+
+	if err := s.engine.Move(storagespace.FormatResourceID(id), storagespace.FormatResourceID(stat.GetInfo().GetParentId()), path); err != nil {
 		s.logger.Error().Err(err).Msg("failed to move the changed resource in the index")
 	}
 }
