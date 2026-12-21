@@ -1,5 +1,13 @@
 # Changelog
 
+## [9.1.3](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.3) - 2026-12-21
+
+### ❤️ Thanks to all contributors! ❤️
+
+@v-scharf
+
+
+
 ## [9.1.2](https://github.com/opencloud-eu/opencloud/releases/tag/v9.1.2) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
