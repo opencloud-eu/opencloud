@@ -15,11 +15,11 @@ import (
 	"sync"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/proxy/policy"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/rs/zerolog"
 
 	pkgmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"

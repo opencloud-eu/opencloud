@@ -1,0 +1,130 @@
+dn: ou=users,dc=example,dc=org
+objectClass: organizationalUnit
+ou: users
+
+# Start dn with uid (user identifier / login), not cn (Firstname + Surname)
+dn: uid=einstein,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: einstein
+givenName: Albert
+sn: Einstein
+cn: einstein
+displayName: Albert Einstein
+description: A German-born theoretical physicist who developed the theory of relativity, one of the two pillars of modern physics (alongside quantum mechanics).
+mail: einstein@example.org
+uidNumber: 123
+gidNumber: 30000
+homeDirectory: /home/einstein
+openCloudUUID:: NGM1MTBhZGEtYzg2Yi00ODE1LTg4MjAtNDJjZGY4MmMzZDUx
+openCloudTenantId: c239389d-c249-499d-ae80-07558429769a
+userPassword:: e1NTSEF9TXJEcXpFNGdKbXZxbVRVTGhvWEZ1VzJBbkV3NWFLK3J3WTIvbHc9PQ==
+
+dn: uid=marie,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: marie
+givenName: Marie
+sn: Curie
+cn: marie
+displayName: Marie Curie
+description: A Polish and naturalized-French physicist and chemist who conducted pioneering research on radioactivity.
+mail: marie@example.org
+uidNumber: 20001
+gidNumber: 30000
+homeDirectory: /home/marie
+openCloudUUID:: ZjdmYmY4YzgtMTM5Yi00Mzc2LWIzMDctY2YwYThjMmQwZDlj
+openCloudTenantId: c239389d-c249-499d-ae80-07558429769a
+userPassword:: e1NTSEF9UmFvQWs3TU9jRHBIUWY3bXN3MGhHNnVraFZQWnRIRlhOSUNNZEE9PQ==
+
+dn: uid=richard,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: richard
+givenName: Richard
+sn: Feynman
+cn: richard
+displayName: Richard Phillips Feynman
+description: An American theoretical physicist, known for his work in the path integral formulation of quantum mechanics, the theory of quantum electrodynamics, the physics of the superfluidity of supercooled liquid helium, as well as his work in particle physics for which he proposed the parton model.
+mail: richard@example.org
+uidNumber: 20002
+gidNumber: 30000
+homeDirectory: /home/richard
+openCloudUUID:: OTMyYjQ1NDAtOGQxNi00ODFlLThlZjQtNTg4ZTRiNmIxNTFj
+openCloudTenantId: c239389d-c249-499d-ae80-07558429769a
+userPassword:: e1NTSEF9Z05LZTRreHdmOGRUREY5eHlhSmpySTZ3MGxSVUM1d1RGcWROTVE9PQ==
+
+dn: uid=moss,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: moss
+givenName: Maurice
+sn: Moss
+cn: moss
+displayName: Maurice Moss
+description: A worker in the IT Department of Reynholm Industries. Of all the working staff in the IT Department, he is the most hard-working, the most experienced, and the most capable of doing his job well. He puts a lot of effort into his work, however he does not get the credit he deserves.
+mail: moss@example.org
+uidNumber: 20003
+gidNumber: 30000
+homeDirectory: /home/moss
+openCloudUUID:: MDU4YmZmOTUtNjcwOC00ZmU1LTkxZTQtOWVhM2QzNzc1ODhi
+openCloudTenantId: c239389d-c249-499d-ae80-07558429769a
+userPassword:: e1NTSEF9N0hEdTRoMkFDVExFWWt4U0RtSDZVQjhmUlpKRExDZDc=
+
+dn: uid=jen,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: jen
+givenName: Jen
+sn: Barber
+cn: jen
+displayName: Jen Barber
+description: A worker in the IT Department of Reynholm Industries. She is a very capable and intelligent person, but she is also very clumsy and accident-prone. She is also very kind and caring, and she is always willing to help her friends.
+mail: jen@example.org
+uidNumber: 20004
+gidNumber: 30000
+homeDirectory: /home/jen
+openCloudUUID:: YmYyZWUyZjItNjdiYy00MThmLWFjNGUtMmY2NDI3ZjlmYjJm
+openCloudTenantId: d375ba5e-1140-472a-b199-ca7d671a9fe1
+userPassword:: e1NTSEF9Zk5lZ0d2c3V4bG5mY3J6cW9nZ2xqZzVvN3h6aG9iYjJpT0d1aXc9PQ==
+
+dn: uid=ralph,ou=users,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: openCloudObject
+objectClass: person
+objectClass: posixAccount
+objectClass: top
+uid: ralph
+givenName: Ralph
+sn: Wiggum
+cn: ralph
+displayName: Ralph Wiggum
+description: A character from the animated television series The Simpsons. He is the son of Chief Wiggum and is known for his simple-mindedness and childlike innocence.
+mail: ralphi@example.org
+uidNumber: 20005
+gidNumber: 30000
+homeDirectory: /home/ralph
+openCloudUUID:: NzlhOTFhZTMtMTNkYS00YmFiLTlmOTEtNjNjNjAyOTVjN2Nm
+openCloudTenantId: d375ba5e-1140-472a-b199-ca7d671a9fe1
+userPassword:: e1NTSEF9Zk5lZ0d2c3V4bG5mY3J6cW9nZ2xqZzVvN3h6aG9iYjJpT0d1aXc9PQ==

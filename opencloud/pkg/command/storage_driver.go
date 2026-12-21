@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
 )
 
 const posixDriver = "posix"

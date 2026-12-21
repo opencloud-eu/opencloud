@@ -1,6 +1,6 @@
 package types
 
-import "github.com/opencloud-eu/reva/v3/pkg/events"
+import "github.com/opencloud-eu/opencloud/reva/pkg/events"
 
 // AuditEvent is the basic audit event
 type AuditEvent struct {

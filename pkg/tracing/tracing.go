@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	rtrace "github.com/opencloud-eu/reva/v3/pkg/trace"
+	rtrace "github.com/opencloud-eu/opencloud/reva/pkg/trace"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
