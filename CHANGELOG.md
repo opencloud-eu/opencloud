@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.12](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.12) - 2026-12-21
+
+### ❤️ Thanks to all contributors! ❤️
+
+@v-scharf
+
+
+
 ## [4.0.11](https://github.com/opencloud-eu/opencloud/releases/tag/v4.0.11) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
