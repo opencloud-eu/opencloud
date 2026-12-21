@@ -190,6 +190,24 @@ var _ = Describe("Moves across spaces", func() {
 			Expect(byID.GetInfo().GetChecksum().GetSum()).To(Equal(before.GetInfo().GetChecksum().GetSum()))
 		})
 
+		It("refuses to move a folder into the other space while an upload below it receives bytes", func() {
+			up, err := gw.InitiateFileUpload(ctx, &storagep.InitiateFileUploadRequest{
+				Ref:    ref(home, "src/sub/new.txt"),
+				Opaque: utils.AppendPlainToOpaque(nil, "Upload-Length", "1000"),
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(up.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK), up.GetStatus().GetMessage())
+
+			mv, err := gw.Move(ctx, &storagep.MoveRequest{Source: ref(home, "src"), Destination: ref(project, "moved")})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mv.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_TOO_EARLY), mv.GetStatus().GetMessage())
+			expectTree(homeFS, home, "src", crossSpaceTree)
+
+			mv, err = gw.Move(ctx, &storagep.MoveRequest{Source: ref(home, "src"), Destination: ref(home, "renamed")})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mv.GetStatus().GetCode()).To(Equal(rpcv1beta1.Code_CODE_OK), mv.GetStatus().GetMessage())
+		})
+
 		It("replaces an existing destination when asked to, and keeps it in the trash", func() {
 			create(projectFS, project, "moved", helpers.File{Content: "the old destination"})
 

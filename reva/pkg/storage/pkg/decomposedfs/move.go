@@ -11,6 +11,7 @@ import (
 
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
@@ -194,6 +195,9 @@ func (fs *Decomposedfs) checkMovableAcrossSpaces(ctx context.Context, n, target 
 	if err := check(n); err != nil {
 		return err
 	}
+	if err := fs.checkNoOpenUploads(ctx, n); err != nil {
+		return err
+	}
 
 	size, err := nodeSize(ctx, n)
 	if err != nil {
@@ -212,6 +216,30 @@ func (fs *Decomposedfs) checkMovableAcrossSpaces(ctx context.Context, n, target 
 	}
 	_, err = node.CheckSpaceQuota(ctx, target.SpaceRoot, target.Exists, replacedSize, size)
 	return err
+}
+
+func (fs *Decomposedfs) checkNoOpenUploads(ctx context.Context, n *node.Node) error {
+	list := storage.ContextGetOpenUploads(ctx)
+	if list == nil {
+		return nil
+	}
+	uploads, err := list(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range uploads {
+		if u.SpaceID != n.SpaceID {
+			continue
+		}
+		below := u.NodeID == n.ID
+		if !below {
+			below, _ = fs.isBelow(ctx, n.SpaceID, u.ParentID, n.ID)
+		}
+		if below {
+			return errtypes.TooEarly("an upload into " + n.ID + " is in progress")
+		}
+	}
+	return nil
 }
 
 func checkLockInTree(ctx context.Context, n *node.Node) error {

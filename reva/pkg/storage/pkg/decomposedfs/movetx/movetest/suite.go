@@ -5,6 +5,7 @@ package movetest
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -32,6 +33,12 @@ var errInjected = errors.New("injected failure")
 
 var shareeID = &userpb.UserId{Idp: "idp", OpaqueId: "sharee", Type: userpb.UserType_USER_TYPE_PRIMARY}
 
+func (s *suite) nodeID(root *provider.ResourceId, p string) string {
+	info, err := s.env.FS().GetMD(s.env.Ctx(), ref(root, p), nil, nil)
+	Expect(err).ToNot(HaveOccurred())
+	return info.GetId().GetOpaqueId()
+}
+
 func ownerID(s *suite) *userpb.UserId {
 	return ctxpkg.ContextMustGetUser(s.env.Ctx()).GetId()
 }
@@ -44,6 +51,7 @@ type suite struct {
 	spaces    []*provider.ResourceId
 	overwrite bool
 	lockID    string
+	uploads   []storage.OpenUpload
 	resultMu  sync.Mutex
 	result    *storage.MoveResult
 }
@@ -114,6 +122,11 @@ func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *prov
 		}
 		if s.lockID != "" {
 			ctx = ctxpkg.ContextSetLockID(ctx, s.lockID)
+		}
+		if s.uploads != nil {
+			ctx = storage.ContextSetOpenUploads(ctx, func(context.Context) ([]storage.OpenUpload, error) {
+				return s.uploads, nil
+			})
 		}
 		result, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
 		done <- outcome{result, err}
@@ -520,6 +533,30 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				})
 			}
 
+			for _, pr := range []pair{projectToProject, sameSpaceFolder} {
+				It(fmt.Sprintf("moves a folder %s while uploads into other folders receive bytes", pr.name), func() {
+					s = setup()
+					src := pr.src(s)
+					srcPath := treeFixture.build(s, src)
+					s.mkdir(src, "other")
+					dst, dstPath := pr.dst(s)
+					s.uploads = []storage.OpenUpload{
+						{SpaceID: src.GetSpaceId(), NodeID: "new-node", ParentID: src.GetOpaqueId()},
+						{SpaceID: src.GetSpaceId(), NodeID: "other-node", ParentID: s.nodeID(src, "other")},
+						{SpaceID: dst.GetSpaceId(), NodeID: "dst-node", ParentID: dst.GetOpaqueId()},
+					}
+					Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+				})
+			}
+
+			It("moves a folder within its space while an upload below it receives bytes", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				dst, dstPath := sameSpaceFolder.dst(s)
+				s.uploads = []storage.OpenUpload{{SpaceID: s.projectA.GetSpaceId(), NodeID: "new-node", ParentID: s.nodeID(s.projectA, "src/sub/deeper")}}
+				Expect(s.move(s.projectA, srcPath, dst, dstPath)).To(Succeed())
+			})
+
 			It("keeps trashed children of a moved folder restorable", func() {
 				s = setup()
 				src, srcPath := s.projectA, treeFixture.build(s, s.projectA)
@@ -841,6 +878,32 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 					var tooEarly errtypes.IsTooEarly
 					return errors.As(err, &processing) || errors.As(err, &tooEarly)
 				})
+			})
+
+			uploadInProgress := func(err error) bool {
+				var tooEarly errtypes.IsTooEarly
+				return errors.As(err, &tooEarly)
+			}
+
+			It("refuses a folder with an upload below that still receives bytes", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.uploads = []storage.OpenUpload{{SpaceID: s.projectA.GetSpaceId(), NodeID: "new-node", ParentID: s.nodeID(s.projectA, "src/sub/deeper")}}
+				refused(s, s.projectA, srcPath, s.projectB, "moved", uploadInProgress)
+			})
+
+			It("refuses a folder with an upload into it that still receives bytes", func() {
+				s = setup()
+				srcPath := treeFixture.build(s, s.projectA)
+				s.uploads = []storage.OpenUpload{{SpaceID: s.projectA.GetSpaceId(), NodeID: "new-node", ParentID: s.nodeID(s.projectA, srcPath)}}
+				refused(s, s.projectA, srcPath, s.projectB, "moved", uploadInProgress)
+			})
+
+			It("refuses a file a new version of which still receives bytes", func() {
+				s = setup()
+				srcPath := fileFixture.build(s, s.projectA)
+				s.uploads = []storage.OpenUpload{{SpaceID: s.projectA.GetSpaceId(), NodeID: s.nodeID(s.projectA, srcPath), ParentID: s.projectA.GetOpaqueId()}}
+				refused(s, s.projectA, srcPath, s.projectB, "moved", uploadInProgress)
 			})
 
 			It("refuses a destination space without enough quota", func() {
