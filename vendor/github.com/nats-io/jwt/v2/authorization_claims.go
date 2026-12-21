@@ -17,19 +17,21 @@ package jwt
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/nats-io/nkeys"
 )
 
 // ServerID is basic static info for a NATS server.
 type ServerID struct {
-	Name    string  `json:"name"`
-	Host    string  `json:"host"`
-	ID      string  `json:"id"`
-	Version string  `json:"version,omitempty"`
-	Cluster string  `json:"cluster,omitempty"`
-	Tags    TagList `json:"tags,omitempty"`
-	XKey    string  `json:"xkey,omitempty"`
+	Name      string  `json:"name"`
+	Host      string  `json:"host"`
+	ID        string  `json:"id"`
+	PublicKey string  `json:"public_key,omitempty"`
+	Version   string  `json:"version,omitempty"`
+	Cluster   string  `json:"cluster,omitempty"`
+	Tags      TagList `json:"tags,omitempty"`
+	XKey      string  `json:"xkey,omitempty"`
 }
 
 // ClientInformation is information about a client that is trying to authorize.
@@ -97,7 +99,11 @@ func NewAuthorizationRequestClaims(subject string) *AuthorizationRequestClaims {
 		return nil
 	}
 	var ac AuthorizationRequestClaims
-	ac.Subject = subject
+	if id, err := nkeys.IDFromPublicKey(subject); err == nil {
+		ac.Subject = id
+	} else {
+		ac.Subject = subject
+	}
 	return &ac
 }
 
@@ -108,6 +114,37 @@ func (ac *AuthorizationRequestClaims) Validate(vr *ValidationResults) {
 	} else if !nkeys.IsValidPublicUserKey(ac.UserNkey) {
 		vr.AddError("User nkey %q is not a valid user public key", ac.UserNkey)
 	}
+	if ac.Server.ID != "" {
+		if !nkeys.IsValidServerID(ac.Server.ID) {
+			vr.AddError("Server ID %q is not a valid server ID", ac.Server.ID)
+		} else if ac.Issuer != "" && ac.Server.ID != ac.Issuer {
+			vr.AddError("Server ID %q does not match issuer %q", ac.Server.ID, ac.Issuer)
+		}
+	}
+	if ac.Server.PublicKey != "" {
+		targetID := ac.Issuer
+		if targetID == "" {
+			targetID = ac.Server.ID
+		}
+		if targetID != "" {
+			if err := nkeys.MatchPublicKeyToID(ac.Server.PublicKey, targetID); err != nil {
+				vr.AddError("Server public_key does not match server ID: %s", err)
+			}
+		} else if !nkeys.IsValidPublicServerKey(ac.Server.PublicKey) {
+			vr.AddError("Server public_key is not a valid server public key")
+		}
+	}
+	if ac.Issuer != "" && nkeys.Algorithm(ac.Issuer).IsPostQuantum() {
+		if ac.Server.ID != ac.Issuer {
+			vr.AddError("Server ID %q must match post-quantum issuer %q", ac.Server.ID, ac.Issuer)
+		}
+		if ac.Server.PublicKey == "" {
+			vr.AddError("Server public_key is required for post-quantum issuer")
+		}
+	}
+	if ac.Server.XKey != "" && !nkeys.IsValidPublicCurveKey(ac.Server.XKey) {
+		vr.AddError("Server XKey %q is not a valid public xkey", ac.Server.XKey)
+	}
 	ac.ClaimsData.Validate(vr)
 }
 
@@ -117,6 +154,37 @@ func (ac *AuthorizationRequestClaims) Encode(pair nkeys.KeyPair) (string, error)
 }
 
 func (ac *AuthorizationRequestClaims) EncodeWithSigner(pair nkeys.KeyPair, fn SignFn) (string, error) {
+	if id, err := nkeys.IDFromPublicKey(ac.Subject); err == nil {
+		ac.Subject = id
+	}
+	if pair != nil {
+		serverID, err := pair.ID()
+		if err != nil {
+			return "", err
+		}
+		serverPub, err := pair.PublicKey()
+		if err != nil {
+			return "", err
+		}
+		if pair.Algorithm().IsPostQuantum() {
+			if ac.Server.ID == "" || ac.Server.ID == serverPub {
+				ac.Server.ID = serverID
+			} else if ac.Server.ID != serverID {
+				return "", fmt.Errorf("server_id.id %q does not match signing server ID %q", ac.Server.ID, serverID)
+			}
+			if ac.Server.PublicKey == "" {
+				ac.Server.PublicKey = serverPub
+			} else if ac.Server.PublicKey != serverPub {
+				return "", errors.New("server_id.public_key does not match signing server key")
+			}
+		} else if ac.Server.PublicKey != "" {
+			if ac.Server.PublicKey == serverID {
+				ac.Server.PublicKey = ""
+			} else {
+				return "", errors.New("server_id.public_key does not match classical server key")
+			}
+		}
+	}
 	ac.Type = AuthorizationRequestClaim
 	return ac.ClaimsData.encode(pair, ac, fn)
 }
@@ -180,7 +248,7 @@ func NewAuthorizationResponseClaims(subject string) *AuthorizationResponseClaims
 		return nil
 	}
 	var ac AuthorizationResponseClaims
-	ac.Subject = subject
+	ac.Subject = normalizeIDIfPublicKey(subject, nkeys.PrefixByteUser)
 	return &ac
 }
 
@@ -226,11 +294,11 @@ func (ar *AuthorizationResponseClaims) updateVersion() {
 
 // Validate checks the generic and specific parts of the auth request jwt.
 func (ar *AuthorizationResponseClaims) Validate(vr *ValidationResults) {
-	if !nkeys.IsValidPublicUserKey(ar.Subject) {
-		vr.AddError("Subject must be a user public key")
+	if !nkeys.IsValidUserID(ar.Subject) {
+		vr.AddError("Subject %q must be a user ID", ar.Subject)
 	}
-	if !nkeys.IsValidPublicServerKey(ar.Audience) {
-		vr.AddError("Audience must be a server public key")
+	if !nkeys.IsValidServerID(ar.Audience) {
+		vr.AddError("Audience %q must be a server ID", ar.Audience)
 	}
 	if ar.Error == "" && ar.Jwt == "" {
 		vr.AddError("Error or Jwt is required")
@@ -238,8 +306,8 @@ func (ar *AuthorizationResponseClaims) Validate(vr *ValidationResults) {
 	if ar.Error != "" && ar.Jwt != "" {
 		vr.AddError("Only Error or Jwt can be set")
 	}
-	if ar.IssuerAccount != "" && !nkeys.IsValidPublicAccountKey(ar.IssuerAccount) {
-		vr.AddError("issuer_account is not an account public key")
+	if ar.IssuerAccount != "" && !nkeys.IsValidAccountID(ar.IssuerAccount) {
+		vr.AddError("issuer_account %q is not an account ID", ar.IssuerAccount)
 	}
 	ar.ClaimsData.Validate(vr)
 }
@@ -250,6 +318,7 @@ func (ar *AuthorizationResponseClaims) Encode(pair nkeys.KeyPair) (string, error
 }
 
 func (ar *AuthorizationResponseClaims) EncodeWithSigner(pair nkeys.KeyPair, fn SignFn) (string, error) {
+	ar.Normalize()
 	ar.Type = AuthorizationResponseClaim
 	return ar.ClaimsData.encode(pair, ar, fn)
 }

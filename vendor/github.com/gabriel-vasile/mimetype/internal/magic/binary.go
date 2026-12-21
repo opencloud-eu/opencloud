@@ -49,6 +49,14 @@ func Par1(raw []byte, _ uint32) bool {
 	return bytes.HasPrefix(raw, []byte{0x50, 0x41, 0x52, 0x31})
 }
 
+// Arrow matches an Apache Arrow IPC file. The file format starts with the magic
+// string "ARROW1", padded to an 8 byte boundary. The Arrow streaming format has
+// no magic string, so it cannot be detected.
+// See: https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format
+func Arrow(raw []byte, _ uint32) bool {
+	return bytes.HasPrefix(raw, []byte("ARROW1\x00\x00"))
+}
+
 // CBOR matches a Concise Binary Object Representation https://cbor.io/
 func CBOR(raw []byte, _ uint32) bool {
 	return bytes.HasPrefix(raw, []byte{0xD9, 0xD9, 0xF7})
@@ -109,7 +117,13 @@ func Dbf(raw []byte, limit uint32) bool {
 	// Production MDX flag;
 	// 0x01 if a production .MDX file exists for this table;
 	// 0x00 if no .MDX file exists.
-	if raw[28] > 0x01 {
+	// Visual FoxPro tables (0x30 to 0x32) keep a set of flags here instead:
+	// 0x01 .cdx file, 0x02 memo field, 0x04 .dbc database.
+	maxFlags := byte(0x01)
+	if raw[0] >= 0x30 && raw[0] <= 0x32 {
+		maxFlags = 0x07
+	}
+	if raw[28] > maxFlags {
 		return false
 	}
 

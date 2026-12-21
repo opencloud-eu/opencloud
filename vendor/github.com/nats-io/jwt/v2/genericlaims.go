@@ -16,10 +16,6 @@
 package jwt
 
 import (
-	"encoding/json"
-	"errors"
-	"strings"
-
 	"github.com/nats-io/nkeys"
 )
 
@@ -42,57 +38,35 @@ func NewGenericClaims(subject string) *GenericClaims {
 
 // DecodeGeneric takes a JWT string and decodes it into a ClaimsData and map
 func DecodeGeneric(token string) (*GenericClaims, error) {
-	// must have 3 chunks
-	chunks := strings.Split(token, ".")
-	if len(chunks) != 3 {
-		return nil, errors.New("expected 3 chunks")
-	}
+	return DecodeGenericWithResolver(token, nil)
+}
 
-	// header
-	header, err := parseHeaders(chunks[0])
+// DecodeGenericWithKey decodes and verifies a JWT as GenericClaims using the
+// explicitly supplied issuer public key.
+func DecodeGenericWithKey(token, issuerPublicKey string, opts ...VerifyOption) (*GenericClaims, error) {
+	ut, err := ParseGenericUnverified(token)
 	if err != nil {
 		return nil, err
 	}
-	// claim
-	data, err := decodeString(chunks[1])
+	claims, err := ut.VerifyWithKey(issuerPublicKey, opts...)
 	if err != nil {
 		return nil, err
 	}
+	return claims.(*GenericClaims), nil
+}
 
-	gc := struct {
-		GenericClaims
-		GenericFields
-	}{}
-	if err := json.Unmarshal(data, &gc); err != nil {
-		return nil, err
-	}
-
-	// sig
-	sig, err := decodeString(chunks[2])
+// DecodeGenericWithResolver decodes and verifies a JWT as GenericClaims by
+// resolving the issuer public key through resolve.
+func DecodeGenericWithResolver(token string, resolve KeyResolver, opts ...VerifyOption) (*GenericClaims, error) {
+	ut, err := ParseGenericUnverified(token)
 	if err != nil {
 		return nil, err
 	}
-
-	if header.Algorithm == AlgorithmNkeyOld {
-		if !gc.verify(chunks[1], sig) {
-			return nil, errors.New("claim failed V1 signature verification")
-		}
-		if tp := gc.GenericFields.Type; tp != "" {
-			// the conversion needs to be from a string because
-			// on custom types the type is not going to be one of
-			// the constants
-			gc.GenericClaims.Data["type"] = string(tp)
-		}
-		if tp := gc.GenericFields.Tags; len(tp) != 0 {
-			gc.GenericClaims.Data["tags"] = tp
-		}
-
-	} else {
-		if !gc.verify(token[:len(chunks[0])+len(chunks[1])+1], sig) {
-			return nil, errors.New("claim failed V2 signature verification")
-		}
+	claims, err := ut.Verify(resolve, opts...)
+	if err != nil {
+		return nil, err
 	}
-	return &gc.GenericClaims, nil
+	return claims.(*GenericClaims), nil
 }
 
 // Claims returns the standard part of the generic claim

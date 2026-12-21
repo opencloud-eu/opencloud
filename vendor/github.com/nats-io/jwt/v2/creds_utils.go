@@ -26,13 +26,32 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
-// DecorateJWT returns a decorated JWT that describes the kind of JWT
+// DecorateJWT returns a decorated JWT that describes the kind of JWT.
+// Self-verifying tokens (including all classical Ed25519 JWTs) are verified;
+// non-self-verifying PQ child tokens are parsed once and checked structurally.
 func DecorateJWT(jwtString string) ([]byte, error) {
-	gc, err := Decode(jwtString)
+	gc, err := verifiedOrParsedClaims(jwtString)
 	if err != nil {
 		return nil, err
 	}
 	return formatJwt(string(gc.ClaimType()), jwtString)
+}
+
+// verifiedOrParsedClaims verifies a self-verifying token; a token that needs
+// its issuer key to verify is returned parsed but unverified.
+func verifiedOrParsedClaims(jwtString string) (Claims, error) {
+	ut, err := ParseUnverified(jwtString)
+	if err != nil {
+		return nil, err
+	}
+	gc, err := ut.Verify(nil)
+	if err != nil {
+		if !errors.Is(err, ErrIssuerKeyRequired) {
+			return nil, err
+		}
+		gc = ut.UnverifiedClaims()
+	}
+	return gc, nil
 }
 
 func formatJwt(kind string, jwtString string) ([]byte, error) {
@@ -103,6 +122,9 @@ NKEYs are sensitive and should be treated as secrets.
 }
 
 var userConfigRE = regexp.MustCompile(`\s*(?:(?:[-]{3,}.*[-]{3,}\r?\n)([\w\-.=]+)(?:\r?\n[-]{3,}.*[-]{3,}(\r?\n|\z)))`)
+var jwtBlockRE = regexp.MustCompile(`(?i)[-]{3,}\s*BEGIN\b[^\r\n]*\bJWT\s*[-]{3,}\r?\n([\w\-.=]+)\r?\n[-]{3,}\s*END\b[^\r\n]*\bJWT\s*[-]{3,}(?:\r?\n|\z)`)
+var seedBlockRE = regexp.MustCompile(`(?i)[-]{3,}\s*BEGIN\b[^\r\n]*\bNKEY\s+SEED\s*[-]{3,}\r?\n([\w\-.=]+)\r?\n[-]{3,}\s*END\b[^\r\n]*\bNKEY\s+SEED\s*[-]{3,}(?:\r?\n|\z)`)
+var anyPEMBlockRE = regexp.MustCompile(`(?i)[-]{3,}\s*BEGIN\b`)
 
 // An user config file looks like this:
 //  -----BEGIN NATS USER JWT-----
@@ -117,13 +139,33 @@ var userConfigRE = regexp.MustCompile(`\s*(?:(?:[-]{3,}.*[-]{3,}\r?\n)([\w\-.=]+
 //  SUAIO3FHUX5PNV2LQIIP7TZ3N4L7TX3W53MQGEIVYFIGA635OZCKEYHFLM
 //  ------END USER NKEY SEED------
 
-// FormatUserConfig returns a decorated file with a decorated JWT and decorated seed
+// FormatUserConfig returns a decorated file with a decorated JWT and decorated seed.
+// Classical Ed25519 user JWTs are signature-verified; post-quantum user JWTs
+// (whose signing account key is not present here) are structurally validated
+// including subject/public_key binding. Use FormatUserConfigWithKey to also
+// verify a post-quantum user JWT signature against the issuing account key.
 func FormatUserConfig(jwtString string, seed []byte) ([]byte, error) {
-	gc, err := Decode(jwtString)
+	gc, err := verifiedOrParsedClaims(jwtString)
 	if err != nil {
 		return nil, err
 	}
-	if gc.ClaimType() != UserClaim {
+	return formatUserConfigFromClaims(gc, jwtString, seed)
+}
+
+// FormatUserConfigWithKey verifies jwtString using issuerPublicKey before
+// formatting the user credentials file.
+func FormatUserConfigWithKey(jwtString string, seed []byte, issuerPublicKey string, opts ...VerifyOption) ([]byte, error) {
+	gc, err := DecodeWithKey(jwtString, issuerPublicKey, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return formatUserConfigFromClaims(gc, jwtString, seed)
+}
+
+func formatUserConfigFromClaims(gc Claims, jwtString string, seed []byte) ([]byte, error) {
+	// decode only yields UserClaims for type "user"
+	uc, ok := gc.(*UserClaims)
+	if !ok {
 		return nil, fmt.Errorf("%q cannot be serialized as a user config", string(gc.ClaimType()))
 	}
 
@@ -145,12 +187,22 @@ func FormatUserConfig(jwtString string, seed []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	pk, err := kp.PublicKey()
+	defer kp.Wipe()
+	id, err := kp.ID()
 	if err != nil {
 		return nil, err
 	}
-	if pk != gc.Claims().Subject {
+	if id != uc.Subject {
 		return nil, fmt.Errorf("nkey seed does not match the jwt subject")
+	}
+	if kp.Algorithm().IsPostQuantum() || uc.PublicKey != "" {
+		pk, err := kp.PublicKey()
+		if err != nil {
+			return nil, err
+		}
+		if pk != uc.PublicKey {
+			return nil, fmt.Errorf("nkey seed does not match the jwt subject")
+		}
 	}
 
 	d, err := DecorateSeed(seed)
@@ -166,17 +218,23 @@ func FormatUserConfig(jwtString string, seed []byte) ([]byte, error) {
 }
 
 // ParseDecoratedJWT takes a creds file and returns the JWT portion.
+// When PEM-style headers are present, only a labeled JWT block is extracted so
+// private NKey seeds can never be returned as a JWT.
 func ParseDecoratedJWT(contents []byte) (string, error) {
-	items := userConfigRE.FindAllSubmatch(contents, -1)
-	if len(items) == 0 {
-		return string(contents), nil
+	if match := jwtBlockRE.FindSubmatch(contents); len(match) > 1 {
+		raw := match[1]
+		tmp := make([]byte, len(raw))
+		copy(tmp, raw)
+		return string(tmp), nil
 	}
-	// First result should be the user JWT.
-	// We copy here so that if the file contained a seed file too we wipe appropriately.
-	raw := items[0][1]
-	tmp := make([]byte, len(raw))
-	copy(tmp, raw)
-	return string(tmp), nil
+	if anyPEMBlockRE.Match(contents) {
+		return "", errors.New("no JWT block found in decorated input")
+	}
+	trimmed := bytes.TrimSpace(contents)
+	if len(trimmed) > 0 && nkeys.Prefix(string(trimmed)) == nkeys.PrefixByteSeed {
+		return "", errors.New("input contains an NKey seed rather than a JWT")
+	}
+	return string(contents), nil
 }
 
 // ParseDecoratedNKey takes a creds file, finds the NKey portion and creates a
@@ -184,16 +242,18 @@ func ParseDecoratedJWT(contents []byte) (string, error) {
 func ParseDecoratedNKey(contents []byte) (nkeys.KeyPair, error) {
 	var seed []byte
 
-	items := userConfigRE.FindAllSubmatch(contents, -1)
-	if len(items) > 1 {
+	if match := seedBlockRE.FindSubmatch(contents); len(match) > 1 {
+		seed = match[1]
+	} else if items := userConfigRE.FindAllSubmatch(contents, -1); len(items) > 1 {
 		seed = items[1][1]
 	} else {
 		lines := bytes.Split(contents, []byte("\n"))
 		for _, line := range lines {
-			if bytes.HasPrefix(bytes.TrimSpace(line), []byte("SO")) ||
-				bytes.HasPrefix(bytes.TrimSpace(line), []byte("SA")) ||
-				bytes.HasPrefix(bytes.TrimSpace(line), []byte("SU")) {
-				seed = line
+			trimmed := bytes.TrimSpace(line)
+			if bytes.HasPrefix(trimmed, []byte("SO")) ||
+				bytes.HasPrefix(trimmed, []byte("SA")) ||
+				bytes.HasPrefix(trimmed, []byte("SU")) {
+				seed = trimmed
 				break
 			}
 		}
@@ -220,18 +280,11 @@ func ParseDecoratedUserNKey(contents []byte) (nkeys.KeyPair, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := nk.Seed()
-	if err != nil {
-		return nil, err
-	}
-	if !bytes.HasPrefix(seed, []byte("SU")) {
+	if err := nkeys.CompatibleKeyPair(nk, nkeys.PrefixByteUser); err != nil {
+		nk.Wipe()
 		return nil, errors.New("doesn't contain an user seed nkey")
 	}
-	kp, err := nkeys.FromSeed(seed)
-	if err != nil {
-		return nil, err
-	}
-	return kp, nil
+	return nk, nil
 }
 
 // IssueUserJWT takes an account scoped signing key, account id, and use public key (and optionally a user's name, an expiration duration and tags) and returns a valid signed JWT.
@@ -246,8 +299,8 @@ func ParseDecoratedUserNKey(contents []byte) (nkeys.KeyPair, error) {
 // string, resulting jwt.
 // error, when issues arose.
 func IssueUserJWT(scopedSigningKey nkeys.KeyPair, accountId string, publicUserKey string, name string, expirationDuration time.Duration, tags ...string) (string, error) {
-
-	if !nkeys.IsValidPublicAccountKey(accountId) {
+	normAccountID := normalizeIDIfPublicKey(accountId, nkeys.PrefixByteAccount)
+	if !nkeys.IsValidAccountID(normAccountID) {
 		return "", errors.New("issueUserJWT requires an account key for the accountId parameter, but got " + nkeys.Prefix(accountId).String())
 	}
 
@@ -262,14 +315,13 @@ func IssueUserJWT(scopedSigningKey nkeys.KeyPair, accountId string, publicUserKe
 		claim.Expires = time.Now().Add(expirationDuration).UTC().Unix()
 	}
 
-	claim.IssuerAccount = accountId
+	claim.IssuerAccount = normAccountID
 	if name != "" {
 		claim.Name = name
 	} else {
-		claim.Name = publicUserKey
+		claim.Name = claim.Subject
 	}
 
-	claim.Subject = publicUserKey
 	claim.Tags = tags
 
 	encoded, err := claim.Encode(scopedSigningKey)

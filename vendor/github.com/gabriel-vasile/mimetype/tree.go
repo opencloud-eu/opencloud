@@ -17,14 +17,14 @@ import (
 // are tried in order to find a more accurate MIME type.
 var root = newMIME("application/octet-stream", "",
 	func([]byte, uint32) bool { return true },
-	xpm, sevenZ, zip, pdf, fdf, ole, ps, psd, p7s, ogg, png, jpg, jxl, jp2, jpx,
+	xpm, sevenZ, zip, pdf, fdf, ole, ps, psd, p7s, p12, ogg, png, jpg, jxl, jp2, jpx,
 	jpm, jxs, gif, webp, exe, elf, ar, tar, xar, bz2, fits, tiff, bmp, lotus, ico,
 	flac, midi, ape, musePack, amr, wav, aiff, au, mpeg, quickTime, mp4, webM,
 	avi, flv, mkv, asf, aac, voc, m3u, rmvb, gzip, class, swf, crx, ttf, woff,
 	woff2, otf, ttc, eot, wasm, shx, dbf, dcm, rar, djvu, mobi, lit, bpg, cbor,
 	sqlite3, dwg, nes, lnk, macho, qcp, icns, hdr, mrc, mdb, accdb, zstd, cab,
-	rpm, xz, lzip, torrent, cpio, tzif, xcf, pat, gbr, glb, cabIS, jxr, parquet,
-	oneNote, chm, wpd, dxf, grib, zlib, inf, hlp, fm, bufr, pyc, pcap,
+	rpm, xz, lzip, lz4, torrent, cpio, tzif, xcf, pat, gbr, glb, cabIS, jxr, parquet,
+	oneNote, chm, wpd, dxf, grib, zlib, inf, hlp, fm, bufr, pyc, pcap, arrow,
 	// MP3 is late because it does a linear search in the input. That means
 	// containers that embed an MP3, for example: an mp4 file, or a zip without
 	// compression, would pass as MP3s.
@@ -274,10 +274,13 @@ var (
 	cab     = newMIME("application/vnd.ms-cab-compressed", ".cab", magic.Cab)
 	cabIS   = newMIME("application/x-installshield", ".cab", magic.InstallShieldCab)
 	lzip    = newMIME("application/lzip", ".lz", magic.Lzip).alias("application/x-lzip")
+	lz4     = newMIME("application/x-lz4", ".lz4", magic.Lz4)
 	torrent = newMIME("application/x-bittorrent", ".torrent", magic.Torrent)
 	cpio    = newMIME("application/x-cpio", ".cpio", magic.Cpio)
 	tzif    = newMIME("application/tzif", "", magic.TzIf)
 	p7s     = newMIME("application/pkcs7-signature", ".p7s", magic.P7s)
+	p12     = newMIME("application/pkcs12", ".p12", magic.P12).
+		alias("application/x-pkcs12", "application/x-pkcs12-certificates")
 	xcf     = newMIME("image/x-xcf", ".xcf", magic.Xcf)
 	pat     = newMIME("image/x-gimp-pat", ".pat", magic.Pat)
 	gbr     = newMIME("image/x-gimp-gbr", ".gbr", magic.Gbr)
@@ -287,6 +290,7 @@ var (
 	jxr     = newMIME("image/jxr", ".jxr", magic.Jxr).alias("image/vnd.ms-photo")
 	parquet = newMIME("application/vnd.apache.parquet", ".parquet", magic.Par1).
 		alias("application/x-parquet")
+	arrow   = newMIME("application/vnd.apache.arrow.file", ".arrow", magic.Arrow)
 	netpbm  = newMIME("image/x-portable-bitmap", ".pbm", magic.NetPBM)
 	netpgm  = newMIME("image/x-portable-graymap", ".pgm", magic.NetPGM)
 	netppm  = newMIME("image/x-portable-pixmap", ".ppm", magic.NetPPM)
