@@ -1,5 +1,73 @@
 # Changelog
 
+## [3.2.0](https://github.com/opencloud-eu/reva/releases/tag/v3.2.0) - 2026-12-21
+
+### ❤️ Thanks to all contributors! ❤️
+
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @austinclamon, @butonic, @dschmidt, @pbleser-oc, @rhafer, @treee111, @v-scharf
+
+### 🐛 Bug Fixes
+
+- fix(posix): assimilate files with a newline in their name [[#1212](https://github.com/opencloud-eu/reva/pull/1212)]
+- fix(decomposedfs): don't leave a version behind when a restore fails [[#1193](https://github.com/opencloud-eu/reva/pull/1193)]
+- fix(posix): log at once when inotifywait can't watch a new directory [[#1211](https://github.com/opencloud-eu/reva/pull/1211)]
+- fix(logsafe): redact the public-token and oc-jwt-sig query parameters [[#1191](https://github.com/opencloud-eu/reva/pull/1191)]
+- fix(applicationauth): report NOT_FOUND for an unknown app password [[#1164](https://github.com/opencloud-eu/reva/pull/1164)]
+- fix(decomposedfs): require PurgeRecycle to empty a space's trash bin [[#1230](https://github.com/opencloud-eu/reva/pull/1230)]
+- fix(tus): don't return permissions for public link uploads [[#1197](https://github.com/opencloud-eu/reva/pull/1197)]
+- fix(ocm): report the locks of received shares [[#1126](https://github.com/opencloud-eu/reva/pull/1126)]
+- fix(mime): map flac to audio/flac [[#1216](https://github.com/opencloud-eu/reva/pull/1216)]
+- fix(mime): map the opus extension [[#1213](https://github.com/opencloud-eu/reva/pull/1213)]
+- fix(ocdav): take creation-with-upload metadata from the dataprovider [[#1196](https://github.com/opencloud-eu/reva/pull/1196)]
+- fix(ocdav): escape quotes in the Content-Disposition filename [[#1183](https://github.com/opencloud-eu/reva/pull/1183)]
+- test(posix): set up one environment for the watcher race specs [[#1189](https://github.com/opencloud-eu/reva/pull/1189)]
+- fix(revisioncleanup): report a stopped on-demand run also after its last cleanup [[#1192](https://github.com/opencloud-eu/reva/pull/1192)]
+- fix(posix): let the test environment wait for the watcher's watches [[#1182](https://github.com/opencloud-eu/reva/pull/1182)]
+- fix(rgrpc): don't panic when stopping a server whose services failed to start [[#1176](https://github.com/opencloud-eu/reva/pull/1176)]
+- fix(metadata): change the etag of the disk storage on every write [[#1186](https://github.com/opencloud-eu/reva/pull/1186)]
+- fix(posix): restore revisions atomically [[#1144](https://github.com/opencloud-eu/reva/pull/1144)]
+- fix(upload): keep the tenant of the space owner in the session [[#1162](https://github.com/opencloud-eu/reva/pull/1162)]
+- fix(decomposedfs): remove a purged space from the share and empty type indexes [[#1174](https://github.com/opencloud-eu/reva/pull/1174)]
+- Let walker callers handle directories that can't be listed [[#1052](https://github.com/opencloud-eu/reva/pull/1052)]
+- Hold the node lock while moving a posix node [[#1172](https://github.com/opencloud-eu/reva/pull/1172)]
+- fix(ace): return an error for unreadable ACEs instead of panicking [[#1184](https://github.com/opencloud-eu/reva/pull/1184)]
+- fix(posix): find space roots with the whole space path template [[#879](https://github.com/opencloud-eu/reva/pull/879)]
+- fix(ocdav): check If-Match on missing files and accept If-Match: * [[#1088](https://github.com/opencloud-eu/reva/pull/1088)]
+- fix(ocdav): honor If-None-Match: * on PUT and TUS create [[#1087](https://github.com/opencloud-eu/reva/pull/1087)]
+- fix: don't log public link tokens and other tokens that give access [[#1136](https://github.com/opencloud-eu/reva/pull/1136)]
+- fix(ocm): compare peer IP addresses by value [[#1169](https://github.com/opencloud-eu/reva/pull/1169)]
+- fix(posix): scan the right path in the GPFS audit log watcher [[#1129](https://github.com/opencloud-eu/reva/pull/1129)]
+- fix(decomposedfs): leave out pseudo space types in a revision cleanup of all spaces [[#1160](https://github.com/opencloud-eu/reva/pull/1160)]
+- fix(upload): keep the tenant of the uploading user in the session [[#1141](https://github.com/opencloud-eu/reva/pull/1141)]
+- fix(appauth): skip expired app passwords [[#1094](https://github.com/opencloud-eu/reva/pull/1094)]
+- fix(utils): tell a failed permission check apart from a denial [[#1139](https://github.com/opencloud-eu/reva/pull/1139)]
+- fix(publicshare): cancel the stat budget when the deadline has passed [[#1142](https://github.com/opencloud-eu/reva/pull/1142)]
+- fix(publicshares): drop outdated in-memory attempts of unused public links [[#1152](https://github.com/opencloud-eu/reva/pull/1152)]
+- fix(publicshares): count every wrong password of a public link [[#1150](https://github.com/opencloud-eu/reva/pull/1150)]
+- fix(posix): stale metadata cache after 'opencloud posixfs scan' [[#962](https://github.com/opencloud-eu/reva/pull/962)]
+- fix(posix): stop the fs watcher when the storage shuts down [[#1114](https://github.com/opencloud-eu/reva/pull/1114)]
+- perf(upload): take the node TouchFile reports instead of reading it back [[#1040](https://github.com/opencloud-eu/reva/pull/1040)]
+
+### 📈 Enhancement
+
+- feat(ocdav): support WebDAV PUT requests without a known content length (e.g. Transfer-Encoding: chunked) [[#1209](https://github.com/opencloud-eu/reva/pull/1209)]
+- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
+
+### ✅ Tests
+
+- test(posix): let the Watch spec end its watcher before its directory goes [[#1202](https://github.com/opencloud-eu/reva/pull/1202)]
+- test(rgrpc,rhttp): use the jwt token manager in the server tests [[#1201](https://github.com/opencloud-eu/reva/pull/1201)]
+- test(posix): wait for the content of '.CURRENT' before guessing a revision name [[#1166](https://github.com/opencloud-eu/reva/pull/1166)]
+- test(posix): set up the watcher race spec again when its space root is not watched [[#1131](https://github.com/opencloud-eu/reva/pull/1131)]
+- test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
+- test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
+- tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
+
+### 📦️ Dependencies
+
+- build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2 in the go_modules group across 1 directory [[#1188](https://github.com/opencloud-eu/reva/pull/1188)]
+
 ## [3.1.0](https://github.com/opencloud-eu/reva/releases/tag/v3.1.0) - 2026-12-07
 
 ### ❤️ Thanks to all contributors! ❤️

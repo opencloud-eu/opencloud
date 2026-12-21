@@ -31,8 +31,9 @@ func TestListStorageSpacesFollowsGatewayToNewAddress(t *testing.T) {
 	)
 	ctx := context.Background()
 
-	reg := memr.NewRegistry()
-	require.NoError(t, registry.Init(reg))
+	// the registry is global, and the first one to be initialized stays
+	require.NoError(t, registry.Init(memr.NewRegistry()))
+	reg := registry.GetRegistry()
 	node := func(addr string) *mreg.Service {
 		return &mreg.Service{Name: gatewaySVC, Nodes: []*mreg.Node{{Id: addr, Address: addr}}}
 	}

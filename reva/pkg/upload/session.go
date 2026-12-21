@@ -157,7 +157,9 @@ func (s *FileSession) WriteChunk(ctx context.Context, offset int64, src io.Reade
 		return n, err
 	}
 	s.info.Offset += n
-	return n, nil
+	// Preserve unexpected EOF: a PUT without a declared length cannot
+	// otherwise distinguish a disconnect from a complete file.
+	return n, err
 }
 
 // Purge removes all on-disk state for this session.

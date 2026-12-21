@@ -16,6 +16,7 @@ const (
 	StorageKeyNodeName            StorageKey = "NodeName"
 	StorageKeyDir                 StorageKey = "Dir"
 	StorageKeyChunk               StorageKey = "Chunk"
+	StorageKeyUploadLimit         StorageKey = "UploadLimit"
 	StorageKeySpaceRoot           StorageKey = "SpaceRoot"
 	StorageKeySpaceGID            StorageKey = "SpaceGid"
 	StorageKeyNodeID              StorageKey = "NodeId"

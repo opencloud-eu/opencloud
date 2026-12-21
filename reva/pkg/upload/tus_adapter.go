@@ -44,7 +44,12 @@ func (u *tusAdapter) ServeContent(_ context.Context, w http.ResponseWriter, r *h
 }
 
 func (u *tusAdapter) WriteChunk(ctx context.Context, offset int64, src io.Reader) (int64, error) {
-	return u.session.WriteChunk(ctx, offset, src)
+	n, err := u.session.WriteChunk(ctx, offset, src)
+	// Only a resumable upload can keep a partial chunk after a disconnect.
+	if err == io.ErrUnexpectedEOF {
+		return n, nil
+	}
+	return n, err
 }
 
 // FinishUpload runs the coordinator's finish path once all bytes have arrived.
@@ -180,6 +185,15 @@ func (c *coordinator) GetUpload(ctx context.Context, id string) (tusd.Upload, er
 	session, err := c.store.Get(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	// Only simple PUT enforces the staging limit for a deferred upload. Check
+	// every TUS lookup, including a PATCH resuming an already staged prefix.
+	info, err := session.GetInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if info.SizeIsDeferred || info.Size < 0 {
+		return nil, tusd.ErrNotFound
 	}
 	return &tusAdapter{session: session, coord: c}, nil
 }

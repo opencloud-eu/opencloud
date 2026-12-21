@@ -1342,12 +1342,14 @@ func (fs *Decomposedfs) EmptyRecycle(ctx context.Context, space *provider.Refere
 	if err != nil {
 		return err
 	}
-	// check permissions of space
+	// check permissions of space: emptying the trash bin permanently deletes
+	// every item in it, so it requires the same permission as purging a
+	// single item. Being able to list the trash bin is not enough.
 	rp, err := fs.p.AssembleTrashPermissions(ctx, trashBaseNode)
 	switch {
 	case err != nil:
 		return err
-	case !rp.ListRecycle && !rp.PurgeRecycle:
+	case !rp.PurgeRecycle:
 		if rp.Stat {
 			return errtypes.PermissionDenied(spaceID)
 		}

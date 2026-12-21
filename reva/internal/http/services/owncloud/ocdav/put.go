@@ -248,7 +248,12 @@ func (s *svc) handlePut(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 
+	// During a rolling upgrade an older storage provider ignores sizedeferred.
+	// Send -1 for streams so it won't interpret a missing length as an empty file.
 	utils.AppendPlainToOpaque(opaque, net.HeaderUploadLength, strconv.FormatInt(length, 10))
+	if length == -1 {
+		utils.AppendPlainToOpaque(opaque, "sizedeferred", "true")
+	}
 
 	// curl -X PUT https://demo.example.org/remote.php/webdav/testcs.bin -u demo:demo -d '123' -v -H 'OC-Checksum: SHA1:40bd001563085fc35165329ea1ff5c5ecbdbbeef'
 
@@ -345,7 +350,7 @@ func (s *svc) handlePut(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// ony send actual PUT request if file has bytes. Otherwise the initiate file upload request creates the file
+	// Only a known empty file is finished at initiation.
 	if length != 0 {
 		var ep, token string
 		for _, p := range uRes.Protocols {
@@ -479,13 +484,13 @@ func isCreateOnly(r *http.Request) bool {
 }
 
 func getContentLength(r *http.Request) (int64, error) {
-	length, err := strconv.ParseInt(r.Header.Get(net.HeaderContentLength), 10, 64)
-	if err != nil {
-		// Fallback to Upload-Length
-		length, err = strconv.ParseInt(r.Header.Get(net.HeaderUploadLength), 10, 64)
-		if err != nil {
-			return 0, err
+	for _, header := range []string{net.HeaderContentLength, net.HeaderUploadLength} {
+		if r.Header.Values(header) != nil {
+			length, err := strconv.ParseUint(r.Header.Get(header), 10, 63)
+			return int64(length), err
 		}
 	}
-	return length, nil
+	// net/http reports -1 for both HTTP/1.1 chunked bodies and HTTP/2
+	// streams without a declared length, and zero for a bodyless request.
+	return r.ContentLength, nil
 }

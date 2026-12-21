@@ -21,11 +21,12 @@
 package tree
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pablodz/inotifywaitgo/inotifywaitgo"
@@ -85,9 +87,9 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		iw.log.Error().Err(err).Str("path", path).Msg("could not build the inotifywait command")
 		return
 	}
-	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached, and when it has set
-	// up its watches
-	stderr := &stderrTail{established: watching}
+	// inotifywait reports why it ends on stderr, e.g. when the limit of inotify watches is reached, when it has set up
+	// its watches, and while it runs, when it can't watch a new directory
+	stderr := &stderrTail{established: watching, line: iw.logStderrLine}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -102,11 +104,29 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		return
 	}
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		filename, events, isDir, err := parseInotifywaitLine(scanner.Text())
+	// one reader for the whole output, not one per line: inotifywait quotes a name with a newline as a field that spans
+	// lines, see https://github.com/opencloud-eu/reva/issues/1207
+	records := newInotifywaitReader(stdout)
+	for {
+		record, err := records.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		var parseErr *csv.ParseError
+		if errors.As(err, &parseErr) {
+			// the error has the line and column, the fields read so far would hide the one that failed
+			iw.log.Error().Err(err).Msg("could not parse the output of inotifywait")
+			continue
+		}
 		if err != nil {
-			iw.log.Error().Err(err).Str("line", scanner.Text()).Msg("could not parse the output of inotifywait")
+			if ctx.Err() == nil {
+				iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
+			}
+			break
+		}
+		filename, events, isDir, err := parseInotifywaitRecord(record)
+		if err != nil {
+			iw.log.Error().Err(err).Strs("record", record).Msg("could not parse the output of inotifywait")
 			continue
 		}
 		if iw.tree.Ignorer.IsIgnored(filename) {
@@ -115,9 +135,6 @@ func (iw *InotifyWatcher) Watch(ctx context.Context, path string, watching func(
 		for _, e := range events {
 			go iw.handleEvent(filename, e, isDir)
 		}
-	}
-	if err := scanner.Err(); err != nil && ctx.Err() == nil {
-		iw.log.Error().Err(err).Msg("could not read the output of inotifywait")
 	}
 
 	err = cmd.Wait()
@@ -135,6 +152,14 @@ const stderrTailLines = 5
 // does. It doesn't with -q, or with --syslog, where the line goes to syslog instead.
 const watchesEstablished = "Watches established."
 
+// settingUpWatches starts the line inotifywait writes to stderr with -r before it sets up its watches.
+const settingUpWatches = "Setting up watches."
+
+// couldntWatchNewDirectory starts the line inotifywait writes to stderr when it can't add the watch of a directory
+// created while it runs, "Couldn't watch new directory <path>: <error>", and goes on without it. The C version and the
+// Rust rewrite of 2026 write the same line.
+const couldntWatchNewDirectory = "Couldn't watch new directory "
+
 // stderrTail keeps the last lines written to it, see stderrTailLines.
 type stderrTail struct {
 	mu      sync.Mutex
@@ -142,6 +167,8 @@ type stderrTail struct {
 	partial []byte
 	// established is called when inotifywait writes watchesEstablished, if it is not nil
 	established func()
+	// line is called with every line as it is written, if it is not nil
+	line func(string)
 }
 
 // Write adds the complete lines of p, and keeps the rest until it is completed by the next Write.
@@ -170,6 +197,9 @@ func (s *stderrTail) add(line string) {
 	if line == "" {
 		return
 	}
+	if s.line != nil {
+		s.line(line)
+	}
 	if line == watchesEstablished && s.established != nil {
 		s.established()
 	}
@@ -188,6 +218,41 @@ func (s *stderrTail) String() string {
 		lines = append(lines, rest)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// logStderrLine logs a line inotifywait writes to stderr, as it is written: inotifywait keeps running when it can't
+// watch a new directory, so it would only be logged when inotifywait ends otherwise, see
+// https://github.com/opencloud-eu/reva/issues/1208
+func (iw *InotifyWatcher) logStderrLine(line string) {
+	switch {
+	case line == watchesEstablished || strings.HasPrefix(line, settingUpWatches):
+		iw.log.Debug().Str("line", line).Msg("inotifywait")
+	case strings.HasPrefix(line, couldntWatchNewDirectory):
+		// the error comes last, and has no ": " in it, unlike the path
+		rest := strings.TrimPrefix(line, couldntWatchNewDirectory)
+		i := strings.LastIndex(rest, ": ")
+		if i < 0 {
+			iw.log.Warn().Str("line", line).Msg("inotifywait could not watch a new directory, changes in it are not picked up")
+			inotifyWatchFailures.Inc()
+			return
+		}
+		dir, reason := rest[:i], rest[i+2:]
+		switch {
+		case strings.EqualFold(reason, syscall.ENOENT.Error()):
+			// the directory was removed before inotifywait got to it: nothing in it to pick up
+			iw.log.Debug().Str("path", dir).Str("error", reason).Msg("inotifywait could not watch a new directory that is gone already")
+		case strings.EqualFold(reason, syscall.ENOSPC.Error()):
+			iw.log.Warn().Str("path", dir).Str("error", reason).
+				Msg("inotifywait could not watch a new directory, as the limit of inotify watches is reached: changes in it are not picked up until the service restarts, raise fs.inotify.max_user_watches")
+			inotifyWatchFailures.Inc()
+		default:
+			iw.log.Warn().Str("path", dir).Str("error", reason).
+				Msg("inotifywait could not watch a new directory, changes in it are not picked up until the service restarts")
+			inotifyWatchFailures.Inc()
+		}
+	default:
+		iw.log.Warn().Str("line", line).Msg("inotifywait reported a problem")
+	}
 }
 
 // handleEvent scans filename for event e.
@@ -215,13 +280,18 @@ func (iw *InotifyWatcher) handleEvent(filename string, e inotifywaitgo.EVENT, is
 	}
 }
 
-// parseInotifywaitLine parses a line of the CSV output of inotifywait -c, "<watched dir>,<events>,<file>", the way
+// newInotifywaitReader returns a reader of the records of the CSV output of inotifywait -c in r. It leaves checking
+// the number of fields to parseInotifywaitRecord. encoding/csv turns "\r\n" in a quoted field into "\n", so the rare
+// name with that sequence is still read wrong.
+func newInotifywaitReader(r io.Reader) *csv.Reader {
+	records := csv.NewReader(r)
+	records.FieldsPerRecord = -1
+	return records
+}
+
+// parseInotifywaitRecord parses a record of the CSV output of inotifywait -c, "<watched dir>,<events>,<file>", the way
 // inotifywaitgo.WatchPath does.
-func parseInotifywaitLine(line string) (filename string, events []inotifywaitgo.EVENT, isDir bool, err error) {
-	parts, err := csv.NewReader(strings.NewReader(line)).Read()
-	if err != nil {
-		return "", nil, false, err
-	}
+func parseInotifywaitRecord(parts []string) (filename string, events []inotifywaitgo.EVENT, isDir bool, err error) {
 	if len(parts) < 3 {
 		return "", nil, false, fmt.Errorf("expected 3 fields, got %d", len(parts))
 	}

@@ -432,6 +432,9 @@ func (s *Service) InitiateFileUpload(ctx context.Context, req *provider.Initiate
 				}, nil
 			}
 		}
+		if (req.Opaque.Map["Upload-Length"] == nil || uploadLength == -1) && string(req.Opaque.Map["sizedeferred"].GetValue()) == "true" {
+			metadata["sizedeferred"] = "true"
+		}
 		// TUS forward Upload-Checksum header as checksum, uses '[type] [hash]' format
 		if req.Opaque.Map["Upload-Checksum"] != nil {
 			metadata["checksum"] = string(req.Opaque.Map["Upload-Checksum"].Value)

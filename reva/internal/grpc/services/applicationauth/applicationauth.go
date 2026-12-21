@@ -140,9 +140,15 @@ func (s *service) ListAppPasswords(ctx context.Context, req *appauthpb.ListAppPa
 func (s *service) InvalidateAppPassword(ctx context.Context, req *appauthpb.InvalidateAppPasswordRequest) (*appauthpb.InvalidateAppPasswordResponse, error) {
 	err := s.am.InvalidateAppPassword(ctx, req.Password)
 	if err != nil {
-		return &appauthpb.InvalidateAppPasswordResponse{
-			Status: status.NewInternal(ctx, "error invalidating app password"),
-		}, nil
+		appctx.GetLogger(ctx).Debug().Err(err).Msg("error invalidating app password")
+		st := status.NewInternal(ctx, "error invalidating app password")
+		// e.g. an expired app password that was removed in the meantime, see
+		// https://github.com/opencloud-eu/opencloud/pull/4322
+		var notFound errtypes.IsNotFound
+		if errors.As(err, &notFound) {
+			st = status.NewNotFound(ctx, "app password not found")
+		}
+		return &appauthpb.InvalidateAppPasswordResponse{Status: st}, nil
 	}
 
 	return &appauthpb.InvalidateAppPasswordResponse{

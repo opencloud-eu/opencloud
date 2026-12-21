@@ -112,6 +112,22 @@ var _ = Describe("Recycle", func() {
 					Expect(len(items)).To(Equal(0))
 				})
 
+				It("the trashbin can be emptied by this user", func() {
+					// mock call to blobstore
+					env.GetBlobstore().On("Delete", mock.Anything).Return(nil).Maybe()
+
+					items, err := env.GetFs().ListRecycle(env.GetCtx(), &provider.Reference{ResourceId: env.GetSpaceRootRes()}, "", "")
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(items)).To(Equal(2))
+
+					err = env.GetFs().EmptyRecycle(env.GetCtx(), &provider.Reference{ResourceId: env.GetSpaceRootRes()})
+					Expect(err).ToNot(HaveOccurred())
+
+					items, err = env.GetFs().ListRecycle(env.GetCtx(), &provider.Reference{ResourceId: env.GetSpaceRootRes()}, "", "")
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(items)).To(Equal(0))
+				})
+
 				It("they can be restored", func() {
 					env.GetBlobstore().On("Delete", mock.Anything).Return(nil).Times(2)
 
@@ -410,6 +426,27 @@ var _ = Describe("Recycle", func() {
 					err = env.GetFs().PurgeRecycleItem(ctx, &provider.Reference{ResourceId: env.GetSpaceRootRes()}, items[0].Key, "")
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring("permission denied"))
+				})
+
+				It("cannot empty the trashbin", func() {
+					_, err := env.GetFs().Delete(env.GetCtx(), &provider.Reference{
+						ResourceId: env.GetSpaceRootRes(),
+						Path:       "/dir1/file1",
+					})
+					Expect(err).ToNot(HaveOccurred())
+
+					items, err := env.GetFs().ListRecycle(ctx, &provider.Reference{ResourceId: env.GetSpaceRootRes()}, "", "")
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(items)).To(Equal(1))
+
+					err = env.GetFs().EmptyRecycle(ctx, &provider.Reference{ResourceId: env.GetSpaceRootRes()})
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("permission denied"))
+
+					// the item must still be in the trashbin
+					items, err = env.GetFs().ListRecycle(env.GetCtx(), &provider.Reference{ResourceId: env.GetSpaceRootRes()}, "", "")
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(items)).To(Equal(1))
 				})
 
 				It("cannot restore files from trashbin", func() {

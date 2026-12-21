@@ -16,7 +16,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// failingManagerForTest fails to generate any app password with err.
+// failingManagerForTest fails to generate or invalidate any app password with err.
 type failingManagerForTest struct {
 	appauth.Manager
 	err error
@@ -24,6 +24,10 @@ type failingManagerForTest struct {
 
 func (m failingManagerForTest) GenerateAppPassword(context.Context, map[string]*authpb.Scope, string, *typespb.Timestamp) (*appauthpb.AppPassword, error) {
 	return nil, m.err
+}
+
+func (m failingManagerForTest) InvalidateAppPassword(context.Context, string) error {
+	return m.err
 }
 
 func TestGenerateAppPasswordStatus(t *testing.T) {
@@ -39,6 +43,30 @@ func TestGenerateAppPasswordStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &service{am: failingManagerForTest{err: tc.err}}
 			res, err := s.GenerateAppPassword(context.Background(), &appauthpb.GenerateAppPasswordRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.GetStatus().GetCode(); got != tc.code {
+				t.Errorf("expected %v, got %v", tc.code, got)
+			}
+		})
+	}
+}
+
+func TestInvalidateAppPasswordStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code rpc.Code
+	}{
+		{"invalidated", nil, rpc.Code_CODE_OK},
+		{"not found", errtypes.NotFound("password not found"), rpc.Code_CODE_NOT_FOUND},
+		{"wrapped not found", errors.Wrap(errtypes.NotFound("password not found"), "invalidating"), rpc.Code_CODE_NOT_FOUND},
+		{"other error", errors.New("the storage is down"), rpc.Code_CODE_INTERNAL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &service{am: failingManagerForTest{err: tc.err}}
+			res, err := s.InvalidateAppPassword(context.Background(), &appauthpb.InvalidateAppPasswordRequest{Password: "secret"})
 			if err != nil {
 				t.Fatal(err)
 			}
