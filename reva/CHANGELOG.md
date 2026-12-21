@@ -4,7 +4,13 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @dschmidt, @pbleser-oc, @treee111, @v-scharf
+@MahdiBaghbani, @NickWalters, @aduffeck, @asaah262, @butonic, @dschmidt, @pbleser-oc, @rhafer, @treee111, @v-scharf
+
+### 📈 Enhancement
+
+- feat(ocdav): support WebDAV PUT requests without a known content length (e.g. Transfer-Encoding: chunked) [[#1209](https://github.com/opencloud-eu/reva/pull/1209)]
+- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
+- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ### 🐛 Bug Fixes
 
@@ -51,11 +57,6 @@
 - test(posix): don't leak the permissions of the DeleteRevision specs [[#1145](https://github.com/opencloud-eu/reva/pull/1145)]
 - test(publicshares): cover a store that keeps or accepts no failed attempts [[#1156](https://github.com/opencloud-eu/reva/pull/1156)]
 - tests: bump the API tests commit id [[#1143](https://github.com/opencloud-eu/reva/pull/1143)]
-
-### 📈 Enhancement
-
-- perf(decomposedfs): reduce the cost of listing storage spaces [[#1185](https://github.com/opencloud-eu/reva/pull/1185)]
-- feat(publicshares): limit failed password attempts for public links [[#1098](https://github.com/opencloud-eu/reva/pull/1098)]
 
 ### 📦️ Dependencies
 
