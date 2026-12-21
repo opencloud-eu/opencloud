@@ -3,6 +3,9 @@ package font_test
 import (
 	"bytes"
 	"embed"
+	"image"
+	"image/draw"
+	"image/png"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -91,7 +94,20 @@ func TestService_PreviewFont(t *testing.T) {
 		}))
 		resp := httptest.NewRecorder()
 		svc.PreviewFont(resp, req)
-		require.Equal(t, testDataFontPNG, resp.Body.Bytes())
+		require.Equal(t, http.StatusOK, resp.Code)
+
+		// PNG encoding can change between Go versions even when the pixels match.
+		want, err := png.Decode(bytes.NewReader(testDataFontPNG))
+		require.NoError(t, err)
+		got, err := png.Decode(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, want.Bounds(), got.Bounds())
+
+		wantPixels := image.NewRGBA64(want.Bounds())
+		draw.Draw(wantPixels, wantPixels.Bounds(), want, want.Bounds().Min, draw.Src)
+		gotPixels := image.NewRGBA64(got.Bounds())
+		draw.Draw(gotPixels, gotPixels.Bounds(), got, got.Bounds().Min, draw.Src)
+		require.True(t, bytes.Equal(wantPixels.Pix, gotPixels.Pix), "preview pixels differ from the expected image")
 	})
 }
 
