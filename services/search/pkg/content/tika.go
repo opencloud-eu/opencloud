@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -25,6 +27,7 @@ type Tika struct {
 	Retriever
 	tika                       *tika.Client
 	ContentExtractionSizeLimit uint64
+	ContentExtractionTextLimit uint64
 	CleanStopWords             bool
 }
 
@@ -47,6 +50,7 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 		Retriever:                  newCS3Retriever(gatewaySelector, logger, cfg.Extractor.CS3AllowInsecure),
 		tika:                       tika.NewClient(nil, cfg.Extractor.Tika.TikaURL),
 		ContentExtractionSizeLimit: cfg.ContentExtractionSizeLimit,
+		ContentExtractionTextLimit: cfg.ContentExtractionTextLimit,
 		CleanStopWords:             cfg.Extractor.Tika.CleanStopWords,
 	}, nil
 }
@@ -98,6 +102,14 @@ func (t Tika) Extract(ctx context.Context, ri *provider.ResourceInfo) (Document,
 		if contentType, err := getFirstValue(meta, "Content-Type"); err == nil && strings.HasPrefix(contentType, "audio/") {
 			doc.Audio = t.getAudio(meta)
 		}
+	}
+
+	// the file size limit does not bound the text, tika can turn a few
+	// megabytes of binary it takes for text into many more, and indexing costs
+	// a multiple of the text in memory
+	if limit := t.ContentExtractionTextLimit; limit > 0 && uint64(len(doc.Content)) > limit {
+		t.logger.Info().Interface("ResourceID", ri.GetId()).Str("Name", ri.GetName()).Int("textSize", len(doc.Content)).Uint64("limit", limit).Msg("extracted text exceeds the text limit. indexing only the beginning.")
+		doc.Content = truncateText(doc.Content, int(limit))
 	}
 
 	if langCode, _ := t.tika.LanguageString(ctx, doc.Content); langCode != "" && t.CleanStopWords {
@@ -301,4 +313,26 @@ func (t Tika) getAudio(meta map[string][]string) *libregraph.Audio {
 	}
 
 	return audio
+}
+
+// truncateText cuts s to at most n bytes without splitting a character, and
+// before the last word if that starts close to the cut
+func truncateText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	next, _ := utf8.DecodeRuneInString(s[n:])
+	s = s[:n]
+	if unicode.IsSpace(next) {
+		return strings.TrimRightFunc(s, unicode.IsSpace)
+	}
+	// a longer stretch without a space is no word worth keeping whole
+	const maxWordBytes = 100
+	if i := strings.LastIndexFunc(s, unicode.IsSpace); i >= 0 && len(s)-i <= maxWordBytes {
+		s = s[:i]
+	}
+	return strings.TrimRightFunc(s, unicode.IsSpace)
 }
