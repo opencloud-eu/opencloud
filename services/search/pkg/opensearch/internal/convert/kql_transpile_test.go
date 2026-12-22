@@ -419,66 +419,70 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 				),
 		},
 		{
-			Name: "[* AND * OR *]",
+			Name: "[[* AND *] OR *]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
-					&ast.StringNode{Key: "a", Value: "a"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "b", Value: "b"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "a", Value: "a"},
+						&ast.OperatorNode{Value: "AND"},
+						&ast.StringNode{Key: "b", Value: "b"},
+					}},
 					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "c", Value: "c"},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
-				Must(
-					osu.NewTermQuery[string]("a").Value("a"),
-				).
 				Should(
-					osu.NewTermQuery[string]("b").Value("b"),
+					osu.NewBoolQuery().Must(
+						osu.NewTermQuery[string]("a").Value("a"),
+						osu.NewTermQuery[string]("b").Value("b"),
+					),
 					osu.NewTermQuery[string]("c").Value("c"),
 				),
 		},
 		{
-			Name: "[* OR * AND *]",
+			Name: "[* OR [* AND *]]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.StringNode{Key: "a", Value: "a"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "b", Value: "b"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "c", Value: "c"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "b", Value: "b"},
+						&ast.OperatorNode{Value: "AND"},
+						&ast.StringNode{Key: "c", Value: "c"},
+					}},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
-				Must(
-					osu.NewTermQuery[string]("b").Value("b"),
-					osu.NewTermQuery[string]("c").Value("c"),
-				).
 				Should(
 					osu.NewTermQuery[string]("a").Value("a"),
+					osu.NewBoolQuery().Must(
+						osu.NewTermQuery[string]("b").Value("b"),
+						osu.NewTermQuery[string]("c").Value("c"),
+					),
 				),
 		},
 		{
-			Name: "[* OR * AND *]",
+			Name: "[* OR [NOT *]]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.StringNode{Key: "a", Value: "a"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "b", Value: "b"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "c", Value: "c"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.OperatorNode{Value: "NOT"},
+						&ast.StringNode{Key: "b", Value: "b"},
+					}},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
 				Should(
 					osu.NewTermQuery[string]("a").Value("a"),
-				).
-				Must(
-					osu.NewTermQuery[string]("b").Value("b"),
-					osu.NewTermQuery[string]("c").Value("c"),
+					osu.NewBoolQuery().MustNot(
+						osu.NewTermQuery[string]("b").Value("b"),
+					),
 				),
 		},
 		{

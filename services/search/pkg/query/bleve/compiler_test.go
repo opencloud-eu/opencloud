@@ -401,6 +401,52 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: `tag:book AND NOT (tag:read OR tag:old) AND tag:new`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "tag", Value: "book"},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.OperatorNode{Value: "NOT"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "tag", Value: "read"},
+						&ast.OperatorNode{Value: "OR"},
+						&ast.StringNode{Key: "tag", Value: "old"},
+					}},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.StringNode{Key: "tag", Value: "new"},
+				},
+			},
+			want: query.NewConjunctionQuery([]query.Query{
+				query.NewQueryStringQuery(`Tags_lowercase:book`),
+				query.NewBooleanQuery(nil, nil, []query.Query{
+					query.NewDisjunctionQuery([]query.Query{
+						query.NewQueryStringQuery(`Tags_lowercase:read`),
+						query.NewQueryStringQuery(`Tags_lowercase:old`),
+					}),
+				}),
+				query.NewQueryStringQuery(`Tags_lowercase:new`),
+			}),
+			wantErr: false,
+		},
+		{
+			name: `NOT (tag:read) AND tag:book`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.OperatorNode{Value: "NOT"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "tag", Value: "read"},
+					}},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.StringNode{Key: "tag", Value: "book"},
+				},
+			},
+			want: query.NewConjunctionQuery([]query.Query{
+				query.NewBooleanQuery(nil, nil, []query.Query{query.NewQueryStringQuery(`Tags_lowercase:read`)}),
+				query.NewQueryStringQuery(`Tags_lowercase:book`),
+			}),
+			wantErr: false,
+		},
+		{
 			name: `ast.DateTimeNode`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{

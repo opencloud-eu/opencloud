@@ -14,7 +14,8 @@ var (
 )
 
 func KQLToOpenSearchBoolQuery(kqlAst *ast.Ast) (*osu.BoolQuery, error) {
-	// shared lowering: field resolution, media-type expansion, value lowercasing.
+	// shared lowering: field resolution, media-type expansion, value lowercasing,
+	// operator rank.
 	kqlAst = query.Normalize(kqlAst, search.ResolveField)
 
 	builder, err := TranspileKQLToOpenSearch(kqlAst.Nodes)
