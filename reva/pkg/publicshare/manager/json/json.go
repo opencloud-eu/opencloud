@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"strconv"
@@ -44,6 +45,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence"
@@ -128,19 +130,22 @@ func newSubscribed(conf commonConfig, p persistence.Persistence) (publicshare.Ma
 	if err != nil {
 		return nil, err
 	}
-	ch, err := events.Consume(es, "publicsharemanager", events.ResourcesUnshared{})
+	rs, err := raw.FromConfig(context.Background(), "publicshare-manager", stream.NatsConfig(conf.Events).Raw())
+	if err != nil {
+		return nil, err
+	}
+	ch, err := rs.Consume("publicsharemanager", events.ResourcesUnshared{})
 	if err != nil {
 		return nil, err
 	}
 	m := mgr.(*manager)
 	m.publisher = es
-	go func() {
-		for event := range ch {
-			if ev, ok := event.Event.(events.ResourcesUnshared); ok {
-				m.removeLinksOf(context.Background(), ev)
-			}
+	go raw.Process(ch, &log.Logger, func(ctx context.Context, event events.Event) error {
+		if ev, ok := event.Event.(events.ResourcesUnshared); ok {
+			return m.removeLinksOf(ctx, ev)
 		}
-	}()
+		return nil
+	})
 	return m, nil
 }
 
@@ -798,20 +803,20 @@ func (m *manager) cleanupExpiredShares() {
 	}
 }
 
-func (m *manager) removeLinksOf(ctx context.Context, ev events.ResourcesUnshared) {
+func (m *manager) removeLinksOf(ctx context.Context, ev events.ResourcesUnshared) error {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
 	logger := appctx.GetLogger(ctx)
 	if err := m.init(); err != nil {
-		logger.Error().Err(err).Msg("publicShareJSONManager: error initializing the persistence")
-		return
+		return errors.Wrap(err, "publicShareJSONManager: error initializing the persistence")
 	}
-	db, err := m.persistence.Read(ctx)
+	stored, err := m.persistence.Read(ctx)
 	if err != nil {
-		logger.Error().Err(err).Msg("publicShareJSONManager: error reading the public shares")
-		return
+		return errors.Wrap(err, "publicShareJSONManager: error reading the public shares")
 	}
+	// the persistence may return its cache, which must keep the links if they can't be removed
+	db := maps.Clone(stored)
 
 	key := func(id *provider.ResourceId) string {
 		return id.GetStorageId() + "!" + id.GetSpaceId() + "!" + id.GetOpaqueId()
@@ -841,14 +846,13 @@ func (m *manager) removeLinksOf(ctx context.Context, ev events.ResourcesUnshared
 		removed = append(removed, ps)
 	}
 	if len(removed) == 0 {
-		return
+		return nil
 	}
 	if err := m.persistence.Write(ctx, db); err != nil {
-		logger.Error().Err(err).Msg("publicShareJSONManager: error removing the public shares of unshared resources")
-		return
+		return errors.Wrap(err, "publicShareJSONManager: error removing the public shares of unshared resources")
 	}
 	if m.publisher == nil {
-		return
+		return nil
 	}
 	for _, ps := range removed {
 		err := events.Publish(ctx, m.publisher, events.LinkRemoved{
@@ -862,6 +866,7 @@ func (m *manager) removeLinksOf(ctx context.Context, ev events.ResourcesUnshared
 			logger.Error().Err(err).Str("id", ps.GetId().GetOpaqueId()).Msg("publicShareJSONManager: error publishing the removal of a public share")
 		}
 	}
+	return nil
 }
 
 func createdAfter(ctime, ts *typespb.Timestamp) bool {

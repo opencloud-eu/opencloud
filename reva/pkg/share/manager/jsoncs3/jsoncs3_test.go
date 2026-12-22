@@ -1233,7 +1233,7 @@ var _ = Describe("Jsoncs3", func() {
 		}
 
 		It("removes the user and group shares of the resources and keeps the others", func() {
-			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId(), child.GetId(), {StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "unknown"}}})
+			Expect(m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId(), child.GetId(), {StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "unknown"}}})).To(Succeed())
 
 			for _, gone := range []*collaboration.Share{userShare, groupShare} {
 				_, err := m.GetShare(ctx, byID(gone))
@@ -1258,10 +1258,10 @@ var _ = Describe("Jsoncs3", func() {
 		})
 
 		It("keeps the shares created after the event", func() {
-			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{
+			Expect(m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{
 				IDs:       []*provider.ResourceId{sharedResource.GetId(), child.GetId()},
 				Timestamp: utils.TimeToTS(utils.TSToTime(userShare.GetCtime()).Add(-time.Second)),
-			})
+			})).To(Succeed())
 
 			for _, kept := range []*collaboration.Share{userShare, groupShare} {
 				_, err := m.GetShare(ctx, byID(kept))
@@ -1269,8 +1269,18 @@ var _ = Describe("Jsoncs3", func() {
 			}
 		})
 
+		It("reports shares it could not remove", func() {
+			canceled, cancel := context.WithCancel(context.Background())
+			cancel()
+			var err error
+			m, err = jsoncs3.New(&canceledStorage{Storage: storage}, nil, nil, 0, nil, 0)
+			Expect(err).ToNot(HaveOccurred())
+			m.SkipMigrations()
+			Expect(m.RemoveSharesOf(canceled, events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId()}})).To(MatchError(context.Canceled))
+		})
+
 		It("survives a cold cache", func() {
-			m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId()}})
+			Expect(m.RemoveSharesOf(context.Background(), events.ResourcesUnshared{IDs: []*provider.ResourceId{sharedResource.GetId()}})).To(Succeed())
 
 			var err error
 			m, err = jsoncs3.New(storage, nil, nil, 0, nil, 0)
@@ -1310,3 +1320,14 @@ var _ = Describe("CleanupStaleShares", func() {
 		Expect(err.Error()).To(ContainSubstring("share manager migrations did not complete"))
 	})
 })
+
+type canceledStorage struct {
+	metadata.Storage
+}
+
+func (s *canceledStorage) Download(ctx context.Context, req metadata.DownloadRequest) (*metadata.DownloadResponse, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return s.Storage.Download(ctx, req)
+}

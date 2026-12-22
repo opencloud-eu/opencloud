@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/pkg/errors"
+	"github.com/rs/zerolog"
 )
 
 // Config is the configuration needed for a NATS event stream
@@ -252,6 +253,26 @@ func (s *RawStream) consumeRaw(group string) (<-chan RawEvent, error) {
 	}
 
 	return channel, nil
+}
+
+// retryDelay is the time after which the server delivers an event again that Process failed to handle
+const retryDelay = 30 * time.Second
+
+// Process hands the events to handle until ch is closed. It acknowledges an event only once it is
+// handled: if handle fails, or the process stops, the server delivers the event again.
+func Process(ch <-chan Event, log *zerolog.Logger, handle func(ctx context.Context, ev events.Event) error) {
+	for ev := range ch {
+		var err error
+		if herr := handle(ev.GetTraceContext(context.Background()), ev.Event); herr != nil {
+			log.Error().Err(herr).Str("event", ev.Type).Str("id", ev.ID).Dur("delay", retryDelay).Msg("error handling an event, retrying later")
+			err = ev.NakWithDelay(retryDelay)
+		} else {
+			err = ev.Ack()
+		}
+		if err != nil {
+			log.Error().Err(err).Str("event", ev.Type).Str("id", ev.ID).Msg("error acknowledging an event")
+		}
+	}
 }
 
 func (s *RawStream) JetStream() jetstream.Stream {

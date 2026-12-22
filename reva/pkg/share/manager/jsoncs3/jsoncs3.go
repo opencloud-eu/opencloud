@@ -38,6 +38,7 @@ import (
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/share"
@@ -122,7 +123,6 @@ func init() {
 var (
 	_registeredEvents = []events.Unmarshaller{
 		events.SpaceDeleted{},
-		events.ResourcesUnshared{},
 	}
 )
 
@@ -211,7 +211,11 @@ func NewDefault(m map[string]interface{}, logger *zerolog.Logger) (share.Manager
 	if err != nil {
 		return nil, err
 	}
-	if es == nil {
+	if es != nil {
+		if err := mgr.consumeUnshared(stream.NatsConfig(c.Events)); err != nil {
+			return nil, err
+		}
+	} else {
 		mgr.logger.Warn().Msg("share manager: no event stream configured (events.natsaddress), the shares of resources moved into another space are not removed")
 	}
 	if c.SkipMigrations {
@@ -450,14 +454,33 @@ func (m *Manager) ProcessEvents(ch <-chan events.Event) {
 	}
 	for event := range ch {
 		ctx := context.Background()
-		switch ev := event.Event.(type) {
-		case events.SpaceDeleted:
+		if ev, ok := event.Event.(events.SpaceDeleted); ok {
 			log.Debug().Msgf("space deleted event: %v", ev)
 			go func() { m.purgeSpace(ctx, ev.ID) }()
-		case events.ResourcesUnshared:
-			m.RemoveSharesOf(ctx, ev)
 		}
 	}
+}
+
+func (m *Manager) consumeUnshared(cfg stream.NatsConfig) error {
+	rs, err := raw.FromConfig(context.Background(), "jsoncs3-share-manager", cfg.Raw())
+	if err != nil {
+		return err
+	}
+	ch, err := rs.Consume("jsoncs3sharemanager-unshared", events.ResourcesUnshared{})
+	if err != nil {
+		return err
+	}
+	go raw.Process(ch, m.logger, func(ctx context.Context, event events.Event) error {
+		ev, ok := event.Event.(events.ResourcesUnshared)
+		if !ok {
+			return nil
+		}
+		if err := m.waitForInit(ctx); err != nil {
+			return err
+		}
+		return m.RemoveSharesOf(ctx, ev)
+	})
+	return nil
 }
 
 // Share creates a new share
@@ -1448,8 +1471,9 @@ func (m *Manager) Load(ctx context.Context, shareChan <-chan *collaboration.Shar
 
 // RemoveSharesOf removes the shares of the resources of the event, without checking any
 // permissions, e.g. after a move took them into another space. It keeps the shares created after
-// the event, which a late event must not remove.
-func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshared) {
+// the event, which a late event must not remove. It can be called again if it returns an error.
+func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshared) error {
+	var errs []error
 	log := appctx.GetLogger(ctx)
 	bySpace := map[[2]string]map[string]bool{}
 	for _, id := range ev.IDs {
@@ -1462,7 +1486,7 @@ func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshare
 	for key, nodes := range bySpace {
 		shares, err := m.Cache.ListSpace(ctx, key[0], key[1])
 		if err != nil {
-			log.Error().Err(err).Str("storageid", key[0]).Str("spaceid", key[1]).Msg("error listing shares in space")
+			errs = append(errs, errors.Wrapf(err, "error listing the shares in space %s", key[1]))
 			continue
 		}
 		var matching []*collaboration.Share
@@ -1473,7 +1497,7 @@ func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshare
 		}
 		for _, share := range matching {
 			if err := m.removeShare(ctx, share, false); err != nil {
-				log.Error().Err(err).Str("shareid", share.GetId().GetOpaqueId()).Msg("error removing share")
+				errs = append(errs, errors.Wrapf(err, "error removing share %s", share.GetId().GetOpaqueId()))
 				continue
 			}
 			if m.eventStream == nil {
@@ -1492,6 +1516,7 @@ func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshare
 			}
 		}
 	}
+	return stderrors.Join(errs...)
 }
 
 func createdAfter(ctime, ts *typesv1beta1.Timestamp) bool {

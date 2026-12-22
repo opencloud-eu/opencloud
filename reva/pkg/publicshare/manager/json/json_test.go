@@ -36,7 +36,9 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json"
+	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence/cs3"
+	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence/memory"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
@@ -134,9 +136,9 @@ var _ = Describe("Json", func() {
 				otherSpace, err := m.CreatePublicShare(ctx, user1, resource("space2", "moved"), grant)
 				Expect(err).ToNot(HaveOccurred())
 
-				json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{IDs: []*providerv1beta1.ResourceId{
+				Expect(json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{IDs: []*providerv1beta1.ResourceId{
 					resource("space", "moved").GetId(), resource("space", "child").GetId(), resource("space", "unknown").GetId(),
-				}})
+				}})).To(Succeed())
 
 				byID := func(ps *link.PublicShare) *link.PublicShareReference {
 					return &link.PublicShareReference{Spec: &link.PublicShareReference_Id{Id: ps.GetId()}}
@@ -160,13 +162,40 @@ var _ = Describe("Json", func() {
 				created, err := m.CreatePublicShare(ctx, user1, info, grant)
 				Expect(err).ToNot(HaveOccurred())
 
-				json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{
+				Expect(json.RemoveLinksOf(m, context.Background(), events.ResourcesUnshared{
 					IDs:       []*providerv1beta1.ResourceId{info.GetId()},
 					Timestamp: utils.TimeToTS(utils.TSToTime(created.GetCtime()).Add(-time.Second)),
-				})
+				})).To(Succeed())
 
 				_, err = m.GetPublicShare(ctx, user1, &link.PublicShareReference{Spec: &link.PublicShareReference_Id{Id: created.GetId()}}, false)
 				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("removes the links when it is retried after the persistence failed", func() {
+				p := &failingPersistence{Persistence: memory.New()}
+				m, err := json.New("https://localhost:9200", 11, 60, false, p)
+				Expect(err).ToNot(HaveOccurred())
+				grant := &link.Grant{Permissions: &link.PublicSharePermissions{Permissions: &providerv1beta1.ResourcePermissions{Stat: true}}}
+				info := &providerv1beta1.ResourceInfo{
+					Id:                &providerv1beta1.ResourceId{StorageId: "storageid", SpaceId: "space", OpaqueId: "moved"},
+					ArbitraryMetadata: &providerv1beta1.ArbitraryMetadata{Metadata: map[string]string{"name": "moved"}},
+				}
+				created, err := m.CreatePublicShare(ctx, user1, info, grant)
+				Expect(err).ToNot(HaveOccurred())
+				ev := events.ResourcesUnshared{IDs: []*providerv1beta1.ResourceId{info.GetId()}}
+				ref := &link.PublicShareReference{Spec: &link.PublicShareReference_Id{Id: created.GetId()}}
+
+				p.readErr = errors.New("unavailable")
+				Expect(json.RemoveLinksOf(m, context.Background(), ev)).To(MatchError(p.readErr))
+				p.readErr, p.writeErr = nil, errors.New("unavailable")
+				Expect(json.RemoveLinksOf(m, context.Background(), ev)).To(MatchError(p.writeErr))
+				_, err = m.GetPublicShare(ctx, user1, ref, false)
+				Expect(err).ToNot(HaveOccurred(), "the link is gone though it is still stored")
+
+				p.writeErr = nil
+				Expect(json.RemoveLinksOf(m, context.Background(), ev)).To(Succeed())
+				_, err = m.GetPublicShare(ctx, user1, ref, false)
+				Expect(err).To(HaveOccurred())
 			})
 		})
 
@@ -852,4 +881,23 @@ func (pastDeadlineContext) Deadline() (time.Time, bool) {
 	// deadline of ctx is earlier, it returns a context that is only cancelled
 	// together with ctx, i.e. never here.
 	return time.Now().Add(-time.Second), true
+}
+
+type failingPersistence struct {
+	persistence.Persistence
+	readErr, writeErr error
+}
+
+func (p *failingPersistence) Read(ctx context.Context) (persistence.PublicShares, error) {
+	if p.readErr != nil {
+		return nil, p.readErr
+	}
+	return p.Persistence.Read(ctx)
+}
+
+func (p *failingPersistence) Write(ctx context.Context, db persistence.PublicShares) error {
+	if p.writeErr != nil {
+		return p.writeErr
+	}
+	return p.Persistence.Write(ctx, db)
 }

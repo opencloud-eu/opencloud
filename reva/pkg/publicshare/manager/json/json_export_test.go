@@ -39,6 +39,6 @@ func SetStatConcurrency(m publicshare.Manager, n int) {
 // event.
 //
 // Export for testing only.
-func RemoveLinksOf(m publicshare.Manager, ctx context.Context, ev events.ResourcesUnshared) {
-	m.(*manager).removeLinksOf(ctx, ev)
+func RemoveLinksOf(m publicshare.Manager, ctx context.Context, ev events.ResourcesUnshared) error {
+	return m.(*manager).removeLinksOf(ctx, ev)
 }
