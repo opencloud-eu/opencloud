@@ -45,7 +45,12 @@ func (s *Data) IsSRGB() bool {
 	if s.CICP.IsSet {
 		return s.CICP.IsSRGB()
 	}
-	if p, err := s.ICCProfile(); p != nil && err == nil {
+	p, err := s.ICCProfile()
+	if err != nil {
+		// The color space is unknown, so dont claim it is sRGB
+		return false
+	}
+	if p != nil {
 		return p.IsSRGB()
 	}
 	return true

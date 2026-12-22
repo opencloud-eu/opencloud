@@ -25,10 +25,12 @@ func unpremultiply(r, a uint32) float64 {
 	return float64((r*math.MaxUint16)/a) / math.MaxUint16
 }
 
-func f8(x uint8) float64    { return float64(x) / math.MaxUint8 }
-func f8i(x float64) uint8   { return uint8(x * math.MaxUint8) }
-func f16(x uint16) float64  { return float64(x) / math.MaxUint16 }
-func f16i(x float64) uint16 { return uint16(x * math.MaxUint16) }
+func f8(x uint8) float64   { return float64(x) / math.MaxUint8 }
+func f16(x uint16) float64 { return float64(x) / math.MaxUint16 }
+
+// round and clamp normalized values
+func f8r(x float64) uint8   { return uint8(max(0, min(x, 1))*math.MaxUint8 + 0.5) }
+func f16r(x float64) uint16 { return uint16(max(0, min(x, 1))*math.MaxUint16 + 0.5) }
 
 func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err error) {
 	t := tr.Transform
@@ -48,7 +50,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 				for range width {
 					r := row[0:3:3]
 					fr, fg, fb := t(f8(r[0]), f8(r[1]), f8(r[2]))
-					r[0], r[1], r[2] = f8i(fr), f8i(fg), f8i(fb)
+					r[0], r[1], r[2] = f8r(fr), f8r(fg), f8r(fb)
 					row = row[3:]
 				}
 			}
@@ -61,7 +63,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 				for range width {
 					r := row[0:3:3]
 					fr, fg, fb := t(f8(r[0]), f8(r[1]), f8(r[2]))
-					r[0], r[1], r[2] = f8i(fr), f8i(fg), f8i(fb)
+					r[0], r[1], r[2] = f8r(fr), f8r(fg), f8r(fb)
 					row = row[4:]
 				}
 			}
@@ -77,7 +79,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					fg := f16(uint16(s[2])<<8 | uint16(s[3]))
 					fb := f16(uint16(s[4])<<8 | uint16(s[5]))
 					fr, fg, fb = t(fr, fg, fb)
-					r, g, b := f16i(fr), f16i(fg), f16i(fb)
+					r, g, b := f16r(fr), f16r(fg), f16r(fb)
 					s[0], s[1] = uint8(r>>8), uint8(r)
 					s[2], s[3] = uint8(g>>8), uint8(g)
 					s[4], s[5] = uint8(b>>8), uint8(b)
@@ -100,7 +102,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					dr[3] = r[3]
 					if a := row[3]; a != 0 {
 						fr, fg, fb := t(unpremultiply8(r[0], a), unpremultiply8(r[1], a), unpremultiply8(r[2], a))
-						dr[0], dr[1], dr[2] = f8i(fr), f8i(fg), f8i(fb)
+						dr[0], dr[1], dr[2] = f8r(fr), f8r(fg), f8r(fb)
 					}
 					row = row[4:]
 					drow = drow[4:]
@@ -125,7 +127,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 						fg := unpremultiply((uint32(s[2])<<8 | uint32(s[3])), a)
 						fb := unpremultiply((uint32(s[4])<<8 | uint32(s[5])), a)
 						fr, fg, fb = t(fr, fg, fb)
-						r, g, b := f16i(fr), f16i(fg), f16i(fb)
+						r, g, b := f16r(fr), f16r(fg), f16r(fb)
 						dr[0], dr[1] = uint8(r>>8), uint8(r)
 						dr[2], dr[3] = uint8(g>>8), uint8(g)
 						dr[4], dr[5] = uint8(b>>8), uint8(b)
@@ -141,7 +143,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 			if a != 0 {
 				fr, fg, fb := unpremultiply(r, a), unpremultiply(g, a), unpremultiply(b, a)
 				fr, fg, fb = t(fr, fg, fb)
-				img.Palette[i] = color.NRGBA64{R: f16i(fr), G: f16i(fg), B: f16i(fb), A: uint16(a)}
+				img.Palette[i] = color.NRGBA64{R: f16r(fr), G: f16r(fg), B: f16r(fb), A: uint16(a)}
 			}
 		}
 		return
@@ -162,7 +164,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					inp[0], inp[1], inp[2], inp[3] = f8(r[0]), f8(r[1]), f8(r[2]), f8(r[3])
 					g(o, i)
 					r = drow[0:3:3]
-					r[0], r[1], r[2] = f8i(outp[0]), f8i(outp[1]), f8i(outp[2])
+					r[0], r[1], r[2] = f8r(outp[0]), f8r(outp[1]), f8r(outp[2])
 					row = row[4:]
 					drow = drow[3:]
 				}
@@ -183,7 +185,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					r, g, bb, _ := color.YCbCr{img.Y[iy], img.Cb[ic], img.Cr[ic]}.RGBA()
 					fr, fg, fb := t(f16(uint16(r)), f16(uint16(g)), f16(uint16(bb)))
 					rr := row[0:3:3]
-					rr[0], rr[1], rr[2] = f8i(fr), f8i(fg), f8i(fb)
+					rr[0], rr[1], rr[2] = f8r(fr), f8r(fg), f8r(fb)
 					row = row[3:]
 				}
 			}
@@ -205,7 +207,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 						// We use this rather than color.YCbCrToRGB for greater accuracy
 						r, g, bb, _ := color.YCbCr{img.Y[iy], img.Cb[ic], img.Cr[ic]}.RGBA()
 						fr, fg, fb := t(f16(uint16(r)), f16(uint16(g)), f16(uint16(bb)))
-						rr[0], rr[1], rr[2] = f8i(fr), f8i(fg), f8i(fb)
+						rr[0], rr[1], rr[2] = f8r(fr), f8r(fg), f8r(fb)
 					}
 					row = row[4:]
 				}
@@ -219,7 +221,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					if a16 != 0 {
 						fr, fg, fb := unpremultiply(r16, a16), unpremultiply(g16, a16), unpremultiply(b16, a16)
 						fr, fg, fb = t(fr, fg, fb)
-						img.Set(x, y, &color.NRGBA64{R: f16i(fr), G: f16i(fg), B: f16i(fb), A: uint16(a16)})
+						img.Set(x, y, &color.NRGBA64{R: f16r(fr), G: f16r(fg), B: f16r(fb), A: uint16(a16)})
 					}
 				}
 			}
@@ -237,7 +239,7 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 					if a16 != 0 {
 						fr, fg, fb := unpremultiply(r16, a16), unpremultiply(g16, a16), unpremultiply(b16, a16)
 						fr, fg, fb = t(fr, fg, fb)
-						r, g, b := f16i(fr), f16i(fg), f16i(fb)
+						r, g, b := f16r(fr), f16r(fg), f16r(fb)
 						s[0], s[1] = uint8(r>>8), uint8(r)
 						s[2], s[3] = uint8(g>>8), uint8(g)
 						s[4], s[5] = uint8(b>>8), uint8(b)
@@ -251,10 +253,6 @@ func convert(tr *icc.Pipeline, image_any image.Image) (ans image.Image, err erro
 	err = parallel.Run_in_parallel_over_range(0, f, 0, height)
 	return
 }
-
-// round and clamp normalized values
-func f8r(x float64) uint8   { return uint8(max(0, min(x, 1))*math.MaxUint8 + 0.5) }
-func f16r(x float64) uint16 { return uint16(max(0, min(x, 1))*math.MaxUint16 + 0.5) }
 
 // luminance as used by color.GrayModel, it is exact for pixels with r == g == b
 func gray8(r, g, b uint8) uint8 {

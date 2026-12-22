@@ -24,6 +24,8 @@
   </a>
 </p>
 
+Into self-hosting? I'm building [ownscale.net](https://github.com/ownscalenet/ownscale), a Tailscale backend and UI with support for multiple tailnets.
+
 ## Features
 - fast and precise MIME type and file extension detection
 - long list of [supported MIME types](supported_mimes.md)

@@ -9,7 +9,10 @@ import (
 
 // Flac matches a Free Lossless Audio Codec file.
 func Flac(raw []byte, _ uint32) bool {
-	return bytes.HasPrefix(raw, []byte("\x66\x4C\x61\x43\x00\x00\x00\x22"))
+	return len(raw) >= 8 &&
+		bytes.HasPrefix(raw, []byte("fLaC")) &&
+		raw[4]&0x7F == 0 &&
+		bytes.Equal(raw[5:8], []byte{0, 0, 34})
 }
 
 // Midi matches a Musical Instrument Digital Interface file.

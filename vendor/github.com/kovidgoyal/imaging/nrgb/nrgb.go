@@ -1,6 +1,7 @@
 package nrgb
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -519,6 +520,45 @@ func NewNRGBWithContiguousRGBPixels(p []byte, left, top, width, height int) (*Im
 		Stride: bpp * width,
 		Rect:   image.Rectangle{image.Point{left, top}, image.Point{left + width, top + height}},
 	}, nil
+}
+
+// NewNRGBFromOpaqueNRGBA converts img to an NRGB image in place, re-using its
+// pixel buffer, by dropping the alpha channel. It is intended for images that
+// are known to be fully opaque, the alpha values are simply discarded. img must
+// not be used after this call. Note that the returned image holds a
+// reference to the entire original pixel buffer.
+func NewNRGBFromOpaqueNRGBA(img *image.NRGBA) *Image {
+	rect := img.Rect
+	w, h := rect.Dx(), rect.Dy()
+	if w <= 0 || h <= 0 {
+		return NewNRGB(rect)
+	}
+	pix, stride := img.Pix, img.Stride
+	img.Pix = nil
+	// Since the destination stride is less than the source stride and pixels
+	// are processed in order, the write position never overtakes the read
+	// position.
+	for y := range h {
+		src := pix[y*stride : y*stride+4*w]
+		dst := pix[y*3*w:]
+		x := 0
+		// Four pixels at a time: 16 bytes loaded, 12 stored
+		for ; x+4 <= w; x += 4 {
+			s := src[4*x : 4*x+16 : 4*x+16]
+			a := binary.LittleEndian.Uint64(s)
+			b := binary.LittleEndian.Uint64(s[8:])
+			a = (a & 0xffffff) | ((a >> 8) & 0xffffff000000) | (b << 48)
+			b = ((b >> 16) & 0xff) | ((b >> 24) & 0xffffff00)
+			d := dst[3*x : 3*x+12 : 3*x+12]
+			binary.LittleEndian.PutUint64(d, a)
+			binary.LittleEndian.PutUint32(d[8:], uint32(b))
+		}
+		for ; x < w; x++ {
+			s, d := src[4*x:4*x+3:4*x+3], dst[3*x:3*x+3:3*x+3]
+			d[0], d[1], d[2] = s[0], s[1], s[2]
+		}
+	}
+	return &Image{Pix: pix[:3*w*h], Stride: 3 * w, Rect: rect}
 }
 
 func NewNRGBScanner(source_image image.Image, opaque_base Color) types.Scanner {

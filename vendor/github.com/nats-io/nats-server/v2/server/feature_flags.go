@@ -26,6 +26,7 @@ const (
 	FeatureFlagJsSnapshotSources  = "js_snapshot_sources"
 )
 
+// Flags support config reload, read them when used or refresh any cached value in setOpts.
 var featureFlags = map[string]bool{
 	// Use v2 format for `$JS.ACK.>` and `$JS.FC.>`.
 	// - Introduced: 2.14.0, both v1 and v2 supported, only using v1.
@@ -43,6 +44,9 @@ var featureFlags = map[string]bool{
 	//
 	// - v1: $JSC.R.<uid>
 	// - v2: $JSC.R.<domain>.<account hash>.<stream name>.<consumer name>.<uid>
+	//
+	// Domain ("_" if unset) and account are the requesting server's, stream and
+	// consumer are the remote's. The remote account isn't known when sending.
 	//
 	// The reply subject is opaque to the remote API server, so this is safe to
 	// enable independently on the server issuing the request.
@@ -101,6 +105,17 @@ func (o *Options) getMergedFeatureFlags() map[string]bool {
 		merged[k] = v
 	}
 	return merged
+}
+
+// getUnsupportedFeatureFlags returns the sorted configured flags that aren't supported.
+func (o *Options) getUnsupportedFeatureFlags() []string {
+	var unsupported []string
+	for _, k := range slices.Sorted(maps.Keys(o.FeatureFlags)) {
+		if _, ok := featureFlags[k]; !ok {
+			unsupported = append(unsupported, k)
+		}
+	}
+	return unsupported
 }
 
 // printFeatureFlags logs the currently used feature flags on server startup.
