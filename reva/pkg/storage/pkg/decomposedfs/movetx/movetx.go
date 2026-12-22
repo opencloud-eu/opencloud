@@ -454,6 +454,10 @@ func (e *Engine) RunStaged(ctx context.Context, j *Journal, st *Stage) error {
 	if err != nil {
 		return e.abort(ctx, l, j, len(j.Before), err)
 	}
+	if err := call(FinishPrefix + "record the commit"); errors.Is(err, ErrSimulatedCrash) {
+		e.unlock(l, false)
+		return err
+	}
 	j.Committed = true
 	if err := e.write(j); err != nil {
 		e.log.Error().Err(err).Str("journal", j.ID).Msg("movetx: could not record the commit of a move")
@@ -487,12 +491,15 @@ func (e *Engine) finish(ctx context.Context, l *flock.Flock, j *Journal, call fu
 	for i := j.Done; i < len(j.After); i++ {
 		op := j.After[i]
 		err := call(FinishPrefix + op.Kind)
+		if err == nil {
+			err = e.ex.Do(ctx, op)
+		}
+		if err == nil {
+			err = call(FinishPrefix + "record " + op.Kind)
+		}
 		if errors.Is(err, ErrSimulatedCrash) {
 			e.unlock(l, false)
 			return err
-		}
-		if err == nil {
-			err = e.ex.Do(ctx, op)
 		}
 		if err != nil {
 			e.log.Error().Err(err).Str("journal", j.ID).Str("op", op.String()).Msg("movetx: could not finish a move, retrying in the background")

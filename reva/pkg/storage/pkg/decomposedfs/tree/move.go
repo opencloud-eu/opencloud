@@ -22,6 +22,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/tree/propagator"
 )
 
 const (
@@ -535,6 +536,9 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 		}
 		n := node.New(op.Space, op.Node, op.To, "", 0, "", 0, nil, t.lookup)
 		n.SpaceRoot = root
+		if movetx.IsDeferred(ctx) {
+			ctx = propagator.WithRecalculation(ctx, t.ListFolderKnownUnchecked)
+		}
 		return t.Propagate(ctx, n, op.Size)
 
 	case opUncache:
