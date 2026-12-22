@@ -21,12 +21,16 @@ supportedArchitectures:
 
 overrides:
   brace-expansion: ">=5.0.7"
+  "css-what@<8.1.0": "^8.1.0"
   fast-uri: ">=3.1.4"
+  "glob@>=11.0.0 <14.0.6": "^14.0.6"
+  "minimatch@>=7.0.0 <11.0.8": "^11.0.8"
   js-yaml: ">=4.3.0"
   postcss: ">=8.5.18"
   "serialize-javascript@<7.0.3": ">=7.0.3"
   shell-quote: ">=1.9.0"
   svgo: ">=4.0.2"
+  tar: "^8.0.2"
   undici: ">=7.28.0"
   "@babel/plugin-transform-modules-systemjs": ">=7.29.4"
   "@xmldom/xmldom": "^0.8.13"
