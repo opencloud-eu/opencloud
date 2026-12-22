@@ -143,3 +143,12 @@ func TestTouchFileReportsTheNodeLikeAStat(t *testing.T) {
 	require.Equal(t, ri.GetId().GetOpaqueId(), res.ResourceID.GetOpaqueId())
 	require.Equal(t, opaqueID("/folder/new.txt"), res.ResourceID.GetOpaqueId())
 }
+
+// The coordinator commits without a body when the staged file is gone.
+func TestCommitUploadRefusesAMissingBody(t *testing.T) {
+	fs, _, ctx := newReceivedShareFS(t)
+
+	err := fs.CommitUpload(ctx, rootRef("./file.txt"), "session", storage.UploadSource{Path: "/gone", Length: 7})
+
+	require.ErrorContains(t, err, "the upload has no body")
+}
