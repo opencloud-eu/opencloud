@@ -1224,7 +1224,7 @@ var _ = Describe("Searchprovider", func() {
 					return ok
 				}
 				byService = func(c context.Context) bool { return !byUser(c) }
-				pathOf    = func(id string) interface{} {
+				pathOf    = func(id string) any {
 					return mock.MatchedBy(func(req *sprovider.GetPathRequest) bool { return req.GetResourceId().GetOpaqueId() == id })
 				}
 			)
@@ -1352,14 +1352,19 @@ var _ = Describe("Searchprovider", func() {
 		})
 
 		Context("with several shares from one space", func() {
+			type position int
+			const (
+				atTopLevel position = iota
+				inBrackets
+				nextToOR
+			)
 			type given struct {
 				shares []string
 				hidden []string
 				member bool
 				drive  string
-				// where the drive stands: "" at the top level, "brackets", or "or" for a group it shares with another condition
-				form  string
-				scope string
+				where  position
+				scope  string
 			}
 			var (
 				jail  = "a0ca6a90-a365-4782-871e-d44447bbc668"
@@ -1499,33 +1504,39 @@ var _ = Describe("Searchprovider", func() {
 				return res
 			}
 
-			DescribeTable("finds a file",
+			queryOf := func(g given) string {
+				switch {
+				case g.drive == "":
+					return "foo"
+				case g.where == nextToOR:
+					return `foo AND (bar OR driveId:"` + mountpoint(g.drive) + `")`
+				case g.where == inBrackets:
+					return `foo AND (driveId:"` + mountpoint(g.drive) + `")`
+				default:
+					return `foo AND driveId:"` + mountpoint(g.drive) + `"`
+				}
+			}
+
+			expectFound := func(g given, want ...string) {
+				GinkgoHelper()
+				res := run(g, queryOf(g))
+
+				found := []string{}
+				for _, m := range res.GetMatches() {
+					ref := m.GetEntity().GetRef()
+					found = append(found, ref.GetResourceId().GetOpaqueId()+" "+ref.GetPath())
+					if ref.GetResourceId().GetOpaqueId() != "spaceid" {
+						Expect(ref.GetPath()).ToNot(ContainSubstring("Music"), "nothing above the shared folder")
+					}
+				}
+				Expect(found).To(ConsistOf(want))
+				Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
+			}
+
+			DescribeTable("finds a file in the one space it searches",
 				func(g given, want ...string) {
-					query := "foo"
-					switch {
-					case g.form == "or":
-						query += ` AND (bar OR driveId:"` + mountpoint(g.drive) + `")`
-					case g.form == "brackets":
-						query += ` AND (driveId:"` + mountpoint(g.drive) + `")`
-					case g.drive != "":
-						query += ` AND driveId:"` + mountpoint(g.drive) + `"`
-					}
-
-					res := run(g, query)
-
-					found := []string{}
-					for _, m := range res.GetMatches() {
-						ref := m.GetEntity().GetRef()
-						found = append(found, ref.GetResourceId().GetOpaqueId()+" "+ref.GetPath())
-						if ref.GetResourceId().GetOpaqueId() != "spaceid" {
-							Expect(ref.GetPath()).ToNot(ContainSubstring("Music"), "nothing above the shared folder")
-						}
-					}
-					Expect(found).To(ConsistOf(want))
-					Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
-					if g.scope != "" || (g.drive != "" && g.form != "or") {
-						indexClient.AssertNumberOfCalls(GinkgoT(), "Search", min(len(want), 1))
-					}
+					expectFound(g, want...)
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 1)
 				},
 				Entry("in the shared folder, not in a folder of the owner with the path the recipient sees",
 					given{shares: []string{"a"}, scope: "sub"},
@@ -1542,21 +1553,9 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through the outer share when the deepest one is hidden",
 					given{shares: []string{"a", "b"}, hidden: []string{"b"}, scope: "b"},
 					"share-a ./B/Song2.mp3"),
-				Entry("nowhere when the only share around the scope is hidden",
-					given{shares: []string{"a"}, hidden: []string{"a"}, scope: "sub"}),
-				Entry("nowhere when a share only starts like the folder of the scope",
-					given{shares: []string{"a", "ab"}, hidden: []string{"ab"}, scope: "ab"}),
 				Entry("in the space for a member, not through a share from it",
 					given{member: true, shares: []string{"a"}, scope: "sub"},
 					"spaceid ./Music/A/sub/Song1.mp3"),
-				Entry("through every share around it without a scope",
-					given{shares: []string{"a", "b", "c"}},
-					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
-				Entry("in the space and through a share from it without a scope",
-					given{member: true, shares: []string{"a"}},
-					"spaceid ./Music/A/sub/Song1.mp3", "spaceid ./Music/A/B/Song2.mp3", "spaceid ./Music/C/Song3.mp3",
-					"spaceid ./Music/AB/Song4.mp3", "spaceid ./Private/Song5.mp3", "spaceid ./A/sub/Song6.mp3",
-					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
 				Entry("through the share a driveId names, not through any other",
 					given{shares: []string{"a", "b", "c"}, drive: "a"},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
@@ -1575,33 +1574,58 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through the other share of a folder shared twice",
 					given{shares: []string{"a", "a-group"}, drive: "a-group"},
 					"share-a-group ./sub/Song1.mp3", "share-a-group ./B/Song2.mp3"),
-				Entry("nowhere when the named share is hidden and the other one of the folder is not",
-					given{shares: []string{"a", "a-group"}, hidden: []string{"a"}, drive: "a"}),
 				Entry("through the share a driveId in brackets names, not through any other",
-					given{shares: []string{"a", "b", "c"}, drive: "a", form: "brackets"},
+					given{shares: []string{"a", "b", "c"}, drive: "a", where: inBrackets},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
 				Entry("through the share brackets name, not through the deepest one around the scope",
-					given{shares: []string{"a", "b"}, drive: "a", form: "brackets", scope: "b"},
+					given{shares: []string{"a", "b"}, drive: "a", where: inBrackets, scope: "b"},
 					"share-a ./B/Song2.mp3"),
 				Entry("through the share brackets name of a folder shared twice",
-					given{shares: []string{"a", "a-group"}, drive: "a", form: "brackets"},
-					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
-				Entry("through the share a driveId names next to an OR",
-					given{shares: []string{"a", "c"}, drive: "a", form: "or"},
+					given{shares: []string{"a", "a-group"}, drive: "a", where: inBrackets},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
 				Entry("through the share around the scope when a driveId next to an OR names it",
-					given{shares: []string{"a", "c"}, drive: "a", form: "or", scope: "sub"},
+					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR, scope: "sub"},
 					"share-a ./sub/Song1.mp3"),
-				Entry("nowhere when a driveId next to an OR names a hidden share",
-					given{shares: []string{"a", "c"}, hidden: []string{"a"}, drive: "a", form: "or"}),
-				Entry("nowhere when a driveId next to an OR names a share that is not one of the user's",
-					given{shares: []string{"a"}, drive: "x", form: "or"}),
+			)
+
+			DescribeTable("searches no space",
+				func(g given) {
+					expectFound(g)
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 0)
+				},
+				Entry("nowhere when the only share around the scope is hidden",
+					given{shares: []string{"a"}, hidden: []string{"a"}, scope: "sub"}),
+				Entry("nowhere when a share only starts like the folder of the scope",
+					given{shares: []string{"a", "ab"}, hidden: []string{"ab"}, scope: "ab"}),
+				Entry("nowhere when the named share is hidden and the other one of the folder is not",
+					given{shares: []string{"a", "a-group"}, hidden: []string{"a"}, drive: "a"}),
 				Entry("nowhere when the scope lies outside the named share",
 					given{shares: []string{"a", "c"}, drive: "c", scope: "sub"}),
 				Entry("nowhere when the named share is hidden",
 					given{shares: []string{"a"}, hidden: []string{"a"}, drive: "a"}),
 				Entry("nowhere when the named share is not one of the user's",
 					given{shares: []string{"a"}, drive: "x"}),
+			)
+
+			DescribeTable("finds a file in every space it reaches the user through",
+				func(g given, want ...string) {
+					expectFound(g, want...)
+				},
+				Entry("through every share around it without a scope",
+					given{shares: []string{"a", "b", "c"}},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
+				Entry("in the space and through a share from it without a scope",
+					given{member: true, shares: []string{"a"}},
+					"spaceid ./Music/A/sub/Song1.mp3", "spaceid ./Music/A/B/Song2.mp3", "spaceid ./Music/C/Song3.mp3",
+					"spaceid ./Music/AB/Song4.mp3", "spaceid ./Private/Song5.mp3", "spaceid ./A/sub/Song6.mp3",
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the share a driveId names next to an OR",
+					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("nowhere when a driveId next to an OR names a hidden share",
+					given{shares: []string{"a", "c"}, hidden: []string{"a"}, drive: "a", where: nextToOR}),
+				Entry("nowhere when a driveId next to an OR names a share that is not one of the user's",
+					given{shares: []string{"a"}, drive: "x", where: nextToOR}),
 			)
 
 			// the drive the index gets asked for, by the path it is searched below
