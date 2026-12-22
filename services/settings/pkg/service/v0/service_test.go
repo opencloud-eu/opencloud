@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/leonelquinteros/gotext"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
 	v0 "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
@@ -458,4 +459,22 @@ func TestListRoleAssignmentsFilteredByRole(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTranslateBundlePostprocessingStepFinished(t *testing.T) {
+	po := gotext.NewPo()
+	po.Parse([]byte("msgid \"File rejected\"\nmsgstr \"Datei abgelehnt\"\nmsgid \"Notify when a file was rejected\"\nmsgstr \"Benachrichtigen, wenn eine Datei abgelehnt wurde\"\n"))
+	locale := gotext.NewLocale("", "de")
+	locale.AddTranslator(locale.GetDomain(), po)
+
+	bundle := translateBundle(&settingsmsg.Bundle{
+		Settings: []*settingsmsg.Setting{{
+			Id:          defaults.SettingUUIDProfileEventPostprocessingStepFinished,
+			DisplayName: "File rejected",
+			Description: "Notify when a file was rejected",
+		}},
+	}, locale)
+
+	assert.Equal(t, "Datei abgelehnt", bundle.GetSettings()[0].GetDisplayName())
+	assert.Equal(t, "Benachrichtigen, wenn eine Datei abgelehnt wurde", bundle.GetSettings()[0].GetDescription())
 }
