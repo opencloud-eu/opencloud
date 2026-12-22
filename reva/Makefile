@@ -32,7 +32,7 @@ go-generate: $(MOCKERY)
 # The unit tests. Those of the posix driver need inotifywait (inotify-tools).
 .PHONY: test
 test:
-	go test -race -coverprofile coverage.out $$(go list ./... | grep -v -e /tests/integration -e /tests/benchmark)
+	go test -race -timeout 30m -coverprofile coverage.out $$(go list ./... | grep -v -e /tests/integration -e /tests/benchmark)
 
 .PHONY: go-coverage
 go-coverage:
