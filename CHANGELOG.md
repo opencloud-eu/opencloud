@@ -71,6 +71,7 @@
 
 ### 📦️ Dependencies
 
+- build(deps): bump the go-dependencies group across 1 directory with 14 updates [[#4436](https://github.com/opencloud-eu/opencloud/pull/4436)]
 - Upgrade OpenCloud to Go 1.27 [[#4420](https://github.com/opencloud-eu/opencloud/pull/4420)]
 - [full-ci] Merge reva into this repository [[#4405](https://github.com/opencloud-eu/opencloud/pull/4405)]
 - build(deps): bump the go-dependencies group with 19 updates [[#4388](https://github.com/opencloud-eu/opencloud/pull/4388)]
