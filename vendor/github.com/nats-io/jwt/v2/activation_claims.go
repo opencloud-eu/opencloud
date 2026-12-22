@@ -61,12 +61,13 @@ type ActivationClaims struct {
 }
 
 // NewActivationClaims creates a new activation claim with the provided sub
+// (full account public key or canonical account ID).
 func NewActivationClaims(subject string) *ActivationClaims {
 	if subject == "" {
 		return nil
 	}
 	ac := &ActivationClaims{}
-	ac.Subject = subject
+	ac.Subject = normalizeIDIfPublicKey(subject, nkeys.PrefixByteAccount)
 	return ac
 }
 
@@ -76,7 +77,8 @@ func (a *ActivationClaims) Encode(pair nkeys.KeyPair) (string, error) {
 }
 
 func (a *ActivationClaims) EncodeWithSigner(pair nkeys.KeyPair, fn SignFn) (string, error) {
-	if !nkeys.IsValidPublicAccountKey(a.ClaimsData.Subject) {
+	a.Normalize()
+	if !nkeys.IsValidAccountID(a.ClaimsData.Subject) {
 		return "", errors.New("expected subject to be an account")
 	}
 	a.Type = ActivationClaim
@@ -112,8 +114,11 @@ func (a *ActivationClaims) validateWithTimeChecks(vr *ValidationResults, timeChe
 		a.ClaimsData.Validate(vr)
 	}
 	a.Activation.Validate(vr)
-	if a.IssuerAccount != "" && !nkeys.IsValidPublicAccountKey(a.IssuerAccount) {
-		vr.AddError("account_id is not an account public key")
+	if a.Subject != "" && !nkeys.IsValidAccountID(a.Subject) {
+		vr.AddError("subject %q is not an account ID", a.Subject)
+	}
+	if a.IssuerAccount != "" && !nkeys.IsValidAccountID(a.IssuerAccount) {
+		vr.AddError("account_id %q is not an account ID", a.IssuerAccount)
 	}
 }
 

@@ -2,14 +2,18 @@ package internal
 
 import (
 	"errors"
+	"fmt"
+	"go/build"
 	"math/rand"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -39,13 +43,7 @@ const (
 var TestSuiteStateFailureStates = []TestSuiteState{TestSuiteStateFailed, TestSuiteStateFailedDueToTimeout, TestSuiteStateFailedToCompile}
 
 func (state TestSuiteState) Is(states ...TestSuiteState) bool {
-	for _, suiteState := range states {
-		if suiteState == state {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(states, state)
 }
 
 type TestSuite struct {
@@ -62,6 +60,9 @@ type TestSuite struct {
 
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+
+	// ReportPrefix names this suite's reports among the suites of a run; NamespacedName when empty
+	ReportPrefix string
 
 	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
 	ReportOfVanishedPrimaryProc *types.Report
@@ -81,6 +82,29 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) reportPrefix() string {
+	if ts.ReportPrefix != "" {
+		return ts.ReportPrefix
+	}
+	return ts.NamespacedName()
+}
+
+// AssignReportPrefixes gives suites that share a NamespacedName distinct report prefixes: _2, _3 ... in suite order
+func AssignReportPrefixes(suites TestSuites) {
+	taken := map[string]bool{}
+	for idx := range suites {
+		if suites[idx].State.Is(TestSuiteStateSkippedByFilter) {
+			continue
+		}
+		name := suites[idx].NamespacedName()
+		for n := 2; taken[name]; n++ {
+			name = fmt.Sprintf("%s_%d", suites[idx].NamespacedName(), n)
+		}
+		taken[name] = true
+		suites[idx].ReportPrefix = name
+	}
 }
 
 type TestSuites []TestSuite
@@ -147,7 +171,8 @@ func (ts TestSuites) ShuffledCopy(seed int64) TestSuites {
 	return out
 }
 
-func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool) TestSuites {
+// FindSuites locates the suites in args.  A recursive walk drops the directories that excluded reports true for; nil keeps them all.
+func FindSuites(args []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter, allowPrecompiled bool) TestSuites {
 	suites := TestSuites{}
 
 	if len(args) > 0 {
@@ -164,10 +189,10 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 				arg = arg[:len(arg)-4]
 				recurseForSuite = true
 			}
-			suites = append(suites, suitesInDir(arg, recurseForSuite)...)
+			suites = append(suites, suitesInDir(arg, recurseForSuite, excluded)...)
 		}
 	} else {
-		suites = suitesInDir(".", cliConfig.Recurse)
+		suites = suitesInDir(".", cliConfig.Recurse, excluded)
 	}
 
 	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
@@ -184,11 +209,27 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 	return suites
 }
 
+// VerifyPackagePathsExist aborts when a package argument does not exist; FindSuites would skip it without a word.
+// It is not part of FindSuites because watch calls that every second, and a package may come and go while it watches.
+func VerifyPackagePathsExist(args []string) {
+	for _, arg := range args {
+		if _, err := os.Stat(strings.TrimSuffix(arg, "/...")); err != nil {
+			// -p takes no value, so `-p 2` leaves 2 as a package argument
+			if bareNumber.MatchString(arg) {
+				command.AbortWith("Could not find package %q: %s\n-p takes no value; to set the number of parallel processes use --procs=%s", arg, err, arg)
+			}
+			command.AbortWith("Could not find package %q: %s", arg, err)
+		}
+	}
+}
+
+var bareNumber = regexp.MustCompile(`^[0-9]+$`)
+
 // SplitSkipPackage splits a --skip-package value on commas, trimming each entry and dropping empty ones:
 // an empty filter would match every package.
 func SplitSkipPackage(value string) []string {
 	var filters []string
-	for _, entry := range strings.Split(value, ",") {
+	for entry := range strings.SplitSeq(value, ",") {
 		if entry = strings.TrimSpace(entry); entry != "" {
 			filters = append(filters, entry)
 		}
@@ -233,7 +274,25 @@ func precompiledTestSuite(path string) (TestSuite, error) {
 	}, nil
 }
 
-func suitesInDir(dir string, recurse bool) TestSuites {
+// BuildConstraintFilter reports whether build constraints exclude every Go file in a directory.
+type BuildConstraintFilter func(dir string) bool
+
+// NewBuildConstraintFilter returns a filter for the CLI's --tags, which override any tags in GOFLAGS.
+// It resolves the build context on first use, once: that can cost a `go env`.
+func NewBuildConstraintFilter(tags string) BuildConstraintFilter {
+	var buildContext *build.Context
+	return func(dir string) bool {
+		if buildContext == nil {
+			ctx := BuildContextForTags(tags)
+			buildContext = &ctx
+		}
+		pkg, err := buildContext.ImportDir(dir, 0)
+		var noGoError *build.NoGoError
+		return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
+	}
+}
+
+func suitesInDir(dir string, recurse bool, excluded BuildConstraintFilter) TestSuites {
 	suites := TestSuites{}
 
 	if path.Base(dir) == "vendor" {
@@ -244,6 +303,10 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 	re := regexp.MustCompile(`^[^._].*_test\.go$`)
 	for _, file := range files {
 		if !file.IsDir() && re.MatchString(file.Name()) {
+			// Only recursive discovery drops tag-excluded packages, matching `go test ./...`; a named package still fails to compile.
+			if recurse && excluded != nil && excluded(dir) {
+				break
+			}
 			suite := TestSuite{
 				Path:        relPath(dir),
 				PackageName: packageNameForSuite(dir),
@@ -259,7 +322,7 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 		re = regexp.MustCompile(`^[._]`)
 		for _, file := range files {
 			if file.IsDir() && !re.MatchString(file.Name()) {
-				suites = append(suites, suitesInDir(dir+"/"+file.Name(), recurse)...)
+				suites = append(suites, suitesInDir(dir+"/"+file.Name(), recurse, excluded)...)
 			}
 		}
 	}
