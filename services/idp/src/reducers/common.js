@@ -30,6 +30,16 @@ const defaultPasswordResetLink = (() => {
   return link;
 })();
 
+const defaultAuthorities = (() => {
+  const root = document.getElementById('root');
+  const authorities = root ? root.getAttribute('data-authorities') : null;
+  if (!authorities || authorities === '__AUTHORITIES__') {
+    // Not replaced, probably we are running in debug mode or whatever. Use sane default.
+    return [];
+  }
+  return JSON.parse(authorities);
+})();
+
 const defaultState = {
   hello: null,
   branding: null,
@@ -38,7 +48,8 @@ const defaultState = {
   query: query,
   updateAvailable: false,
   pathPrefix: defaultPathPrefix,
-  passwordResetLink: defaultPasswordResetLink
+  passwordResetLink: defaultPasswordResetLink,
+  authorities: defaultAuthorities
 };
 
 function commonReducer(state = defaultState, action) {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/onsi/gomega"
+	"golang.org/x/net/html"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/idp/pkg/config"
@@ -47,4 +48,47 @@ func TestIndexReplacesPlaceholders(t *testing.T) {
 	g.Expect(body).To(gomega.ContainSubstring(`data-bg-img="https://cloud.example.com/background.jpg"`))
 	g.Expect(body).To(gomega.ContainSubstring(`passwort-reset-link="https://cloud.example.com/reset"`))
 	g.Expect(body).To(gomega.MatchRegexp(`<meta property="csp-nonce" content="[^"]+"`))
+}
+
+// TestIndexListsAuthorities checks that the sign-in page gets the ID and the
+// name of every authority, but nothing else of its configuration.
+func TestIndexListsAuthorities(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	assetDir := t.TempDir()
+	g.Expect(os.MkdirAll(filepath.Join(assetDir, "identifier"), 0o755)).To(gomega.Succeed())
+	template := []byte(`<main data-authorities="__AUTHORITIES__"></main>`)
+	g.Expect(os.WriteFile(filepath.Join(assetDir, "identifier", "index.html"), template, 0o644)).To(gomega.Succeed())
+
+	idp := IDP{
+		logger: log.NopLogger(),
+		config: &config.Config{
+			Authorities: []config.Authority{
+				{ID: "pocket-id", Name: `Pocket "ID" <1>`, Iss: "https://id.example.com", ClientID: "opencloud", ClientSecret: "s3cret"},
+				{ID: "keycloak", Iss: "https://keycloak.example.com", ClientID: "opencloud"},
+			},
+		},
+		assets: http.Dir(assetDir),
+	}
+
+	index, err := idp.Index()
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+
+	rec := httptest.NewRecorder()
+	index.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/signin/v1/identifier", nil))
+
+	doc, err := html.Parse(rec.Body)
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+	var authorities string
+	for n := range doc.Descendants() {
+		for _, a := range n.Attr {
+			if a.Key == "data-authorities" {
+				authorities = a.Val
+			}
+		}
+	}
+	g.Expect(authorities).To(gomega.MatchJSON(`[
+		{"id": "pocket-id", "name": "Pocket \"ID\" <1>"},
+		{"id": "keycloak", "name": "keycloak"}
+	]`))
 }
