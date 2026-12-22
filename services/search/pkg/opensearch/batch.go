@@ -168,9 +168,9 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 			return fmt.Errorf("failed to get resource: %w", err)
 		}
 
-		query := descendantsQuery(resource, true)
-		if !onlyDeleted {
-			query = osu.NewBoolQuery().Should(osu.NewIDsQuery(id), descendantsQuery(resource, resource.Deleted))
+		query := selfAndDescendantsQuery(id, resource)
+		if onlyDeleted {
+			query = descendantsQuery(resource, true)
 		}
 
 		req, err := osu.BuildDocumentDeleteByQueryReq(

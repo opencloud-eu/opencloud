@@ -676,6 +676,8 @@ Fixtures:
 - `file.txt`, ID = 1$1!5, Path = ./.secret/file.txt, hidden
 - `pathless.txt`, ID = 1$1!pathless, no Path
 - `kept.txt`, ID = 1$1!kept
+- `report.docx`, ID = 1$1!first, Content = "first", deleted
+- `report.docx`, ID = 1$1!second, Content = "second", deleted
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -684,6 +686,8 @@ Fixtures:
 | RESTORE-02 | leaves the hidden flag alone, then `hidden:true` | file.txt | file.txt | file.txt | ✅ |
 | RESTORE-03 | brings a resource without a path back and nothing else, then `name:"*pathless*"` | pathless.txt | pathless.txt | pathless.txt | ✅ |
 | RESTORE-03 | brings a resource without a path back and nothing else, then `name:"*kept*"` | no match | no match | no match | ✅ |
+| RESTORE-04 | brings one of two trashed files on the same path back, then `content:first` | report.docx | report.docx | report.docx | ✅ |
+| RESTORE-04 | brings one of two trashed files on the same path back, then `content:second` | no match | no match | no match | ✅ |
 
 ### purge
 
@@ -697,6 +701,8 @@ Fixtures:
 - `y.txt`, ID = 1$1!live-y, Path = ./a/y.txt
 - `pathless.txt`, ID = 1$1!pathless, no Path
 - `kept.txt`, ID = 1$1!kept
+- `report.docx`, ID = 1$1!first, Content = "first", deleted
+- `report.docx`, ID = 1$1!second, Content = "second", deleted
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -713,6 +719,9 @@ Fixtures:
 | PURGE-05 | removes a resource without a path and nothing else, then `name:"*pathless*"` | no match | no match | no match | ✅ |
 | PURGE-05 | removes a resource without a path and nothing else, then `name:"*kept*"` | kept.txt | kept.txt | kept.txt | ✅ |
 | PURGE-05 | removes a resource without a path and nothing else, then `DocCount()` | 1 | 1 | 1 | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `content:first` | no match | no match | no match | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `content:second` | report.docx | report.docx | report.docx | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `DocCount()` | 1 | 1 | 1 | ✅ |
 
 ### purgespace
 

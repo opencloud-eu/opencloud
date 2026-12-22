@@ -133,6 +133,15 @@ func fixtureSamePath() (trashed, live search.Resource, all []search.Resource) {
 	}
 }
 
+// fixtureTrashedTwice is a file that was deleted, created again and deleted
+// again: two trashed files on one path.
+func fixtureTrashedTwice() (first, second search.Resource, all []search.Resource) {
+	first = fixtureDoc("report.docx", withID("1$1!first"), withContent("first"), isDeleted())
+	second = fixtureDoc("report.docx", withID("1$1!second"), withContent("second"), isDeleted())
+
+	return first, second, []search.Resource{first, second}
+}
+
 // fixturePathless is a file that was indexed without a path, next to one with.
 func fixturePathless() (pathless, kept search.Resource, all []search.Resource) {
 	pathless = fixtureDoc("pathless.txt", withID("1$1!pathless"), withPath(""))

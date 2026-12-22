@@ -8,6 +8,7 @@ func restoreLifecycle() lifecycleGroup {
 	parent, child := fixtureTree()
 	secret := fixtureDoc("file.txt", withID("1$1!5"), withPath("./.secret/file.txt"), isHidden())
 	pathless, kept, withPathless := fixturePathless()
+	first, _, trashedTwice := fixtureTrashedTwice()
 
 	return lifecycleGroup{
 		name:     "restore",
@@ -52,6 +53,15 @@ func restoreLifecycle() lifecycleGroup {
 				expect: []expectation{
 					{`name:"*pathless*"`, []string{"pathless.txt"}},
 					{`name:"*kept*"`, nil},
+				},
+			},
+			{
+				id: 4, title: "brings one of two trashed files on the same path back",
+				fixtures: trashedTwice,
+				do:       func(e search.Engine) error { return e.Restore(first.ID) },
+				expect: []expectation{
+					{`content:first`, []string{"report.docx"}},
+					{`content:second`, nil},
 				},
 			},
 		},

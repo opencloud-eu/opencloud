@@ -9,6 +9,7 @@ func purgeLifecycle() lifecycleGroup {
 	parent, child := fixtureTree()
 	trashed, _, samePath := fixtureSamePath()
 	pathless, _, withPathless := fixturePathless()
+	first, second, trashedTwice := fixtureTrashedTwice()
 
 	return lifecycleGroup{
 		name:     "purge",
@@ -51,6 +52,22 @@ func purgeLifecycle() lifecycleGroup {
 				expect: []expectation{
 					{`name:"*pathless*"`, nil},
 					{`name:"*kept*"`, []string{"kept.txt"}},
+				},
+				wantDocCount: conversions.ToPointer(uint64(1)),
+			},
+			{
+				id: 6, title: "removes one of two trashed files on the same path",
+				fixtures: trashedTwice,
+				do: func(e search.Engine) error {
+					if err := e.Purge(first.ID, false); err != nil {
+						return err
+					}
+
+					return e.Restore(second.ID)
+				},
+				expect: []expectation{
+					{`content:first`, nil},
+					{`content:second`, []string{"report.docx"}},
 				},
 				wantDocCount: conversions.ToPointer(uint64(1)),
 			},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	storageProvider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	opensearchgoAPI "github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -50,6 +51,15 @@ func descendantsQuery(resource search.Resource, deleted bool) *osu.BoolQuery {
 	)
 }
 
+func selfAndDescendantsQuery(id string, resource search.Resource) osu.Builder {
+	self := osu.NewIDsQuery(id)
+	if resource.Type != uint64(storageProvider.ResourceType_RESOURCE_TYPE_CONTAINER) {
+		return self
+	}
+
+	return osu.NewBoolQuery().Should(self, descendantsQuery(resource, resource.Deleted))
+}
+
 func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Client, index string, id string, scriptProvider func(search.Resource) *osu.BodyParamScript) error {
 	if scriptProvider == nil {
 		return fmt.Errorf("script cannot be nil")
@@ -68,7 +78,7 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 				Refresh:           conversions.ToPointer(true),
 			},
 		},
-		osu.NewBoolQuery().Should(osu.NewIDsQuery(id), descendantsQuery(resource, resource.Deleted)),
+		selfAndDescendantsQuery(id, resource),
 		osu.UpdateByQueryBodyParams{
 			Script: scriptProvider(resource),
 		},
