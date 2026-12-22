@@ -235,7 +235,7 @@ var _ = Describe("ContentConnector", func() {
 			gatewaySelector.EXPECT().Next().Unset()
 			reader := strings.NewReader("Content to upload is here!")
 			ctx := context.Background()
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId", "")
 			Expect(err).To(HaveOccurred())
 			Expect(response).To(BeNil())
 		})
@@ -249,7 +249,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewInternal(ctx, "Something failed"),
 			}, targetErr)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId", "")
 			Expect(err).To(Equal(targetErr))
 			Expect(response).To(BeNil())
 		})
@@ -262,7 +262,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewInternal(ctx, "Something failed"),
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId", "")
 			targetErr := connector.NewConnectorError(500, "CODE_INTERNAL Something failed")
 			Expect(err).To(Equal(targetErr))
 			Expect(response).To(BeNil())
@@ -282,7 +282,7 @@ var _ = Describe("ContentConnector", func() {
 				},
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "notARandomLockId", "")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.Status).To(Equal(409))
 			Expect(response.Headers).To(HaveLen(2))
@@ -302,7 +302,7 @@ var _ = Describe("ContentConnector", func() {
 				},
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "", "")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.Status).To(Equal(409))
 			Expect(response.Headers[connector.HeaderWopiLock]).To(Equal(""))
@@ -328,7 +328,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewInternal(ctx, "Something failed"),
 			}, targetErr)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			Expect(err).To(HaveOccurred())
 			Expect(response).To(BeNil())
 		})
@@ -352,7 +352,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewInternal(ctx, "Something failed"),
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			targetErr := connector.NewConnectorError(500, "CODE_INTERNAL Something failed")
 			Expect(err).To(Equal(targetErr))
 			Expect(response).To(BeNil())
@@ -370,6 +370,14 @@ var _ = Describe("ContentConnector", func() {
 						Type:   providerv1beta1.LockType_LOCK_TYPE_WRITE,
 					},
 					Size:  uint64(123456789),
+					Mtime: utils.TimeToTS(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)),
+				},
+			}, nil)
+
+			// the empty file is written when the upload is initiated
+			gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(ctx),
+				Info: &providerv1beta1.ResourceInfo{
 					Mtime: utils.TimeToTS(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)),
 				},
 			}, nil)
@@ -378,7 +386,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewOK(ctx),
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.Status).To(Equal(200))
 			Expect(response.Headers).To(HaveLen(1))
@@ -404,7 +412,7 @@ var _ = Describe("ContentConnector", func() {
 				Status: status.NewOK(ctx),
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			targetErr := connector.NewConnectorError(500, "url is missing")
 			Expect(err).To(Equal(targetErr))
 			Expect(response).To(BeNil())
@@ -435,7 +443,7 @@ var _ = Describe("ContentConnector", func() {
 				},
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			Expect(srvReqHeader.Get("X-Access-Token")).To(Equal(wopiCtx.AccessToken))
 			targetErr := connector.NewConnectorError(500, "unexpected status code 404 from the upload endpoint")
 			Expect(err).To(Equal(targetErr))
@@ -484,12 +492,167 @@ var _ = Describe("ContentConnector", func() {
 				},
 			}, nil)
 
-			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock")
+			response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "")
 			Expect(srvReqHeader.Get("X-Access-Token")).To(Equal(wopiCtx.AccessToken))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.Status).To(Equal(200))
 			Expect(response.Headers).To(HaveLen(1))
 			Expect(response.Headers[connector.HeaderWopiVersion]).To(Equal("v16094592000"))
+		})
+
+		Describe("With the last modified time of the edited version", func() {
+			var (
+				mtime    = time.Date(2026, 12, 1, 13, 16, 8, 721065000, time.UTC)
+				newMtime = time.Date(2026, 12, 1, 13, 20, 41, 560291700, time.UTC)
+			)
+
+			// stat returns a file with the size and the mtime
+			stat := func(size uint64, mtime time.Time, lock *providerv1beta1.Lock) *providerv1beta1.StatResponse {
+				return &providerv1beta1.StatResponse{
+					Status: status.NewOK(context.Background()),
+					Info: &providerv1beta1.ResourceInfo{
+						Lock:  lock,
+						Size:  size,
+						Mtime: utils.TimeToTS(mtime),
+					},
+				}
+			}
+
+			// expectUpload expects an upload, after which the file has the newMtime
+			expectUpload := func() {
+				gatewayClient.EXPECT().InitiateFileUpload(mock.Anything, mock.Anything).Times(1).Return(&gateway.InitiateFileUploadResponse{
+					Status: status.NewOK(context.Background()),
+					Protocols: []*gateway.FileUploadProtocol{
+						{
+							Protocol:       "simple",
+							UploadEndpoint: srv.URL + "/upload/test.txt",
+						},
+					},
+				}, nil)
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(26, newMtime, nil), nil)
+			}
+
+			putFile := func(lockID, timestamp string) *connector.ConnectorResponse {
+				reader := strings.NewReader("Content to upload is here!")
+				ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				response, err := cc.PutFile(ctx, reader, reader.Size(), lockID, timestamp)
+				Expect(err).ToNot(HaveOccurred())
+				return response
+			}
+
+			BeforeEach(func() {
+				cfg.App.Product = "Collabora"
+			})
+
+			DescribeTable("saves if the file is still the same",
+				func(timestamp string) {
+					lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+					gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+					expectUpload()
+
+					response := putFile("goodAndValidLock", timestamp)
+					Expect(response.Status).To(Equal(200))
+					Expect(response.Headers).To(HaveKey(connector.HeaderWopiVersion))
+					Expect(response.Body).To(Equal(map[string]any{"LastModifiedTime": "2026-12-01T13:20:41.0000000Z"}))
+				},
+				Entry("no timestamp", ""),
+				Entry("same format as in CheckFileInfo", "2026-12-01T13:16:08.0000000Z"),
+				Entry("without a fraction", "2026-12-01T13:16:08Z"),
+				Entry("with the full precision", "2026-12-01T13:16:08.7210650Z"),
+				Entry("in another time zone", "2026-12-01T15:16:08+02:00"),
+			)
+
+			// the mock fails the test if an upload is initiated
+			DescribeTable("doesn't save if the file changed",
+				func(timestamp string) {
+					lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+					gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+
+					response := putFile("goodAndValidLock", timestamp)
+					Expect(response.Status).To(Equal(409))
+					Expect(response.Headers).To(BeEmpty())
+					Expect(response.Body).To(Equal(map[string]any{"COOLStatusCode": 1010}))
+				},
+				Entry("the file in storage is newer", "2020-01-01T00:00:00.0000000Z"),
+				Entry("the file in storage is a second newer", "2026-12-01T13:16:07.0000000Z"),
+				Entry("the file in storage is older", "2026-12-01T13:16:09.0000000Z"),
+				Entry("same time of day in another time zone", "2026-12-01T13:16:08+02:00"),
+				Entry("the timestamp can't be parsed", "yesterday"),
+			)
+
+			It("Reports a wrong lock first", func() {
+				lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+
+				response := putFile("notARandomLockId", "2020-01-01T00:00:00.0000000Z")
+				Expect(response.Status).To(Equal(409))
+				Expect(response.Headers[connector.HeaderWopiLock]).To(Equal("goodAndValidLock"))
+				Expect(response.Body).To(BeNil())
+			})
+
+			It("Saves to a new empty file without a lock", func() {
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(0, mtime, nil), nil)
+				expectUpload()
+
+				response := putFile("", "2026-12-01T13:16:08.0000000Z")
+				Expect(response.Status).To(Equal(200))
+			})
+
+			It("Doesn't save to an empty file that changed", func() {
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(0, mtime, nil), nil)
+
+				response := putFile("", "2020-01-01T00:00:00.0000000Z")
+				Expect(response.Status).To(Equal(409))
+				Expect(response.Body).To(Equal(map[string]any{"COOLStatusCode": 1010}))
+			})
+
+			It("Saves if there is no file to overwrite", func() {
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+					Status: status.NewNotFound(context.Background(), "not found"),
+				}, nil)
+				expectUpload()
+
+				response := putFile("", "2026-12-01T13:16:08.0000000Z")
+				Expect(response.Status).To(Equal(200))
+			})
+
+			It("Accepts the time from the response in the next save", func() {
+				lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+				expectUpload()
+				response := putFile("goodAndValidLock", "2026-12-01T13:16:08.0000000Z")
+				Expect(response.Status).To(Equal(200))
+				timestamp := response.Body.(map[string]any)["LastModifiedTime"].(string)
+
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(26, newMtime, lock), nil)
+				expectUpload()
+				response = putFile("goodAndValidLock", timestamp)
+				Expect(response.Status).To(Equal(200))
+			})
+
+			It("Returns the new time after an empty upload", func() {
+				lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+				expectUpload()
+
+				reader := strings.NewReader("")
+				ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				response, err := cc.PutFile(ctx, reader, reader.Size(), "goodAndValidLock", "2026-12-01T13:16:08.0000000Z")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Status).To(Equal(200))
+				Expect(response.Body).To(Equal(map[string]any{"LastModifiedTime": "2026-12-01T13:20:41.0000000Z"}))
+			})
+
+			It("Sends no body to the other office apps", func() {
+				cfg.App.Product = "OnlyOffice"
+				lock := &providerv1beta1.Lock{LockId: "goodAndValidLock"}
+				gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Times(1).Return(stat(123456789, mtime, lock), nil)
+				expectUpload()
+
+				response := putFile("goodAndValidLock", "")
+				Expect(response.Status).To(Equal(200))
+				Expect(response.Body).To(BeNil())
+			})
 		})
 	})
 })
