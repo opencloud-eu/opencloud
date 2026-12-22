@@ -283,7 +283,7 @@ func (s *svc) getFilters(query string) (*provider.ResourceId, int, func(activity
 		limit  int
 	)
 
-	for _, n := range qast.Nodes {
+	for _, n := range ungroup(qast.Nodes) {
 		switch v := n.(type) {
 		case *ast.StringNode:
 			switch strings.ToLower(v.Key) {
@@ -376,6 +376,21 @@ func (s *svc) getFilters(query string) (*provider.ResourceId, int, func(activity
 }
 
 // returns true if this is just a rename
+// ungroup puts the nodes of every group without a key in its place. Every
+// operator but AND gets refused, so the brackets change nothing.
+func ungroup(nodes []ast.Node) []ast.Node {
+	flat := make([]ast.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if group, ok := n.(*ast.GroupNode); ok && group.Key == "" {
+			flat = append(flat, ungroup(group.Nodes)...)
+			continue
+		}
+		flat = append(flat, n)
+	}
+
+	return flat
+}
+
 func isRename(o, n *provider.Reference) bool {
 	// if resourceids are different we assume it is a move
 	if !utils.ResourceIDEqual(o.GetResourceId(), n.GetResourceId()) {

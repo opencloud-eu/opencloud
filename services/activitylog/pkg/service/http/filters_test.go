@@ -11,6 +11,31 @@ import (
 
 const filteredItem = "itemid:storage$space!item"
 
+var _ = DescribeTable("getFilters reads the filters",
+	func(query string, wantLimit int) {
+		_, limit, _, _, _, err := (&svc{}).getFilters(query)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(limit).To(Equal(wantLimit))
+	},
+	Entry("joined with AND", filteredItem+" AND limit:5 AND sort:desc", 5),
+	Entry("without an operator", filteredItem+" limit:5 sort:desc", 5),
+	Entry("in brackets", filteredItem+" (limit:5)", 5),
+	Entry("of one date keyword", filteredItem+" date:today", 0),
+)
+
+var _ = DescribeTable("getFilters refuses every operator but AND",
+	func(query string) {
+		_, _, _, _, _, err := (&svc{}).getFilters(query)
+		Expect(err).To(MatchError("only AND operator is supported"))
+	},
+	Entry("OR", filteredItem+" OR limit:5"),
+	Entry("OR in brackets", filteredItem+" (depth:1 OR depth:2)"),
+	Entry("NOT", filteredItem+" NOT depth:1"),
+	Entry("the same key twice", "depth:1 depth:2 "+filteredItem),
+	Entry("the same key twice around another", "depth:1 "+filteredItem+" depth:2"),
+	Entry("two date keywords", filteredItem+" date:today date:yesterday"),
+)
+
 var _ = DescribeTable("getFilters takes a date as its whole day",
 	func(restriction, timestamp string, want bool) {
 		_, _, prefilter, _, _, err := (&svc{}).getFilters(filteredItem + " AND " + restriction)

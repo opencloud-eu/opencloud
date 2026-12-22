@@ -40,16 +40,15 @@ func buildAST(n any, text []byte, pos position) (*ast.Ast, error) {
 		return nil, err
 	}
 
-	a := &ast.Ast{
-		Base:  b,
-		Nodes: connectNodes(DefaultConnector{sameKeyOPValue: BoolOR}, nodes...),
-	}
-
-	if err := validateAst(a); err != nil {
+	nodes, err = connectValidNodes("", nodes)
+	if err != nil {
 		return nil, err
 	}
 
-	return a, nil
+	return &ast.Ast{
+		Base:  b,
+		Nodes: nodes,
+	}, nil
 }
 
 func buildStringNode(k, v any, exact bool, text []byte, pos position) (*ast.StringNode, error) {
@@ -250,17 +249,16 @@ func buildGroupNode(k, n any, text []byte, pos position) (*ast.GroupNode, error)
 		return nil, err
 	}
 
-	gn := &ast.GroupNode{
-		Base:  b,
-		Key:   key,
-		Nodes: connectNodes(DefaultConnector{sameKeyOPValue: BoolOR}, nodes...),
-	}
-
-	if err := validateGroupNode(gn); err != nil {
+	nodes, err = connectValidNodes(key, nodes)
+	if err != nil {
 		return nil, err
 	}
 
-	return gn, nil
+	return &ast.GroupNode{
+		Base:  b,
+		Key:   key,
+		Nodes: nodes,
+	}, nil
 }
 
 func buildGeoDistanceNode(k, a any, text []byte, pos position) (*ast.GeoDistanceNode, error) {

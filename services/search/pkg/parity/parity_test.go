@@ -105,6 +105,7 @@ func queryGroups() []queryGroup {
 		filterGroup(),
 		booleanGroup(),
 		samenameGroup(),
+		implicitGroup(),
 		stressGroup(),
 		everythingGroup(),
 		rangeGroup(),

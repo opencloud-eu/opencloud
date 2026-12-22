@@ -19,20 +19,18 @@ var (
 // ExtractScope takes the scope restriction out of the query, together with
 // the operator that joined it, and returns the remaining nodes and the scope.
 func ExtractScope(nodes []ast.Node) ([]ast.Node, string, error) {
-	scopes := 0
 	for _, n := range nodes {
 		switch node := n.(type) {
 		case *ast.GroupNode:
+			if node.Key == "" && countScopes(node.Nodes) > 1 {
+				return nil, "", ErrRepeatedScope
+			}
 			if strings.EqualFold(node.Key, "scope") || hasKey(node.Nodes, "scope") {
 				return nil, "", ErrNestedScope
 			}
-		case *ast.StringNode:
-			if strings.EqualFold(node.Key, "scope") {
-				scopes++
-			}
 		}
 	}
-	if scopes > 1 {
+	if countScopes(nodes) > 1 {
 		return nil, "", ErrRepeatedScope
 	}
 
@@ -75,6 +73,16 @@ func ExpandFavorites(nodes []ast.Node, userID string) {
 			ExpandFavorites(node.Nodes, userID)
 		}
 	}
+}
+
+func countScopes(nodes []ast.Node) int {
+	scopes := 0
+	for _, n := range nodes {
+		if node, ok := n.(*ast.StringNode); ok && strings.EqualFold(node.Key, "scope") {
+			scopes++
+		}
+	}
+	return scopes
 }
 
 func hasKey(nodes []ast.Node, key string) bool {
