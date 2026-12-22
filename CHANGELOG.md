@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(settings): translate the file rejected notification [[#4410](https://github.com/opencloud-eu/opencloud/pull/4410)]
 - fix(ocdav): return a webdav error body when listing a space container fails [[#4422](https://github.com/opencloud-eu/opencloud/pull/4422)]
 - fix(graph): clean the name of received ocm file shares [[#4260](https://github.com/opencloud-eu/opencloud/pull/4260)]
 - [full-ci] chore: bump reva to f3de08699f98 [[#4344](https://github.com/opencloud-eu/opencloud/pull/4344)]
