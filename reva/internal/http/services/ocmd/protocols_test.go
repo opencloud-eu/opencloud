@@ -20,6 +20,7 @@ package ocmd
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestMarshalProtocol(t *testing.T) {
 	}{
 		{
 			in:  []Protocol{},
-			err: "json: error calling MarshalJSON for type ocmd.Protocols: no protocol defined",
+			err: "no protocol defined",
 		},
 		{
 			in: []Protocol{
@@ -188,18 +189,23 @@ func TestMarshalProtocol(t *testing.T) {
 
 	for _, tt := range tests {
 		d, err := json.Marshal(tt.in)
-		if err != nil && err.Error() != tt.err {
-			t.Fatalf("not expected error. got=%+v expected=%+v", err, tt.err)
+		if tt.err != "" {
+			var marshalErr *json.MarshalerError
+			if !errors.As(err, &marshalErr) || marshalErr.Err.Error() != tt.err {
+				t.Fatalf("expected marshaling error %q, got %v", tt.err, err)
+			}
+			continue
 		}
-		if err == nil {
-			var got map[string]any
-			if err := json.Unmarshal(d, &got); err != nil {
-				t.Fatalf("not expected error %+v with input %+v", err, tt.in)
-			}
+		if err != nil {
+			t.Fatalf("not expected error %+v with input %+v", err, tt.in)
+		}
 
-			if !reflect.DeepEqual(tt.expected, got) {
-				t.Fatalf("result does not match with expected. got=%+v expected=%+v", render.AsCode(got), render.AsCode(tt.expected))
-			}
+		var got map[string]any
+		if err := json.Unmarshal(d, &got); err != nil {
+			t.Fatalf("not expected error %+v with input %+v", err, tt.in)
+		}
+		if !reflect.DeepEqual(tt.expected, got) {
+			t.Fatalf("result does not match with expected. got=%+v expected=%+v", render.AsCode(got), render.AsCode(tt.expected))
 		}
 	}
 }
