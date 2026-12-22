@@ -69,6 +69,7 @@ type moveEnv struct {
 	perms     movetest.PermissionsFunc
 	hook      movetx.Hook
 	spaces    []string
+	events    *movetest.RecordingStream
 }
 
 // New returns a decomposedfs in a new directory, with the blobstore newBlobs returns for it.
@@ -79,7 +80,7 @@ func New(newBlobs func(root string) Blobs) movetest.Env {
 		Id:       &userpb.UserId{Idp: "idp", OpaqueId: "25b69780-5f39-43be-a7ac-a9b9e9fe4230", Type: userpb.UserType_USER_TYPE_PRIMARY},
 		Username: "owner",
 	}
-	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner)}
+	e := &moveEnv{root: root, owner: owner, ctx: ruser.ContextSetUser(context.Background(), owner), events: &movetest.RecordingStream{}}
 	e.blobstore = newBlobs(root)
 	e.start()
 	return e
@@ -130,6 +131,7 @@ func (e *moveEnv) start() {
 		Tree:        e.tree,
 		Permissions: permissions.NewPermissions(pmock, permissionsSelector),
 		Trashbin:    &decomposedfs.DecomposedfsTrashbin{},
+		EventStream: e.events,
 	}, &zerolog.Logger{})
 	Expect(err).ToNot(HaveOccurred())
 
@@ -144,6 +146,9 @@ func (e *moveEnv) start() {
 
 func (e *moveEnv) FS() storage.FS       { return e.fs }
 func (e *moveEnv) Ctx() context.Context { return e.ctx }
+
+func (e *moveEnv) Unshared() []*provider.ResourceId { return e.events.Unshared() }
+
 func (e *moveEnv) Cleanup() {
 	_ = e.fs.Shutdown(context.Background())
 	if e.blobstore.Cleanup != nil {

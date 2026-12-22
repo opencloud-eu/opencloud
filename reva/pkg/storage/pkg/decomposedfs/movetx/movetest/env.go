@@ -46,6 +46,9 @@ type Env interface {
 	// PendingMoves lists the moves that have not been completed or undone yet, e.g. the
 	// journals of moves that stopped in the middle.
 	PendingMoves() []string
+	// Unshared lists the resources of all ResourcesUnshared events published so far, also
+	// before a Restart.
+	Unshared() []*provider.ResourceId
 	// Cleanup removes the storage.
 	Cleanup()
 }
@@ -56,11 +59,4 @@ type DiskMover interface {
 	// MoveOnDisk renames the node on disk, like a user of the file system would, and then
 	// lets the storage pick up the change, waiting until it has.
 	MoveOnDisk(src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string)
-}
-
-// UnshareRecorder is implemented by the Envs that record the resources of the ResourcesUnshared
-// events the storage publishes itself, e.g. for a move on disk, past the storage.
-type UnshareRecorder interface {
-	// Unshared lists the resources of all ResourcesUnshared events published so far.
-	Unshared() []*provider.ResourceId
 }

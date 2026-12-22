@@ -52,8 +52,6 @@ type suite struct {
 	overwrite bool
 	lockID    string
 	uploads   []storage.OpenUpload
-	resultMu  sync.Mutex
-	result    *storage.MoveResult
 }
 
 func newSuite(env Env) *suite {
@@ -110,11 +108,7 @@ func (s *suite) share(root *provider.ResourceId, p string) {
 const moveTimeout = time.Minute
 
 func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *provider.ResourceId, dstPath string) error {
-	type outcome struct {
-		result *storage.MoveResult
-		err    error
-	}
-	done := make(chan outcome, 1)
+	done := make(chan error, 1)
 	go func() {
 		ctx := s.env.Ctx()
 		if s.overwrite {
@@ -128,15 +122,12 @@ func (s *suite) move(srcRoot *provider.ResourceId, srcPath string, dstRoot *prov
 				return s.uploads, nil
 			})
 		}
-		result, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
-		done <- outcome{result, err}
+		_, err := s.env.FS().Move(ctx, ref(srcRoot, srcPath), ref(dstRoot, dstPath))
+		done <- err
 	}()
 	select {
-	case o := <-done:
-		s.resultMu.Lock()
-		s.result = o.result
-		s.resultMu.Unlock()
-		return o.err
+	case err := <-done:
+		return err
 	case <-time.After(moveTimeout):
 		Fail(fmt.Sprintf("moving %s to %s did not end within %s", srcPath, dstPath, moveTimeout))
 		return nil
@@ -292,22 +283,21 @@ func (s *suite) expectReplacedTrashed(before Snapshot, dst *provider.ResourceId,
 	}
 }
 
-func (s *suite) expectUnshared(before Snapshot, src *provider.ResourceId, srcPath string, dst *provider.ResourceId, dstPath string) {
-	s.resultMu.Lock()
-	defer s.resultMu.Unlock()
-	Expect(s.result).ToNot(BeNil())
-	want := []string{}
+// expectUnshared checks that the storage published the nodes that a move took into another
+// space. A move that stopped in the middle may publish them more than once.
+func (s *suite) expectUnshared(before Snapshot, src *provider.ResourceId, srcPath string, dst *provider.ResourceId) {
+	want := map[string]bool{}
 	if src.GetSpaceId() != dst.GetSpaceId() {
 		for _, id := range s.movedIDs(before, src, srcPath) {
-			want = append(want, src.GetSpaceId()+"!"+id)
+			want[src.GetSpaceId()+"!"+id] = true
 		}
 	}
-	got := make([]string, 0, len(s.result.UnsharedIDs))
-	for _, id := range s.result.UnsharedIDs {
+	got := map[string]bool{}
+	for _, id := range s.env.Unshared() {
 		Expect(id.GetStorageId()).To(Equal(dst.GetStorageId()))
-		got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
+		got[id.GetSpaceId()+"!"+id.GetOpaqueId()] = true
 	}
-	Expect(got).To(ConsistOf(want))
+	Expect(got).To(Equal(want))
 }
 
 func (s *suite) movedIDs(snap Snapshot, space *provider.ResourceId, p string) []string {
@@ -370,7 +360,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						src, srcPath, dst, dstPath := s.prepare(fx, pr)
 						before := s.snapshot()
 						Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
-						s.expectUnshared(before, src, path.Clean(srcPath), dst, path.Clean(dstPath))
+						s.expectUnshared(before, src, path.Clean(srcPath), dst)
 						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
 					})
 				}
@@ -723,20 +713,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 						src, srcPath, dst, dstPath := s.prepare(fx, pr)
 						before := s.snapshot()
 						dm.MoveOnDisk(src, srcPath, dst, dstPath)
-						if ur, ok := s.env.(UnshareRecorder); ok {
-							want := []string{}
-							if src.GetSpaceId() != dst.GetSpaceId() {
-								for _, id := range s.movedIDs(before, src, path.Clean(srcPath)) {
-									want = append(want, src.GetSpaceId()+"!"+id)
-								}
-							}
-							unshared := ur.Unshared()
-							got := make([]string, 0, len(unshared))
-							for _, id := range unshared {
-								got = append(got, id.GetSpaceId()+"!"+id.GetOpaqueId())
-							}
-							Expect(got).To(ConsistOf(want))
-						}
+						s.expectUnshared(before, src, path.Clean(srcPath), dst)
 						s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
 					})
 				}
@@ -824,6 +801,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 							if strings.HasPrefix(step, movetx.FinishPrefix) {
 								Expect(err).ToNot(HaveOccurred())
 								s.env.Restart()
+								s.expectUnshared(before, src, path.Clean(srcPath), dst)
 								s.expectMovedCompletely(before, src, srcPath, dst, dstPath)
 								return
 							}
@@ -863,6 +841,7 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 								}
 							}
 							expectMoved(before, after, src.GetSpaceId(), path.Clean(srcPath), dst.GetSpaceId(), path.Clean(dstPath))
+							s.expectUnshared(before, src, path.Clean(srcPath), dst)
 							s.expectReplacedTrashed(before, dst, path.Clean(dstPath))
 						})
 					})

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/uuid"
 	"github.com/pkg/xattr"
 
@@ -48,7 +47,7 @@ type movedNode struct {
 }
 
 // Move replaces the target with the source, as a transaction, see package movetx
-func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) ([]*provider.ResourceId, error) {
+func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) error {
 	ctx, span := tracer.Start(ctx, "Move")
 	defer span.End()
 
@@ -60,7 +59,7 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	crossSpace := oldNode.SpaceID != newNode.SpaceID
 	if crossSpace {
 		if err := sameDevice(t.lookup.InternalSpaceRoot(oldNode.SpaceID), t.lookup.InternalSpaceRoot(newNode.SpaceID)); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
@@ -68,16 +67,16 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 	if oldNode.IsDir(ctx) {
 		treeSize, err := oldNode.GetTreeSize(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		size = int64(treeSize)
 	} else {
 		size = oldNode.Blobsize
 	}
 	if t.moves.Holds(oldNode.ID, newNode.ID) {
-		return nil, errtypes.Unavailable("the node is changed by a move that is not finished yet")
+		return errtypes.Unavailable("the node is changed by a move that is not finished yet")
 	}
-	j, moved, err := t.moveJournal(ctx, movedItem{
+	j, err := t.moveJournal(ctx, movedItem{
 		from: from, to: to,
 		srcSpace: oldNode.SpaceID, dstSpace: newNode.SpaceID,
 		id:          oldNode.ID,
@@ -85,25 +84,18 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		size: size,
 	}, from, false)
 	if err != nil {
-		return nil, err
-	}
-	unshared := make([]*provider.ResourceId, 0, len(moved))
-	for _, mn := range moved {
-		unshared = append(unshared, &provider.ResourceId{SpaceId: oldNode.SpaceID, OpaqueId: mn.id})
+		return err
 	}
 	if newNode.Exists && newNode.ID != oldNode.ID {
 		if err := t.planReplacement(ctx, j, newNode); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
 	ctx = context.WithValue(ctx, renamedNodeKey{}, renamedNode{
 		spaceID: newNode.SpaceID, id: oldNode.ID, parentID: newNode.ParentID, name: newNode.Name,
 	})
-	if err := t.moves.Run(ctx, j); err != nil {
-		return nil, err
-	}
-	return unshared, nil
+	return t.moves.Run(ctx, j)
 }
 
 type renamedNodeKey struct{}
@@ -211,7 +203,7 @@ type movedItem struct {
 	size                 int64
 }
 
-func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, committed bool) (*movetx.Journal, []movedNode, error) {
+func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, committed bool) (*movetx.Journal, error) {
 	crossSpace := m.srcSpace != m.dstSpace
 	j := &movetx.Journal{Commit: movetx.Op{Kind: opRename, From: m.from, To: m.to}, Spaces: []string{m.dstSpace}}
 	if crossSpace {
@@ -234,7 +226,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 		var err error
 		nodes, err = collectMovedNodes(tree, xattr.LGet)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		srcMeta := filepath.Join(t.lookup.InternalSpaceRoot(m.srcSpace), lookup.MetadataDir)
 		dstMeta := filepath.Join(t.lookup.InternalSpaceRoot(m.dstSpace), lookup.MetadataDir)
@@ -245,7 +237,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 			} else {
 				grants, err := t.grantsOf(ctx, m.srcSpace, mn.id)
 				if err != nil {
-					return nil, nil, err
+					return nil, err
 				}
 				if len(grants) > 0 {
 					j.Before = append(j.Before, movetx.Op{Kind: opStripGrants, Space: m.srcSpace, Node: mn.id, Set: grants})
@@ -253,7 +245,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 			}
 			files, err := metadataFiles(srcMeta, mn.id)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			for _, f := range files {
 				rel, _ := filepath.Rel(srcMeta, f)
@@ -285,7 +277,18 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 			movetx.Op{Kind: opPropagate, Space: m.dstSpace, Node: m.id, To: m.newParentID, Size: m.size},
 		)
 	}
-	return j, nodes, nil
+	if len(nodes) > 0 && t.es != nil {
+		ids := make([]string, 0, len(nodes))
+		for _, mn := range nodes {
+			ids = append(ids, mn.id)
+		}
+		publish, err := movetx.NewPublishUnshared(ctx, t.options.MountID, m.srcSpace, ids)
+		if err != nil {
+			return nil, err
+		}
+		j.After = append(j.After, publish)
+	}
+	return j, nil
 }
 
 func (t *Tree) setGroup(op movetx.Op) error {
@@ -520,6 +523,12 @@ func (t *Tree) Do(ctx context.Context, op movetx.Op) error {
 
 	case opSetGroup:
 		return t.setGroup(op)
+
+	case movetx.OpPublishUnshared:
+		if t.es == nil {
+			return errors.New("no event stream to publish the unshared nodes of a move")
+		}
+		return movetx.PublishUnshared(ctx, t.es, op)
 
 	case opPropagate:
 		root, err := t.lookup.NodeFromSpaceID(ctx, op.Space)

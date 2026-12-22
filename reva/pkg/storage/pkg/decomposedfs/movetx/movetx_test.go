@@ -25,11 +25,15 @@ type fakeExecutor struct {
 	deferredUndone []string
 	fail           map[string]error
 	committed      bool
+	committedAt    []time.Time
 }
 
-func (f *fakeExecutor) Do(_ context.Context, op Op) error {
+func (f *fakeExecutor) Do(ctx context.Context, op Op) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if at := CommittedAt(ctx); !at.IsZero() {
+		f.committedAt = append(f.committedAt, at)
+	}
 	if err := f.fail[op.Kind]; err != nil {
 		return err
 	}
@@ -426,4 +430,28 @@ func TestACommittedMoveOnlyHoldsWhatItStillChanges(t *testing.T) {
 	st, err := e.Stage(context.Background(), "a", ops(Op{Kind: "copy", Space: "a", To: "b", Blob: "blob"}))
 	require.NoError(t, err)
 	st.Discard(context.Background())
+}
+
+func TestTheRecoveryKeepsTheTimeOfTheCommit(t *testing.T) {
+	ex := &fakeExecutor{fail: map[string]error{}}
+	e, root := newEngine(t, ex)
+	e.SetHook(func(_ int, name string) error {
+		if name == FinishPrefix+"cleanup-b" {
+			return ErrSimulatedCrash
+		}
+		return nil
+	})
+	before := time.Now()
+	require.ErrorIs(t, e.Run(context.Background(), journal()), ErrSimulatedCrash)
+	after := time.Now()
+
+	time.Sleep(10 * time.Millisecond)
+	restarted := New(filepath.Join(root, "moves"), filepath.Join(root, "locks"), ex, nil)
+	require.NoError(t, restarted.Recover(context.Background()))
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	require.Len(t, ex.committedAt, 2)
+	require.True(t, ex.committedAt[0].Equal(ex.committedAt[1]))
+	require.False(t, ex.committedAt[0].Before(before))
+	require.False(t, ex.committedAt[0].After(after))
 }

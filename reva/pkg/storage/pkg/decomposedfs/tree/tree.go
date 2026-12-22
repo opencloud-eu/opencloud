@@ -34,6 +34,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
@@ -70,8 +71,9 @@ type Tree struct {
 
 	idCache store.Store
 
-	moves *movetx.Engine
-	log   *zerolog.Logger
+	moves     *movetx.Engine
+	publisher events.Publisher
+	log       *zerolog.Logger
 }
 
 var _ node.Tree = &Tree{}
@@ -81,6 +83,12 @@ var _ movetx.HookSetter = &Tree{}
 // SetMoveHook sets the hook that is called before each step of a move, see movetx.Hook.
 func (t *Tree) SetMoveHook(h movetx.Hook) {
 	t.moves.SetHook(h)
+}
+
+// SetEventPublisher sets the publisher of the events of the moves. It must be called before Setup,
+// which completes the moves that stopped in the middle.
+func (t *Tree) SetEventPublisher(p events.Publisher) {
+	t.publisher = p
 }
 
 // PermissionCheckFunc defined a function used to check resource permissions

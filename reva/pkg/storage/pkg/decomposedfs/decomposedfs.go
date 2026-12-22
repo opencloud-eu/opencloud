@@ -203,6 +203,10 @@ func New(o *options.Options, aspects aspects.Aspects, log *zerolog.Logger) (stor
 		log = &zerolog.Logger{}
 	}
 
+	if t, ok := aspects.Tree.(interface{ SetEventPublisher(events.Publisher) }); ok && aspects.EventStream != nil {
+		t.SetEventPublisher(aspects.EventStream)
+	}
+
 	err := aspects.Tree.Setup()
 	if err != nil {
 		log.Error().Err(err).Msg("could not setup tree")
@@ -765,13 +769,8 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 		}
 	}
 
-	unshared, err := fs.tp.Move(ctx, oldNode, newNode)
-	if err != nil {
+	if err := fs.tp.Move(ctx, oldNode, newNode); err != nil {
 		return nil, err
-	}
-	unsharedAt := time.Now()
-	for _, id := range unshared {
-		id.StorageId = oldRef.GetResourceId().GetStorageId()
 	}
 
 	log := appctx.GetLogger(ctx)
@@ -791,8 +790,6 @@ func (fs *Decomposedfs) Move(ctx context.Context, oldRef, newRef *provider.Refer
 		SpaceOwner:   newNode.SpaceOwnerOrManager(ctx),
 		OldReference: oldResolved,
 		NewReference: newResolved,
-		UnsharedIDs:  unshared,
-		UnsharedAt:   unsharedAt,
 	}, nil
 }
 

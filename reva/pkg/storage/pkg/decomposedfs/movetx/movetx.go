@@ -89,6 +89,8 @@ type Journal struct {
 	// Committed is set once the commit ran. A journal without it is only known to have
 	// committed if Executor.Committed says so.
 	Committed bool `json:"committed,omitempty"`
+	// CommittedAt is when the commit ran, or when the recovery found out that it did
+	CommittedAt time.Time `json:"committed_at,omitzero"`
 	// Done counts the operations after the commit that completed
 	Done int `json:"done"`
 }
@@ -99,6 +101,10 @@ func (j *Journal) pendingOps() []Op {
 		return j.After[min(j.Done, len(j.After)):]
 	}
 	return slices.Concat([]Op{j.Commit}, j.Staged, j.Before, j.After)
+}
+
+func (j *Journal) commit() {
+	j.Committed, j.CommittedAt = true, time.Now()
 }
 
 // Executor runs the operations of a storage.
@@ -122,6 +128,14 @@ type deferredKey struct{}
 func IsDeferred(ctx context.Context) bool {
 	v, _ := ctx.Value(deferredKey{}).(bool)
 	return v
+}
+
+type committedAtKey struct{}
+
+// CommittedAt tells an Executor when the move committed whose operations after the commit it runs.
+func CommittedAt(ctx context.Context) time.Time {
+	at, _ := ctx.Value(committedAtKey{}).(time.Time)
+	return at
 }
 
 // SpaceLocker locks spaces exclusively and returns a function that unlocks them.
@@ -458,7 +472,7 @@ func (e *Engine) RunStaged(ctx context.Context, j *Journal, st *Stage) error {
 		e.unlock(l, false)
 		return err
 	}
-	j.Committed = true
+	j.commit()
 	if err := e.write(j); err != nil {
 		e.log.Error().Err(err).Str("journal", j.ID).Msg("movetx: could not record the commit of a move")
 	}
@@ -475,7 +489,7 @@ func (e *Engine) Finish(ctx context.Context, j *Journal) error {
 	if j.ID == "" {
 		j.ID = uuid.New().String()
 	}
-	j.Committed = true
+	j.commit()
 	l, err := e.lock(j.ID)
 	if err != nil {
 		return fmt.Errorf("movetx: could not lock the journal: %w", err)
@@ -488,6 +502,7 @@ func (e *Engine) Finish(ctx context.Context, j *Journal) error {
 }
 
 func (e *Engine) finish(ctx context.Context, l *flock.Flock, j *Journal, call func(name string) error) error {
+	ctx = context.WithValue(ctx, committedAtKey{}, j.CommittedAt)
 	for i := j.Done; i < len(j.After); i++ {
 		op := j.After[i]
 		err := call(FinishPrefix + op.Kind)
@@ -746,11 +761,12 @@ func (e *Engine) resume(ctx context.Context, j *Journal) error {
 		return e.remove(j)
 	}
 	if !j.Committed {
-		j.Committed = true
+		j.commit()
 		if err := e.write(j); err != nil {
 			return err
 		}
 	}
+	ctx = context.WithValue(ctx, committedAtKey{}, j.CommittedAt)
 	for i := j.Done; i < len(j.After); i++ {
 		if err := e.ex.Do(ctx, j.After[i]); err != nil {
 			return fmt.Errorf("finishing %s: %w", j.After[i], err)
