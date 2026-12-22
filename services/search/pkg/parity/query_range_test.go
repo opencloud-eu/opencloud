@@ -43,6 +43,11 @@ func rangeGroup() queryGroup {
 			// a date keyword is one restriction, NOT negates all of it
 			{id: 24, query: `NOT Mtime:yesterday`, want: []string{"small.txt", "big.txt", "ancient.txt"}},
 			{id: 25, query: `NOT Mtime:today`, want: []string{"ancient.txt"}},
+			{id: 26, query: `Mtime:today Mtime:yesterday`, want: []string{"small.txt", "big.txt"}},
+			{id: 27, query: `Mtime:today name:"*txt*" Mtime:yesterday`, want: []string{"small.txt", "big.txt"}},
+			{id: 28, query: `Mtime:today mtime:2020-01-01`, want: []string{"small.txt", "big.txt", "ancient.txt"}},
+			{id: 29, query: `mtime:2020-01-01 mtime:2021-01-01 name:"*txt*"`, want: []string{"ancient.txt"}},
+			{id: 30, query: `mtime>"2021-01-01T00:00:00Z" mtime<"2019-01-01T00:00:00Z"`, want: []string{"small.txt", "big.txt"}},
 		},
 	}
 }
