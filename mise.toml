@@ -46,22 +46,26 @@ description = "start the server under delve"
 depends = ["build:debug"]
 run = "dlv exec opencloud/bin/opencloud-debug -- server"
 
+# The make targets leave out reva/, whose integration and benchmark tests need
+# a revad that is built first. reva has targets of its own for its tests, such
+# as make -C reva test and make -C reva test-integration.
 [tasks.test]
 description = "go test"
-run = "go test -tags disable_crypt ./..."
+run = "make test TAGS=disable_crypt"
 
 [tasks."test:changed"]
 description = "go test, changed packages"
 run = """
 base=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo origin/main)
-files=$(git diff --name-only --diff-filter=ACM $(git merge-base "$base" HEAD) -- '*.go' | grep -v vendor/ || true)
+# without the tests of reva that need a revad, see the test task
+files=$(git diff --name-only --diff-filter=ACM $(git merge-base "$base" HEAD) -- '*.go' | grep -v -e vendor/ -e '^reva/tests/integration/' -e '^reva/tests/benchmark/' || true)
 [ -n "$files" ] || exit 0
 go test -tags disable_crypt $(echo "$files" | xargs -n1 dirname | sort -u | sed 's|^|./|')
 """
 
 [tasks."test:race"]
 description = "go test + race"
-run = "go test -race -tags disable_crypt ./..."
+run = "make test-with-race TAGS=disable_crypt"
 
 [tasks."test:coverage"]
 description = "go test + coverage"
