@@ -1,9 +1,7 @@
 package query
 
 import (
-	"math"
 	"reflect"
-	"strconv"
 	"sync"
 
 	"github.com/opencloud-eu/opencloud/pkg/kql"
@@ -45,7 +43,6 @@ var fulltextFields = sync.OnceValue(func() map[string]struct{} {
 // are case-preserved keywords.
 var normalizedValueFields = map[string]struct{}{
 	"MimeType": {},
-	"Type":     {},
 }
 
 // FieldValueIsNormalized reports whether a field's stored values are
@@ -92,20 +89,6 @@ func FieldIsDatetime(field string) bool {
 // FieldIsBool reports whether a field holds a yes or no.
 func FieldIsBool(field string) bool {
 	return search.FieldType(field) == mapping.TypeBool
-}
-
-// ParseNumber reads the value of a restriction on a numeric field. ok is false
-// for anything but a finite number, ">100" and "50..500" included. Zero comes
-// without a sign, because bleve tells -0 from 0.
-func ParseNumber(value string) (float64, bool) {
-	v, err := strconv.ParseFloat(value, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	if v == 0 {
-		return 0, true
-	}
-	return v, true
 }
 
 // GeopointField names the indexed geopoint sibling of a field, erroring when

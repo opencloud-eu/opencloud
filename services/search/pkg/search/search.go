@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -350,8 +352,9 @@ func ParseQuery(query string) (*ast.Ast, error) {
 
 // typeValues reads a value by the type of its field, which the parser does not
 // know. On a text field a date or a yes or no becomes the text it is written
-// as, on a bool field a word for yes or no a bool node. A value without a
-// field inherits the key of its group.
+// as, on a bool field a word for yes or no a bool node and on a numeric field
+// a number a number node. A value without a field inherits the key of its
+// group.
 func typeValues(nodes []ast.Node, groupKey string) {
 	for i, n := range nodes {
 		key := ast.NodeKey(n)
@@ -371,6 +374,10 @@ func typeValues(nodes []ast.Node, groupKey string) {
 		}
 		if b := asBool(field, n); b != nil {
 			nodes[i] = b
+			continue
+		}
+		if number := asNumber(field, n); number != nil {
+			nodes[i] = number
 		}
 	}
 }
@@ -423,6 +430,47 @@ func asBool(field string, n ast.Node) *ast.BooleanNode {
 		return &ast.BooleanNode{Base: text.Base, Key: text.Key, Value: false}
 	}
 	return nil
+}
+
+// asNumber returns a number on a numeric field as a number node, which : and =
+// match as a whole. type takes file and folder for their numbers. Zero comes
+// without a sign, because bleve tells -0 from 0.
+func asNumber(field string, n ast.Node) *ast.NumberNode {
+	text, ok := n.(*ast.StringNode)
+	if !ok || FieldType(field) != mapping.TypeNumeric {
+		return nil
+	}
+
+	value := text.Value
+	if field == "Type" {
+		value = resourceType(value)
+	}
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+		return nil
+	}
+	if number == 0 {
+		number = 0
+	}
+
+	operator := ":"
+	if text.Exact {
+		operator = "="
+	}
+	return &ast.NumberNode{Base: text.Base, Key: text.Key, Operator: &ast.OperatorNode{Value: operator}, Value: number}
+}
+
+// resourceType maps the type categories to the stored resource type value,
+// every other value passes through.
+func resourceType(value string) string {
+	switch strings.ToLower(value) {
+	case "file":
+		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_FILE), 10)
+	case "folder":
+		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_CONTAINER), 10)
+	default:
+		return value
+	}
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.

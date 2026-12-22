@@ -397,23 +397,12 @@ func mapBinary(operator *ast.OperatorNode, ln, rn bleveQuery.Query, leftIsGroup 
 }
 
 // typedFieldQuery answers a text restriction on a field that is not text; nil
-// for every other field. A numeric field takes a number, which : and = both
-// match as a whole. A yes or no arrives as a bool node and a date as a date
-// node, so text on such a field is none. Anything else matches nothing, the
-// same answer the OpenSearch backend gives: size:>100 is the value ">100" on a
-// numeric field and not the range size>100.
+// for every other field. A number, a yes or no and a date arrive as a node of
+// their type, so text on such a field matches nothing, the same answer the
+// OpenSearch backend gives: size:>100 is the value ">100" on a numeric field
+// and not the range size>100.
 func typedFieldQuery(n *ast.StringNode) bleveQuery.Query {
-	switch {
-	case searchQuery.FieldIsNumeric(n.Key):
-		v, ok := searchQuery.ParseNumber(n.Value)
-		if !ok {
-			return bleveQuery.NewMatchNoneQuery()
-		}
-		inclusive := true
-		q := bleveQuery.NewNumericRangeInclusiveQuery(&v, &v, &inclusive, &inclusive)
-		q.SetField(n.Key)
-		return q
-	case searchQuery.FieldIsBool(n.Key), searchQuery.FieldIsDatetime(n.Key):
+	if searchQuery.FieldIsNumeric(n.Key) || searchQuery.FieldIsBool(n.Key) || searchQuery.FieldIsDatetime(n.Key) {
 		return bleveQuery.NewMatchNoneQuery()
 	}
 	return nil
@@ -428,6 +417,8 @@ func numberRange(field string, operator *ast.OperatorNode, value float64) bleveQ
 
 	var q *bleveQuery.NumericRangeQuery
 	switch operator.Value {
+	case ":", "=":
+		q = bleveQuery.NewNumericRangeInclusiveQuery(&value, &value, &inclusive, &inclusive)
 	case ">":
 		q = bleveQuery.NewNumericRangeInclusiveQuery(&value, nil, &exclusive, nil)
 	case ">=":

@@ -1,6 +1,8 @@
 package search_test
 
 import (
+	"math"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
@@ -99,6 +101,52 @@ var _ = Describe("ParseQuery", func() {
 
 	It("leaves a word for yes on a text field as text", func() {
 		a, err := search.ParseQuery(`name:yes`)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.Nodes).To(HaveLen(1))
+		Expect(a.Nodes[0]).To(BeAssignableToTypeOf(&ast.StringNode{}))
+	})
+})
+
+var _ = DescribeTable("ParseQuery hands a number on a numeric field on as a number node",
+	func(query, wantOperator string, want float64) {
+		a, err := search.ParseQuery(query)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.Nodes).To(HaveLen(1))
+		Expect(a.Nodes[0]).To(BeAssignableToTypeOf(&ast.NumberNode{}))
+
+		number := a.Nodes[0].(*ast.NumberNode)
+		Expect(number.Operator.Value).To(Equal(wantOperator))
+		Expect(number.Value).To(Equal(want))
+		Expect(math.Signbit(number.Value)).To(Equal(math.Signbit(want)))
+	},
+	Entry("an integer", `size:50`, ":", 50.0),
+	Entry("a negative number", `size:-5`, ":", -5.0),
+	Entry("a negative zero", `size:-0`, ":", 0.0),
+	Entry("a negative zero with an equals sign", `size=-0`, "=", 0.0),
+	Entry("a quoted integer", `size:"50"`, ":", 50.0),
+	Entry("with an equals sign", `size=50`, "=", 50.0),
+	Entry("a decimal", `audio.duration:1.5`, ":", 1.5),
+	Entry("on a nested field", `audio.year=2000`, "=", 2000.0),
+	Entry("a comparison", `size>=50`, ">=", 50.0),
+	Entry("the number of a type", `type:2`, ":", 2.0),
+	Entry("the word for a file", `type:file`, ":", 1.0),
+	Entry("the word for a folder in capitals", `type:Folder`, ":", 2.0),
+)
+
+var _ = Describe("ParseQuery", func() {
+	It("reads every number in the group of a numeric field", func() {
+		a, err := search.ParseQuery(`size:(50 OR 100)`)
+		Expect(err).ToNot(HaveOccurred())
+
+		group, ok := a.Nodes[0].(*ast.GroupNode)
+		Expect(ok).To(BeTrue())
+		Expect(group.Nodes).To(HaveLen(3))
+		Expect(group.Nodes[0].(*ast.NumberNode).Value).To(Equal(50.0))
+		Expect(group.Nodes[2].(*ast.NumberNode).Value).To(Equal(100.0))
+	})
+
+	It("leaves a number on a text field as text", func() {
+		a, err := search.ParseQuery(`name:50`)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(a.Nodes).To(HaveLen(1))
 		Expect(a.Nodes[0]).To(BeAssignableToTypeOf(&ast.StringNode{}))

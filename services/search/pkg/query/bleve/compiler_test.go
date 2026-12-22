@@ -339,16 +339,16 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: `a numeric field takes a number, anything else matches nothing`,
+			name: `a numeric field takes a number node, text matches nothing`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{
+					&ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ":"}, Value: 50},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: "="}, Value: 50},
+					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "size", Value: "50"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "size", Value: "50", Exact: true},
-					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "size", Value: ">100"},
-					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "size", Value: "50..500"},
 					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "mtime", Value: ">2021-01-01"},
 				},
