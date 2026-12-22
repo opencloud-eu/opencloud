@@ -569,25 +569,25 @@ func TestParse_NumberRestrictionNode(t *testing.T) {
 						Operator: &ast.OperatorNode{Value: ">"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: ">"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: ">="},
 						Value:    15.5,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: "<"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: "<="},
@@ -1101,6 +1101,12 @@ func TestParse_Errors(t *testing.T) {
 			},
 		},
 		{
+			query: "animal:(size>5)",
+			error: kql.NamedGroupInvalidNodesError{
+				Node: &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ">"}, Value: 5},
+			},
+		},
+		{
 			query: "animal:(AND cat)",
 			error: kql.DanglingOperatorError{
 				Node: &ast.OperatorNode{Value: kql.BoolAND},
@@ -1414,6 +1420,140 @@ func TestParse_Quoting(t *testing.T) {
 	}
 }
 
+func TestParse_ImplicitOperator(t *testing.T) {
+	tagA := &ast.StringNode{Key: "tag", Value: "a"}
+	tagB := &ast.StringNode{Key: "tag", Value: "b"}
+	tagC := &ast.StringNode{Key: "tag", Value: "c"}
+	nameX := &ast.StringNode{Key: "name", Value: "x"}
+	and := &ast.OperatorNode{Value: kql.BoolAND}
+	or := &ast.OperatorNode{Value: kql.BoolOR}
+	not := &ast.OperatorNode{Value: kql.BoolNOT}
+	group := func(nodes ...ast.Node) *ast.GroupNode { return &ast.GroupNode{Nodes: nodes} }
+
+	sizeAbove := &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ">"}, Value: 100}
+	sizeBelow := &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: "<"}, Value: 50}
+
+	day := func(date string) *ast.DateTimeNode {
+		return &ast.DateTimeNode{
+			Key:      "mtime",
+			Operator: &ast.OperatorNode{Value: ":"},
+			Value:    mustParseTime(t, date),
+			Until:    mustParseTime(t, date+" 23:59:59.999999999"),
+		}
+	}
+
+	tests := []testCase{
+		{
+			name:  `mtime:today mtime:yesterday`,
+			patch: patchNow(t, "2023-09-10"),
+			ast:   &ast.Ast{Nodes: []ast.Node{day("2023-09-10"), or, day("2023-09-09")}},
+		},
+		{
+			name:  `mtime:today name:x mtime:2020-01-01`,
+			patch: patchNow(t, "2023-09-10"),
+			ast:   &ast.Ast{Nodes: []ast.Node{group(day("2023-09-10"), or, day("2020-01-01")), and, nameX}},
+		},
+		{
+			name: `tag:a tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{tagA, or, tagB}},
+		},
+		{
+			name: `size>100 size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{sizeAbove, or, sizeBelow}},
+		},
+		{
+			name: `size>100 name:x size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(sizeAbove, or, sizeBelow), and, nameX}},
+		},
+		{
+			name: `size>100 AND size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{sizeAbove, and, sizeBelow}},
+		},
+		{
+			name: `tag:a name:x`,
+			ast:  &ast.Ast{Nodes: []ast.Node{tagA, and, nameX}},
+		},
+		{
+			name: `tag:a tag:b name:x`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagB), and, nameX}},
+		},
+		{
+			name: `name:x tag:a tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{nameX, and, group(tagA, or, tagB)}},
+		},
+		{
+			name: `tag:a name:x tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagB), and, nameX}},
+		},
+		{
+			name: `tag:a OR tag:b name:x`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagB), and, nameX}},
+		},
+		{
+			name: `name:x tag:a OR tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{nameX, and, group(tagA, or, tagB)}},
+		},
+		{
+			name: `tag:a tag:b AND name:x`,
+			ast:  &ast.Ast{Nodes: []ast.Node{tagA, and, tagB, and, nameX}},
+		},
+		{
+			name: `tag:a OR tag:c tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagC), and, tagB}},
+		},
+		{
+			name: `tag:a tag:b -tag:a`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagB), and, not, tagA}},
+		},
+		{
+			name: `tag:a -name:x tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagB), and, not, nameX}},
+		},
+		{
+			name: `(tag:a) tag:b name:x`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(group(tagA), or, tagB), and, nameX}},
+		},
+		{
+			name: `(tag:a OR tag:c) tag:b`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(tagA, or, tagC), and, tagB}},
+		},
+		{
+			name: `tag:(a) tag:b name:x`,
+			ast: &ast.Ast{Nodes: []ast.Node{
+				group(&ast.GroupNode{Key: "tag", Nodes: []ast.Node{&ast.StringNode{Value: "a"}}}, or, tagB),
+				and,
+				nameX,
+			}},
+		},
+		{
+			name: `tag:(a OR b c)`,
+			ast: &ast.Ast{Nodes: []ast.Node{
+				&ast.GroupNode{Key: "tag", Nodes: []ast.Node{
+					group(&ast.StringNode{Value: "a"}, or, &ast.StringNode{Value: "b"}),
+					and,
+					&ast.StringNode{Value: "c"},
+				}},
+			}},
+		},
+		{
+			name: `cat tag:a dog tag:b`,
+			ast: &ast.Ast{Nodes: []ast.Node{
+				&ast.StringNode{Value: "cat"},
+				and,
+				group(tagA, or, tagB),
+				and,
+				&ast.StringNode{Value: "dog"},
+			}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testKQL(t, tc)
+		})
+	}
+}
+
 func TestParse_Stress(t *testing.T) {
 	tests := []testCase{
 		{
@@ -1433,7 +1573,37 @@ func TestParse_Stress(t *testing.T) {
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Value: "fed*"},
 					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{Key: "author", Value: "John Smith"},
+					&ast.GroupNode{
+						Nodes: []ast.Node{
+							&ast.StringNode{Key: "author", Value: "John Smith"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "author", Value: "Shakespear"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "author", Value: "Paul"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "author", Value: "Shakesp*"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.GroupNode{
+								Key: "author",
+								Nodes: []ast.Node{
+									&ast.StringNode{Value: "John Smith"},
+									&ast.OperatorNode{Value: kql.BoolAND},
+									&ast.StringNode{Value: "Jane Smith"},
+								},
+							},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.GroupNode{
+								Key: "author",
+								Nodes: []ast.Node{
+									&ast.StringNode{Value: "John Smith"},
+									&ast.OperatorNode{Value: kql.BoolOR},
+									&ast.StringNode{Value: "Jane Smith"},
+								},
+							},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "author", Value: "John Smith"},
+						},
+					},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Key: "filetype", Value: "docx"},
 					&ast.OperatorNode{Value: kql.BoolAND},
@@ -1459,45 +1629,29 @@ func TestParse_Stress(t *testing.T) {
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Value: "John Smith"},
 					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{Key: "author", Value: "Shakespear"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "author", Value: "Paul"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "author", Value: "Shakesp*"},
+					&ast.GroupNode{
+						Nodes: []ast.Node{
+							&ast.StringNode{Key: "title", Value: "Advanced Search"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "title", Value: "Advanced Sear*"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "title", Value: "Advan* Search"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "title", Value: "*anced Search"},
+						},
+					},
 					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{Key: "title", Value: "Advanced Search"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "title", Value: "Advanced Sear*"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "title", Value: "Advan* Search"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "title", Value: "*anced Search"},
+					&ast.GroupNode{
+						Nodes: []ast.Node{
+							&ast.StringNode{Key: "author", Value: "John Smith"},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{Key: "author", Value: "Jane Smith"},
+						},
+					},
 					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{Key: "author", Value: "John Smith"},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{Key: "author", Value: "Jane Smith"},
-					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.StringNode{Key: "author", Value: "John Smith"},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Key: "filetype", Value: "docx"},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.GroupNode{
-						Key: "author",
-						Nodes: []ast.Node{
-							&ast.StringNode{Value: "John Smith"},
-							&ast.OperatorNode{Value: kql.BoolAND},
-							&ast.StringNode{Value: "Jane Smith"},
-						},
-					},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.GroupNode{
-						Key: "author",
-						Nodes: []ast.Node{
-							&ast.StringNode{Value: "John Smith"},
-							&ast.OperatorNode{Value: kql.BoolOR},
-							&ast.StringNode{Value: "Jane Smith"},
-						},
-					},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.GroupNode{
 						Nodes: []ast.Node{
@@ -1511,8 +1665,6 @@ func TestParse_Stress(t *testing.T) {
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.OperatorNode{Value: kql.BoolNOT},
 					&ast.BooleanNode{Key: "IsHubSite", Value: false},
-					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{Key: "author", Value: "John Smith"},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.GroupNode{
 						Nodes: []ast.Node{
@@ -1547,20 +1699,24 @@ func TestParse_Stress(t *testing.T) {
 					&ast.StringNode{Key: "tag", Value: "read"},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.GroupNode{
-						Key: "author",
 						Nodes: []ast.Node{
-							&ast.StringNode{Value: "John Smith"},
-							&ast.OperatorNode{Value: kql.BoolAND},
-							&ast.StringNode{Value: "Jane"},
-						},
-					},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.GroupNode{
-						Key: "author",
-						Nodes: []ast.Node{
-							&ast.StringNode{Value: "John Smith"},
+							&ast.GroupNode{
+								Key: "author",
+								Nodes: []ast.Node{
+									&ast.StringNode{Value: "John Smith"},
+									&ast.OperatorNode{Value: kql.BoolAND},
+									&ast.StringNode{Value: "Jane"},
+								},
+							},
 							&ast.OperatorNode{Value: kql.BoolOR},
-							&ast.StringNode{Value: "Jane"},
+							&ast.GroupNode{
+								Key: "author",
+								Nodes: []ast.Node{
+									&ast.StringNode{Value: "John Smith"},
+									&ast.OperatorNode{Value: kql.BoolOR},
+									&ast.StringNode{Value: "Jane"},
+								},
+							},
 						},
 					},
 				},
@@ -1578,7 +1734,7 @@ func TestParse_Stress(t *testing.T) {
 							&ast.StringNode{Value: "Jane"},
 						},
 					},
-					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Key: "author", Value: "Jack"},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{Key: "author", Value: "Oggy"},
@@ -1654,14 +1810,18 @@ func TestParse_Stress(t *testing.T) {
 						Value: "*😀 😁*",
 					},
 					&ast.OperatorNode{Value: kql.BoolAND},
-					&ast.StringNode{
-						Key:   "name",
-						Value: "😂💁👌🎍😍",
-					},
-					&ast.OperatorNode{Value: kql.BoolOR},
-					&ast.StringNode{
-						Key:   "name",
-						Value: "😂💁👌",
+					&ast.GroupNode{
+						Nodes: []ast.Node{
+							&ast.StringNode{
+								Key:   "name",
+								Value: "😂💁👌🎍😍",
+							},
+							&ast.OperatorNode{Value: kql.BoolOR},
+							&ast.StringNode{
+								Key:   "name",
+								Value: "😂💁👌",
+							},
+						},
 					},
 					&ast.OperatorNode{Value: kql.BoolAND},
 					&ast.StringNode{

@@ -396,6 +396,23 @@ Fixtures:
 | SAMENAME-03 | `name:"*file*"` | 2 items | file.pdf, file.pdf | file.pdf, file.pdf | ✅ |
 | SAMENAME-04 | `name:"*file*"` in 1$1!1 under ./doc | 1 items | file.pdf | file.pdf | ✅ |
 
+### implicit
+
+Fixtures:
+
+- `alpha.txt`, Tags = red
+- `beta.txt`, Tags = blue
+- `gamma.md`, Tags = green
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| IMPLICIT-01 | `tag:red tag:blue name:"*beta*"` | beta.txt | beta.txt | beta.txt | ✅ |
+| IMPLICIT-02 | `name:"*alpha*" tag:red tag:blue` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| IMPLICIT-03 | `tag:red name:"*beta*" tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
+| IMPLICIT-04 | `tag:(red) tag:blue name:"*beta*"` | beta.txt | beta.txt | beta.txt | ✅ |
+| IMPLICIT-05 | `tag:red OR tag:blue name:"*beta*"` | beta.txt | beta.txt | beta.txt | ✅ |
+| IMPLICIT-06 | `tag:red tag:blue AND name:"*beta*"` | no match | no match | no match | ✅ |
+
 ### stress
 
 Fixtures:
@@ -475,6 +492,13 @@ Fixtures:
 | RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
 | RANGE-24 | `NOT Mtime:yesterday` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
 | RANGE-25 | `NOT Mtime:today` | ancient.txt | ancient.txt | ancient.txt | ✅ |
+| RANGE-26 | `Mtime:today Mtime:yesterday` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
+| RANGE-27 | `Mtime:today name:"*txt*" Mtime:yesterday` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
+| RANGE-28 | `Mtime:today mtime:2020-01-01` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
+| RANGE-29 | `mtime:2020-01-01 mtime:2021-01-01 name:"*txt*"` | ancient.txt | ancient.txt | ancient.txt | ✅ |
+| RANGE-30 | `mtime>"2021-01-01T00:00:00Z" mtime<"2019-01-01T00:00:00Z"` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
+| RANGE-31 | `size>100 size<50` | ancient.txt, big.txt | ancient.txt, big.txt | ancient.txt, big.txt | ✅ |
+| RANGE-32 | `size>100 name:"*txt*" size<50` | ancient.txt, big.txt | ancient.txt, big.txt | ancient.txt, big.txt | ✅ |
 
 ### dateequality
 
