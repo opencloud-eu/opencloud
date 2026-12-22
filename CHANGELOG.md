@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(search): apply operator precedence in both engines [[#4428](https://github.com/opencloud-eu/opencloud/pull/4428)]
 - fix(search): keep zero values in OpenSearch queries [[#4430](https://github.com/opencloud-eu/opencloud/pull/4430)]
 - fix(kql): rank the implicit operator last [[#4429](https://github.com/opencloud-eu/opencloud/pull/4429)]
 - fix(sharing,notifications): apply the common grpc_client_tls settings [[#4424](https://github.com/opencloud-eu/opencloud/pull/4424)]
