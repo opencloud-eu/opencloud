@@ -758,6 +758,47 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 			},
 		},
 		{
+			name: "a date and time without a zone is UTC",
+			query: join([]string{
+				`Mtime:2023-09-05T08:42:11`,
+				`Mtime="2023-09-05T08:42:11.5"`,
+				`Mtime>=2023-09-05T08:42:11`,
+			}),
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    time.Date(2023, 9, 5, 8, 42, 11, 0, time.UTC),
+						Until:    time.Date(2023, 9, 5, 8, 42, 11, 999999999, time.UTC),
+					},
+					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: "="},
+						Value:    time.Date(2023, 9, 5, 8, 42, 11, 500000000, time.UTC),
+						Until:    time.Date(2023, 9, 5, 8, 42, 11, 599999999, time.UTC),
+					},
+					&ast.OperatorNode{Value: kql.BoolOR},
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ">="},
+						Value:    time.Date(2023, 9, 5, 8, 42, 11, 0, time.UTC),
+						Until:    time.Date(2023, 9, 5, 8, 42, 11, 999999999, time.UTC),
+					},
+				},
+			},
+		},
+		{
+			name:  "a date and time followed by more is text",
+			query: `Mtime:2023-09-05T08:42:11x`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "Mtime", Value: "2023-09-05T08:42:11x"},
+				},
+			},
+		},
+		{
 			name: "a comparison gets the span of its value too",
 			query: join([]string{
 				`Mtime<=2023-09-05`,

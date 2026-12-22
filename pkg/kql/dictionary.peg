@@ -236,14 +236,29 @@ FullDate <-
         return c.text, nil
     }
 
-FullTime <-
-    TimeHour ":" TimeMinute ":" TimeSecond ("." Digit+)? ("Z" / ("+" / "-") TimeHour ":" TimeMinute) {
+PartialTime <-
+    TimeHour ":" TimeMinute ":" TimeSecond ("." Digit+)? {
         return c.text, nil
     }
 
+TimeZone <-
+    ("Z" / ("+" / "-") TimeHour ":" TimeMinute) {
+        return c.text, nil
+    }
+
+FullTime <-
+    PartialTime TimeZone {
+        return c.text, nil
+    }
+
+// a date and time without a zone is UTC
 DateTime  <-
-    FullDate "T" FullTime {
-      return c.text, nil
+    FullDate "T" PartialTime zone:TimeZone? {
+        if zone == nil {
+            return string(c.text) + "Z", nil
+        }
+
+        return c.text, nil
     }
 
 NaturalLanguageDateTime  <-
