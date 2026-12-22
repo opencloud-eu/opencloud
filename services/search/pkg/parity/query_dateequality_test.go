@@ -29,6 +29,13 @@ func dateEqualityGroup() queryGroup {
 			{id: 12, query: `mtime:2022-03-15 OR name:other.txt`, want: []string{"day.txt", "other.txt"}},
 			// two restrictions on the same field without an operator are an OR
 			{id: 13, query: `mtime:2022-03-15 mtime:2022-03-16`, want: []string{"day.txt", "other.txt"}},
+			// a comparison takes the day or the second as a whole too
+			{id: 14, query: `mtime<=2022-03-15`, want: []string{"day.txt"}},
+			{id: 15, query: `mtime>2022-03-15`, want: []string{"other.txt"}},
+			{id: 16, query: `mtime>=2022-03-15`, want: []string{"day.txt", "other.txt"}},
+			{id: 17, query: `mtime<2022-03-15`},
+			{id: 18, query: `mtime<="2022-03-15T12:00:00Z"`, want: []string{"day.txt"}},
+			{id: 19, query: `mtime>"2022-03-15T12:00:00Z"`, want: []string{"other.txt"}},
 		},
 	}
 }

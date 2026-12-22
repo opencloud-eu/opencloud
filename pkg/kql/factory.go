@@ -107,10 +107,7 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 		Key:      key,
 		Operator: operator,
 		Value:    value,
-	}
-
-	if operator.Value == ":" || operator.Value == "=" {
-		node.Until = endOfSpan(raw, value)
+		Until:    endOfSpan(raw, value),
 	}
 
 	return node, nil

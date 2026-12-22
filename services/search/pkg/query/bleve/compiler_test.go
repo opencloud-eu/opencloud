@@ -402,25 +402,29 @@ func Test_compile(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ">"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ">="},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "<"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
@@ -436,22 +440,22 @@ func Test_compile(t *testing.T) {
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), time.Time{}, &[]bool{false}[0], nil)
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), time.Time{}, &[]bool{false}[0], nil)
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), time.Time{}, &[]bool{true}[0], nil)
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T00:00:00+02:00"), time.Time{}, &[]bool{true}[0], nil)
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), nil, &[]bool{false}[0])
+					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T00:00:00+02:00"), nil, &[]bool{false}[0])
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), nil, &[]bool{true}[0])
+					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), nil, &[]bool{true}[0])
 					q.FieldVal = "Mtime"
 					return q
 				}(),

@@ -185,11 +185,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ">"},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Gt(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Gt(opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00")),
 		},
 		{
 			Name: "range query >=",
@@ -198,11 +199,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ">="},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Gte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Gte(opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00")),
 		},
 		{
 			Name: "range query <",
@@ -211,11 +213,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "<"},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Lt(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Lt(opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00")),
 		},
 		{
 			Name: "range query <=",
@@ -224,11 +227,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Lte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Lte(opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00")),
 		},
 		{
 			Name: "range query :",

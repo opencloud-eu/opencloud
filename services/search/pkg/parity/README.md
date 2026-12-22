@@ -498,6 +498,12 @@ Fixtures:
 | DATEEQUALITY-11 | `NOT mtime:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
 | DATEEQUALITY-12 | `mtime:2022-03-15 OR name:other.txt` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
 | DATEEQUALITY-13 | `mtime:2022-03-15 mtime:2022-03-16` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
+| DATEEQUALITY-14 | `mtime<=2022-03-15` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-15 | `mtime>2022-03-15` | other.txt | other.txt | other.txt | ✅ |
+| DATEEQUALITY-16 | `mtime>=2022-03-15` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
+| DATEEQUALITY-17 | `mtime<2022-03-15` | no match | no match | no match | ✅ |
+| DATEEQUALITY-18 | `mtime<="2022-03-15T12:00:00Z"` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-19 | `mtime>"2022-03-15T12:00:00Z"` | other.txt | other.txt | other.txt | ✅ |
 
 ### photo
 

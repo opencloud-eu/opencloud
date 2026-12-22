@@ -320,13 +320,21 @@ func (s *svc) getFilters(query string) (*provider.ResourceId, int, func(activity
 			}
 		case *ast.DateTimeNode:
 			switch v.Operator.Value {
-			case "<", "<=":
+			case "<":
 				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
 					return a.Timestamp.Before(v.Value)
 				})
-			case ">", ">=":
+			case "<=":
 				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
-					return a.Timestamp.After(v.Value)
+					return !a.Timestamp.After(v.Until)
+				})
+			case ">":
+				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
+					return a.Timestamp.After(v.Until)
+				})
+			case ">=":
+				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {
+					return !a.Timestamp.Before(v.Value)
 				})
 			case ":", "=":
 				prefilters = append(prefilters, func(a activitylog.RawActivity) bool {

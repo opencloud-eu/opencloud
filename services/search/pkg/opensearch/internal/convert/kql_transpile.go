@@ -242,13 +242,13 @@ func dateTimeNodeQuery(node *ast.DateTimeNode) (osu.Builder, error) {
 
 	switch node.Operator.Value {
 	case ">":
-		return query.Gt(node.Value), nil
+		return query.Gt(node.Until), nil
 	case ">=":
 		return query.Gte(node.Value), nil
 	case "<":
 		return query.Lt(node.Value), nil
 	case "<=":
-		return query.Lte(node.Value), nil
+		return query.Lte(node.Until), nil
 	case ":", "=":
 		return query.Gte(node.Value).Lte(node.Until), nil
 	}
