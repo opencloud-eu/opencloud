@@ -264,7 +264,19 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Cl
 
 		return res, nil
 	}
-	return interceptor, defaultPriority, nil, nil
+	var closer io.Closer
+	if auditOn {
+		closer = emitterCloser{emitter}
+	}
+	return interceptor, defaultPriority, closer, nil
+}
+
+// emitterCloser flushes the audit emitter, so that the records still in its buffer are stored on shutdown.
+type emitterCloser struct{ audit.Emitter }
+
+func (c emitterCloser) Close() error {
+	audit.CloseEmitter(c.Emitter)
+	return nil
 }
 
 // common interface to all responses
