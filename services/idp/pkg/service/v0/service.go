@@ -2,8 +2,11 @@ package svc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +20,7 @@ import (
 	ldapBackendSupport "github.com/libregraph/lico/bootstrap/backends/ldap"
 	libreGraphBackendSupport "github.com/libregraph/lico/bootstrap/backends/libregraph"
 	licoconfig "github.com/libregraph/lico/config"
+	"github.com/libregraph/lico/identity/authorities"
 	"github.com/libregraph/lico/identity/clients"
 	"github.com/libregraph/lico/server"
 	"github.com/opencloud-eu/opencloud/pkg/ldap"
@@ -54,6 +58,7 @@ func NewService(opts ...Option) (Service, error) {
 		options.Config.IDP.IdentifierRegistrationConf,
 		options.Config.Commons.OpenCloudURL,
 		options.Config.Clients,
+		options.Config.Authorities,
 	); err != nil {
 		return nil, fmt.Errorf("could not create default config: %w", err)
 	}
@@ -113,7 +118,7 @@ func NewService(opts ...Option) (Service, error) {
 		ValidationKeysPath:                options.Config.IDP.ValidationKeysPath,
 		CookieBackendURI:                  options.Config.IDP.CookieBackendURI,
 		CookieNames:                       options.Config.IDP.CookieNames,
-		CookieSameSite:                    options.Config.IDP.CookieSameSite,
+		CookieSameSite:                    cookieSameSite(options.Config),
 		AccessTokenDurationSeconds:        options.Config.IDP.AccessTokenDurationSeconds,
 		IDTokenDurationSeconds:            options.Config.IDP.IDTokenDurationSeconds,
 		RefreshTokenDurationSeconds:       options.Config.IDP.RefreshTokenDurationSeconds,
@@ -146,10 +151,17 @@ func NewService(opts ...Option) (Service, error) {
 }
 
 type temporaryClientConfig struct {
-	Clients []config.Client `yaml:"clients"`
+	Clients     []config.Client      `yaml:"clients"`
+	Authorities []temporaryAuthority `yaml:"authorities,omitempty"`
 }
 
-func createTemporaryClientsConfig(filePath, openCloudURL string, clients []config.Client) error {
+type temporaryAuthority struct {
+	config.Authority `yaml:",inline"`
+
+	AuthorityType string `yaml:"authority_type"`
+}
+
+func createTemporaryClientsConfig(filePath, openCloudURL string, clients []config.Client, externalAuthorities []config.Authority) error {
 	folder := path.Dir(filePath)
 	if _, err := os.Stat(folder); os.IsNotExist(err) {
 		if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -171,6 +183,12 @@ func createTemporaryClientsConfig(filePath, openCloudURL string, clients []confi
 	c := temporaryClientConfig{
 		Clients: clients,
 	}
+	for _, authority := range externalAuthorities {
+		c.Authorities = append(c.Authorities, temporaryAuthority{
+			Authority:     authority,
+			AuthorityType: authorities.AuthorityTypeOIDC,
+		})
+	}
 
 	conf, err := yaml.Marshal(c)
 	if err != nil {
@@ -190,6 +208,16 @@ func createTemporaryClientsConfig(filePath, openCloudURL string, clients []confi
 	}
 
 	return nil
+}
+
+// cookieSameSite returns the SameSite mode of the IDP cookies. An authority on
+// another site sends the browser back with a cross-site redirect, on which
+// browsers withhold strict cookies.
+func cookieSameSite(cfg *config.Config) http.SameSite {
+	if len(cfg.Authorities) > 0 {
+		return http.SameSiteLaxMode
+	}
+	return cfg.IDP.CookieSameSite
 }
 
 // Init cs3 backend vars which are currently not accessible via idp api
@@ -350,10 +378,31 @@ func (idp IDP) Index() (http.HandlerFunc, error) {
 
 	indexHTML = bytes.Replace(indexHTML, []byte("__PASSWORD_RESET_LINK__"), []byte(idp.config.Service.PasswordResetURI), 1)
 
+	signInOptions, err := signInAuthorities(idp.config.Authorities)
+	if err != nil {
+		return nil, fmt.Errorf("could not encode the authorities: %w", err)
+	}
+	indexHTML = bytes.Replace(indexHTML, []byte("__AUTHORITIES__"), []byte(html.EscapeString(signInOptions)), 1)
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write(indexHTML); err != nil {
 			idp.logger.Error().Err(err).Msg("could not write to response writer")
 		}
 	}), nil
+}
+
+// signInAuthorities returns what the sign-in page needs to know about the
+// authorities as JSON.
+func signInAuthorities(externalAuthorities []config.Authority) (string, error) {
+	type entry struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	entries := make([]entry, 0, len(externalAuthorities))
+	for _, a := range externalAuthorities {
+		entries = append(entries, entry{ID: a.ID, Name: cmp.Or(a.Name, a.ID)})
+	}
+	b, err := json.Marshal(entries)
+	return string(b), err
 }

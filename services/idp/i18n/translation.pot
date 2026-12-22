@@ -138,6 +138,11 @@ msgstr ""
 msgid "Failed to connect to server"
 msgstr ""
 
+#. From: translation##konnect##login##authorityButton##label
+#: translation##konnect##login##authorityButton##label
+msgid "Sign in with {{name}}"
+msgstr ""
+
 #. From: translation##konnect##login##headline
 #: translation##konnect##login##headline
 msgid "Sign in"

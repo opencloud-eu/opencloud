@@ -82,5 +82,38 @@ clients:
   application_type: native
 ```
 
+### External OpenID Connect Providers
 
+The sign-in page can offer external OpenID Connect providers next to the password login. Each entry of the `authorities` list in the `idp` section of `opencloud.yaml` adds a "Sign in with ..." button:
 
+```yaml
+idp:
+  authorities:
+  - id: pocket-id
+    name: Pocket ID
+    iss: https://id.example.com
+    client_id: opencloud
+    client_secret: <secret>
+```
+
+`id`, `iss` and `client_id` are required. Register `https://<your OpenCloud>/signin/v1/identifier/oauth2/cb` as the redirect URI at the provider. Its discovery document must list a `userinfo_endpoint` and an `end_session_endpoint`.
+
+Users keep their account, whichever way they sign in. The account has to exist already, the IDP doesn't create it. By default the `preferred_username` claim must match the OpenCloud username. These optional settings change that:
+
+* `scopes`: the requested scopes, `openid` and `profile` by default. `openid` must be one of them.
+* `identity_claim_name`: the claim to use instead of `preferred_username`.
+* `identity_aliases`: a map from claim values to OpenCloud usernames.
+* `identity_alias_required`: only accept users listed in `identity_aliases`.
+
+The provider decides who signs in as which user. If people can choose or change their own username there, they could take over another account, including an admin's. `Admin` and `admin` count as the same user. An email address that the provider doesn't verify has the same problem. If any of this applies, map a claim they can't change:
+
+```yaml
+    identity_claim_name: sub
+    identity_aliases:
+      72b32788-e8be-400c-923b-81923859eb37: alan
+    identity_alias_required: true
+```
+
+Signing out of OpenCloud doesn't end the session at the provider.
+
+The answer that signs the user in has larger headers than the one after a password login. Behind nginx it can exceed the default buffer and end in a `502 Bad Gateway`. Setting `proxy_buffer_size 16k;` and `proxy_buffers 8 16k;` prevents that.
