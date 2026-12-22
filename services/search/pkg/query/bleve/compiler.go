@@ -181,7 +181,7 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 
 			switch n.Operator.Value {
 			case ">":
-				q.Start.Time = n.Value
+				q.Start.Time = n.Until
 				q.InclusiveStart = &[]bool{false}[0]
 			case ">=":
 				q.Start.Time = n.Value
@@ -190,16 +190,26 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				q.End.Time = n.Value
 				q.InclusiveEnd = &[]bool{false}[0]
 			case "<=":
-				q.End.Time = n.Value
+				q.End.Time = n.Until
+				q.InclusiveEnd = &[]bool{true}[0]
+			case ":", "=":
+				q.Start.Time = n.Value
+				q.InclusiveStart = &[]bool{true}[0]
+				q.End.Time = n.Until
 				q.InclusiveEnd = &[]bool{true}[0]
 			default:
 				continue
 			}
 
+			var dq bleveQuery.Query = q
+			if !searchQuery.FieldIsDatetime(n.Key) {
+				dq = bleveQuery.NewMatchNoneQuery()
+			}
+
 			if prev == nil {
-				prev = q
+				prev = dq
 			} else {
-				next = q
+				next = dq
 			}
 		case *ast.NumberNode:
 			var q bleveQuery.Query
