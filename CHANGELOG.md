@@ -71,6 +71,7 @@
 
 ### 📦️ Dependencies
 
+- Upgrade OpenCloud to Go 1.27 [[#4420](https://github.com/opencloud-eu/opencloud/pull/4420)]
 - [full-ci] Merge reva into this repository [[#4405](https://github.com/opencloud-eu/opencloud/pull/4405)]
 - build(deps): bump the go-dependencies group with 19 updates [[#4388](https://github.com/opencloud-eu/opencloud/pull/4388)]
 - build(deps): bump go.etcd.io/bbolt from 1.5.0 to 1.5.1 [[#4384](https://github.com/opencloud-eu/opencloud/pull/4384)]
