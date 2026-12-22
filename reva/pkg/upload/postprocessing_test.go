@@ -707,6 +707,20 @@ var _ = Describe("the postprocessing consumer", func() {
 			Expect(sErr).ToNot(HaveOccurred())
 		})
 
+		It("does not bring back the session of an upload that was finished meanwhile", func() {
+			session := preparedSession(false)
+			fs.afterMark = func() { session.Cleanup(ctx, true, true) }
+
+			c.processEvent(ctx, events.Event{Event: events.CleanUpload{
+				UploadID:   session.ID(),
+				KeepUpload: true,
+			}})
+
+			infos, err := filepath.Glob(session.BinPath() + "*")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(infos).To(BeEmpty())
+		})
+
 		// Cleaning up is not something the client waits on.
 		It("announces nothing", func() {
 			c.processEvent(ctx, events.Event{Event: events.CleanUpload{UploadID: preparedSession(false).ID()}})

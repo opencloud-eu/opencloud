@@ -300,7 +300,7 @@ var _ = Describe("PrepareUpload on posix", func() {
 		Expect(n.RemoveXattr(env.Ctx, prefixes.StatusPrefix)).To(Succeed())
 		Expect(unlock()).To(Succeed())
 
-		Eventually(rolledBack).Should(Receive(HaveOccurred()))
+		Eventually(rolledBack).Should(Receive(BeNil()))
 		Expect(n.InternalPath()).To(BeAnExistingFile())
 	})
 

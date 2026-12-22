@@ -469,12 +469,13 @@ func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Refere
 
 	// not n.ProcessingID, which may return a value cached before the lock was taken
 	mark, err := fs.lu.MetadataBackend().Get(ctx, n, prefixes.StatusPrefix)
-	if err != nil {
+	if err != nil && !metadata.IsAttrUnset(err) {
 		return fmt.Errorf("RollbackUpload: could not read processing ID: %w", err)
 	}
 	if strings.TrimPrefix(string(mark), node.ProcessingStatus) != sessionID {
-		// a newer upload took over the node. The revision it kept of this upload would
-		// hand the node back to an upload that is gone.
+		// This upload is finished, or a newer one took over the node and may be finished
+		// itself. The revision it kept of this upload would hand the node back to an upload
+		// that is gone.
 		fs.retireUploadRevision(ctx, n, sessionID, info.NodeExisted)
 		return nil
 	}

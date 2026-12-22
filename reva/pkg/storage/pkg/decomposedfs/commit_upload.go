@@ -170,22 +170,24 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 		return nil
 	}
 
-	// Without the staged file there is nothing to write, and so nothing to clean up either: a
-	// blob stored by now is from an earlier commit whose mark could not be removed.
-	if source.Path != "" {
-		if _, err := os.Stat(source.Path); errors.Is(err, os.ErrNotExist) {
-			return errors.Wrap(err, "Decomposedfs: the staged file is gone")
-		}
-	}
-
 	if source.Path != "" {
 		err = fs.tp.WriteBlob(target, source.Path)
 	} else {
 		err = fs.tp.WriteBlobFromReader(target, source.Body, source.Length)
 	}
 	if err != nil {
-		if derr := fs.tp.DeleteBlob(target); derr != nil {
-			appctx.GetLogger(ctx).Error().Err(derr).Str("nodeid", n.ID).Str("blobid", sessionID).Msg("could not clean up orphaned blob after failed write")
+		// Without the staged file this commit may not have written anything, and the blob may be
+		// from an earlier one whose mark could not be removed. Checked after the write, because
+		// the file can go away until the blobstore opens it. Rather leak a blob than lose it.
+		cleanup := true
+		if source.Path != "" {
+			_, serr := os.Stat(source.Path)
+			cleanup = serr == nil
+		}
+		if cleanup {
+			if derr := fs.tp.DeleteBlob(target); derr != nil {
+				appctx.GetLogger(ctx).Error().Err(derr).Str("nodeid", n.ID).Str("blobid", sessionID).Msg("could not clean up orphaned blob after failed write")
+			}
 		}
 		return errors.Wrap(err, "Decomposedfs: failed to write blob")
 	}

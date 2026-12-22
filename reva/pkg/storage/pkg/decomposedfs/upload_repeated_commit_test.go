@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/testhelpers"
 	uploadcoordinator "github.com/opencloud-eu/opencloud/reva/pkg/upload"
@@ -38,12 +40,19 @@ type pathBlobstore struct {
 	// block, when set, holds every write until it is closed, started tells that one is waiting
 	block   chan struct{}
 	started chan struct{}
+	// vanish removes the staged file right before the blobstore opens it
+	vanish bool
 }
 
 func (b *pathBlobstore) upload(n *node.Node, source, _ string) error {
 	if b.block != nil {
 		b.started <- struct{}{}
 		<-b.block
+	}
+	if b.vanish {
+		if err := os.Remove(source); err != nil {
+			return err
+		}
 	}
 	f, err := os.Open(source)
 	if err != nil {
@@ -238,6 +247,76 @@ var _ = Describe("Repeated commits of an upload", func() {
 		})
 	})
 
+	Context("when a newer upload took over the node", func() {
+		var (
+			ref    *provider.Reference
+			staged string
+			source storage.UploadSource
+		)
+
+		revisions := func() []string {
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			paths, err := filepath.Glob(env.Lookup.VersionPath(n.SpaceID, n.ID, "*.mpk"))
+			Expect(err).ToNot(HaveOccurred())
+			return paths
+		}
+		stage := func() {
+			Expect(os.WriteFile(staged, []byte("content"), 0600)).To(Succeed())
+		}
+
+		BeforeEach(func() {
+			ref = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/superseded.txt"}
+			staged = filepath.Join(env.Root, "staged")
+			source = storage.UploadSource{Path: staged, Length: 7}
+			_, err := env.Fs.TouchFile(env.Ctx, ref, false, "")
+			Expect(err).ToNot(HaveOccurred())
+			stage()
+			for i, id := range []string{"session-0", "session-a", "session-b"} {
+				_, err = env.Fs.PrepareUpload(env.Ctx, ref, id, storage.UploadInfo{NodeExisted: i > 0, Size: 7})
+				Expect(err).ToNot(HaveOccurred())
+				if id != "session-a" {
+					Expect(env.Fs.CommitUpload(env.Ctx, ref, id, source)).To(Succeed())
+				}
+			}
+			Expect(revisions()).To(HaveLen(2))
+		})
+
+		It("drops the revision of a pending upload that is rolled back after the newer one was committed", func() {
+			Expect(env.Fs.RollbackUpload(env.Ctx, ref, "session-a", storage.RollbackInfo{NodeExisted: true})).To(Succeed())
+
+			Expect(revisions()).To(HaveLen(1))
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n.BlobID).To(Equal("session-b"))
+			Expect(bs.has("session-b")).To(BeTrue())
+		})
+
+		It("keeps the blob of a version whose mark was left behind when the staged file vanishes during a repeated commit", func() {
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-a", source)).To(Succeed())
+			Expect(bs.has("session-a")).To(BeTrue())
+			// the state a failed removal of the mark leaves behind
+			marked := 0
+			for _, p := range revisions() {
+				n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+				Expect(err).ToNot(HaveOccurred())
+				key := strings.TrimSuffix(strings.TrimPrefix(p, env.Lookup.VersionPath(n.SpaceID, n.ID, "")), ".mpk")
+				revision := node.NewBaseNode(n.SpaceID, n.ID+node.RevisionIDDelimiter+key, env.Lookup)
+				blobID, err := env.Lookup.MetadataBackend().Get(env.Ctx, revision, prefixes.BlobIDAttr)
+				Expect(err).ToNot(HaveOccurred())
+				if string(blobID) == "session-a" {
+					Expect(env.Lookup.MetadataBackend().Set(env.Ctx, revision, prefixes.StatusPrefix, []byte(node.ProcessingStatus+"session-a"))).To(Succeed())
+					marked++
+				}
+			}
+			Expect(marked).To(Equal(1))
+
+			bs.vanish = true
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-a", source)).ToNot(Succeed())
+			Expect(bs.has("session-a")).To(BeTrue())
+		})
+	})
+
 	DescribeTable("keeps an upload that is rolled back while its commit is running", func(overwrite bool) {
 		ref := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/raced.txt"}
 		staged := filepath.Join(env.Root, "staged")
@@ -264,7 +343,7 @@ var _ = Describe("Repeated commits of an upload", func() {
 		Consistently(rolledBack, "300ms").ShouldNot(Receive())
 		close(bs.block)
 		Eventually(committed).Should(Receive(BeNil()))
-		Eventually(rolledBack).Should(Receive(HaveOccurred()))
+		Eventually(rolledBack).Should(Receive(BeNil()))
 
 		n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
 		Expect(err).ToNot(HaveOccurred())
