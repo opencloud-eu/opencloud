@@ -61,6 +61,8 @@ func TestParseConfigGRPCClientTLS(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "sharing.yaml"), []byte(tt.file), 0o600))
 
+			// a copy, ParseConfig writes the values of the environment into it
+			common := common
 			cfg := defaults.DefaultConfig()
 			cfg.Commons = &shared.Commons{GRPCClientTLS: &common}
 			require.NoError(t, parser.ParseConfig(cfg))
