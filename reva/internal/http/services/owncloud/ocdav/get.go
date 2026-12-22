@@ -25,6 +25,7 @@ import (
 	"path"
 	"strconv"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/datagateway"
@@ -62,6 +63,44 @@ func (s *svc) handlePathGet(w http.ResponseWriter, r *http.Request, ns string) {
 }
 
 func (s *svc) handleGet(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, dlProtocol string, log zerolog.Logger) {
+	s.get(ctx, w, r, ref, dlProtocol, nil, log)
+}
+
+// handleVersionGet serves the version key of the file rid, also while the current version is
+// in processing. The storage refuses a version that is in processing itself. Only a key the
+// storage lists as a version of the file gets around the check whether it is in processing:
+// anything else, e.g. the id of the file itself, is checked like any other file.
+func (s *svc) handleVersionGet(ctx context.Context, w http.ResponseWriter, r *http.Request, rid *provider.ResourceId, key string, ref *provider.Reference, log zerolog.Logger) {
+	isVersion := func(client gateway.GatewayAPIClient) bool {
+		return isVersionOf(ctx, client, rid, key, log)
+	}
+	s.get(ctx, w, r, ref, "spaces", isVersion, log)
+}
+
+// isVersionOf reports whether key is one of the versions the storage lists for the file rid.
+// It reports false if they can't be listed.
+func isVersionOf(ctx context.Context, client gateway.GatewayAPIClient, rid *provider.ResourceId, key string, log zerolog.Logger) bool {
+	res, err := client.ListFileVersions(ctx, &provider.ListFileVersionsRequest{Ref: &provider.Reference{ResourceId: rid}})
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("error listing file versions")
+		return false
+	case res.GetStatus().GetCode() != rpc.Code_CODE_OK:
+		log.Debug().Interface("status", res.GetStatus()).Msg("could not list file versions")
+		return false
+	}
+	for _, v := range res.GetVersions() {
+		if v.GetKey() == key {
+			return true
+		}
+	}
+	return false
+}
+
+// get serves the content of ref. A file in processing is not served, its content is not
+// available before processing finished, unless isEarlierVersion reports that ref is an earlier
+// version of a file. It is asked only for a file in processing.
+func (s *svc) get(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, dlProtocol string, isEarlierVersion func(gateway.GatewayAPIClient) bool, log zerolog.Logger) {
 	client, err := s.gatewaySelector.Next()
 	if err != nil {
 		log.Error().Err(err).Msg("error selecting next client")
@@ -87,7 +126,9 @@ func (s *svc) handleGet(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if status := utils.ReadPlainFromOpaque(sRes.GetInfo().GetOpaque(), "status"); status == "processing" {
+	// the stat of an earlier version reports the status of the current version
+	if status := utils.ReadPlainFromOpaque(sRes.GetInfo().GetOpaque(), "status"); status == "processing" &&
+		(isEarlierVersion == nil || !isEarlierVersion(client)) {
 		w.WriteHeader(http.StatusTooEarly)
 		return
 	}

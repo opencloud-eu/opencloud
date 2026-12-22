@@ -15,8 +15,10 @@ import (
 
 	appproviderpb "github.com/cs3org/go-cs3apis/cs3/app/provider/v1beta1"
 	appregistry "github.com/cs3org/go-cs3apis/cs3/app/registry/v1beta1"
+	authpb "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
@@ -29,23 +31,29 @@ type gatewayServer struct {
 
 	defaultApp string
 	providers  []*appregistry.ProviderInfo
+	// processing marks the file as in processing
+	processing bool
+	// tooEarly makes OpenInApp refuse the file like an app that can't open a file in processing
+	tooEarly bool
 
 	mu        sync.Mutex
 	openedApp string
+	viewMode  gateway.OpenInAppRequest_ViewMode
 }
 
 func (g *gatewayServer) Stat(ctx context.Context, _ *provider.StatRequest) (*provider.StatResponse, error) {
-	return &provider.StatResponse{
-		Status: status.NewOK(ctx),
-		Info: &provider.ResourceInfo{
-			Type: provider.ResourceType_RESOURCE_TYPE_FILE,
-			Path: "/report.odt",
-			PermissionSet: &provider.ResourcePermissions{
-				InitiateFileDownload: true,
-				InitiateFileUpload:   true,
-			},
+	info := &provider.ResourceInfo{
+		Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+		Path: "/report.odt",
+		PermissionSet: &provider.ResourcePermissions{
+			InitiateFileDownload: true,
+			InitiateFileUpload:   true,
 		},
-	}, nil
+	}
+	if g.processing {
+		info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+	}
+	return &provider.StatResponse{Status: status.NewOK(ctx), Info: info}, nil
 }
 
 func (g *gatewayServer) GetDefaultAppProviderForMimeType(ctx context.Context, _ *appregistry.GetDefaultAppProviderForMimeTypeRequest) (*appregistry.GetDefaultAppProviderForMimeTypeResponse, error) {
@@ -65,8 +73,12 @@ func (g *gatewayServer) GetAppProviders(ctx context.Context, _ *appregistry.GetA
 func (g *gatewayServer) OpenInApp(ctx context.Context, req *gateway.OpenInAppRequest) (*appproviderpb.OpenInAppResponse, error) {
 	g.mu.Lock()
 	g.openedApp = req.GetApp()
+	g.viewMode = req.GetViewMode()
 	g.mu.Unlock()
 
+	if g.tooEarly {
+		return &appproviderpb.OpenInAppResponse{Status: status.NewTooEarly(ctx, "the file is in processing")}, nil
+	}
 	return &appproviderpb.OpenInAppResponse{
 		Status: status.NewOK(ctx),
 		AppUrl: &appproviderpb.OpenInAppURL{AppUrl: "https://app.example.com/edit"},
@@ -177,4 +189,92 @@ func TestOpenWithWebAppFallback(t *testing.T) {
 			require.Equal(t, tc.wantApp, u.Query().Get("app"))
 		})
 	}
+}
+
+func TestOpenFileInProcessing(t *testing.T) {
+	cases := []struct {
+		name         string
+		processing   bool
+		viewMode     string
+		publicRole   authpb.Role
+		wantViewMode gateway.OpenInAppRequest_ViewMode
+	}{
+		{
+			name:         "a file in processing is opened read-only instead of for editing",
+			processing:   true,
+			viewMode:     "write",
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY,
+		},
+		{
+			name:         "a file in processing is opened read-only for a user who may edit it",
+			processing:   true,
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY,
+		},
+		{
+			name:         "a file in processing keeps the secure view",
+			processing:   true,
+			viewMode:     "view",
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_VIEW_ONLY,
+		},
+		{
+			name:         "a file in processing is opened read-only for the editor of a public link",
+			processing:   true,
+			publicRole:   authpb.Role_ROLE_EDITOR,
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY,
+		},
+		{
+			name:         "a processed file is opened for editing",
+			viewMode:     "write",
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE,
+		},
+		{
+			name:         "a processed file is opened for editing by the editor of a public link",
+			publicRole:   authpb.Role_ROLE_EDITOR,
+			wantViewMode: gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gw := &gatewayServer{defaultApp: "Collabora", processing: tc.processing}
+			logger := zerolog.Nop()
+			s, err := New(map[string]interface{}{"gatewaysvc": startGateway(t, gw)}, &logger)
+			require.NoError(t, err)
+
+			form := url.Values{"file_id": {"storage$space!node"}}
+			if tc.viewMode != "" {
+				form.Set("view_mode", tc.viewMode)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/open?"+form.Encode(), nil)
+			if tc.publicRole != authpb.Role_ROLE_INVALID {
+				scopes := map[string]*authpb.Scope{"publicshare:link": {Role: tc.publicRole}}
+				req = req.WithContext(ctxpkg.ContextSetScopes(req.Context(), scopes))
+			}
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			gw.mu.Lock()
+			defer gw.mu.Unlock()
+			require.Equal(t, tc.wantViewMode, gw.viewMode)
+		})
+	}
+}
+
+func TestOpenFileInProcessingRefusedByTheApp(t *testing.T) {
+	gw := &gatewayServer{defaultApp: "OnlyOffice", processing: true, tooEarly: true}
+	logger := zerolog.Nop()
+	s, err := New(map[string]interface{}{"gatewaysvc": startGateway(t, gw)}, &logger)
+	require.NoError(t, err)
+
+	form := url.Values{"file_id": {"storage$space!node"}}
+	req := httptest.NewRequest(http.MethodPost, "/open?"+form.Encode(), nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusTooEarly, rec.Code, rec.Body.String())
+	var appErr appError
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &appErr))
+	require.Equal(t, appErrorTooEarly, appErr.Code)
+	require.Equal(t, "The requested file is not yet available, please try again later", appErr.Message)
 }

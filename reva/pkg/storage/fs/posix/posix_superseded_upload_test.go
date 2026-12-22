@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	posixblobstore "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
 	posixhelpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
@@ -48,6 +49,7 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 		bs, err := posixblobstore.New(env.Root)
 		Expect(err).ToNot(HaveOccurred())
 		env.Blobstore.On("UploadFromReader", mock.Anything, mock.Anything, mock.Anything).Return(bs.UploadFromReader).Maybe()
+		env.Blobstore.On("Download", mock.Anything).Return(bs.Download).Maybe()
 		env.Blobstore.On("Delete", mock.Anything).Return(nil).Maybe()
 
 		ref = &provider.Reference{ResourceId: env.SpaceRootRes, Path: "./target.txt"}
@@ -118,6 +120,28 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			contents = append(contents, c)
 		}
 		return contents
+	}
+
+	allowVersions := func() {
+		env.Permissions.ExpectedCalls = nil
+		env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&provider.ResourcePermissions{
+			Stat: true, InitiateFileUpload: true, InitiateFileDownload: true, ListFileVersions: true, RestoreFileVersion: true,
+		}, nil)
+	}
+
+	// revisionOf returns the key of the revision that holds the upload sessionID
+	revisionOf := func(sessionID string) string {
+		n := current()
+		revisions, err := env.Tree.ListRevisions(env.Ctx, n)
+		Expect(err).ToNot(HaveOccurred())
+		for _, r := range revisions {
+			v, err := env.Lookup.MetadataBackend().Get(env.Ctx, node.NewBaseNode(n.SpaceID, r.Key, env.Lookup), prefixes.BlobIDAttr)
+			if err == nil && string(v) == sessionID {
+				return r.Key
+			}
+		}
+		Fail("no revision holds " + sessionID)
+		return ""
 	}
 
 	Context("with versioning disabled", func() {
@@ -202,6 +226,26 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			Expect(revisionContents()).To(ConsistOf(oldContent, contentA))
 		})
 
+		It("serves the revision B kept of A only once A finished", func() {
+			allowVersions()
+			key := revisionOf("session-a")
+			download := func() ([]byte, error) {
+				_, reader, err := env.Fs.DownloadRevision(env.Ctx, ref, key, func(*provider.ResourceInfo) bool { return true })
+				if err != nil {
+					return nil, err
+				}
+				defer reader.Close()
+				return io.ReadAll(reader)
+			}
+
+			// the revision still holds the old content, under the time of A
+			_, err := download()
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+
+			commit("session-a", contentA)
+			Expect(download()).To(Equal(contentA))
+		})
+
 		It("restores A and keeps the old content as a revision when B is rolled back", func() {
 			commit("session-a", contentA)
 			rollback("session-b")
@@ -210,6 +254,36 @@ var _ = Describe("a newer upload supersedes one still processing on posix", func
 			Expect(os.ReadFile(n.InternalPath())).To(Equal(contentA))
 			Expect(n.IsProcessing(env.Ctx)).To(BeFalse())
 			Expect(revisionContents()).To(Equal([][]byte{oldContent}))
+		})
+
+		It("doesn't restore the revision B kept of A before A finished", func() {
+			allowVersions()
+			keyA := revisionOf("session-a")
+			commit("session-b", contentB)
+
+			// the revision still holds the old content, under the time of A
+			_, err := env.Fs.RestoreRevision(env.Ctx, ref, keyA)
+			Expect(err).To(BeAssignableToTypeOf(errtypes.TooEarly("")))
+			Expect(os.ReadFile(current().InternalPath())).To(Equal(contentB))
+		})
+
+		It("drops the revision B kept of A when A is rolled back after B finished", func() {
+			allowVersions()
+			keyA := revisionOf("session-a")
+			// B finishing removes the mark from the file, A's revision keeps its own
+			commit("session-b", contentB)
+
+			rollback("session-a")
+
+			// A's revision isn't answered with "too early" forever
+			Expect(os.ReadFile(current().InternalPath())).To(Equal(contentB))
+			Expect(revisionContents()).To(Equal([][]byte{oldContent}))
+			revisions, err := env.Fs.ListRevisions(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(revisions).To(HaveLen(1))
+			Expect(revisions[0].Key).ToNot(Equal(keyA))
+			_, _, err = env.Fs.DownloadRevision(env.Ctx, ref, keyA, func(*provider.ResourceInfo) bool { return false })
+			Expect(err).To(BeAssignableToTypeOf(errtypes.NotFound("")))
 		})
 	})
 })

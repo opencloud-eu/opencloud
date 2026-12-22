@@ -455,8 +455,10 @@ func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Refere
 		return err
 	}
 
+	// PrepareUpload marked the node for this upload. Without a mark, a newer upload took
+	// over the node and finished processing already
 	curProcessingID, err := n.ProcessingID(ctx)
-	if err != nil {
+	if err != nil && !metadata.IsAttrUnset(err) {
 		return fmt.Errorf("RollbackUpload: could not read processing ID: %w", err)
 	}
 	if curProcessingID != sessionID {

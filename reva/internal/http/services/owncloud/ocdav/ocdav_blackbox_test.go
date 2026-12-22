@@ -1375,6 +1375,25 @@ var _ = Describe("ocdav", func() {
 				client.AssertNumberOfCalls(GinkgoT(), "InitiateFileDownload", 1)
 			})
 		})
+
+		Describe("GET of a file in processing", func() {
+			BeforeEach(func() {
+				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
+				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+				mockPathStat("./file", status.NewOK(ctx), info)
+
+				rr = httptest.NewRecorder()
+				req, err = http.NewRequest(http.MethodGet, basePath+"/file", nil)
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+			})
+
+			It("answers 425 until processing finished", func() {
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				client.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+			})
+		})
 	})
 
 	Context("at the /dav/avatars endpoint", func() {
@@ -1397,6 +1416,85 @@ var _ = Describe("ocdav", func() {
 			basePath = "/dav/meta"
 		})
 
+		Describe("GET of an earlier version", func() {
+			var (
+				downloadStatus int
+				downloadSvr    *httptest.Server
+				fileID         string
+			)
+
+			BeforeEach(func() {
+				downloadStatus = http.StatusOK
+				downloadSvr = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if downloadStatus != http.StatusOK {
+						w.WriteHeader(downloadStatus)
+						return
+					}
+					_, _ = w.Write([]byte("earlier version"))
+				}))
+
+				revision := "file.REV.2026-12-15T14:51:24.853549321Z"
+				// the stat of an earlier version reports the status of the current version
+				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
+				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+				mockStatOK(mockReference(revision, ""), info)
+				client.On("ListFileVersions", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.ListFileVersionsRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "file"
+				})).Return(&cs3storageprovider.ListFileVersionsResponse{
+					Status:   status.NewOK(ctx),
+					Versions: []*cs3storageprovider.FileVersion{{Key: revision}},
+				}, nil)
+				client.On("InitiateFileDownload", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.InitiateFileDownloadRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == revision
+				})).Return(&cs3gateway.InitiateFileDownloadResponse{
+					Status:    status.NewOK(ctx),
+					Protocols: []*cs3gateway.FileDownloadProtocol{{Protocol: "spaces", DownloadEndpoint: downloadSvr.URL}},
+				}, nil)
+
+				rr = httptest.NewRecorder()
+				fileID = storagespace.FormatResourceID(&cs3storageprovider.ResourceId{StorageId: "provider-1", SpaceId: "userspace", OpaqueId: "file"})
+				req, err = http.NewRequest(http.MethodGet, basePath+"/"+fileID+"/v/"+revision, nil)
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+			})
+			AfterEach(func() {
+				downloadSvr.Close()
+			})
+
+			It("is served while the current version is in processing", func() {
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusOK))
+				Expect(rr.Body.String()).To(Equal("earlier version"))
+			})
+
+			It("answers 425 while the upload of the version itself is in processing", func() {
+				// the storage refuses a version whose upload is still in processing
+				downloadStatus = http.StatusTooEarly
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				Expect(rr.Body.String()).To(BeEmpty())
+			})
+
+			It("answers 425 for a key that is no version of the file while it is in processing", func() {
+				// the file itself, by its id
+				info := mockInfo(map[string]interface{}{"opaqueid": "file", "type": cs3storageprovider.ResourceType_RESOURCE_TYPE_FILE})
+				info.Opaque = utils.AppendPlainToOpaque(nil, "status", "processing")
+				mockStatOK(mockReference("file", ""), info)
+				client.On("InitiateFileDownload", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.InitiateFileDownloadRequest) bool {
+					return req.GetRef().GetResourceId().GetOpaqueId() == "file"
+				})).Return(&cs3gateway.InitiateFileDownloadResponse{
+					Status:    status.NewOK(ctx),
+					Protocols: []*cs3gateway.FileDownloadProtocol{{Protocol: "spaces", DownloadEndpoint: downloadSvr.URL}},
+				}, nil)
+				req, err = http.NewRequest(http.MethodGet, basePath+"/"+fileID+"/v/file", nil)
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusTooEarly))
+				client.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+			})
+		})
 	})
 	Context("at the /dav/trash-bin endpoint", func() {
 

@@ -362,10 +362,7 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 			return
 		}
 
-		if status := utils.ReadPlainFromOpaque(statRes.GetInfo().GetOpaque(), "status"); status == "processing" {
-			writeError(w, r, appErrorTooEarly, "The requested file is not yet available, please try again later", nil)
-			return
-		}
+		processing := utils.ReadPlainFromOpaque(statRes.GetInfo().GetOpaque(), "status") == "processing"
 
 		viewMode, err := getViewModeFromPublicScope(ctx)
 		if err != nil {
@@ -401,6 +398,12 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 				writeError(w, r, appErrorInvalidParameter, "invalid view mode", err)
 				return
 			}
+		}
+
+		if processing && viewMode == gateway.OpenInAppRequest_VIEW_MODE_READ_WRITE {
+			// The new version of a file in processing is not available yet. The app shows the
+			// file read-only, a client can open it for editing again once processing finished.
+			viewMode = gateway.OpenInAppRequest_VIEW_MODE_READ_ONLY
 		}
 
 		appName := r.Form.Get("app_name")
@@ -457,6 +460,11 @@ func (s *svc) handleOpen(openMode int) http.HandlerFunc {
 		if openRes.Status.Code != rpc.Code_CODE_OK {
 			if openRes.Status.Code == rpc.Code_CODE_NOT_FOUND {
 				writeError(w, r, appErrorNotFound, openRes.Status.Message, nil)
+				return
+			}
+			// an app that can't show a file in processing read-only refuses to open it
+			if openRes.Status.Code == rpc.Code_CODE_TOO_EARLY {
+				writeError(w, r, appErrorTooEarly, "The requested file is not yet available, please try again later", nil)
 				return
 			}
 			writeError(w, r, appErrorServerError, openRes.Status.Message,

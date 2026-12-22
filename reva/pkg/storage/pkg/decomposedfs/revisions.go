@@ -185,6 +185,15 @@ func (fs *Decomposedfs) RestoreRevision(ctx context.Context, ref *provider.Refer
 		_ = fs.lu.MetadataBackend().Purge(ctx, revisionNode)
 		return nil, errtypes.NotFound(revisionKey)
 	}
+	// restoring a revision of an upload that is still processing would point the node to
+	// content that isn't there yet, or on posix, give it the content from before that upload
+	processing, err := node.RevisionInProcessing(ctx, fs.lu.MetadataBackend(), revisionNode)
+	switch {
+	case err != nil:
+		return nil, err
+	case processing:
+		return nil, errtypes.TooEarly(revisionKey)
+	}
 
 	// move current version to new revision
 	mtime, err := n.GetMTime(ctx)
