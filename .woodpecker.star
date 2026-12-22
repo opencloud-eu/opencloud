@@ -707,7 +707,6 @@ def main(ctx):
         checkStarlark(ctx) + \
         build_release_helpers + \
         testOpencloudAndUploadResults(ctx) + \
-        lintReva(ctx) + \
         revaTestPipelines(ctx) + \
         codacyCoverage(ctx) + \
         testPipelines(ctx)
@@ -1223,7 +1222,7 @@ def lintReva(ctx):
     return revaPipeline(ctx, "lint-reva", steps, getGoBinForTesting(ctx))
 
 def revaTestPipelines(ctx):
-    return testRevaUnit(ctx) + testRevaIntegration(ctx) + testRevaBenchmark(ctx)
+    return lintReva(ctx) + testRevaUnit(ctx) + testRevaIntegration(ctx) + testRevaBenchmark(ctx)
 
 def testRevaUnit(ctx):
     steps = [
