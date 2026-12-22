@@ -201,10 +201,15 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				continue
 			}
 
+			var dq bleveQuery.Query = q
+			if !searchQuery.FieldIsDatetime(n.Key) {
+				dq = bleveQuery.NewMatchNoneQuery()
+			}
+
 			if prev == nil {
-				prev = q
+				prev = dq
 			} else {
-				next = q
+				next = dq
 			}
 		case *ast.NumberNode:
 			var q bleveQuery.Query

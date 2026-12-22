@@ -79,6 +79,34 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 			Want: osu.NewMatchNoneQuery(),
 		},
 		{
+			Name: "a date on a number field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Size",
+						Operator: &ast.OperatorNode{Value: ">"},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
+			Name: "a date on a text field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Name",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
 			Name: "full-text field uses an analyzed match query, not an unanalyzed term",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{

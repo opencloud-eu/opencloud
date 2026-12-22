@@ -238,6 +238,10 @@ func dateTimeNodeQuery(node *ast.DateTimeNode) (osu.Builder, error) {
 		return nil, fmt.Errorf("date time node without operator: %w", ErrUnsupportedNodeType)
 	}
 
+	if !query.FieldIsDatetime(node.Key) {
+		return osu.NewMatchNoneQuery(), nil
+	}
+
 	query := osu.NewRangeQuery[time.Time](node.Key)
 
 	switch node.Operator.Value {

@@ -363,6 +363,31 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: `a date on a field of another type matches nothing`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "size",
+						Operator: &ast.OperatorNode{Value: ">"},
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.DateTimeNode{
+						Key:      "name",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			want: query.NewDisjunctionQuery([]query.Query{
+				query.NewMatchNoneQuery(),
+				query.NewMatchNoneQuery(),
+			}),
+			wantErr: false,
+		},
+		{
 			name: `NOT tag:physik`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{

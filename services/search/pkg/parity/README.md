@@ -510,6 +510,12 @@ Fixtures:
 | DATEEQUALITY-23 | `mtime:"2022-03-15T12:00:00"` | day.txt | day.txt | day.txt | ✅ |
 | DATEEQUALITY-24 | `mtime:"2022-03-15T13:00:00"` | no match | no match | no match | ✅ |
 | DATEEQUALITY-25 | `mtime>2022-03-15T12:00:00` | other.txt | other.txt | other.txt | ✅ |
+| DATEEQUALITY-26 | `size:2022-03-15` | no match | no match | no match | ✅ |
+| DATEEQUALITY-27 | `size>2022-03-15` | no match | no match | no match | ✅ |
+| DATEEQUALITY-28 | `size:today` | no match | no match | no match | ✅ |
+| DATEEQUALITY-29 | `name:2022-03-15` | no match | no match | no match | ✅ |
+| DATEEQUALITY-30 | `name:other.txt OR size:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
+| DATEEQUALITY-31 | `NOT size:2022-03-15` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
 
 ### photo
 
