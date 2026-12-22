@@ -90,6 +90,7 @@ Feature: moving/renaming file using file id
       | Editor      |
       | Viewer      |
 
+
   Scenario Outline: move a file from personal to project space
     Given user "Brian" has been created with default attributes
     And the administrator has assigned the role "Space Admin" to user "Alice" using the Graph API
