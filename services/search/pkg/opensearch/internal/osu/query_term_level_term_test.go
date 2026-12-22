@@ -28,6 +28,28 @@ func TestTermQuery(t *testing.T) {
 			},
 		},
 		{
+			Name: "zero",
+			Got:  osu.NewTermQuery[float64]("size").Value(0),
+			Want: map[string]any{
+				"term": map[string]any{
+					"size": map[string]any{
+						"value": 0,
+					},
+				},
+			},
+		},
+		{
+			Name: "empty text",
+			Got:  osu.NewTermQuery[string]("tag").Value(""),
+			Want: map[string]any{
+				"term": map[string]any{
+					"tag": map[string]any{
+						"value": "",
+					},
+				},
+			},
+		},
+		{
 			Name: "with params",
 			Got: osu.NewTermQuery[bool]("deleted").Params(&osu.TermQueryParams{
 				Boost:           1.0,

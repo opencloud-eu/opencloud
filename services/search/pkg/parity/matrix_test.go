@@ -312,7 +312,7 @@ func matrixFixtures(group string) string {
 		lines = append(lines, line)
 	}
 
-	if listed := len(lines) - 2; listed > 12 {
+	if listed := len(lines) - 2; listed > 20 {
 		lines = append(lines[:12], fmt.Sprintf("- ... and %d more of the same", listed-10))
 	}
 
@@ -336,7 +336,10 @@ func fixtureFields(f search.Resource, withID bool) string {
 		add("MimeType = %s", f.MimeType)
 	}
 
-	if f.Path != "./"+f.Name {
+	switch {
+	case f.Path == "":
+		add("no Path")
+	case f.Path != "./"+f.Name:
 		add("Path = %s", f.Path)
 	}
 
@@ -401,6 +404,10 @@ func matrixScope(ref *searchMessage.Reference) string {
 		SpaceId:   ref.GetResourceId().GetSpaceId(),
 		OpaqueId:  ref.GetResourceId().GetOpaqueId(),
 	})
+
+	if space == "" {
+		space = "a space without an ID"
+	}
 
 	if path := ref.GetPath(); path != "" {
 		return "in " + space + " under " + path

@@ -35,24 +35,6 @@ func newBase(v ...any) (map[string]any, error) {
 	return base, nil
 }
 
-func applyValue[T any](target map[string]any, key string, v T) {
-	if target == nil || isEmpty(key) || isEmpty(v) {
-		return
-	}
-
-	target[key] = v
-}
-
-func applyValues[T any](target map[string]any, values map[string]T) {
-	if target == nil || isEmpty(values) {
-		return
-	}
-
-	for k, v := range values {
-		applyValue[T](target, k, v)
-	}
-}
-
 func applyBuilder(target map[string]any, key string, builder Builder) error {
 	if target == nil || isEmpty(key) || isEmpty(builder) {
 		return nil
@@ -99,8 +81,6 @@ func isEmpty(x any) bool {
 	switch {
 	case x == nil:
 		return true
-	case reflect.ValueOf(x).Kind() == reflect.Bool:
-		return false
 	case reflect.DeepEqual(x, reflect.Zero(reflect.TypeOf(x)).Interface()):
 		return true
 	case reflect.ValueOf(x).Kind() == reflect.Map && reflect.ValueOf(x).Len() == 0:
