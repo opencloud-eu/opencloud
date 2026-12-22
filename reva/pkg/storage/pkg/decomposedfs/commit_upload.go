@@ -19,6 +19,7 @@ package decomposedfs
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -167,6 +168,14 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 	if string(mark) != node.ProcessingStatus+sessionID {
 		appctx.GetLogger(ctx).Info().Str("nodeid", n.ID).Str("sessionid", sessionID).Msg("upload was already committed or rolled back, nothing to do")
 		return nil
+	}
+
+	// Without the staged file there is nothing to write, and so nothing to clean up either: a
+	// blob stored by now is from an earlier commit whose mark could not be removed.
+	if source.Path != "" {
+		if _, err := os.Stat(source.Path); errors.Is(err, os.ErrNotExist) {
+			return errors.Wrap(err, "Decomposedfs: the staged file is gone")
+		}
 	}
 
 	if source.Path != "" {

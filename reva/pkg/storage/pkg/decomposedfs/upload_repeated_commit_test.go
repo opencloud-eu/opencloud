@@ -5,6 +5,7 @@ package decomposedfs_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -34,9 +35,16 @@ type pathBlobstore struct {
 	delay   time.Duration
 	// move takes the staged file away like the local blobstore, which renames it into place
 	move bool
+	// block, when set, holds every write until it is closed, started tells that one is waiting
+	block   chan struct{}
+	started chan struct{}
 }
 
 func (b *pathBlobstore) upload(n *node.Node, source, _ string) error {
+	if b.block != nil {
+		b.started <- struct{}{}
+		<-b.block
+	}
 	f, err := os.Open(source)
 	if err != nil {
 		return err
@@ -77,6 +85,27 @@ func (b *pathBlobstore) writes(blobID string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.uploads[blobID]
+}
+
+// staleStore returns the same session every time, like for an event whose session was loaded
+// before another consumer finished the upload and removed it.
+type staleStore struct {
+	uploadcoordinator.SessionStore
+	mu      sync.Mutex
+	session uploadcoordinator.Session
+}
+
+func (s *staleStore) Get(ctx context.Context, id string) (uploadcoordinator.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.session == nil {
+		session, err := s.SessionStore.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		s.session = session
+	}
+	return s.session, nil
 }
 
 // PostprocessingFinished can be delivered more than once, and several consumers can work on
@@ -182,6 +211,114 @@ var _ = Describe("Repeated commits of an upload", func() {
 			Expect(bs.has("session-1")).To(BeTrue())
 			Expect(bs.has("session-2")).To(BeTrue())
 		})
+	})
+
+	Context("when the processing mark of a committed upload could not be removed", func() {
+		It("keeps the blob although the staged file is gone", func() {
+			ref := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/marked.txt"}
+			staged := filepath.Join(env.Root, "staged")
+			source := storage.UploadSource{Path: staged, Length: 7}
+			_, err := env.Fs.TouchFile(env.Ctx, ref, false, "")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = env.Fs.PrepareUpload(env.Ctx, ref, "session-1", storage.UploadInfo{Size: 7})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(staged, []byte("content"), 0600)).To(Succeed())
+			bs.move = true
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-1", source)).To(Succeed())
+			// the state a failed removal leaves behind
+			Expect(env.Fs.MarkProcessing(env.Ctx, ref, true, "session-1")).To(Succeed())
+
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-1", source)).ToNot(Succeed())
+			Expect(bs.has("session-1")).To(BeTrue())
+
+			// the caller tries to remove the mark again, then a retry of the commit is fine
+			Expect(env.Fs.MarkProcessing(env.Ctx, ref, false, "session-1")).To(Succeed())
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-1", source)).To(Succeed())
+			Expect(bs.has("session-1")).To(BeTrue())
+		})
+	})
+
+	DescribeTable("keeps an upload that is rolled back while its commit is running", func(overwrite bool) {
+		ref := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/raced.txt"}
+		staged := filepath.Join(env.Root, "staged")
+		source := storage.UploadSource{Path: staged, Length: 7}
+		Expect(os.WriteFile(staged, []byte("content"), 0600)).To(Succeed())
+		_, err := env.Fs.TouchFile(env.Ctx, ref, false, "")
+		Expect(err).ToNot(HaveOccurred())
+		if overwrite {
+			_, err = env.Fs.PrepareUpload(env.Ctx, ref, "session-old", storage.UploadInfo{Size: 7})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(env.Fs.CommitUpload(env.Ctx, ref, "session-old", source)).To(Succeed())
+		}
+		_, err = env.Fs.PrepareUpload(env.Ctx, ref, "session-new", storage.UploadInfo{NodeExisted: overwrite, Size: 7})
+		Expect(err).ToNot(HaveOccurred())
+
+		bs.block, bs.started = make(chan struct{}), make(chan struct{}, 1)
+		committed, rolledBack := make(chan error, 1), make(chan error, 1)
+		go func() { committed <- env.Fs.CommitUpload(env.Ctx, ref, "session-new", source) }()
+		Eventually(bs.started).Should(Receive())
+		go func() {
+			rolledBack <- env.Fs.RollbackUpload(env.Ctx, ref, "session-new", storage.RollbackInfo{NodeExisted: overwrite, SizeDiff: 7})
+		}()
+		// the rollback waits for the lock of the commit
+		Consistently(rolledBack, "300ms").ShouldNot(Receive())
+		close(bs.block)
+		Eventually(committed).Should(Receive(BeNil()))
+		Eventually(rolledBack).Should(Receive(HaveOccurred()))
+
+		n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n.Exists).To(BeTrue())
+		Expect(n.BlobID).To(Equal("session-new"))
+		Expect(bs.has("session-new")).To(BeTrue())
+	},
+		Entry("a new file", false),
+		Entry("an overwritten file", true),
+	)
+
+	It("doesn't report a committed upload as failed when a repeated event finds no staged file", func() {
+		pub, con := make(chan interface{}), make(chan interface{})
+		received, ready := make(chan struct{}, 1), make(chan events.UploadReady, 2)
+		go func() {
+			for ev := range pub {
+				switch e := ev.(type) {
+				case events.BytesReceived:
+					received <- struct{}{}
+				case events.UploadReady:
+					ready <- e
+				}
+			}
+		}()
+
+		fileStore := uploadcoordinator.NewFileStore(filepath.Join(env.Root, "uploads"), uploadcoordinator.TokenOptions{
+			DownloadEndpoint:     "http://localhost/data",
+			TransferSharedSecret: "transfer-secret",
+			TransferExpires:      60,
+		}, &zerolog.Logger{})
+		Expect(fileStore.Setup()).To(Succeed())
+		coordinator := uploadcoordinator.NewCoordinator(env.Fs, &staleStore{SessionStore: fileStore}, "", stream.Chan{pub, con})
+		Expect(coordinator.StartPostprocessing(stream.Chan{pub, con}, uploadcoordinator.AsyncConf{
+			ConsumerGroup: "dcfs", NumConsumers: 1, CommitMaxRetries: 1, CommitRetryBackoff: 10 * time.Millisecond,
+		})).To(Succeed())
+
+		ref := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "/dir1/stale.txt"}
+		res, err := coordinator.InitiateUpload(env.Ctx, ref, 7, map[string]string{})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = coordinator.Upload(env.Ctx, uploadcoordinator.Request{
+			Ref:    &provider.Reference{Path: "/" + res["simple"]},
+			Body:   io.NopCloser(bytes.NewReader([]byte("content"))),
+			Length: 7,
+		}, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Eventually(received).Should(Receive())
+
+		for range 2 {
+			con <- events.PostprocessingFinished{UploadID: res["simple"], Outcome: events.PPOutcomeContinue}
+			var ev events.UploadReady
+			Eventually(ready).Should(Receive(&ev))
+			Expect(ev.Failed).To(BeFalse())
+		}
+		Expect(bs.has(res["simple"])).To(BeTrue())
 	})
 
 	DescribeTable("keeps all blobs with several consumers and repeated events", func(move bool) {

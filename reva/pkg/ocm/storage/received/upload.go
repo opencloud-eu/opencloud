@@ -40,6 +40,10 @@ func (d *driver) MarkProcessing(ctx context.Context, ref *provider.Reference, pr
 
 // CommitUpload streams the staged bytes to the remote instance.
 func (d *driver) CommitUpload(ctx context.Context, ref *provider.Reference, sessionID string, source storage.UploadSource) error {
+	if source.Body == nil {
+		// the staged file is gone, don't replace the remote file with an empty one
+		return errtypes.BadRequest("ocm: the upload has no body")
+	}
 	client, _, rel, err := d.serviceWebdavClient(ctx, ref)
 	if err != nil {
 		return err

@@ -455,11 +455,24 @@ func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Refere
 		return err
 	}
 
-	curProcessingID, err := n.ProcessingID(ctx)
+	// Decide and roll back under the lock CommitUpload holds: a commit can take long, and the
+	// upload must not be rolled back once it is done.
+	unlock, err := fs.lu.MetadataBackend().Lock(n)
+	if err != nil {
+		return errors.Wrap(err, "RollbackUpload: could not lock node")
+	}
+	defer func() {
+		if err := unlock(); err != nil {
+			appctx.GetLogger(ctx).Error().Err(err).Str("nodeid", n.ID).Msg("could not close lock")
+		}
+	}()
+
+	// not n.ProcessingID, which may return a value cached before the lock was taken
+	mark, err := fs.lu.MetadataBackend().Get(ctx, n, prefixes.StatusPrefix)
 	if err != nil {
 		return fmt.Errorf("RollbackUpload: could not read processing ID: %w", err)
 	}
-	if curProcessingID != sessionID {
+	if strings.TrimPrefix(string(mark), node.ProcessingStatus) != sessionID {
 		// a newer upload took over the node. The revision it kept of this upload would
 		// hand the node back to an upload that is gone.
 		fs.retireUploadRevision(ctx, n, sessionID, info.NodeExisted)
@@ -504,18 +517,8 @@ func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Refere
 // mark of an upload this one superseded, the mark is restored too, so that upload can still
 // finish. It reports false if the node has no revision, and purge if the revision says the
 // file should not exist anymore (see retireUploadRevision); n then describes the restored
-// state, with the size the file accounts for.
+// state, with the size the file accounts for. The caller holds the node lock.
 func (fs *Decomposedfs) restoreLatestRevision(ctx context.Context, n *node.Node) (restored, purge bool, err error) {
-	unlock, err := fs.lu.MetadataBackend().Lock(n)
-	if err != nil {
-		return false, false, err
-	}
-	defer func() {
-		if err := unlock(); err != nil {
-			appctx.GetLogger(ctx).Error().Err(err).Str("nodeid", n.ID).Msg("could not close lock")
-		}
-	}()
-
 	key, err := n.LatestRevisionKey(ctx)
 	if err != nil || key == "" {
 		return false, false, err
@@ -553,19 +556,9 @@ func (fs *Decomposedfs) restoreLatestRevision(ctx context.Context, n *node.Node)
 // which is being rolled back. If that upload overwrote the file, the revision is dropped:
 // the one it kept itself describes the file before it. If it created the file, there is
 // nothing before it, so the revision is marked to remove the file should the newer upload
-// be rolled back too.
+// be rolled back too. The caller holds the node lock.
 func (fs *Decomposedfs) retireUploadRevision(ctx context.Context, n *node.Node, sessionID string, nodeExisted bool) {
 	log := appctx.GetLogger(ctx).With().Str("nodeid", n.ID).Str("sessionid", sessionID).Logger()
-	unlock, err := fs.lu.MetadataBackend().Lock(n)
-	if err != nil {
-		log.Error().Err(err).Msg("could not lock node")
-		return
-	}
-	defer func() {
-		if err := unlock(); err != nil {
-			log.Error().Err(err).Msg("could not close lock")
-		}
-	}()
 
 	revision, revisionUnlock, err := fs.uploadRevision(ctx, n, sessionID)
 	if err != nil {

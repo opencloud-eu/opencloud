@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -373,14 +374,16 @@ var _ = Describe("File uploads", func() {
 
 			It("moves a staged file into place", func() {
 				prepare("session-1", false)
+				staged := filepath.Join(GinkgoT().TempDir(), "session-1")
+				Expect(os.WriteFile(staged, body, 0600)).To(Succeed())
 
-				bs.On("Upload", mock.AnythingOfType("*node.Node"), "/staged/session-1", mock.Anything).
+				bs.On("Upload", mock.AnythingOfType("*node.Node"), staged, mock.Anything).
 					Run(func(args mock.Arguments) {
 						Expect(args.Get(0).(*node.Node).BlobID).To(Equal("session-1"))
 					}).Return(nil).Once()
 
 				Expect(fs.CommitUpload(ctx, ref, "session-1", storage.UploadSource{
-					Path:   "/staged/session-1",
+					Path:   staged,
 					Length: int64(len(body)),
 				})).To(Succeed())
 				bs.AssertExpectations(GinkgoT())
