@@ -3,10 +3,14 @@ package activitylog_test
 import (
 	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -16,10 +20,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/services/activitylog/pkg/command"
 	"github.com/opencloud-eu/opencloud/services/activitylog/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/activitylog/pkg/service/activitylog"
 	"github.com/rs/zerolog"
+	"github.com/vmihailenco/msgpack/v5"
 )
 
 var (
@@ -646,6 +652,412 @@ var _ = Describe("migrations", func() {
 		Expect(err).To(MatchError(ContainSubstring("unexpected activitylog version")))
 	})
 })
+
+var _ = Describe("removing activities", func() {
+	var (
+		alog *activitylog.ActivityLog
+		kv   nats.KeyValue
+		js   nats.JetStreamContext
+		rid  = &provider.ResourceId{StorageId: "storage-1", SpaceId: "space-1", OpaqueId: "item-1"}
+		ts   = time.Unix(1700000000, 0).UTC()
+	)
+
+	store := func(r *provider.ResourceId, ids ...string) {
+		acts := make([]activitylog.RawActivity, 0, len(ids))
+		for _, id := range ids {
+			acts = append(acts, activitylog.RawActivity{EventID: id, Timestamp: ts})
+		}
+		Expect(alog.StoreActivity(storagespace.FormatResourceID(r), acts)).To(Succeed())
+	}
+
+	eventIDs := func(r *provider.ResourceId) []string {
+		acts, err := alog.Activities(r)
+		Expect(err).ToNot(HaveOccurred())
+		ids := make([]string, 0, len(acts))
+		for _, act := range acts {
+			ids = append(ids, act.EventID)
+		}
+		return ids
+	}
+
+	keys := func() []string {
+		k, err := kv.Keys()
+		if errors.Is(err, nats.ErrNoKeysFound) {
+			return nil
+		}
+		Expect(err).ToNot(HaveOccurred())
+		return k
+	}
+
+	batchKeys := func(r *provider.ResourceId) []string {
+		prefix := base32.StdEncoding.EncodeToString([]byte(storagespace.FormatResourceID(r))) + "."
+		var res []string
+		for _, k := range keys() {
+			if strings.HasPrefix(k, prefix) {
+				res = append(res, k)
+			}
+		}
+		return res
+	}
+
+	expectValidKeys := func() {
+		for _, k := range keys() {
+			Expect(k).ToNot(ContainSubstring("$"))
+			Expect(k).ToNot(ContainSubstring("!"))
+			if k == activitylog.ActivityLogVersionKey {
+				continue
+			}
+			e, err := kv.Get(k)
+			Expect(err).ToNot(HaveOccurred())
+			var acts []activitylog.RawActivity
+			Expect(msgpack.Unmarshal(e.Value(), &acts)).To(Succeed(), k)
+			Expect(strings.SplitN(k, ".", 3)[1]).To(Equal(strconv.Itoa(len(acts))), k)
+		}
+	}
+
+	BeforeEach(func() {
+		var err error
+		kv, js, err = command.ConnectNatsKV(config.Store{
+			Nodes:    []string{server.Addr().String()},
+			Database: "activitylog-test-" + uuid.New().String(),
+		}, log.NopLogger())
+		Expect(err).ToNot(HaveOccurred())
+
+		alog, err = activitylog.New(kv, activitylog.JetStream(js), activitylog.MaxActivities(100), activitylog.WriteBufferDuration(0))
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	Describe("RemoveActivities", func() {
+		It("removes activities from a single batch", func() {
+			store(rid, "e1", "e2", "e3")
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{"e2": {}})).To(Succeed())
+			Expect(eventIDs(rid)).To(Equal([]string{"e1", "e3"}))
+			Expect(batchKeys(rid)).To(HaveLen(1))
+			expectValidKeys()
+		})
+
+		It("removes activities across multiple batches", func() {
+			store(rid, "e1", "e2")
+			store(rid, "e3", "e4")
+			store(rid, "e5")
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{"e1": {}, "e3": {}, "e4": {}})).To(Succeed())
+			// a rewritten batch is appended to the stream, so only the set of activities is stable
+			Expect(eventIDs(rid)).To(ConsistOf("e2", "e5"))
+			Expect(batchKeys(rid)).To(HaveLen(2))
+			expectValidKeys()
+		})
+
+		It("deletes batch keys when all their activities are removed", func() {
+			store(rid, "e1", "e2")
+			store(rid, "e3")
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{"e1": {}, "e2": {}, "e3": {}})).To(Succeed())
+			Expect(eventIDs(rid)).To(BeEmpty())
+			Expect(batchKeys(rid)).To(BeEmpty())
+		})
+
+		It("does not rewrite batches when no event id matches", func() {
+			store(rid, "e1", "e2")
+			before := batchKeys(rid)
+			e, err := kv.Get(before[0])
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{"unknown": {}})).To(Succeed())
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{})).To(Succeed())
+			Expect(batchKeys(rid)).To(Equal(before))
+			e2, err := kv.Get(before[0])
+			Expect(err).ToNot(HaveOccurred())
+			Expect(e2.Revision()).To(Equal(e.Revision()))
+			Expect(eventIDs(rid)).To(Equal([]string{"e1", "e2"}))
+		})
+
+		It("succeeds for a resource without activities", func() {
+			Expect(alog.RemoveActivities(rid, map[string]struct{}{"e1": {}})).To(Succeed())
+			Expect(batchKeys(rid)).To(BeEmpty())
+		})
+
+		It("requires a resource id", func() {
+			Expect(alog.RemoveActivities(nil, map[string]struct{}{"e1": {}})).ToNot(Succeed())
+		})
+	})
+
+	Describe("failing store operations", func() {
+		var (
+			faulty      *faultyKV
+			errInjected = errors.New("injected failure")
+		)
+
+		BeforeEach(func() {
+			faulty = &faultyKV{KeyValue: kv}
+			var err error
+			alog, err = activitylog.New(faulty, activitylog.JetStream(js), activitylog.MaxActivities(5), activitylog.WriteBufferDuration(0))
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		// seed stores the batches [u] and [expired, a, b] and returns the key of the second one
+		seed := func() string {
+			store(rid, "u")
+			first := batchKeys(rid)
+			store(rid, "expired", "a", "b")
+			for _, k := range batchKeys(rid) {
+				if k != first[0] {
+					return k
+				}
+			}
+			Fail("second batch not found")
+			return ""
+		}
+		expired := map[string]struct{}{"expired": {}}
+
+		It("rolls back the rewritten batch when the old one cannot be deleted", func() {
+			oldKey := seed()
+			before := batchKeys(rid)
+			faulty.delete = func(key string) error {
+				if key == oldKey {
+					return errInjected
+				}
+				return kv.Delete(key)
+			}
+
+			Expect(alog.RemoveActivities(rid, expired)).To(MatchError(errInjected))
+			Expect(batchKeys(rid)).To(ConsistOf(before))
+
+			// without the rollback the duplicate would push "u" out of the 5 allowed activities
+			store(rid, "v")
+			Expect(eventIDs(rid)).To(ConsistOf("u", "expired", "a", "b", "v"))
+
+			faulty.delete = nil
+			Expect(alog.RemoveActivities(rid, expired)).To(Succeed())
+			Expect(eventIDs(rid)).To(ConsistOf("u", "a", "b", "v"))
+			expectValidKeys()
+		})
+
+		It("succeeds when the old batch is gone despite a delete error", func() {
+			oldKey := seed()
+			faulty.delete = func(key string) error {
+				Expect(kv.Delete(key)).To(Succeed())
+				if key == oldKey {
+					return errInjected
+				}
+				return nil
+			}
+
+			Expect(alog.RemoveActivities(rid, expired)).To(Succeed())
+			Expect(eventIDs(rid)).To(ConsistOf("u", "a", "b"))
+			expectValidKeys()
+		})
+
+		It("reports both errors when the rollback fails too", func() {
+			seed()
+			errRollback := errors.New("injected rollback failure")
+			calls := 0
+			faulty.delete = func(string) error {
+				calls++
+				if calls == 1 {
+					return errInjected
+				}
+				return errRollback
+			}
+
+			err := alog.RemoveActivities(rid, expired)
+			Expect(err).To(MatchError(errInjected))
+			Expect(err).To(MatchError(errRollback))
+		})
+
+		It("keeps the rewritten batch when the old one cannot be checked", func() {
+			seed()
+			errGet := errors.New("injected get failure")
+			faulty.delete = func(string) error { return errInjected }
+			faulty.get = func(string) error { return errGet }
+
+			err := alog.RemoveActivities(rid, expired)
+			Expect(err).To(MatchError(errInjected))
+			Expect(err).To(MatchError(errGet))
+			Expect(batchKeys(rid)).To(HaveLen(3))
+		})
+
+		for name, breakStore := range map[string]func(){
+			"the old batch cannot be checked": func() {
+				faulty.get = func(string) error { return errInjected }
+				faulty.delete = func(string) error { return errInjected }
+			},
+			"the rollback fails": func() {
+				faulty.delete = func(string) error { return errInjected }
+			},
+		} {
+			It("does not evict history because of the duplicate left when "+name, func() {
+				seed()
+				breakStore()
+				Expect(alog.RemoveActivities(rid, expired)).To(MatchError(errInjected))
+				Expect(batchKeys(rid)).To(HaveLen(3))
+
+				// as long as the duplicate cannot be removed, nothing is evicted
+				faulty.get = nil
+				store(rid, "v")
+				Expect(batchKeys(rid)).To(HaveLen(4))
+
+				faulty.delete = nil
+				store(rid, "w")
+				Expect(eventIDs(rid)).To(ConsistOf("u", "a", "b", "v", "w"))
+				expectValidKeys()
+			})
+		}
+
+		It("keeps unrelated batches which share a timestamp", func() {
+			prefix := base32.StdEncoding.EncodeToString([]byte(storagespace.FormatResourceID(rid)))
+			for _, ids := range [][]string{{"first"}, {"second", "third"}} {
+				acts := make([]activitylog.RawActivity, 0, len(ids))
+				for _, id := range ids {
+					acts = append(acts, activitylog.RawActivity{EventID: id, Timestamp: ts})
+				}
+				b, err := msgpack.Marshal(acts)
+				Expect(err).ToNot(HaveOccurred())
+				_, err = kv.Put(prefix+"."+strconv.Itoa(len(ids))+".1700000000000000000", b)
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			store(rid, "trigger")
+			Expect(eventIDs(rid)).To(ConsistOf("first", "second", "third", "trigger"))
+		})
+
+		It("removes the rewritten batch when the put reports an error", func() {
+			seed()
+			before := batchKeys(rid)
+			faulty.put = func(key string, value []byte) error {
+				_, err := kv.Put(key, value)
+				Expect(err).ToNot(HaveOccurred())
+				return errInjected
+			}
+
+			Expect(alog.RemoveActivities(rid, expired)).To(MatchError(errInjected))
+			Expect(batchKeys(rid)).To(ConsistOf(before))
+		})
+
+		remove := map[string]func() error{
+			"RemoveResource":   func() error { return alog.RemoveResource(rid) },
+			"RemoveActivities": func() error { return alog.RemoveActivities(rid, expired) },
+		}
+		for name, call := range remove {
+			It(name+" fails when the watcher times out", func() {
+				seed()
+				before := batchKeys(rid)
+				faulty.watchErr = nats.ErrKeyWatcherTimeout
+
+				Expect(call()).To(MatchError(nats.ErrKeyWatcherTimeout))
+				Expect(batchKeys(rid)).To(ConsistOf(before))
+			})
+
+			It(name+" fails when the watcher closes early", func() {
+				seed()
+				before := batchKeys(rid)
+				faulty.watchClosed = true
+
+				Expect(call()).To(MatchError(ContainSubstring("watcher closed")))
+				Expect(batchKeys(rid)).To(ConsistOf(before))
+			})
+		}
+	})
+
+	Describe("RemoveResource", func() {
+		It("removes batches with a corrupted payload", func() {
+			key := base32.StdEncoding.EncodeToString([]byte(storagespace.FormatResourceID(rid))) + ".1.1700000000000000000"
+			_, err := kv.Put(key, []byte{0xc1})
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(alog.RemoveResource(rid)).To(Succeed())
+			Expect(batchKeys(rid)).To(BeEmpty())
+		})
+
+		It("removes all batches of the resource and keeps other resources", func() {
+			other := &provider.ResourceId{StorageId: "storage-1", SpaceId: "space-1", OpaqueId: "item-2"}
+			store(rid, "e1", "e2")
+			store(rid, "e3")
+			store(other, "o1")
+
+			Expect(alog.RemoveResource(rid)).To(Succeed())
+			Expect(eventIDs(rid)).To(BeEmpty())
+			Expect(batchKeys(rid)).To(BeEmpty())
+			Expect(eventIDs(other)).To(Equal([]string{"o1"}))
+			expectValidKeys()
+		})
+
+		It("is idempotent", func() {
+			store(rid, "e1")
+			Expect(alog.RemoveResource(rid)).To(Succeed())
+			Expect(alog.RemoveResource(rid)).To(Succeed())
+			Expect(eventIDs(rid)).To(BeEmpty())
+		})
+
+		It("requires a resource id", func() {
+			Expect(alog.RemoveResource(nil)).ToNot(Succeed())
+		})
+	})
+})
+
+// faultyKV wraps a KeyValue store and injects failures.
+type faultyKV struct {
+	nats.KeyValue
+
+	// put, delete and get replace the respective operation if set, a nil error of get passes through
+	put    func(key string, value []byte) error
+	delete func(key string) error
+	get    func(key string) error
+
+	watchErr    error
+	watchClosed bool
+}
+
+func (f *faultyKV) Put(key string, value []byte) (uint64, error) {
+	if f.put != nil {
+		return 0, f.put(key, value)
+	}
+	return f.KeyValue.Put(key, value)
+}
+
+func (f *faultyKV) Delete(key string, opts ...nats.DeleteOpt) error {
+	if f.delete != nil {
+		return f.delete(key)
+	}
+	return f.KeyValue.Delete(key, opts...)
+}
+
+func (f *faultyKV) Get(key string) (nats.KeyValueEntry, error) {
+	if f.get != nil {
+		if err := f.get(key); err != nil {
+			return nil, err
+		}
+	}
+	return f.KeyValue.Get(key)
+}
+
+func (f *faultyKV) Watch(keys string, opts ...nats.WatchOpt) (nats.KeyWatcher, error) {
+	w, err := f.KeyValue.Watch(keys, opts...)
+	if err != nil || (f.watchErr == nil && !f.watchClosed) {
+		return w, err
+	}
+	return &faultyWatcher{KeyWatcher: w, err: f.watchErr, closed: f.watchClosed}, nil
+}
+
+type faultyWatcher struct {
+	nats.KeyWatcher
+
+	err    error
+	closed bool
+}
+
+func (w *faultyWatcher) Updates() <-chan nats.KeyValueEntry {
+	if w.closed {
+		ch := make(chan nats.KeyValueEntry)
+		close(ch)
+		return ch
+	}
+	return w.KeyWatcher.Updates()
+}
+
+func (w *faultyWatcher) Error() <-chan error {
+	ch := make(chan error, 1)
+	ch <- w.err
+	return ch
+}
 
 func activitites(acts ...any) []activitylog.RawActivity {
 	var activities []activitylog.RawActivity
