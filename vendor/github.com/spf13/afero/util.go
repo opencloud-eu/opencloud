@@ -18,7 +18,6 @@ package afero
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,15 +38,15 @@ func (a Afero) WriteReader(path string, r io.Reader) (err error) {
 	return WriteReader(a.Fs, path, r)
 }
 
-func WriteReader(fs Fs, path string, r io.Reader) (retErr error) {
+func WriteReader(fs Fs, path string, r io.Reader) (err error) {
 	dir, _ := filepath.Split(path)
 	ospath := filepath.FromSlash(dir)
 
 	if ospath != "" {
-		retErr = fs.MkdirAll(ospath, 0o777) // rwx, rw, r
-		if retErr != nil {
-			if retErr != os.ErrExist {
-				return retErr
+		err = fs.MkdirAll(ospath, 0o777) // rwx, rw, r
+		if err != nil {
+			if err != os.ErrExist {
+				return err
 			}
 		}
 	}
@@ -56,14 +55,10 @@ func WriteReader(fs Fs, path string, r io.Reader) (retErr error) {
 	if err != nil {
 		return
 	}
-	defer func() {
-		if cerr := file.Close(); cerr != nil {
-			retErr = errors.Join(retErr, cerr)
-		}
-	}()
+	defer file.Close()
 
-	_, retErr = io.Copy(file, r)
-	return retErr
+	_, err = io.Copy(file, r)
+	return
 }
 
 // Same as WriteReader but checks to see if file/directory already exists.
@@ -71,13 +66,13 @@ func (a Afero) SafeWriteReader(path string, r io.Reader) (err error) {
 	return SafeWriteReader(a.Fs, path, r)
 }
 
-func SafeWriteReader(fs Fs, path string, r io.Reader) (retErr error) {
+func SafeWriteReader(fs Fs, path string, r io.Reader) (err error) {
 	dir, _ := filepath.Split(path)
 	ospath := filepath.FromSlash(dir)
 
 	if ospath != "" {
-		retErr = fs.MkdirAll(ospath, 0o777) // rwx, rw, r
-		if retErr != nil {
+		err = fs.MkdirAll(ospath, 0o777) // rwx, rw, r
+		if err != nil {
 			return
 		}
 	}
@@ -94,14 +89,10 @@ func SafeWriteReader(fs Fs, path string, r io.Reader) (retErr error) {
 	if err != nil {
 		return
 	}
-	defer func() {
-		if cerr := file.Close(); cerr != nil {
-			retErr = errors.Join(retErr, cerr)
-		}
-	}()
+	defer file.Close()
 
-	_, retErr = io.Copy(file, r)
-	return retErr
+	_, err = io.Copy(file, r)
+	return
 }
 
 func (a Afero) GetTempDir(subPath string) string {
@@ -124,7 +115,7 @@ func GetTempDir(fs Fs, subPath string) string {
 		if FilePathSeparator == "\\" {
 			subPath = strings.ReplaceAll(subPath, "\\", "____")
 		}
-		dir = dir + UnicodeSanitize(subPath)
+		dir = dir + UnicodeSanitize((subPath))
 		if FilePathSeparator == "\\" {
 			dir = strings.ReplaceAll(dir, "____", "\\")
 		}

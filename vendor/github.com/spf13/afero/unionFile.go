@@ -32,19 +32,13 @@ func (f *UnionFile) Close() error {
 	// first close base, so we have a newer timestamp in the overlay. If we'd close
 	// the overlay first, we'd get a cacheStale the next time we access this file
 	// -> cache would be useless ;-)
-	var err error
 	if f.Base != nil {
-		err = f.Base.Close()
+		f.Base.Close()
 	}
 	if f.Layer != nil {
-		if err2 := f.Layer.Close(); err == nil {
-			err = err2
-		}
+		return f.Layer.Close()
 	}
-	if f.Base == nil && f.Layer == nil {
-		return BADFD
-	}
-	return err
+	return BADFD
 }
 
 func (f *UnionFile) Read(s []byte) (int, error) {
