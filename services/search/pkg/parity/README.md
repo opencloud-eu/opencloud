@@ -382,6 +382,15 @@ Fixtures:
 | BOOLEAN-19 | `name:"*a*" AND NOT (name:"*alpha*") AND tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
 | BOOLEAN-20 | `NOT (name:"*alpha*") AND tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
 | BOOLEAN-21 | `NOT tag:(red) AND name:"*beta*"` | beta.txt | beta.txt | beta.txt | ✅ |
+| BOOLEAN-22 | `tag:red AND name:"*alpha*" OR tag:blue` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-23 | `tag:blue OR tag:red AND name:"*alpha*"` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
+| BOOLEAN-24 | `name:"*alpha*" OR NOT tag:blue` | alpha.txt, gamma.md | alpha.txt, gamma.md | alpha.txt, gamma.md | ✅ |
+| BOOLEAN-25 | `NOT tag:red OR name:"*alpha*"` | alpha.txt, beta.txt, gamma.md | alpha.txt, beta.txt, gamma.md | alpha.txt, beta.txt, gamma.md | ✅ |
+| BOOLEAN-26 | `name:"*a*" AND (tag:blue OR NOT name:"*txt*")` | beta.txt, gamma.md | beta.txt, gamma.md | beta.txt, gamma.md | ✅ |
+| BOOLEAN-27 | `tag:red OR (tag:blue OR name:"*gamma*") AND name:"*md*"` | alpha.txt, gamma.md | alpha.txt, gamma.md | alpha.txt, gamma.md | ✅ |
+| BOOLEAN-28 | `NOT NOT tag:red` | alpha.txt | alpha.txt | alpha.txt | ✅ |
+| BOOLEAN-29 | `name:"*a*" AND NOT NOT tag:blue` | beta.txt | beta.txt | beta.txt | ✅ |
+| BOOLEAN-30 | `tag:red OR NOT NOT tag:blue` | alpha.txt, beta.txt | alpha.txt, beta.txt | alpha.txt, beta.txt | ✅ |
 
 ### samename
 

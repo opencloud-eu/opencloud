@@ -86,6 +86,25 @@ Not all parts are supported, the following list gives an overview of parts that 
 
 In [this ADR](https://github.com/owncloud/ocis/blob/docs/ocis/adr/0020-file-search-query-language.md) you can read why KQL was chosen.
 
+### Operators
+
+`NOT` binds tighter than `AND`, and `AND` binds tighter than `OR`, as the [KQL specification](https://learn.microsoft.com/en-us/openspecs/sharepoint_protocols/ms-kql/1f43c625-120a-4b0f-8971-fd499bb0e8a9) ranks them. Parentheses change that.
+
+| Query | Reads as |
+|---|---|
+| `tag:a AND tag:b OR tag:c` | `(tag:a AND tag:b) OR tag:c` |
+| `tag:a OR tag:b AND tag:c` | `tag:a OR (tag:b AND tag:c)` |
+| `tag:a OR NOT tag:b` | `tag:a OR (NOT tag:b)` |
+
+Restrictions without an operator between them all have to match, except for those on the same property, which are alternatives. An explicit `AND` or `OR` binds tighter than that.
+
+| Query | Reads as |
+|---|---|
+| `tag:a name:x` | `tag:a AND name:x` |
+| `tag:a tag:b name:x` | `(tag:a OR tag:b) AND name:x` |
+| `tag:a name:x tag:b` | `(tag:a OR tag:b) AND name:x` |
+| `tag:a tag:b AND name:x` | `tag:a AND tag:b AND name:x` |
+
 ### KQL Extensions
 
 OpenCloud extends KQL with predicates that are not part of Microsoft's

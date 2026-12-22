@@ -10,7 +10,8 @@ import (
 )
 
 // This is the single place the shared KQL lowering pass is tested (field
-// resolution, media-type expansion, group-key defaulting, pointer conversion).
+// resolution, media-type expansion, group-key defaulting, operator rank,
+// pointer conversion).
 // The backend query compilers consume its canonical output and must not re-test
 // it.
 
@@ -181,3 +182,63 @@ var _ = Describe("Normalize", func() {
 		}))
 	})
 })
+
+func tagged(value string) ast.Node {
+	return &ast.StringNode{Key: "Tags", Value: value, CaseInsensitive: true}
+}
+
+func and() ast.Node { return &ast.OperatorNode{Value: "AND"} }
+func or() ast.Node  { return &ast.OperatorNode{Value: "OR"} }
+func not() ast.Node { return &ast.OperatorNode{Value: "NOT"} }
+
+func grouped(nodes ...ast.Node) ast.Node { return &ast.GroupNode{Nodes: nodes} }
+
+var _ = DescribeTable("Normalize ranks the operators",
+	func(given, want []ast.Node) {
+		got := norm(given...)
+		Expect(got).To(Equal(want))
+		Expect(norm(got...)).To(Equal(want))
+	},
+	Entry("a AND b OR c",
+		[]ast.Node{tagged("a"), and(), tagged("b"), or(), tagged("c")},
+		[]ast.Node{grouped(tagged("a"), and(), tagged("b")), or(), tagged("c")}),
+	Entry("a OR b AND c",
+		[]ast.Node{tagged("a"), or(), tagged("b"), and(), tagged("c")},
+		[]ast.Node{tagged("a"), or(), grouped(tagged("b"), and(), tagged("c"))}),
+	Entry("a AND b OR c AND d",
+		[]ast.Node{tagged("a"), and(), tagged("b"), or(), tagged("c"), and(), tagged("d")},
+		[]ast.Node{grouped(tagged("a"), and(), tagged("b")), or(), grouped(tagged("c"), and(), tagged("d"))}),
+	Entry("a OR NOT b",
+		[]ast.Node{tagged("a"), or(), not(), tagged("b")},
+		[]ast.Node{tagged("a"), or(), grouped(not(), tagged("b"))}),
+	Entry("NOT a OR b",
+		[]ast.Node{not(), tagged("a"), or(), tagged("b")},
+		[]ast.Node{grouped(not(), tagged("a")), or(), tagged("b")}),
+	Entry("a OR (b OR c) AND d",
+		[]ast.Node{tagged("a"), or(), grouped(tagged("b"), or(), tagged("c")), and(), tagged("d")},
+		[]ast.Node{tagged("a"), or(), grouped(grouped(tagged("b"), or(), tagged("c")), and(), tagged("d"))}),
+	Entry("a AND (b OR c AND d)",
+		[]ast.Node{tagged("a"), and(), grouped(tagged("b"), or(), tagged("c"), and(), tagged("d"))},
+		[]ast.Node{tagged("a"), and(), grouped(tagged("b"), or(), grouped(tagged("c"), and(), tagged("d")))}),
+	Entry("NOT NOT a",
+		[]ast.Node{not(), not(), tagged("a")},
+		[]ast.Node{tagged("a")}),
+	Entry("NOT NOT NOT a",
+		[]ast.Node{not(), not(), not(), tagged("a")},
+		[]ast.Node{not(), tagged("a")}),
+	Entry("a OR NOT NOT b",
+		[]ast.Node{tagged("a"), or(), not(), not(), tagged("b")},
+		[]ast.Node{tagged("a"), or(), tagged("b")}),
+	Entry("a AND b AND c",
+		[]ast.Node{tagged("a"), and(), tagged("b"), and(), tagged("c")},
+		[]ast.Node{tagged("a"), and(), tagged("b"), and(), tagged("c")}),
+	Entry("a OR b OR c",
+		[]ast.Node{tagged("a"), or(), tagged("b"), or(), tagged("c")},
+		[]ast.Node{tagged("a"), or(), tagged("b"), or(), tagged("c")}),
+	Entry("NOT a AND b",
+		[]ast.Node{not(), tagged("a"), and(), tagged("b")},
+		[]ast.Node{not(), tagged("a"), and(), tagged("b")}),
+	Entry("(a OR b) AND c",
+		[]ast.Node{grouped(tagged("a"), or(), tagged("b")), and(), tagged("c")},
+		[]ast.Node{grouped(tagged("a"), or(), tagged("b")), and(), tagged("c")}),
+)

@@ -38,6 +38,18 @@ func booleanGroup() queryGroup {
 			{id: 19, query: `name:"*a*" AND NOT (name:"*alpha*") AND tag:blue`, want: []string{"beta.txt"}},
 			{id: 20, query: `NOT (name:"*alpha*") AND tag:blue`, want: []string{"beta.txt"}},
 			{id: 21, query: `NOT tag:(red) AND name:"*beta*"`, want: []string{"beta.txt"}},
+			// AND binds tighter than OR
+			{id: 22, query: `tag:red AND name:"*alpha*" OR tag:blue`, want: []string{"alpha.txt", "beta.txt"}},
+			{id: 23, query: `tag:blue OR tag:red AND name:"*alpha*"`, want: []string{"alpha.txt", "beta.txt"}},
+			{id: 24, query: `name:"*alpha*" OR NOT tag:blue`, want: []string{"alpha.txt", "gamma.md"}},
+			{id: 25, query: `NOT tag:red OR name:"*alpha*"`, want: []string{"alpha.txt", "beta.txt", "gamma.md"}},
+			{id: 26, query: `name:"*a*" AND (tag:blue OR NOT name:"*txt*")`, want: []string{"beta.txt", "gamma.md"}},
+			// an AND binds to the whole group in front of it
+			{id: 27, query: `tag:red OR (tag:blue OR name:"*gamma*") AND name:"*md*"`, want: []string{"alpha.txt", "gamma.md"}},
+			// two NOTs cancel each other
+			{id: 28, query: `NOT NOT tag:red`, want: []string{"alpha.txt"}},
+			{id: 29, query: `name:"*a*" AND NOT NOT tag:blue`, want: []string{"beta.txt"}},
+			{id: 30, query: `tag:red OR NOT NOT tag:blue`, want: []string{"alpha.txt", "beta.txt"}},
 		},
 	}
 }
