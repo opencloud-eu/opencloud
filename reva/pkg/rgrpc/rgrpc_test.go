@@ -6,6 +6,7 @@ package rgrpc_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -81,8 +82,8 @@ func init() {
 	rgrpc.Register("rgrpc-test-failing", func(map[string]interface{}, *grpc.Server, *zerolog.Logger) (rgrpc.Service, error) {
 		return nil, errFailingTest
 	})
-	rgrpc.RegisterUnaryInterceptor("rgrpc-test-failing", func(map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) {
-		return nil, 0, errFailingTest
+	rgrpc.RegisterUnaryInterceptor("rgrpc-test-failing", func(map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
+		return nil, 0, nil, errFailingTest
 	})
 }
 

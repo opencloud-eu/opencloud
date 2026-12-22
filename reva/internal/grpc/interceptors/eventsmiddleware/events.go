@@ -21,6 +21,7 @@ package eventsmiddleware
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 
@@ -54,14 +55,14 @@ func init() {
 // no lint because of the switch statement that should be extendable
 //
 //nolint:gocritic
-func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) {
+func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
 	publisher, err := publisherFromConfig(m)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	emitter, err := emitterFromConfig(m)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	linkAccesses := newLinkAccesses()
 	_, auditOff := emitter.(audit.Discard)
@@ -263,7 +264,7 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 
 		return res, nil
 	}
-	return interceptor, defaultPriority, nil
+	return interceptor, defaultPriority, nil, nil
 }
 
 // common interface to all responses

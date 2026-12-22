@@ -52,7 +52,8 @@ import (
 var UnaryInterceptors = map[string]NewUnaryInterceptor{}
 
 // NewUnaryInterceptor is the type that unary interceptors need to register.
-type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error)
+// The returned io.Closer, which may be nil, is closed when the server is stopped, after the gRPC server stopped.
+type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error)
 
 // RegisterUnaryInterceptor registers a new unary interceptor.
 func RegisterUnaryInterceptor(name string, newFunc NewUnaryInterceptor) {
@@ -118,8 +119,10 @@ type Server struct {
 	log            zerolog.Logger
 	tracerProvider trace.TracerProvider
 	services       map[string]Service
-	// servicesMu guards the swap of services in cleanupServices: Stop and GracefulStop may run at the same time,
-	// e.g. when a graceful stop takes too long
+	// interceptorClosers holds what the interceptors need closed when the server is stopped, e.g. to flush a buffer
+	interceptorClosers map[string]io.Closer
+	// servicesMu guards the swap of services and interceptorClosers in cleanupServices: Stop and GracefulStop may
+	// run at the same time, e.g. when a graceful stop takes too long
 	servicesMu sync.Mutex
 }
 
@@ -163,7 +166,13 @@ func NewServer(m interface{}, log zerolog.Logger, tp trace.TracerProvider) (*Ser
 		conf.TLSSettings.tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
 	}
 
-	server := &Server{conf: conf, log: log, tracerProvider: tp, services: map[string]Service{}}
+	server := &Server{
+		conf:               conf,
+		log:                log,
+		tracerProvider:     tp,
+		services:           map[string]Service{},
+		interceptorClosers: map[string]io.Closer{},
+	}
 
 	return server, nil
 }
@@ -309,10 +318,16 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 	unaryTriples := []*unaryInterceptorTriple{}
 	for name, newFunc := range UnaryInterceptors {
 		if s.isInterceptorEnabled(name) {
-			inter, prio, err := newFunc(s.conf.Interceptors[name])
+			inter, prio, closer, err := newFunc(s.conf.Interceptors[name])
 			if err != nil {
 				err = errors.Wrapf(err, "rgrpc: error creating unary interceptor: %s,", name)
 				return nil, err
+			}
+			if closer != nil {
+				// keep it right away, so that a later failure doesn't leak it: Start closes it with the services
+				s.servicesMu.Lock()
+				s.interceptorClosers[name] = closer
+				s.servicesMu.Unlock()
 			}
 			triple := &unaryInterceptorTriple{
 				Name:        name,
