@@ -704,10 +704,23 @@ func (e *Engine) Recover(ctx context.Context) error {
 	}
 	if tmps, err := filepath.Glob(filepath.Join(e.dir, "*.json.tmp")); err == nil {
 		for _, tmp := range tmps {
-			_ = os.Remove(tmp)
+			e.removeStale(tmp)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// removeStale removes a file that a process left behind when it stopped while it wrote a
+// journal, but not the one of a move that is running
+func (e *Engine) removeStale(tmp string) {
+	id := strings.TrimSuffix(filepath.Base(tmp), ".json.tmp")
+	l, ok, err := e.tryLock(id)
+	if err != nil || !ok {
+		return
+	}
+	_ = os.Remove(tmp)
+	_, err = os.Lstat(e.path(id))
+	e.unlock(l, errors.Is(err, fs.ErrNotExist))
 }
 
 func (e *Engine) resume(ctx context.Context, j *Journal) error {

@@ -369,6 +369,28 @@ func TestHoldsSeesEveryChangeOfTheJournals(t *testing.T) {
 	require.False(t, e.Holds("n1"))
 }
 
+func TestRecoverKeepsTheFilesOfAJournalBeingWritten(t *testing.T) {
+	ex := &fakeExecutor{fail: map[string]error{}}
+	e, root := newEngine(t, ex)
+	dir := filepath.Join(root, "moves")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	l, err := e.lock("running")
+	require.NoError(t, err)
+	running, stale := filepath.Join(dir, "running.json.tmp"), filepath.Join(dir, "stale.json.tmp")
+	for _, f := range []string{running, stale} {
+		require.NoError(t, os.WriteFile(f, []byte("{"), 0600))
+	}
+
+	second := New(dir, filepath.Join(root, "locks"), ex, nil)
+	require.NoError(t, second.Recover(context.Background()))
+	require.FileExists(t, running)
+	require.NoFileExists(t, stale)
+
+	e.unlock(l, true)
+	require.NoError(t, second.Recover(context.Background()))
+	require.NoFileExists(t, running)
+}
+
 func TestAStageOfTheBlobsOfAnotherMoveIsRefused(t *testing.T) {
 	ex := &fakeExecutor{fail: map[string]error{}}
 	e, _ := newEngine(t, ex)
