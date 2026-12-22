@@ -14,10 +14,11 @@ type Config struct {
 
 	GRPC GRPCConfig `yaml:"grpc"`
 
-	TokenManager *TokenManager `yaml:"token_manager"`
-	Reva         *shared.Reva  `yaml:"reva"`
-	Events       Events        `yaml:"events"`
-	Audit        Audit         `yaml:"audit"`
+	TokenManager  *TokenManager         `yaml:"token_manager"`
+	Reva          *shared.Reva          `yaml:"reva"`
+	GRPCClientTLS *shared.GRPCClientTLS `yaml:"grpc_client_tls"`
+	Events        Events                `yaml:"events"`
+	Audit         Audit                 `yaml:"audit"`
 
 	ServiceAccount        ServiceAccount `yaml:"service_account"`
 	SkipUserGroupsInToken bool           `yaml:"skip_user_groups_in_token" env:"SHARING_SKIP_USER_GROUPS_IN_TOKEN" desc:"Disables the loading of user's group memberships from the reva access token." introductionVersion:"1.0.0"`
