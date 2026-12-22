@@ -568,6 +568,32 @@ Fixtures:
 | SCOPE-08 | `NOT driveid:"2$2"` | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | ✅ |
 | SCOPE-09 | `name:"*elsewhere*" AND driveid:"2$2"` | elsewhere.txt | elsewhere.txt | elsewhere.txt | ✅ |
 
+### subtree
+
+Fixtures:
+
+- `inside.mp3`, ID = 1$1!inside.mp3, Path = ./Music/Albums/Hellsongs/Lounge/inside.mp3
+- `spaced.mp3`, ID = 1$1!spaced.mp3, Path = ./Music/Albums/Hellsongs/Minor Misdemeanors/spaced.mp3
+- `longer-name.mp3`, ID = 1$1!longer-name.mp3, Path = ./Music/Albums/HellsongsX/longer-name.mp3
+- `longer-words.mp3`, ID = 1$1!longer-words.mp3, Path = ./Music/Albums/Hellsongs Unreleased/longer-words.mp3
+- `above.mp3`, ID = 1$1!above.mp3, Path = ./Music/Albums/above.mp3
+- `same-name-on-top.mp3`, ID = 1$1!same-name-on-top.mp3, Path = ./Hellsongs/Lounge/same-name-on-top.mp3
+- `same-path-elsewhere.mp3`, ID = 1$1!same-path-elsewhere.mp3, Path = ./Music/Albums/Hellsongs/same-path-elsewhere.mp3
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| SUBTREE-01 | `*` in 1$1!1 under ./Music/Albums/Hellsongs | inside.mp3, spaced.mp3 | inside.mp3, spaced.mp3 | inside.mp3, spaced.mp3 | ✅ |
+| SUBTREE-02 | `*` in 1$1!1 under ./Music/Albums/Hellsongs/Lounge | inside.mp3 | inside.mp3 | inside.mp3 | ✅ |
+| SUBTREE-03 | `*` in 1$1!1 under ./Music/Albums/Hellsongs/Minor Misdemeanors | spaced.mp3 | spaced.mp3 | spaced.mp3 | ✅ |
+| SUBTREE-04 | `*` in 1$1!1 under ./Music/Albums/Hellsongs/Minor | no match | no match | no match | ✅ |
+| SUBTREE-05 | `*` in 1$1!1 under ./Hellsongs | same-name-on-top.mp3 | same-name-on-top.mp3 | same-name-on-top.mp3 | ✅ |
+| SUBTREE-06 | `*` in 1$1!1 under ./Hellsongs/Lounge | same-name-on-top.mp3 | same-name-on-top.mp3 | same-name-on-top.mp3 | ✅ |
+| SUBTREE-07 | `*` in 1$1!1 under ./Lounge | no match | no match | no match | ✅ |
+| SUBTREE-08 | `*` in 1$1!1 under ./Music/Albums | above.mp3, inside.mp3, longer-name.mp3, longer-words.mp3, spaced.mp3 | above.mp3, inside.mp3, longer-name.mp3, longer-words.mp3, spaced.mp3 | above.mp3, inside.mp3, longer-name.mp3, longer-words.mp3, spaced.mp3 | ✅ |
+| SUBTREE-09 | `driveid:"1$1"` in 1$1!1 under ./Music/Albums/Hellsongs | inside.mp3, spaced.mp3 | inside.mp3, spaced.mp3 | inside.mp3, spaced.mp3 | ✅ |
+| SUBTREE-10 | `driveid:"2$2"` in 1$1!1 under ./Music/Albums/Hellsongs | no match | no match | no match | ✅ |
+| SUBTREE-11 | `driveid:"a0ca6a90-a365-4782-871e...-d44447bbc668!1:1:share"` | no match | no match | no match | ✅ |
+
 ### invalid
 
 Fixtures:
