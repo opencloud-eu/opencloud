@@ -22,6 +22,8 @@ func dateEqualityGroup() queryGroup {
 			{id: 6, query: `mtime:"2022-03-15T12:00:01Z"`},
 			{id: 7, query: `mtime:"2022-03-15T12:00:00.123Z"`, want: []string{"day.txt"}},
 			{id: 8, query: `mtime:"2022-03-15T12:00:00.124Z"`},
+			{id: 20, query: `mtime:"2022-03-15T12:00:00.1Z"`, want: []string{"day.txt"}},
+			{id: 21, query: `mtime:"2022-03-15T12:00:00.2Z"`},
 			// with the rest of the language
 			{id: 9, query: `name:other.txt AND mtime:2022-03-15`},
 			{id: 10, query: `name:day.txt AND mtime:2022-03-15`, want: []string{"day.txt"}},

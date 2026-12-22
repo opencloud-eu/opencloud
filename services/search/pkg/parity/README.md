@@ -493,6 +493,8 @@ Fixtures:
 | DATEEQUALITY-06 | `mtime:"2022-03-15T12:00:01Z"` | no match | no match | no match | ✅ |
 | DATEEQUALITY-07 | `mtime:"2022-03-15T12:00:00.123Z"` | day.txt | day.txt | day.txt | ✅ |
 | DATEEQUALITY-08 | `mtime:"2022-03-15T12:00:00.124Z"` | no match | no match | no match | ✅ |
+| DATEEQUALITY-20 | `mtime:"2022-03-15T12:00:00.1Z"` | day.txt | day.txt | day.txt | ✅ |
+| DATEEQUALITY-21 | `mtime:"2022-03-15T12:00:00.2Z"` | no match | no match | no match | ✅ |
 | DATEEQUALITY-09 | `name:other.txt AND mtime:2022-03-15` | no match | no match | no match | ✅ |
 | DATEEQUALITY-10 | `name:day.txt AND mtime:2022-03-15` | day.txt | day.txt | day.txt | ✅ |
 | DATEEQUALITY-11 | `NOT mtime:2022-03-15` | other.txt | other.txt | other.txt | ✅ |

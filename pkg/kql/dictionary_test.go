@@ -744,6 +744,20 @@ func TestParse_DateTimeRestrictionNode(t *testing.T) {
 			},
 		},
 		{
+			name:  "a fraction of any length keeps the minute and second as written",
+			query: `Mtime:2023-09-05T08:00:00.5+02:00`,
+			ast: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    time.Date(2023, 9, 5, 6, 0, 0, 500000000, time.UTC),
+						Until:    time.Date(2023, 9, 5, 6, 0, 0, 599999999, time.UTC),
+					},
+				},
+			},
+		},
+		{
 			name: "a comparison gets the span of its value too",
 			query: join([]string{
 				`Mtime<=2023-09-05`,
