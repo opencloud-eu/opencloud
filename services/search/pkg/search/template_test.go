@@ -69,6 +69,7 @@ var _ = Describe("QueryTemplate", func() {
 		Entry("unbalanced parentheses", `(({{.QUERY}})`, false),
 		Entry("dangling operators", `({{.QUERY}}) AND AND`, false),
 		Entry("trailing operator", `({{.QUERY}}) AND`, false),
+		Entry("a value that does not fit its field", `({{.QUERY}}) AND size:big`, false),
 	)
 
 	DescribeTable("Expand fills the space roots",

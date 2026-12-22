@@ -292,15 +292,15 @@ Fixtures:
 | FIELDS-13 | `audio.artist:"Some Artist"` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-14 | `audio.artist:"some artist"` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-15 | `audio.duration>100` | song.mp3 | song.mp3 | song.mp3 | ✅ |
-| FIELDS-16 | `type:banana` | no match | no match | no match | ✅ |
+| FIELDS-16 | `type:banana` | bad request | bad request | bad request | ✅ |
 | FIELDS-17 | `audio.duration:200` | song.mp3 | song.mp3 | song.mp3 | ✅ |
-| FIELDS-18 | `audio.duration:long` | no match | no match | no match | ✅ |
+| FIELDS-18 | `audio.duration:long` | bad request | bad request | bad request | ✅ |
 | FIELDS-19 | `audio.hasDrm:true` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-20 | `audio.hasDrm:TRUE` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-21 | `audio.hasDrm:"true"` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-22 | `audio.hasDrm:1` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-23 | `audio.hasDrm:F` | no match | no match | no match | ✅ |
-| FIELDS-24 | `audio.hasDrm:banana` | no match | no match | no match | ✅ |
+| FIELDS-24 | `audio.hasDrm:banana` | bad request | bad request | bad request | ✅ |
 | FIELDS-25 | `audio.hasDrm:yes` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-26 | `audio.hasDrm:tr` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-27 | `audio.hasDrm:no` | no match | no match | no match | ✅ |
@@ -343,7 +343,7 @@ Fixtures:
 | VISIBILITY-03 | `hidden:false` | visible.txt | visible.txt | visible.txt | ✅ |
 | VISIBILITY-04 | `name:"*secret*"` | secret.txt | secret.txt | secret.txt | ✅ |
 | VISIBILITY-05 | `path:"./.private"` | .private, secret.txt | .private, secret.txt | .private, secret.txt | ✅ |
-| VISIBILITY-06 | `hidden:banana` | no match | no match | no match | ✅ |
+| VISIBILITY-06 | `hidden:banana` | bad request | bad request | bad request | ✅ |
 | VISIBILITY-07 | `hidden:"true"` | .private, dotfile.txt, secret.txt | .private, dotfile.txt, secret.txt | .private, dotfile.txt, secret.txt | ✅ |
 
 ### filter
@@ -498,8 +498,8 @@ Fixtures:
 | RANGE-04 | `mtime<"2021-01-01T00:00:00Z"` | ancient.txt | ancient.txt | ancient.txt | ✅ |
 | RANGE-05 | `Mtime:"today"` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
 | RANGE-06 | `Mtime:"yesterday"` | no match | no match | no match | ✅ |
-| RANGE-07 | `mtime>2021` | no match | no match | no match | ✅ |
-| RANGE-08 | `name>100` | no match | no match | no match | ✅ |
+| RANGE-07 | `mtime>2021` | bad request | bad request | bad request | ✅ |
+| RANGE-08 | `name>100` | bad request | bad request | bad request | ✅ |
 | RANGE-09 | `size>=50` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
 | RANGE-10 | `size<=50` | ancient.txt, small.txt | ancient.txt, small.txt | ancient.txt, small.txt | ✅ |
 | RANGE-11 | `size>100 AND size<1000` | big.txt | big.txt | big.txt | ✅ |
@@ -507,14 +507,14 @@ Fixtures:
 | RANGE-13 | `size:50` | small.txt | small.txt | small.txt | ✅ |
 | RANGE-14 | `size=50` | small.txt | small.txt | small.txt | ✅ |
 | RANGE-15 | `size:1.5` | no match | no match | no match | ✅ |
-| RANGE-16 | `size:5*` | no match | no match | no match | ✅ |
-| RANGE-17 | `size:>100` | no match | no match | no match | ✅ |
-| RANGE-18 | `size:<100` | no match | no match | no match | ✅ |
-| RANGE-19 | `size:>=100` | no match | no match | no match | ✅ |
-| RANGE-20 | `mtime:>"2021-01-01T00:00:00Z"` | no match | no match | no match | ✅ |
-| RANGE-21 | `mtime:>2021-01-01` | no match | no match | no match | ✅ |
-| RANGE-22 | `size:50..500` | no match | no match | no match | ✅ |
-| RANGE-23 | `mtime:2019-01-01..2020-12-31` | no match | no match | no match | ✅ |
+| RANGE-16 | `size:5*` | bad request | bad request | bad request | ✅ |
+| RANGE-17 | `size:>100` | bad request | bad request | bad request | ✅ |
+| RANGE-18 | `size:<100` | bad request | bad request | bad request | ✅ |
+| RANGE-19 | `size:>=100` | bad request | bad request | bad request | ✅ |
+| RANGE-20 | `mtime:>"2021-01-01T00:00:00Z"` | bad request | bad request | bad request | ✅ |
+| RANGE-21 | `mtime:>2021-01-01` | bad request | bad request | bad request | ✅ |
+| RANGE-22 | `size:50..500` | bad request | bad request | bad request | ✅ |
+| RANGE-23 | `mtime:2019-01-01..2020-12-31` | bad request | bad request | bad request | ✅ |
 | RANGE-24 | `NOT Mtime:yesterday` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
 | RANGE-25 | `NOT Mtime:today` | ancient.txt | ancient.txt | ancient.txt | ✅ |
 | RANGE-26 | `Mtime:today Mtime:yesterday` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
@@ -559,12 +559,12 @@ Fixtures:
 | DATEEQUALITY-23 | `mtime:"2022-03-15T12:00:00"` | day.txt | day.txt | day.txt | ✅ |
 | DATEEQUALITY-24 | `mtime:"2022-03-15T13:00:00"` | no match | no match | no match | ✅ |
 | DATEEQUALITY-25 | `mtime>2022-03-15T12:00:00` | other.txt | other.txt | other.txt | ✅ |
-| DATEEQUALITY-26 | `size:2022-03-15` | no match | no match | no match | ✅ |
-| DATEEQUALITY-27 | `size>2022-03-15` | no match | no match | no match | ✅ |
-| DATEEQUALITY-28 | `size:today` | no match | no match | no match | ✅ |
+| DATEEQUALITY-26 | `size:2022-03-15` | bad request | bad request | bad request | ✅ |
+| DATEEQUALITY-27 | `size>2022-03-15` | bad request | bad request | bad request | ✅ |
+| DATEEQUALITY-28 | `size:today` | bad request | bad request | bad request | ✅ |
 | DATEEQUALITY-29 | `name:2022-03-15` | no match | no match | no match | ✅ |
-| DATEEQUALITY-30 | `name:other.txt OR size:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
-| DATEEQUALITY-31 | `NOT size:2022-03-15` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
+| DATEEQUALITY-30 | `name:other.txt OR size:2022-03-15` | bad request | bad request | bad request | ✅ |
+| DATEEQUALITY-31 | `NOT size:2022-03-15` | bad request | bad request | bad request | ✅ |
 
 ### valuetypes
 
@@ -587,6 +587,19 @@ Fixtures:
 | VALUETYPES-08 | `name:true` | true | true | true | ✅ |
 | VALUETYPES-09 | `name:today OR name:2022-03-15` | 2022-03-15, today | 2022-03-15, today | 2022-03-15, today | ✅ |
 | VALUETYPES-10 | `NOT name:today` | 2022-03-15, notes.txt, true | 2022-03-15, notes.txt, true | 2022-03-15, notes.txt, true | ✅ |
+| VALUETYPES-11 | `size:banana` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-12 | `mtime:banana` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-13 | `mtime:5` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-14 | `hidden>5` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-15 | `size=true` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-16 | `mtime:(2022-03-15 OR 2022-03-16)` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-17 | `name>2022-03-15` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-18 | `name:today OR size:banana` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-19 | `NOT size:banana` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-20 | `name:today AND (tag:today OR size:banana)` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-21 | `size:(0 OR banana)` | bad request | bad request | bad request | ✅ |
+| VALUETYPES-22 | `bogus:banana` | no match | no match | no match | ✅ |
+| VALUETYPES-23 | `bogus>5` | no match | no match | no match | ✅ |
 
 ### photo
 
@@ -603,7 +616,7 @@ Fixtures:
 | PHOTO-03 | `photo.focalLength>30 AND photo.iso<=3200` | dark.jpg | dark.jpg | dark.jpg | ✅ |
 | PHOTO-04 | `photo.orientation>1` | dark.jpg | dark.jpg | dark.jpg | ✅ |
 | PHOTO-05 | `photo.iso<=100` | bright.jpg | bright.jpg | bright.jpg | ✅ |
-| PHOTO-06 | `photo.cameraMake>1` | no match | no match | no match | ✅ |
+| PHOTO-06 | `photo.cameraMake>1` | bad request | bad request | bad request | ✅ |
 | PHOTO-07 | `location.altitude>1000` | bright.jpg | bright.jpg | bright.jpg | ✅ |
 | PHOTO-08 | `location.latitude<49` | no match | no match | no match | ✅ |
 

@@ -61,6 +61,79 @@ var _ = DescribeTable("ParseQuery reads a date and a yes or no on a text field a
 	Entry("a yes on a yes or no field stays one", `hidden:true`, &ast.BooleanNode{}),
 )
 
+var _ = DescribeTable("ParseQuery takes a value that fits the type of its field",
+	func(query string) {
+		_, err := search.ParseQuery(query)
+		Expect(err).ToNot(HaveOccurred())
+	},
+	Entry("a number", `size:50`),
+	Entry("a quoted number", `size="50"`),
+	Entry("a decimal", `size:1.5`),
+	Entry("a compared number", `size>=50`),
+	Entry("numbers in a group", `size:(50 OR 100)`),
+	Entry("the word for a resource type", `type:folder`),
+	Entry("the number of a resource type", `type:2`),
+	Entry("a date", `mtime:2022-03-15`),
+	Entry("a compared date and time", `mtime>=2022-03-15T12:00:00Z`),
+	Entry("a date keyword", `mtime:"last 7 days"`),
+	Entry("a date on a nested field", `photo.takenDateTime>2022-03-15`),
+	Entry("a yes", `hidden:true`),
+	Entry("a word for yes", `hidden:T`),
+	Entry("a word for no in capitals", `hidden:FALSE`),
+	Entry("a quoted yes on a nested field", `audio.hasDrm:"true"`),
+	Entry("the word yes", `hidden:yes`),
+	Entry("the word no in capitals", `audio.hasDrm:NO`),
+	Entry("the beginning of a word for yes", `hidden:tr`),
+	Entry("a date on a text field", `name:2022-03-15`),
+	Entry("a date keyword on a text field", `content:"today"`),
+	Entry("a date with = on a text field", `name=2022-03-15`),
+	Entry("a yes on a text field", `name=true`),
+	Entry("a number on a text field", `name:5`),
+	Entry("a comparison behind the colon on a text field", `name:>5`),
+	Entry("free text", `banana 2022-03-15 today`),
+	Entry("any value on a field the index does not know", `bogus:banana`),
+	Entry("a comparison on a field the index does not know", `bogus>5`),
+)
+
+var _ = DescribeTable("ParseQuery rejects a value that does not fit the type of its field",
+	func(query, want string) {
+		_, err := search.ParseQuery(query)
+		Expect(err).To(BeAssignableToTypeOf(errtypes.BadRequest("")))
+		Expect(err).To(MatchError(ContainSubstring(want)))
+	},
+	Entry("text on a number field", `size:banana`, "size takes a number: size:banana"),
+	Entry("a comparison behind the colon", `size:>100`, "size takes a number: size:>100"),
+	Entry("a range", `size:50..500`, "size takes a number"),
+	Entry("a wildcard on a number field", `size:5*`, "size takes a number"),
+	Entry("no finite number", `size:NaN`, "size takes a number"),
+	Entry("a date on a number field", `size:2022-03-15`, "size takes a number"),
+	Entry("a compared date on a number field", `size>2022-03-15`, "size takes a number"),
+	Entry("a date keyword on a number field", `size:today`, "size takes a number"),
+	Entry("a yes on a number field", `size=true`, "size takes a number"),
+	Entry("text on a nested number field", `audio.duration:long`, "audio.duration takes a number"),
+	Entry("a word that is no resource type", `type:banana`, "type takes file, folder or a number"),
+	Entry("text on a date field", `mtime:banana`, "mtime takes a date: mtime:banana"),
+	Entry("a number on a date field", `mtime:5`, "mtime takes a date"),
+	Entry("a compared number on a date field", `mtime>2021`, "mtime takes a date"),
+	Entry("a comparison behind the colon on a date field", `mtime:>2021-01-01`, "mtime takes a date"),
+	Entry("a range of dates", `mtime:2019-01-01..2020-12-31`, "mtime takes a date"),
+	Entry("a yes on a date field", `Mtime=true`, "Mtime takes a date"),
+	Entry("dates in a group", `mtime:(2022-03-15 OR 2022-03-16)`, "mtime takes one date and no group of values"),
+	Entry("text on a yes or no field", `hidden:banana`, "hidden takes true or false: hidden:banana"),
+	Entry("more than a word for yes", `hidden:truex`, "hidden takes true or false"),
+	Entry("another number on a yes or no field", `hidden:2`, "hidden takes true or false"),
+	Entry("a compared number on a yes or no field", `hidden>5`, "hidden takes true or false"),
+	Entry("a date on a yes or no field", `audio.hasDrm:today`, "audio.hasDrm takes true or false"),
+	Entry("a compared number on a text field", `name>100`, "name takes text and no comparison: name>100"),
+	Entry("a compared date on a text field", `name>=2022-03-15`, "name takes text and no comparison"),
+	Entry("a compared number on full text", `content<5`, "content takes text and no comparison"),
+	Entry("next to another restriction", `name:alpha OR size:banana`, "size takes a number: size:banana"),
+	Entry("negated", `NOT size:banana`, "size takes a number"),
+	Entry("in a group", `name:alpha AND (tag:red OR size:banana)`, "size takes a number"),
+	Entry("the field taken from the group", `size:(50 OR banana)`, "size takes a number: banana"),
+	Entry("the field taken from an outer group", `size:(50 OR (banana))`, "size takes a number: banana"),
+)
+
 var _ = DescribeTable("ParseQuery hands a yes or no on a bool field on as a bool node",
 	func(query string, want bool) {
 		a, err := search.ParseQuery(query)

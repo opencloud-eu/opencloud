@@ -345,7 +345,9 @@ func ParseQuery(query string) (*ast.Ast, error) {
 		return nil, errtypes.BadRequest(err.Error())
 	}
 
-	typeValues(a.Nodes, "")
+	if err := typeValues(a.Nodes, ""); err != nil {
+		return nil, errtypes.BadRequest(err.Error())
+	}
 
 	return a, nil
 }
@@ -353,9 +355,10 @@ func ParseQuery(query string) (*ast.Ast, error) {
 // typeValues reads a value by the type of its field, which the parser does not
 // know. On a text field a date or a yes or no becomes the text it is written
 // as, on a bool field a word for yes or no a bool node and on a numeric field
-// a number a number node. A value without a field inherits the key of its
-// group.
-func typeValues(nodes []ast.Node, groupKey string) {
+// a number a number node. A value that fits none of them is an error. A field
+// the index does not know takes any value. A value without a field inherits
+// the key of its group.
+func typeValues(nodes []ast.Node, groupKey string) error {
 	for i, n := range nodes {
 		key := ast.NodeKey(n)
 		if key == "" {
@@ -363,7 +366,17 @@ func typeValues(nodes []ast.Node, groupKey string) {
 		}
 
 		if group, ok := n.(*ast.GroupNode); ok {
-			typeValues(group.Nodes, key)
+			// the parser reads every value in a group as text
+			if group.Key != "" && FieldType(ResolveField(key)) == mapping.TypeDatetime {
+				return fmt.Errorf("%s takes one date and no group of values", key)
+			}
+			if err := typeValues(group.Nodes, key); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if key == "" {
 			continue
 		}
 
@@ -378,8 +391,14 @@ func typeValues(nodes []ast.Node, groupKey string) {
 		}
 		if number := asNumber(field, n); number != nil {
 			nodes[i] = number
+			continue
+		}
+
+		if takes := expects(field, n); takes != "" {
+			return fmt.Errorf("%s takes %s: %s", key, takes, written(n))
 		}
 	}
+	return nil
 }
 
 // asText returns a date or a yes or no with : or = on a text field as the text
@@ -471,6 +490,48 @@ func resourceType(value string) string {
 	default:
 		return value
 	}
+}
+
+// expects tells what a field takes when the value of n is something else, ""
+// when it fits.
+func expects(field string, n ast.Node) string {
+	_, isText := n.(*ast.StringNode)
+	_, isDate := n.(*ast.DateTimeNode)
+	_, isNumber := n.(*ast.NumberNode)
+	_, isBool := n.(*ast.BooleanNode)
+	if !isText && !isDate && !isNumber && !isBool {
+		return ""
+	}
+
+	takes, fits := "", true
+	switch FieldType(field) {
+	case mapping.TypeNumeric:
+		takes, fits = "a number", isNumber
+		if field == "Type" {
+			takes = "file, folder or a number"
+		}
+	case mapping.TypeDatetime:
+		takes, fits = "a date", isDate
+	case mapping.TypeBool:
+		takes, fits = "true or false", isBool
+	default:
+		if FieldIsText(field) {
+			takes, fits = "text and no comparison", isText
+		}
+	}
+
+	if fits {
+		return ""
+	}
+	return takes
+}
+
+// written returns a restriction as the query spells it.
+func written(n ast.Node) string {
+	if loc := n.Location(); loc != nil && loc.Source != nil {
+		return strings.TrimSpace(*loc.Source)
+	}
+	return ""
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.
