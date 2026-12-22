@@ -133,6 +133,14 @@ func fixtureSamePath() (trashed, live search.Resource, all []search.Resource) {
 	}
 }
 
+// fixturePathless is a file that was indexed without a path, next to one with.
+func fixturePathless() (pathless, kept search.Resource, all []search.Resource) {
+	pathless = fixtureDoc("pathless.txt", withID("1$1!pathless"), withPath(""))
+	kept = fixtureDoc("kept.txt", withID("1$1!kept"))
+
+	return pathless, kept, []search.Resource{pathless, kept}
+}
+
 func treeIsLeft(names ...string) []expectation {
 	left := func(name string) []string {
 		if slices.Contains(names, name) {

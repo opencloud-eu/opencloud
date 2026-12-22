@@ -91,11 +91,15 @@ func FieldIsDatetime(field string) bool {
 }
 
 // ParseNumber reads the value of a restriction on a numeric field. ok is false
-// for anything but a finite number, ">100" and "50..500" included.
+// for anything but a finite number, ">100" and "50..500" included. Zero comes
+// without a sign, because bleve tells -0 from 0.
 func ParseNumber(value string) (float64, bool) {
 	v, err := strconv.ParseFloat(value, 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
+	}
+	if v == 0 {
+		return 0, true
 	}
 	return v, true
 }

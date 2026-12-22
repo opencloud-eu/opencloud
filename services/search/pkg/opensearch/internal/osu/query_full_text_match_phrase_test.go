@@ -45,6 +45,17 @@ func TestNewMatchPhraseQuery(t *testing.T) {
 			},
 		},
 		{
+			Name: "empty query",
+			Got:  osu.NewMatchPhraseQuery("name").Query(""),
+			Want: map[string]any{
+				"match_phrase": map[string]any{
+					"name": map[string]any{
+						"query": "",
+					},
+				},
+			},
+		},
+		{
 			Name: "full",
 			Got: osu.NewMatchPhraseQuery("name").Params(&osu.MatchPhraseQueryParams{
 				Analyzer:       "analyzer",

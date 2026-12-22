@@ -114,6 +114,7 @@ func queryGroups() []queryGroup {
 		scopeGroup(),
 		invalidGroup(),
 		quotingGroup(),
+		zeroGroup(),
 	}
 }
 

@@ -39,6 +39,17 @@ func searchResourceByID(ctx context.Context, client *opensearchgoAPI.Client, ind
 	return resource, nil
 }
 
+// descendantsQuery matches what lies at the path of the resource and below it,
+// in its space and in the given trash state: a trashed folder keeps its path,
+// so a live folder can take the same one.
+func descendantsQuery(resource search.Resource, deleted bool) *osu.BoolQuery {
+	return osu.NewBoolQuery().Must(
+		osu.NewTermQuery[string]("RootID").Value(resource.RootID),
+		osu.NewTermQuery[string]("Path").Value(resource.Path),
+		osu.NewTermQuery[bool]("Deleted").Value(deleted),
+	)
+}
+
 func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Client, index string, id string, scriptProvider func(search.Resource) *osu.BodyParamScript) error {
 	if scriptProvider == nil {
 		return fmt.Errorf("script cannot be nil")
@@ -57,12 +68,7 @@ func updateSelfAndDescendants(ctx context.Context, client *opensearchgoAPI.Clien
 				Refresh:           conversions.ToPointer(true),
 			},
 		},
-		// a trashed folder keeps its path, so a live folder can take the same one:
-		// the descendants are the ones in the resource's trash state
-		osu.NewBoolQuery().
-			Must(osu.NewTermQuery[string]("RootID").Value(resource.RootID)).
-			Must(osu.NewTermQuery[string]("Path").Value(resource.Path)).
-			Must(osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted)),
+		osu.NewBoolQuery().Should(osu.NewIDsQuery(id), descendantsQuery(resource, resource.Deleted)),
 		osu.UpdateByQueryBodyParams{
 			Script: scriptProvider(resource),
 		},

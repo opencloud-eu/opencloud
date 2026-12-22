@@ -1,6 +1,8 @@
 package query_test
 
 import (
+	"math"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -62,9 +64,13 @@ var _ = DescribeTable("ParseNumber",
 		got, ok := query.ParseNumber(value)
 		Expect(ok).To(Equal(wantOK))
 		Expect(got).To(Equal(want))
+		Expect(math.Signbit(got)).To(Equal(math.Signbit(want)))
 	},
 	Entry("an integer", "50", 50.0, true),
 	Entry("a decimal", "1.5", 1.5, true),
+	Entry("a negative number", "-5", -5.0, true),
+	Entry("zero", "0", 0.0, true),
+	Entry("a negative zero", "-0", 0.0, true),
 	Entry("a comparison", ">100", 0.0, false),
 	Entry("a range", "50..500", 0.0, false),
 	Entry("a wildcard", "5*", 0.0, false),

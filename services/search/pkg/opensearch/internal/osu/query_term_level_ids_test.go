@@ -14,7 +14,11 @@ func TestIDsQuery(t *testing.T) {
 		{
 			Name: "empty",
 			Got:  osu.NewIDsQuery(),
-			Want: nil,
+			Want: map[string]any{
+				"ids": map[string]any{
+					"values": []string{},
+				},
+			},
 		},
 		{
 			Name: "no params",

@@ -31,6 +31,15 @@ func purgeSpaceLifecycle() lifecycleGroup {
 				},
 				wantDocCount: conversions.ToPointer(uint64(1)),
 			},
+			{
+				id: 3, title: "takes no space out without an ID",
+				do: func(e search.Engine) error { return e.PurgeSpace("") },
+				expect: []expectation{
+					{`name:"*inSpace*"`, []string{"inSpace.txt"}},
+					{`name:"*elsewhere*"`, []string{"elsewhere.txt"}},
+				},
+				wantDocCount: conversions.ToPointer(uint64(2)),
+			},
 		},
 	}
 }
