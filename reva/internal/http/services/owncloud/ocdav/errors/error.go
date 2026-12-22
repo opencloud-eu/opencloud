@@ -167,21 +167,56 @@ var (
 	ErrTokenStatInfoMissing = errors.New("webdav: token stat info missing")
 )
 
-// HandleErrorStatus checks the status code, logs a Debug or Error level message
-// and writes an appropriate http status
-func HandleErrorStatus(log *zerolog.Logger, w http.ResponseWriter, s *rpc.Status) {
-	hsc := status.HTTPStatusFromCode(s.Code)
-	if s.Code == rpc.Code_CODE_ABORTED {
+// httpStatusFromStatus maps a CS3 status to the http status code webdav uses for it.
+func httpStatusFromStatus(s *rpc.Status) int {
+	hsc := status.HTTPStatusFromCode(s.GetCode())
+	if s.GetCode() == rpc.Code_CODE_ABORTED {
 		// aborted is used for etag an lock mismatches, which translates to 412
 		// in case a real Conflict response is needed, the calling code needs to send the header
 		hsc = http.StatusPreconditionFailed
 	}
+	return hsc
+}
+
+// logStatus logs a status at Error level when it turns into a server error and at
+// Debug level otherwise, so that a 500 is always visible in the logs of an operator
+// who is not running the service at debug level.
+func logStatus(log *zerolog.Logger, s *rpc.Status, hsc int) {
 	if hsc == http.StatusInternalServerError {
 		log.Error().Interface("status", s).Int("code", hsc).Msg(http.StatusText(hsc))
 	} else {
 		log.Debug().Interface("status", s).Int("code", hsc).Msg(http.StatusText(hsc))
 	}
+}
+
+// HandleErrorStatus checks the status code, logs a Debug or Error level message
+// and writes an appropriate http status
+func HandleErrorStatus(log *zerolog.Logger, w http.ResponseWriter, s *rpc.Status) {
+	hsc := httpStatusFromStatus(s)
+	logStatus(log, s, hsc)
 	w.WriteHeader(hsc)
+}
+
+// HandleWebdavErrorStatus does what HandleErrorStatus does and additionally writes a
+// webdav error body with the status message, so that clients can show it to the user.
+// Prefer it over HandleErrorStatus wherever a webdav client is waiting for the response.
+// A 404 gets a fixed message, and a 5xx only its status text, because the status
+// message can carry storage paths and user ids that belong in the log.
+func HandleWebdavErrorStatus(log *zerolog.Logger, w http.ResponseWriter, s *rpc.Status) {
+	hsc := httpStatusFromStatus(s)
+	logStatus(log, s, hsc)
+
+	m := s.GetMessage()
+	switch {
+	case hsc == http.StatusNotFound:
+		m = "Resource not found" // mimic the oc10 error message
+	case hsc >= http.StatusInternalServerError:
+		m = http.StatusText(hsc)
+	}
+
+	w.WriteHeader(hsc)
+	b, err := Marshal(hsc, m, "", "")
+	HandleWebdavError(log, w, b, err)
 }
 
 // HandleWebdavError checks the status code, logs an error and creates a webdav response body
