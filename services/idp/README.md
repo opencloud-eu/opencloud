@@ -114,6 +114,8 @@ The provider decides who signs in as which user. If people can choose or change 
     identity_alias_required: true
 ```
 
+The IDP doesn't ask for a second factor after a sign-in with a provider. If you want one, set it up at the provider.
+
 Signing out of OpenCloud doesn't end the session at the provider.
 
 The answer that signs the user in has larger headers than the one after a password login. Behind nginx it can exceed the default buffer and end in a `502 Bad Gateway`. Setting `proxy_buffer_size 16k;` and `proxy_buffers 8 16k;` prevents that.
