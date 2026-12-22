@@ -14,21 +14,9 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
-### 📈 Enhancement
-
-- chore(metrics): deprecate the latency Summaries of invitations and webfinger [[#3827](https://github.com/opencloud-eu/opencloud/pull/3827)]
-- fix(collaboration): reuse one HTTP client for the WOPI discovery fetch [[#3933](https://github.com/opencloud-eu/opencloud/pull/3933)]
-- feat(antivirus): prioritize scans from light uploaders [[#3659](https://github.com/opencloud-eu/opencloud/pull/3659)]
-- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
-- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
-- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
-- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
-- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
-- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
-- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
-
 ### 🐛 Bug Fixes
 
+- fix(sharing,notifications): apply the common grpc_client_tls settings [[#4424](https://github.com/opencloud-eu/opencloud/pull/4424)]
 - fix(collaboration): don't replace a newer version on PutFile [[#4425](https://github.com/opencloud-eu/opencloud/pull/4425)]
 - fix(search): read a date as its whole span [[#4313](https://github.com/opencloud-eu/opencloud/pull/4313)]
 - fix(search): resolve scope and driveId in received shares [[#4411](https://github.com/opencloud-eu/opencloud/pull/4411)]
@@ -61,6 +49,19 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### 📈 Enhancement
+
+- chore(metrics): deprecate the latency Summaries of invitations and webfinger [[#3827](https://github.com/opencloud-eu/opencloud/pull/3827)]
+- fix(collaboration): reuse one HTTP client for the WOPI discovery fetch [[#3933](https://github.com/opencloud-eu/opencloud/pull/3933)]
+- feat(antivirus): prioritize scans from light uploaders [[#3659](https://github.com/opencloud-eu/opencloud/pull/3659)]
+- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
+- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
 
 ### 📚 Documentation
 
