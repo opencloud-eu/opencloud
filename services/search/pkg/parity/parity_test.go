@@ -112,6 +112,7 @@ func queryGroups() []queryGroup {
 		extractionGroup(),
 		geoGroup(),
 		scopeGroup(),
+		subtreeGroup(),
 		invalidGroup(),
 		quotingGroup(),
 	}
