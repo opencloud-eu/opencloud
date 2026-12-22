@@ -1,7 +1,9 @@
 package kql
 
 import (
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 )
@@ -90,17 +92,43 @@ func buildDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNod
 		return nil, err
 	}
 
-	value, err := toTime(v)
+	raw, err := toString(v)
 	if err != nil {
 		return nil, err
 	}
 
-	return &ast.DateTimeNode{
+	value, err := toTime(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	node := &ast.DateTimeNode{
 		Base:     b,
 		Key:      key,
 		Operator: operator,
 		Value:    value,
-	}, nil
+		Until:    endOfSpan(raw, value),
+	}
+
+	return node, nil
+}
+
+var (
+	fullDate       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	secondFraction = regexp.MustCompile(`\.[0-9]+`)
+)
+
+func endOfSpan(raw string, value time.Time) time.Time {
+	if fullDate.MatchString(raw) {
+		return value.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	}
+
+	span := time.Second
+	for range strings.TrimPrefix(secondFraction.FindString(raw), ".") {
+		span = max(span/10, time.Nanosecond)
+	}
+
+	return value.Add(span - time.Nanosecond)
 }
 
 func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, error) {
@@ -132,8 +160,13 @@ func buildNumberNode(k, o, v any, text []byte, pos position) (*ast.NumberNode, e
 	}, nil
 }
 
-func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]ast.Node, error) {
+func buildNaturalLanguageDateTimeNode(k, o, v any, text []byte, pos position) (*ast.DateTimeNode, error) {
 	b, err := base(text, pos)
+	if err != nil {
+		return nil, err
+	}
+
+	operator, err := toNode[*ast.OperatorNode](o)
 	if err != nil {
 		return nil, err
 	}
@@ -148,22 +181,13 @@ func buildNaturalLanguageDateTimeNodes(k, v any, text []byte, pos position) ([]a
 		return nil, err
 	}
 
-	return []ast.Node{
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *from,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: ">="},
-		},
-		&ast.OperatorNode{Value: BoolAND},
-		&ast.DateTimeNode{
-			Base:     b,
-			Value:    *to,
-			Key:      key,
-			Operator: &ast.OperatorNode{Value: "<="},
-		},
+	return &ast.DateTimeNode{
+		Base:     b,
+		Key:      key,
+		Operator: operator,
+		Value:    *from,
+		Until:    *to,
 	}, nil
-
 }
 
 func buildBooleanNode(k, v any, text []byte, pos position) (*ast.BooleanNode, error) {
