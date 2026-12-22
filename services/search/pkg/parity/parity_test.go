@@ -117,6 +117,7 @@ func queryGroups() []queryGroup {
 		subtreeGroup(),
 		invalidGroup(),
 		quotingGroup(),
+		zeroGroup(),
 	}
 }
 

@@ -634,6 +634,7 @@ Fixtures:
 | SCOPE-07 | `driveid:"1$1"` | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | ✅ |
 | SCOPE-08 | `NOT driveid:"2$2"` | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | child.pdf, outside.txt, parent | ✅ |
 | SCOPE-09 | `name:"*elsewhere*" AND driveid:"2$2"` | elsewhere.txt | elsewhere.txt | elsewhere.txt | ✅ |
+| SCOPE-10 | `*` in a space without an ID | no match | no match | no match | ✅ |
 
 ### subtree
 
@@ -711,6 +712,31 @@ Fixtures:
 | QUOTING-19 | `content:"foo\""` | bad request | bad request | bad request | ✅ |
 | QUOTING-20 | `name:"""` | bad request | bad request | bad request | ✅ |
 
+### zero
+
+Fixtures:
+
+- `empty.txt`, Size = 0
+- `full.txt`, Size = 10
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| ZERO-01 | `size>0` | full.txt | full.txt | full.txt | ✅ |
+| ZERO-02 | `size>=0` | empty.txt, full.txt | empty.txt, full.txt | empty.txt, full.txt | ✅ |
+| ZERO-03 | `size<=0` | empty.txt | empty.txt | empty.txt | ✅ |
+| ZERO-04 | `size<0` | no match | no match | no match | ✅ |
+| ZERO-05 | `size:0` | empty.txt | empty.txt | empty.txt | ✅ |
+| ZERO-06 | `size=0` | empty.txt | empty.txt | empty.txt | ✅ |
+| ZERO-07 | `name:""` | no match | no match | no match | ✅ |
+| ZERO-08 | `name=""` | no match | no match | no match | ✅ |
+| ZERO-09 | `tag:""` | no match | no match | no match | ✅ |
+| ZERO-10 | `content:""` | no match | no match | no match | ✅ |
+| ZERO-11 | `name:"" OR size>0` | full.txt | full.txt | full.txt | ✅ |
+| ZERO-12 | `name:"" AND size>0` | no match | no match | no match | ✅ |
+| ZERO-13 | `NOT name:""` | empty.txt, full.txt | empty.txt, full.txt | empty.txt, full.txt | ✅ |
+| ZERO-14 | `size:-0` | empty.txt | empty.txt | empty.txt | ✅ |
+| ZERO-15 | `size=-0` | empty.txt | empty.txt | empty.txt | ✅ |
+
 ## Operations
 
 ### delete
@@ -719,6 +745,8 @@ Fixtures:
 
 - `parent`, ID = 1$1!2, folder
 - `child.pdf`, ID = 1$1!3, Path = ./parent/child.pdf
+- `pathless.txt`, ID = 1$1!pathless, no Path
+- `kept.txt`, ID = 1$1!kept
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -728,6 +756,9 @@ Fixtures:
 | DELETE-02 | takes the descendants along, then `name:"*child*"` | no match | no match | no match | ✅ |
 | DELETE-03 | leaves the resource in the index, then `DocCount()` | 2 | 2 | 2 | ✅ |
 | DELETE-04 | takes a resource out that was just written, then `name:"*fresh*"` | no match | no match | no match | ✅ |
+| DELETE-05 | takes a resource without a path out and nothing else, then `name:"*pathless*"` | no match | no match | no match | ✅ |
+| DELETE-05 | takes a resource without a path out and nothing else, then `name:"*kept*"` | kept.txt | kept.txt | kept.txt | ✅ |
+| DELETE-05 | takes a resource without a path out and nothing else, then `DocCount()` | 2 | 2 | 2 | ✅ |
 
 ### restore
 
@@ -736,12 +767,20 @@ Fixtures:
 - `parent`, ID = 1$1!2, folder
 - `child.pdf`, ID = 1$1!3, Path = ./parent/child.pdf
 - `file.txt`, ID = 1$1!5, Path = ./.secret/file.txt, hidden
+- `pathless.txt`, ID = 1$1!pathless, no Path
+- `kept.txt`, ID = 1$1!kept
+- `report.docx`, ID = 1$1!first, Content = "first", deleted
+- `report.docx`, ID = 1$1!second, Content = "second", deleted
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
 | RESTORE-01 | brings the descendants back, then `name:"*parent*"` | parent | parent | parent | ✅ |
 | RESTORE-01 | brings the descendants back, then `name:"*child*"` | child.pdf | child.pdf | child.pdf | ✅ |
 | RESTORE-02 | leaves the hidden flag alone, then `hidden:true` | file.txt | file.txt | file.txt | ✅ |
+| RESTORE-03 | brings a resource without a path back and nothing else, then `name:"*pathless*"` | pathless.txt | pathless.txt | pathless.txt | ✅ |
+| RESTORE-03 | brings a resource without a path back and nothing else, then `name:"*kept*"` | no match | no match | no match | ✅ |
+| RESTORE-04 | brings one of two trashed files on the same path back, then `content:first` | report.docx | report.docx | report.docx | ✅ |
+| RESTORE-04 | brings one of two trashed files on the same path back, then `content:second` | no match | no match | no match | ✅ |
 
 ### purge
 
@@ -753,6 +792,10 @@ Fixtures:
 - `x.txt`, ID = 1$1!trashed-x, Path = ./a/x.txt, deleted
 - `a`, ID = 1$1!live, folder
 - `y.txt`, ID = 1$1!live-y, Path = ./a/y.txt
+- `pathless.txt`, ID = 1$1!pathless, no Path
+- `kept.txt`, ID = 1$1!kept
+- `report.docx`, ID = 1$1!first, Content = "first", deleted
+- `report.docx`, ID = 1$1!second, Content = "second", deleted
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -766,6 +809,12 @@ Fixtures:
 | PURGE-03 | takes only the deleted ones when it is told to, then `name:"*child*"` | no match | no match | no match | ✅ |
 | PURGE-04 | leaves the live folder that took the trashed one's path alone, then `path:"./a"` | a, y.txt | a, y.txt | a, y.txt | ✅ |
 | PURGE-04 | leaves the live folder that took the trashed one's path alone, then `DocCount()` | 2 | 2 | 2 | ✅ |
+| PURGE-05 | removes a resource without a path and nothing else, then `name:"*pathless*"` | no match | no match | no match | ✅ |
+| PURGE-05 | removes a resource without a path and nothing else, then `name:"*kept*"` | kept.txt | kept.txt | kept.txt | ✅ |
+| PURGE-05 | removes a resource without a path and nothing else, then `DocCount()` | 1 | 1 | 1 | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `content:first` | no match | no match | no match | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `content:second` | report.docx | report.docx | report.docx | ✅ |
+| PURGE-06 | removes one of two trashed files on the same path, then `DocCount()` | 1 | 1 | 1 | ✅ |
 
 ### purgespace
 
@@ -790,6 +839,9 @@ Fixtures:
 | PURGESPACE-02 | takes a space out that holds more than one round, then `name:"*bulk*"` | no match | no match | no match | ✅ |
 | PURGESPACE-02 | takes a space out that holds more than one round, then `name:"*elsewhere*"` | elsewhere.txt | elsewhere.txt | elsewhere.txt | ✅ |
 | PURGESPACE-02 | takes a space out that holds more than one round, then `DocCount()` | 1 | 1 | 1 | ✅ |
+| PURGESPACE-03 | takes no space out without an ID, then `name:"*inSpace*"` | inSpace.txt | inSpace.txt | inSpace.txt | ✅ |
+| PURGESPACE-03 | takes no space out without an ID, then `name:"*elsewhere*"` | elsewhere.txt | elsewhere.txt | elsewhere.txt | ✅ |
+| PURGESPACE-03 | takes no space out without an ID, then `DocCount()` | 2 | 2 | 2 | ✅ |
 
 ### move
 
@@ -806,6 +858,8 @@ Fixtures:
 - `x.txt`, ID = 1$1!trashed-x, Path = ./a/x.txt, deleted
 - `a`, ID = 1$1!live, folder
 - `y.txt`, ID = 1$1!live-y, Path = ./a/y.txt
+- `pathless.txt`, ID = 1$1!pathless, no Path
+- `kept.txt`, ID = 1$1!kept
 
 | Case | Query | expected | bleve | OpenSearch | same? |
 |---|---|---|---|---|---|
@@ -819,6 +873,8 @@ Fixtures:
 | MOVE-04 | carries the descendants of a path with special characters, then `path:"./odd name (1)"` | no match | no match | no match | ✅ |
 | MOVE-05 | leaves a trashed folder that shares the path where it is, then `path:"./a"` | a, x.txt | a, x.txt | a, x.txt | ✅ |
 | MOVE-05 | leaves a trashed folder that shares the path where it is, then `path:"./b"` | b, y.txt | b, y.txt | b, y.txt | ✅ |
+| MOVE-06 | moves a resource without a path and nothing else, then `path:"./moved.txt"` | moved.txt | moved.txt | moved.txt | ✅ |
+| MOVE-06 | moves a resource without a path and nothing else, then `path:"./kept.txt"` | kept.txt | kept.txt | kept.txt | ✅ |
 
 ### rootscope
 
@@ -1026,6 +1082,7 @@ Fixtures:
 | AGG-49 | `name:live.txt` reads `tags keep their case, Apple and apple are two buckets` | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | Tags Apple=1, Tags Banana=1, Tags apple=1 | ✅ |
 | AGG-23 | `mediatype:audio` reads `filtered to saxon, a bucket key matches case-sensitively` | no match | no match | no match | ✅ |
 | AGG-46 | `mediatype:audio` reads `filtered to a fractional key on a whole-number field, no match and no error` | no match | no match | no match | ✅ |
+| AGG-59 | `mediatype:audio` reads `filtered to an empty key, no match` | no match | no match | no match | ✅ |
 | AGG-24 | `mediatype:audio` reads `filtered to the Saxon or the Motörhead bucket` | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | a.mp3, b.mp3, c.mp3, d.mp3, e.mp3 | ✅ |
 | AGG-25 | `mediatype:audio` reads `filtered to audio.year 1980-1990` | c.mp3 | c.mp3 | c.mp3 | ✅ |
 | AGG-26 | `mediatype:audio` reads `filtered to audio.year 1982-1999, from-inclusive and to-exclusive` | c.mp3 | c.mp3 | c.mp3 | ✅ |

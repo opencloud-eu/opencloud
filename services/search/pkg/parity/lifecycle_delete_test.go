@@ -7,6 +7,7 @@ import (
 
 func deleteLifecycle() lifecycleGroup {
 	parent, child := fixtureTree()
+	pathless, _, withPathless := fixturePathless()
 
 	return lifecycleGroup{
 		name:     "delete",
@@ -38,6 +39,16 @@ func deleteLifecycle() lifecycleGroup {
 					return e.Delete(fresh.ID)
 				},
 				expect: []expectation{{`name:"*fresh*"`, nil}},
+			},
+			{
+				id: 5, title: "takes a resource without a path out and nothing else",
+				fixtures: withPathless,
+				do:       func(e search.Engine) error { return e.Delete(pathless.ID) },
+				expect: []expectation{
+					{`name:"*pathless*"`, nil},
+					{`name:"*kept*"`, []string{"kept.txt"}},
+				},
+				wantDocCount: conversions.ToPointer(uint64(2)),
 			},
 		},
 	}

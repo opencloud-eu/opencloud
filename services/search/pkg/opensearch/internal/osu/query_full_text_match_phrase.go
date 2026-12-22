@@ -6,7 +6,7 @@ import (
 
 type MatchPhraseQuery struct {
 	field  string
-	query  string
+	query  *string
 	params *MatchPhraseQueryParams
 }
 
@@ -26,7 +26,7 @@ func (q *MatchPhraseQuery) Params(v *MatchPhraseQueryParams) *MatchPhraseQuery {
 }
 
 func (q *MatchPhraseQuery) Query(v string) *MatchPhraseQuery {
-	q.query = v
+	q.query = &v
 	return q
 }
 
@@ -36,7 +36,9 @@ func (q *MatchPhraseQuery) Map() (map[string]any, error) {
 		return nil, err
 	}
 
-	applyValue(base, "query", q.query)
+	if q.query != nil {
+		base["query"] = *q.query
+	}
 
 	if isEmpty(base) {
 		return nil, nil

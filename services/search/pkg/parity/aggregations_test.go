@@ -278,6 +278,8 @@ func aggregationCases() []aggCase {
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "saxon")}},
 		{id: 46, query: "mediatype:audio", reads: "filtered to a fractional key on a whole-number field, no match and no error",
 			filters: []*searchService.AggregationFilter{terms("Size", "1.5")}},
+		{id: 59, query: "mediatype:audio", reads: "filtered to an empty key, no match",
+			filters: []*searchService.AggregationFilter{terms("audio.artist", "")}},
 		{id: 24, query: "mediatype:audio", reads: "filtered to the Saxon or the Motörhead bucket",
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "Saxon", "Motörhead")},
 			want:    []string{"a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"}},
