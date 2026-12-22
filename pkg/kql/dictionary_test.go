@@ -569,25 +569,25 @@ func TestParse_NumberRestrictionNode(t *testing.T) {
 						Operator: &ast.OperatorNode{Value: ">"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: ">"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: ">="},
 						Value:    15.5,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: "<"},
 						Value:    100,
 					},
-					&ast.OperatorNode{Value: kql.BoolAND},
+					&ast.OperatorNode{Value: kql.BoolOR},
 					&ast.NumberNode{
 						Key:      "size",
 						Operator: &ast.OperatorNode{Value: "<="},
@@ -1101,6 +1101,12 @@ func TestParse_Errors(t *testing.T) {
 			},
 		},
 		{
+			query: "animal:(size>5)",
+			error: kql.NamedGroupInvalidNodesError{
+				Node: &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ">"}, Value: 5},
+			},
+		},
+		{
 			query: "animal:(AND cat)",
 			error: kql.DanglingOperatorError{
 				Node: &ast.OperatorNode{Value: kql.BoolAND},
@@ -1424,6 +1430,9 @@ func TestParse_ImplicitOperator(t *testing.T) {
 	not := &ast.OperatorNode{Value: kql.BoolNOT}
 	group := func(nodes ...ast.Node) *ast.GroupNode { return &ast.GroupNode{Nodes: nodes} }
 
+	sizeAbove := &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ">"}, Value: 100}
+	sizeBelow := &ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: "<"}, Value: 50}
+
 	day := func(date string) *ast.DateTimeNode {
 		return &ast.DateTimeNode{
 			Key:      "mtime",
@@ -1447,6 +1456,18 @@ func TestParse_ImplicitOperator(t *testing.T) {
 		{
 			name: `tag:a tag:b`,
 			ast:  &ast.Ast{Nodes: []ast.Node{tagA, or, tagB}},
+		},
+		{
+			name: `size>100 size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{sizeAbove, or, sizeBelow}},
+		},
+		{
+			name: `size>100 name:x size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{group(sizeAbove, or, sizeBelow), and, nameX}},
+		},
+		{
+			name: `size>100 AND size<50`,
+			ast:  &ast.Ast{Nodes: []ast.Node{sizeAbove, and, sizeBelow}},
 		},
 		{
 			name: `tag:a name:x`,

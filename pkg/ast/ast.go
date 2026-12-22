@@ -133,6 +133,8 @@ func NodeKey(n Node) string {
 		return node.Key
 	case *BooleanNode:
 		return node.Key
+	case *NumberNode:
+		return node.Key
 	case *GroupNode:
 		return node.Key
 	case *GeoDistanceNode:

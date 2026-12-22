@@ -497,6 +497,8 @@ Fixtures:
 | RANGE-28 | `Mtime:today mtime:2020-01-01` | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ancient.txt, big.txt, small.txt | ✅ |
 | RANGE-29 | `mtime:2020-01-01 mtime:2021-01-01 name:"*txt*"` | ancient.txt | ancient.txt | ancient.txt | ✅ |
 | RANGE-30 | `mtime>"2021-01-01T00:00:00Z" mtime<"2019-01-01T00:00:00Z"` | big.txt, small.txt | big.txt, small.txt | big.txt, small.txt | ✅ |
+| RANGE-31 | `size>100 size<50` | ancient.txt, big.txt | ancient.txt, big.txt | ancient.txt, big.txt | ✅ |
+| RANGE-32 | `size>100 name:"*txt*" size<50` | ancient.txt, big.txt | ancient.txt, big.txt | ancient.txt, big.txt | ✅ |
 
 ### dateequality
 

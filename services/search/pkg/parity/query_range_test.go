@@ -48,6 +48,8 @@ func rangeGroup() queryGroup {
 			{id: 28, query: `Mtime:today mtime:2020-01-01`, want: []string{"small.txt", "big.txt", "ancient.txt"}},
 			{id: 29, query: `mtime:2020-01-01 mtime:2021-01-01 name:"*txt*"`, want: []string{"ancient.txt"}},
 			{id: 30, query: `mtime>"2021-01-01T00:00:00Z" mtime<"2019-01-01T00:00:00Z"`, want: []string{"small.txt", "big.txt"}},
+			{id: 31, query: `size>100 size<50`, want: []string{"big.txt", "ancient.txt"}},
+			{id: 32, query: `size>100 name:"*txt*" size<50`, want: []string{"big.txt", "ancient.txt"}},
 		},
 	}
 }
