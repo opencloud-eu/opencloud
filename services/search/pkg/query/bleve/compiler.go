@@ -397,21 +397,13 @@ func mapBinary(operator *ast.OperatorNode, ln, rn bleveQuery.Query, leftIsGroup 
 }
 
 // typedFieldQuery answers a text restriction on a field that is not text; nil
-// for every other field. Hidden takes bool words and a numeric field takes a
-// number, which : and = both match as a whole. A date arrives as a date node,
-// so text on a date field is none. Anything else matches nothing, the same
-// answer the OpenSearch backend gives: size:>100 is the value ">100" on a
+// for every other field. A numeric field takes a number, which : and = both
+// match as a whole. A yes or no arrives as a bool node and a date as a date
+// node, so text on such a field is none. Anything else matches nothing, the
+// same answer the OpenSearch backend gives: size:>100 is the value ">100" on a
 // numeric field and not the range size>100.
 func typedFieldQuery(n *ast.StringNode) bleveQuery.Query {
 	switch {
-	case n.Key == "Hidden":
-		b, err := strconv.ParseBool(n.Value)
-		if err != nil {
-			return bleveQuery.NewMatchNoneQuery()
-		}
-		q := bleveQuery.NewBoolFieldQuery(b)
-		q.SetField(n.Key)
-		return q
 	case searchQuery.FieldIsNumeric(n.Key):
 		v, ok := searchQuery.ParseNumber(n.Value)
 		if !ok {
@@ -421,7 +413,7 @@ func typedFieldQuery(n *ast.StringNode) bleveQuery.Query {
 		q := bleveQuery.NewNumericRangeInclusiveQuery(&v, &v, &inclusive, &inclusive)
 		q.SetField(n.Key)
 		return q
-	case searchQuery.FieldIsDatetime(n.Key):
+	case searchQuery.FieldIsBool(n.Key), searchQuery.FieldIsDatetime(n.Key):
 		return bleveQuery.NewMatchNoneQuery()
 	}
 	return nil

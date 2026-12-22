@@ -326,9 +326,9 @@ func Test_compile(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.StringNode{Value: "John Smith"},
 					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "Hidden", Value: "T"},
+					&ast.BooleanNode{Key: "Hidden", Value: true},
 					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "hidden", Value: "T"},
+					&ast.BooleanNode{Key: "hidden", Value: true},
 				},
 			},
 			want: query.NewConjunctionQuery([]query.Query{
@@ -358,6 +358,21 @@ func Test_compile(t *testing.T) {
 				numberQuery("Size", 50),
 				query.NewMatchNoneQuery(),
 				query.NewMatchNoneQuery(),
+				query.NewMatchNoneQuery(),
+			}),
+			wantErr: false,
+		},
+		{
+			name: `a bool field takes a bool node, text matches nothing`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.BooleanNode{Key: "audio.hasDrm", Value: true},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.StringNode{Key: "audio.hasDrm", Value: "true"},
+				},
+			},
+			want: query.NewDisjunctionQuery([]query.Query{
+				boolFieldQuery("audio.hasDrm", true),
 				query.NewMatchNoneQuery(),
 			}),
 			wantErr: false,

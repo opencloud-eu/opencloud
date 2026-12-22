@@ -58,3 +58,49 @@ var _ = DescribeTable("ParseQuery reads a date and a yes or no on a text field a
 	Entry("a keyword on a date field stays a date", `mtime:today`, &ast.DateTimeNode{}),
 	Entry("a yes on a yes or no field stays one", `hidden:true`, &ast.BooleanNode{}),
 )
+
+var _ = DescribeTable("ParseQuery hands a yes or no on a bool field on as a bool node",
+	func(query string, want bool) {
+		a, err := search.ParseQuery(query)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.Nodes).To(HaveLen(1))
+		Expect(a.Nodes[0]).To(BeAssignableToTypeOf(&ast.BooleanNode{}))
+		Expect(a.Nodes[0].(*ast.BooleanNode).Value).To(Equal(want))
+	},
+	Entry("true", `hidden:true`, true),
+	Entry("true in capitals", `hidden:TRUE`, true),
+	Entry("a quoted true", `hidden:"true"`, true),
+	Entry("the beginning of true", `hidden:tr`, true),
+	Entry("the first letter of true", `hidden:T`, true),
+	Entry("yes", `hidden:Yes`, true),
+	Entry("the first letter of yes", `hidden:y`, true),
+	Entry("one", `hidden:1`, true),
+	Entry("with an equals sign", `hidden=yes`, true),
+	Entry("on a nested field", `audio.hasDrm:yes`, true),
+	Entry("false", `hidden:false`, false),
+	Entry("the beginning of false", `hidden:Fals`, false),
+	Entry("the first letter of false", `hidden:f`, false),
+	Entry("no", `hidden:NO`, false),
+	Entry("the first letter of no", `hidden:n`, false),
+	Entry("zero", `audio.hasDrm:0`, false),
+)
+
+var _ = Describe("ParseQuery", func() {
+	It("reads every word in the group of a bool field", func() {
+		a, err := search.ParseQuery(`hidden:(yes OR n)`)
+		Expect(err).ToNot(HaveOccurred())
+
+		group, ok := a.Nodes[0].(*ast.GroupNode)
+		Expect(ok).To(BeTrue())
+		Expect(group.Nodes).To(HaveLen(3))
+		Expect(group.Nodes[0].(*ast.BooleanNode).Value).To(BeTrue())
+		Expect(group.Nodes[2].(*ast.BooleanNode).Value).To(BeFalse())
+	})
+
+	It("leaves a word for yes on a text field as text", func() {
+		a, err := search.ParseQuery(`name:yes`)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(a.Nodes).To(HaveLen(1))
+		Expect(a.Nodes[0]).To(BeAssignableToTypeOf(&ast.StringNode{}))
+	})
+})

@@ -108,13 +108,9 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 	case *ast.BooleanNode:
 		return osu.NewTermQuery[bool](node.Key).Value(node.Value), nil
 	case *ast.StringNode:
-		// hidden takes bool words only; anything else matches nothing
-		if node.Key == "Hidden" {
-			b, err := strconv.ParseBool(node.Value)
-			if err != nil {
-				return osu.NewMatchNoneQuery(), nil
-			}
-			return osu.NewTermQuery[bool](node.Key).Value(b), nil
+		// a yes or no arrives as a bool node, text on a bool field is none
+		if query.FieldIsBool(node.Key) {
+			return osu.NewMatchNoneQuery(), nil
 		}
 
 		// a numeric field takes a number, which : and = both match as a whole.

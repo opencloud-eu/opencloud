@@ -349,8 +349,9 @@ func ParseQuery(query string) (*ast.Ast, error) {
 }
 
 // typeValues reads a value by the type of its field, which the parser does not
-// know: on a text field a date or a yes or no becomes the text it is written
-// as. A value without a field inherits the key of its group.
+// know. On a text field a date or a yes or no becomes the text it is written
+// as, on a bool field a word for yes or no a bool node. A value without a
+// field inherits the key of its group.
 func typeValues(nodes []ast.Node, groupKey string) {
 	for i, n := range nodes {
 		key := ast.NodeKey(n)
@@ -363,8 +364,13 @@ func typeValues(nodes []ast.Node, groupKey string) {
 			continue
 		}
 
-		if text := asText(ResolveField(key), n); text != nil {
+		field := ResolveField(key)
+		if text := asText(field, n); text != nil {
 			nodes[i] = text
+			continue
+		}
+		if b := asBool(field, n); b != nil {
+			nodes[i] = b
 		}
 	}
 }
@@ -398,6 +404,25 @@ func asText(field string, n ast.Node) *ast.StringNode {
 	}
 
 	return &ast.StringNode{Base: base, Key: key, Value: value, Exact: source[operator] == '='}
+}
+
+// asBool returns a word for yes or no on a bool field as a bool node: 1, 0 and
+// true, yes, false or no, in any case. The beginning of such a word counts for
+// the word, as in the search of OneDrive.
+func asBool(field string, n ast.Node) *ast.BooleanNode {
+	text, ok := n.(*ast.StringNode)
+	if !ok || text.Value == "" || FieldType(field) != mapping.TypeBool {
+		return nil
+	}
+
+	word := strings.ToLower(text.Value)
+	switch {
+	case word == "1", strings.HasPrefix("true", word), strings.HasPrefix("yes", word):
+		return &ast.BooleanNode{Base: text.Base, Key: text.Key, Value: true}
+	case word == "0", strings.HasPrefix("false", word), strings.HasPrefix("no", word):
+		return &ast.BooleanNode{Base: text.Base, Key: text.Key, Value: false}
+	}
+	return nil
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.

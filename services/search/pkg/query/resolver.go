@@ -46,7 +46,6 @@ var fulltextFields = sync.OnceValue(func() map[string]struct{} {
 var normalizedValueFields = map[string]struct{}{
 	"MimeType": {},
 	"Type":     {},
-	"Hidden":   {},
 }
 
 // FieldValueIsNormalized reports whether a field's stored values are
@@ -88,6 +87,11 @@ func FieldIsNumeric(field string) bool {
 // FieldIsDatetime reports whether a field holds a point in time.
 func FieldIsDatetime(field string) bool {
 	return search.FieldType(field) == mapping.TypeDatetime
+}
+
+// FieldIsBool reports whether a field holds a yes or no.
+func FieldIsBool(field string) bool {
+	return search.FieldType(field) == mapping.TypeBool
 }
 
 // ParseNumber reads the value of a restriction on a numeric field. ok is false

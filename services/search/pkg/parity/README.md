@@ -295,6 +295,18 @@ Fixtures:
 | FIELDS-16 | `type:banana` | no match | no match | no match | ✅ |
 | FIELDS-17 | `audio.duration:200` | song.mp3 | song.mp3 | song.mp3 | ✅ |
 | FIELDS-18 | `audio.duration:long` | no match | no match | no match | ✅ |
+| FIELDS-19 | `audio.hasDrm:true` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-20 | `audio.hasDrm:TRUE` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-21 | `audio.hasDrm:"true"` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-22 | `audio.hasDrm:1` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-23 | `audio.hasDrm:F` | no match | no match | no match | ✅ |
+| FIELDS-24 | `audio.hasDrm:banana` | no match | no match | no match | ✅ |
+| FIELDS-25 | `audio.hasDrm:yes` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-26 | `audio.hasDrm:tr` | song.mp3 | song.mp3 | song.mp3 | ✅ |
+| FIELDS-27 | `audio.hasDrm:no` | no match | no match | no match | ✅ |
+| FIELDS-28 | `hidden:YES` | hidden.txt | hidden.txt | hidden.txt | ✅ |
+| FIELDS-29 | `hidden:n` | box, boxed.txt, cased.txt, known.txt, old.txt, plain.txt, small.txt, song.mp3 | box, boxed.txt, cased.txt, known.txt, old.txt, plain.txt, small.txt, song.mp3 | box, boxed.txt, cased.txt, known.txt, old.txt, plain.txt, small.txt, song.mp3 | ✅ |
+| FIELDS-30 | `hidden:(yes OR n)` | box, boxed.txt, cased.txt, hidden.txt, known.txt, old.txt, plain.txt, small.txt, … +1 more | box, boxed.txt, cased.txt, hidden.txt, known.txt, old.txt, plain.txt, small.txt, … +1 more | box, boxed.txt, cased.txt, hidden.txt, known.txt, old.txt, plain.txt, small.txt, … +1 more | ✅ |
 
 ### deleted
 
