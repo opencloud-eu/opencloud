@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(search): resolve scope and driveId in received shares [[#4411](https://github.com/opencloud-eu/opencloud/pull/4411)]
 - fix(settings): translate the file rejected notification [[#4410](https://github.com/opencloud-eu/opencloud/pull/4410)]
 - fix(ocdav): return a webdav error body when listing a space container fails [[#4422](https://github.com/opencloud-eu/opencloud/pull/4422)]
 - fix(graph): clean the name of received ocm file shares [[#4260](https://github.com/opencloud-eu/opencloud/pull/4260)]
