@@ -4,7 +4,7 @@
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(collaboration): don't replace a newer version on PutFile [[#4425](https://github.com/opencloud-eu/opencloud/pull/4425)]
 - fix(search): read a date as its whole span [[#4313](https://github.com/opencloud-eu/opencloud/pull/4313)]
 - fix(search): resolve scope and driveId in received shares [[#4411](https://github.com/opencloud-eu/opencloud/pull/4411)]
 - fix(settings): translate the file rejected notification [[#4410](https://github.com/opencloud-eu/opencloud/pull/4410)]
