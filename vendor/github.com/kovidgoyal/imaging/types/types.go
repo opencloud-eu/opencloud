@@ -38,6 +38,7 @@ const (
 	PGM
 	PPM
 	PAM
+	JXL
 )
 
 var FormatExts = map[string]Format{
@@ -53,6 +54,7 @@ var FormatExts = map[string]Format{
 	"pgm":  PGM,
 	"ppm":  PPM,
 	"pam":  PAM,
+	"jxl":  JXL,
 }
 
 var formatNames = map[Format]string{
@@ -66,6 +68,7 @@ var formatNames = map[Format]string{
 	PGM:  "PGM",
 	PPM:  "PPM",
 	PAM:  "PAM",
+	JXL:  "JXL",
 }
 
 func (f Format) String() string {

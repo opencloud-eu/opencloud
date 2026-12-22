@@ -6,6 +6,46 @@
 
 ### Maintenance
 
+## 1.47.0
+
+### Behaviour change
+- `Eventually` passes a callback that takes a `context.Context` a context derived from the assertion's own, with `Eventually`'s timeout as its deadline (when it has one: a context with no explicit timeout still means none), so a callback blocked on its context returns at the timeout and the failure reports `Timed out` at the right time instead of running on until the parent context ends.  The derived context keeps the parent's values and is shared by every poll; a parent that is cancelled or has an earlier deadline is still reported as `Context was cancelled (cause: ...)`.  A callback whose context parameter is a narrower interface than the derived context, such as Ginkgo's `SpecContext`, still receives the parent.  `Consistently` is unchanged.  This is a behaviour change: the context is now cancelled when `Eventually` returns, so a callback that hands it to a goroutine meant to outlive the assertion must use a context of its own, and a final poll still in flight at the timeout is now cancelled rather than allowed to finish.  Thanks @pohly for the report! (#716)
+
+### Features
+- Every ghttp `Verify*` handler's failure message opens with the request it was checking, its method and URI with the query, so a failure among several handlers says which request it was: `GET /b?x=1: Method mismatch`.  Handlers that had no description now have a short one, such as `Content-Type mismatch`.  The description text is otherwise unchanged, but a test that matches a ghttp failure message from its start, or in full, will see the new prefix (#404)
+- `BeAssignableToError(&target)` succeeds if ACTUAL is an error that is, or wraps, one that `errors.As` can assign to `target`, seeing through `fmt.Errorf("%w")` and `errors.Join`; the error found is assigned to `target` so it can be asserted on afterwards.  A target `errors.As` would panic on is reported as an error instead.  It is a separate matcher because a pointer to an error is itself an error, which made overloading `MatchError` ambiguous (#439)
+- The opt-in `success` package, meant to be dot-imported, has `Successfully(v, err)`: `foo := Successfully(Bar(42))` returns `foo`, or fails the spec at the calling line if the error is non-nil, returning the zero value if the fail handler returns.  It uses the global Gomega, so inside `Eventually(func(g Gomega) {...})` it fails the spec instead of retrying; there, `foo := SuccessfullyFetch(Bar(42)).In(g)` fails through `g` at the calling line, so `Eventually` retries.  Thanks @thediveo for the proposal! (#628)
+- `VerifyAll(func())` and `VerifyAll(func(g Gomega))` run every assertion in the function and report all of the failures as one failure, each listed in order with the file and line of the assertion that made it and its message indented beneath, instead of stopping at the first.  The failure goes through the global fail handler, so `RegisterFailHandler` or `RegisterTestingT` is needed.  The `func()` form catches failures from the global `Expect`/`Eventually`/`Consistently` by temporarily replacing the global fail handler, so it is not safe across goroutines; the `func(g Gomega)` form asserts through the `g` it is given (which may be used from goroutines the function starts), never touches the global fail handler, and is safe to run in parallel.  If the function panics, the failures so far are reported and the panic is raised again; anything other than those two function shapes is reported as a failure.  Thanks @nathanperkins for the request! (#676)
+
+### Fixes
+- `MatchFields`, `MatchAllFields`, `MatchKeys` and `MatchAllKeys` failure messages open with the actual struct or map, such as `Expected <pkg.Status>: {Phase: "Running", Count: 2} to match fields: {...}`, instead of the struct's type name printed as if it were a `<string>` actual (and an empty `<string>:` for a map).  `PointTo(MatchFields(...))` shows the struct pointed to.  The per-field and per-key messages are unchanged.  Thanks @jhr22 for the fix in #692 and @squeedee for the report! (#559)
+- `ContainSubstring`, `HavePrefix`, `HaveSuffix`, `MatchRegexp`, `MatchJSON`, `MatchXML` and `MatchYAML` document, and name in their error messages, the types they accept: `string`, `[]byte`, `fmt.Stringer` and `json.RawMessage`, not just "a string or stringer".  Thanks @davidhsingyuchen! (#595)
+- `ghttp.VerifyBasicAuth` fails the test instead of panicking when the Authorization header is missing, shorter than `Basic `, or uses another scheme; it reports `Authorization header must use the Basic scheme` and stops at the first failure (#404)
+
+### Maintenance
+- Enforce gofmt in CI, and format the two files that had drifted (#593)
+- Rewrite the `gexec.Build` docs for Go modules instead of GOPATH, and show how to build a package in another module with `go build`'s `-C` flag (#340)
+- Point to [fdooze](https://github.com/thediveo/fdooze), a separate Linux-only package, for detecting leaked file descriptors in the `gleak` docs (#545)
+- Show how to compare slices of structs on chosen fields with `BeComparableTo` and `cmpopts` (#724)
+- Show how to compare a struct for equality except for chosen fields, with `BeComparableTo` and `SatisfyAll`, in the `gstruct` docs (#197)
+- Show how `--poll-progress-after` reports what a slow `Eventually` is waiting on (#720)
+
+## 1.46.0
+
+### Features
+- format: maps print their keys in sorted order, so the same map always formats the same way: numbers by value, strings lexically, structs and arrays field by field, and keys of different types in a `map[any]` by type name.  A map keyed by pointers is ordered by address, which is stable within a run but can differ between runs.  A value under a `NaN` key prints rather than showing `nil` [68e0287, e7cc63a]
+- format: a pointer that is merely shared prints in full once and then as `0x… (shown above)`; only a true cycle is labelled `(cyclic reference)` [e7cc63a]
+
+### Fixes
+- `Or`'s failure message lists each matcher's own failure message instead of `%!s(...)` noise, and a negated `And` (`NotTo(And(...))`) does the same; with no matchers at all they print `[]`.  Thanks @nunnatsa (#951) [8555b26, 4d0893d, 824b266]
+- `BeTrue()` and `BeFalse()` return their usual "Expected a boolean" error for a nil actual instead of panicking [9b77518]
+
+## 1.45.1
+
+### Maintenance
+- The minimum supported Go is now 1.26.7, as ginkgo/v2 v2.37.0 requires it [779a21f]
+- Update dependencies, notably ginkgo/v2 v2.37.0 and golang.org/x/net v0.65.0 [779a21f]
+
 ## 1.45.0
 
 ### Features

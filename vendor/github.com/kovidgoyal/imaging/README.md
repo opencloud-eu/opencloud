@@ -3,12 +3,12 @@
 This is pure Go code that makes working with images actually
 useable on top of the Go stdlib. In addition to the usual PNG/JPEG/WebP/TIFF/BMP/GIF
 formats that have been supported forever, this package adds support for 
-animated PNG, animated WebP, Google's new "jpegli" JPEG variant
-and all the netPBM image formats.
+animated PNG, animated WebP, Google's new "jpegli" JPEG variant,
+JPEG XL (decoding only, including animations) and all the netPBM image formats.
 
 Additionally, this package support color management via ICC profiles and CICP
 metadata. Opening non-sRGB images automatically converts them to sRGB, so you
-don't have to think about it. It has full support for ICC v2 and v4 profiles
+don't have to think about it. HDR images (PQ and HLG) are tone mapped to SDR. It has full support for ICC v2 and v4 profiles
 embedded in all the image formats and is extensively tested against the
 little-cms library. 
 

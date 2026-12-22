@@ -6,6 +6,7 @@ import (
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/prism/meta/gifmeta"
 	"github.com/kovidgoyal/imaging/prism/meta/jpegmeta"
+	"github.com/kovidgoyal/imaging/prism/meta/jxlmeta"
 	"github.com/kovidgoyal/imaging/prism/meta/netpbmmeta"
 	"github.com/kovidgoyal/imaging/prism/meta/pngmeta"
 	"github.com/kovidgoyal/imaging/prism/meta/tiffmeta"
@@ -20,6 +21,7 @@ var loaders = []func(io.Reader) (*meta.Data, error){
 	webpmeta.ExtractMetadata,
 	tiffmeta.ExtractMetadata,
 	netpbmmeta.ExtractMetadata,
+	jxlmeta.ExtractMetadata,
 }
 
 // Load loads the metadata for an image stream, which may be one of the
