@@ -21,6 +21,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
@@ -231,7 +232,7 @@ func (t *Tree) moveJournal(ctx context.Context, m movedItem, tree string, commit
 	var nodes []movedNode
 	if crossSpace {
 		var err error
-		nodes, err = collectMovedNodes(tree)
+		nodes, err = collectMovedNodes(tree, xattr.LGet)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -351,14 +352,17 @@ func sameDevice(a, b string) error {
 	return nil
 }
 
-func collectMovedNodes(p string) ([]movedNode, error) {
+func collectMovedNodes(p string, getXattr func(path, name string) ([]byte, error)) ([]movedNode, error) {
 	var nodes []movedNode
 	err := filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		id, err := xattr.LGet(path, prefixes.IDAttr)
-		if err != nil || len(id) == 0 {
+		id, err := getXattr(path, prefixes.IDAttr)
+		if err != nil && !metadata.IsAttrUnset(err) && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if len(id) == 0 {
 			if d.IsDir() && path != p {
 				return filepath.SkipDir
 			}
@@ -427,7 +431,10 @@ func (t *Tree) recache(ctx context.Context, op movetx.Op) error {
 			return err
 		}
 		id, err := xattr.LGet(path, prefixes.IDAttr)
-		if err != nil || len(id) == 0 {
+		if err != nil && !metadata.IsAttrUnset(err) && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if len(id) == 0 {
 			if d.IsDir() && path != op.To {
 				return filepath.SkipDir
 			}
