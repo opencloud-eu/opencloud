@@ -76,7 +76,7 @@ var _ = Describe("Bleve", func() {
 				keep("1$2!5", "./.space/readme.md", "readme.md"),
 				keep("1$2!6", "./child.pdf", "child.pdf"),
 			} {
-				Expect(eng.Upsert(r.ID, r)).To(Succeed())
+				Expect(eng.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			}
 			template, err := search.ParseQueryTemplate(defaults.DefaultConfig().QueryTemplate)
 			Expect(err).ToNot(HaveOccurred())
@@ -100,7 +100,7 @@ var _ = Describe("Bleve", func() {
 				Document: content.Document{Name: "other"},
 			}
 			for _, resource := range []search.Resource{rootResource, parentResource, childResource, otherSpace} {
-				Expect(eng.Upsert(resource.ID, resource)).To(Succeed())
+				Expect(eng.Upsert(resource.ID, resource, search.AnyDocVersion)).To(Succeed())
 			}
 
 			Expect(eng.PurgeSpace(rootResource.RootID)).To(Succeed())
@@ -117,7 +117,7 @@ var _ = Describe("Bleve", func() {
 				Path:     ".",
 				Document: content.Document{Name: "other"},
 			}
-			Expect(eng.Upsert(otherSpace.ID, otherSpace)).To(Succeed())
+			Expect(eng.Upsert(otherSpace.ID, otherSpace, search.AnyDocVersion)).To(Succeed())
 
 			for i := range 120 {
 				resource := search.Resource{
@@ -126,7 +126,7 @@ var _ = Describe("Bleve", func() {
 					Path:     fmt.Sprintf("./file-%d", i),
 					Document: content.Document{Name: fmt.Sprintf("file-%d", i)},
 				}
-				Expect(eng.Upsert(resource.ID, resource)).To(Succeed())
+				Expect(eng.Upsert(resource.ID, resource, search.AnyDocVersion)).To(Succeed())
 			}
 
 			Expect(eng.PurgeSpace(rootResource.RootID)).To(Succeed())
@@ -141,9 +141,9 @@ var _ = Describe("Bleve", func() {
 		It("returns the indexed resource with its exact mtime", func() {
 			mtime := time.Unix(1700000000, 123456789).UTC()
 			childResource.Mtime = &mtime
-			Expect(eng.Upsert(childResource.ID, childResource)).To(Succeed())
+			Expect(eng.Upsert(childResource.ID, childResource, search.AnyDocVersion)).To(Succeed())
 
-			r, err := eng.Get(context.Background(), childResource.ID)
+			r, _, err := eng.Get(context.Background(), childResource.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.ID).To(Equal(childResource.ID))
 			Expect(r.Mtime).ToNot(BeNil())
@@ -152,15 +152,15 @@ var _ = Describe("Bleve", func() {
 
 		It("returns a trashed resource", func() {
 			childResource.Deleted = true
-			Expect(eng.Upsert(childResource.ID, childResource)).To(Succeed())
+			Expect(eng.Upsert(childResource.ID, childResource, search.AnyDocVersion)).To(Succeed())
 
-			r, err := eng.Get(context.Background(), childResource.ID)
+			r, _, err := eng.Get(context.Background(), childResource.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Deleted).To(BeTrue())
 		})
 
 		It("fails with ErrResourceNotFound for an unknown id", func() {
-			_, err := eng.Get(context.Background(), "1$2!unknown")
+			_, _, err := eng.Get(context.Background(), "1$2!unknown")
 			Expect(err).To(MatchError(search.ErrResourceNotFound))
 		})
 	})
@@ -181,14 +181,14 @@ var _ = Describe("Bleve", func() {
 		It("rewrites tags and favorites and keeps the extracted fields", func() {
 			childResource.Content = "quarterly report"
 			childResource.Tags = []string{"alpha"}
-			Expect(eng.Upsert(childResource.ID, childResource)).To(Succeed())
+			Expect(eng.Upsert(childResource.ID, childResource, search.AnyDocVersion)).To(Succeed())
 
 			Expect(eng.Update(context.Background(), childResource.ID, search.MetadataUpdate{
 				Tags:      []string{"Beta"},
 				Favorites: []string{"user-1"},
 			})).To(Succeed())
 
-			r, err := eng.Get(context.Background(), childResource.ID)
+			r, _, err := eng.Get(context.Background(), childResource.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Tags).To(Equal([]string{"Beta"}))
 			Expect(r.Favorites).To(Equal([]string{"user-1"}))
@@ -200,11 +200,11 @@ var _ = Describe("Bleve", func() {
 
 		It("clears the tags", func() {
 			childResource.Tags = []string{"alpha"}
-			Expect(eng.Upsert(childResource.ID, childResource)).To(Succeed())
+			Expect(eng.Upsert(childResource.ID, childResource, search.AnyDocVersion)).To(Succeed())
 
 			Expect(eng.Update(context.Background(), childResource.ID, search.MetadataUpdate{})).To(Succeed())
 
-			r, err := eng.Get(context.Background(), childResource.ID)
+			r, _, err := eng.Get(context.Background(), childResource.ID)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(r.Tags).To(BeEmpty())
 			Expect(tagHits("alpha")).To(BeEmpty())
@@ -224,7 +224,7 @@ var _ = Describe("Bleve", func() {
 			b := bleve.NewBackend(diskIdx, log.NopLogger())
 			DeferCleanup(func() { _ = b.Close() })
 
-			Expect(b.Upsert(rootResource.ID, rootResource)).To(Succeed())
+			Expect(b.Upsert(rootResource.ID, rootResource, search.AnyDocVersion)).To(Succeed())
 			Expect(b.Reload()).To(Succeed())
 
 			count, err := b.DocCount()

@@ -42,7 +42,7 @@ var _ = Describe("Optimize", func() {
 		const writes = 5
 		for i := range writes {
 			id := fmt.Sprintf("1$2!%d", i)
-			Expect(eng.Upsert(id, search.Resource{ID: id, RootID: "1$2!2", Path: ".", Document: content.Document{Name: id}})).To(Succeed())
+			Expect(eng.Upsert(id, search.Resource{ID: id, RootID: "1$2!2", Path: ".", Document: content.Document{Name: id}}, search.AnyDocVersion)).To(Succeed())
 			// persisted one by one, scorch would otherwise merge the writes in memory
 			Eventually(func() uint64 { m, _ := segments(idx); return m }).WithTimeout(settle).Should(BeZero())
 		}

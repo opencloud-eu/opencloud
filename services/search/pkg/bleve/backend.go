@@ -256,8 +256,13 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	}, nil
 }
 
-func (b *Backend) Get(_ context.Context, id string) (*search.Resource, error) {
-	return searchResourceByID(id, b.currentIndex())
+// Get returns AnyDocVersion: bleve doesn't track versions, its index belongs to one process
+func (b *Backend) Get(_ context.Context, id string) (*search.Resource, search.DocVersion, error) {
+	r, err := searchResourceByID(id, b.currentIndex())
+	if err != nil {
+		return nil, search.DocVersion{}, err
+	}
+	return r, search.AnyDocVersion, nil
 }
 
 // Update holds the batch lock from the read to the write, so a batch pushed in
@@ -317,13 +322,14 @@ func (b *Backend) Optimize(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (b *Backend) Upsert(id string, r search.Resource) error {
+// Upsert writes r, bleve ignores seen
+func (b *Backend) Upsert(id string, r search.Resource, seen search.DocVersion) error {
 	batch, err := b.NewBatch(defaultBatchSize)
 	if err != nil {
 		return err
 	}
 
-	if err := batch.Upsert(id, r); err != nil {
+	if err := batch.Upsert(id, r, seen); err != nil {
 		return err
 	}
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 	"sync"
@@ -28,6 +29,13 @@ type Batch struct {
 	log        log.Logger
 	operations []any
 	mu         sync.Mutex
+
+	// changedMeanwhile collects the documents the index refused to write since the
+	// last Push, also in the pushes a full batch makes on its own
+	changedMeanwhile []string
+
+	// parentIDs holds the parent of each document queued for creation
+	parentIDs map[string]string
 }
 
 func NewBatch(client *opensearchgoAPI.Client, index string, size int) (*Batch, error) {
@@ -42,22 +50,42 @@ func NewBatch(client *opensearchgoAPI.Client, index string, size int) (*Batch, e
 	}, nil
 }
 
-func (b *Batch) Upsert(id string, r search.Resource) error {
+// Upsert queues writing r as long as the document is still at the version seen
+func (b *Batch) Upsert(id string, r search.Resource, seen search.DocVersion) error {
 	return b.withSizeLimit(func() error {
 		body, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
 		if err != nil {
 			return fmt.Errorf("failed to marshal resource: %w", err)
 		}
 
+		// the index refuses the write with a version conflict when the document
+		// changed after seen was read, or was created when there was none
+		action := opIndex
+		meta := map[string]any{"_index": b.index, "_id": id}
+		switch {
+		case seen.IsAny():
+		case seen.PrimaryTerm == 0:
+			action = opCreate
+		default:
+			meta["if_seq_no"] = seen.SeqNo
+			meta["if_primary_term"] = seen.PrimaryTerm
+		}
+
 		op := func() []map[string]any {
 			return []map[string]any{
-				{"index": map[string]any{"_index": b.index, "_id": id}},
+				{action: meta},
 				body,
 			}
 		}
 
 		b.mu.Lock()
 		b.operations = append(b.operations, op)
+		if action == opCreate {
+			if b.parentIDs == nil {
+				b.parentIDs = map[string]string{}
+			}
+			b.parentIDs[id] = r.ParentID
+		}
 		b.mu.Unlock()
 
 		return nil
@@ -67,7 +95,7 @@ func (b *Batch) Upsert(id string, r search.Resource) error {
 func (b *Batch) Move(id, parentID, location string) error {
 	return b.withSizeLimit(func() error {
 		op := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(rootResource search.Resource) *osu.BodyParamScript {
+			err := updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(rootResource search.Resource) *osu.BodyParamScript {
 				newPath := utils.MakeRelativePath(location)
 				newName := path.Base(newPath)
 				return &osu.BodyParamScript{
@@ -96,7 +124,7 @@ func (b *Batch) Move(id, parentID, location string) error {
 						}
 						ctx._source.Hidden = hidden;
 					`, mapping.LowercaseSuffix, mapping.WordsSuffix),
-					Lang: "painless",
+					Lang: scriptLang,
 					Params: map[string]any{
 						"id":           id,
 						"parentID":     parentID,
@@ -107,6 +135,12 @@ func (b *Batch) Move(id, parentID, location string) error {
 					},
 				}
 			})
+			// the stub of a resource that is back: the space walk that follows
+			// the move indexes the resource
+			if errors.Is(err, errTrashedStub) {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			return err
 		}
 
 		b.mu.Lock()
@@ -120,15 +154,34 @@ func (b *Batch) Move(id, parentID, location string) error {
 func (b *Batch) Delete(id string) error {
 	return b.withSizeLimit(func() error {
 		op := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
-				return &osu.BodyParamScript{
-					Source: "ctx._source.Deleted = params.deleted",
-					Lang:   "painless",
-					Params: map[string]any{
-						"deleted": true,
-					},
-				}
-			})
+			err := markDeleted(context.Background(), b.client, b.index, id)
+			switch {
+			case errors.Is(err, errTrashedStub):
+				return nil
+			case !errors.Is(err, search.ErrResourceNotFound):
+				return err
+			}
+
+			// a space walk that read the resource before the trash may still
+			// write it, possibly another instance's: the stub makes that write
+			// fail. The index still didn't have the resource, as for bleve.
+			stubErr := writeTrashedStub(context.Background(), b.client, b.index, id)
+			switch {
+			case stubErr == nil:
+				return err
+			case !errors.Is(stubErr, errDocumentExists):
+				// not ErrResourceNotFound: the trash isn't recorded, which is a failure
+				return stubErr
+			}
+			// it was indexed meanwhile, the search only finds it after a refresh
+			if _, err := b.client.Indices.Refresh(context.Background(), &opensearchgoAPI.IndicesRefreshReq{Index: []string{b.index}}); err != nil {
+				return fmt.Errorf("failed to refresh the index: %w", err)
+			}
+			// or it is a stub, written by a trash event delivered twice
+			if err := markDeleted(context.Background(), b.client, b.index, id); !errors.Is(err, errTrashedStub) {
+				return err
+			}
+			return nil
 		}
 
 		b.mu.Lock()
@@ -142,15 +195,20 @@ func (b *Batch) Delete(id string) error {
 func (b *Batch) Restore(id string) error {
 	return b.withSizeLimit(func() error {
 		op := func() error {
-			return updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
+			err := updateSelfAndDescendants(context.Background(), b.client, b.index, id, func(_ search.Resource) *osu.BodyParamScript {
 				return &osu.BodyParamScript{
 					Source: "ctx._source.Deleted = params.deleted",
-					Lang:   "painless",
+					Lang:   scriptLang,
 					Params: map[string]any{
 						"deleted": false,
 					},
 				}
 			})
+			// the space walk that follows the restore indexes the resource
+			if errors.Is(err, errTrashedStub) {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			return err
 		}
 
 		b.mu.Lock()
@@ -168,12 +226,29 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 			return fmt.Errorf("failed to get resource: %w", err)
 		}
 
+		if isTrashedStub(resource) {
+			op := func() error {
+				return deleteDocument(context.Background(), b.client, b.index, id)
+			}
+			b.mu.Lock()
+			b.operations = append(b.operations, op)
+			b.mu.Unlock()
+			return nil
+		}
+
 		// scope to the resource's space: the same path exists in other spaces;
 		// and to its trash state: a trashed folder keeps its path, so a live
 		// folder can take the same one (onlyDeleted takes the trashed ones only)
+		path := osu.Builder(osu.NewTermQuery[string]("Path").Value(resource.Path))
+		if onlyDeleted {
+			// the trashed stubs of the space have no path
+			path = osu.NewBoolQuery().
+				Should(path, osu.NewBoolQuery().MustNot(osu.NewExistsQuery("Path"))).
+				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1})
+		}
 		query := osu.NewBoolQuery().Must(
 			osu.NewTermQuery[string]("RootID").Value(resource.RootID),
-			osu.NewTermQuery[string]("Path").Value(resource.Path),
+			path,
 			osu.NewTermQuery[bool]("Deleted").Value(resource.Deleted || onlyDeleted),
 		)
 
@@ -216,11 +291,32 @@ func (b *Batch) Purge(id string, onlyDeleted bool) error {
 	})
 }
 
+// Push writes the queued operations, a *ChangedMeanwhileError in the error
+// lists the documents the index refused to write since the last Push
 func (b *Batch) Push() error {
+	err := b.push()
+
+	b.mu.Lock()
+	changed := b.changedMeanwhile
+	b.changedMeanwhile = nil
+	b.mu.Unlock()
+
+	switch {
+	case len(changed) == 0:
+		return err
+	case err == nil:
+		return &search.ChangedMeanwhileError{IDs: changed}
+	default:
+		return errors.Join(err, &search.ChangedMeanwhileError{IDs: changed})
+	}
+}
+
+func (b *Batch) push() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	defer func() { // cleanup
 		b.operations = nil
+		b.parentIDs = nil
 	}()
 
 	var bulkOperations []map[string]any
@@ -242,30 +338,39 @@ func (b *Batch) Push() error {
 
 		resp, err := b.client.Bulk(context.Background(), opensearchgoAPI.BulkReq{
 			Body:   strings.NewReader(body.String()),
-			Params: opensearchgoAPI.BulkParams{Refresh: "wait_for"},
+			Params: opensearchgoAPI.BulkParams{Refresh: refreshWaitFor},
 		})
-		switch {
-		case err != nil:
+		if err != nil {
 			return fmt.Errorf("failed to execute bulk operations: %w", err)
-		case resp.Errors:
-			var failed []opensearchgoAPI.BulkRespItem
-			for _, item := range resp.Items {
-				for _, result := range item {
-					if result.Error != nil {
-						failed = append(failed, result)
-					}
+		}
+
+		var (
+			created []string
+			failed  []opensearchgoAPI.BulkRespItem
+		)
+		for _, item := range resp.Items {
+			for action, result := range item {
+				switch {
+				case result.Error == nil && action == opCreate:
+					created = append(created, result.ID)
+				case result.Error == nil:
+				case result.Status == http.StatusConflict:
+					b.changedMeanwhile = append(b.changedMeanwhile, result.ID)
+				default:
+					failed = append(failed, result)
 				}
 			}
+		}
 
+		errs := []error{b.markChildrenOfTrashed(created)}
+		if len(failed) > 0 {
 			failures, err := json.Marshal(failed)
 			if err != nil {
 				return fmt.Errorf("failed to marshal bulk failures: %w", err)
 			}
-
-			return fmt.Errorf("failed to execute bulk operations, failures: %s", failures)
+			errs = append(errs, fmt.Errorf("failed to execute bulk operations, failures: %s", failures))
 		}
-
-		return nil
+		return errors.Join(errs...)
 	}
 
 	// keep the order of operations in the batch intact,
@@ -299,8 +404,47 @@ func (b *Batch) withSizeLimit(f func() error) error {
 	}
 
 	if len(b.operations) >= b.size {
-		return b.Push()
+		return b.push()
 	}
 
+	return nil
+}
+
+// markChildrenOfTrashed marks the documents a push created deleted whose parent
+// is trashed: a space walk reads a folder's children before it writes them, and
+// a trash of the folder meanwhile only marks the documents the index had then.
+// The walk creates a folder before its children, so one pass in the order of
+// creation also finds the children of the folders it marks.
+func (b *Batch) markChildrenOfTrashed(created []string) error {
+	parents := make([]string, 0, len(created))
+	seen := make(map[string]bool, len(created))
+	for _, id := range created {
+		if parentID := b.parentIDs[id]; parentID != "" && !seen[parentID] {
+			seen[parentID] = true
+			parents = append(parents, parentID)
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+
+	trashed, err := trashedDocuments(context.Background(), b.client, b.index, parents)
+	if err != nil {
+		return fmt.Errorf("failed to look up the parents of the created documents: %w", err)
+	}
+
+	var children []string
+	for _, id := range created {
+		if trashed[b.parentIDs[id]] {
+			trashed[id] = true
+			children = append(children, id)
+		}
+	}
+	if len(children) == 0 {
+		return nil
+	}
+	if err := markDocumentsDeleted(context.Background(), b.client, b.index, children); err != nil {
+		return fmt.Errorf("failed to mark the children of trashed folders deleted: %w", err)
+	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -631,12 +632,13 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := batch.Push(); err != nil {
-			s.logger.Error().Err(err).Msg("failed to end batch")
-		}
+	// pushed before the outages are reported, its retries extract files again;
+	// deferred for the walks that end early
+	push := sync.OnceFunc(func() {
+		s.pushSpaceBatch(session.Ctx(), batch, unreachable)
 		logDocCount(s.engine, s.logger)
-	}()
+	})
+	defer push()
 
 	err = w.Walk(session, &rootID, func(wd string, info *provider.ResourceInfo, err error) error {
 		if err != nil {
@@ -660,19 +662,17 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 		}
 		s.logger.Debug().Str("path", ref.Path).Msg("Walking tree")
 
-		if forceRescan {
-			s.doUpsertItem(session.Ctx(), ref, batch, unreachable)
-			return nil
-		}
-
 		// an unchanged folder is still descended into: its mtime only follows its direct
-		// children, so files below it that an interrupted run left unindexed would be skipped forever
-		if s.isIndexed(session.Ctx(), info) {
+		// children, so files below it that an interrupted run left unindexed would be skipped forever.
+		// A forced rescan writes unchanged resources too, but also only over the version it read,
+		// so that it doesn't bring back a resource trashed meanwhile.
+		indexed, seen := s.isIndexed(session.Ctx(), info)
+		if indexed && !forceRescan {
 			s.logger.Debug().Str("path", ref.Path).Msg("element hasn't changed. Skipping.")
 			return nil
 		}
 
-		s.doUpsertItem(session.Ctx(), ref, batch, unreachable)
+		_ = s.doUpsertItem(session.Ctx(), ref, seen, batch, unreachable)
 
 		return nil
 	})
@@ -680,6 +680,7 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	if err != nil {
 		return err
 	}
+	push()
 	err = unreachable.err()
 	if err != nil {
 		return err
@@ -691,8 +692,13 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 
 // TrashItem marks the item as deleted.
 func (s *Service) TrashItem(resourceID *provider.ResourceId) {
-	if err := s.engine.Delete(storagespace.FormatResourceID(resourceID)); err != nil {
-		s.logger.Info().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
+	err := s.engine.Delete(storagespace.FormatResourceID(resourceID))
+	switch {
+	case errors.Is(err, ErrResourceNotFound):
+		// OpenSearch records the trash for a space walk that indexes the item later
+		s.logger.Debug().Err(err).Interface("Id", resourceID).Msg("the index doesn't hold the trashed item yet")
+	case err != nil:
+		s.logger.Error().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
 	}
 }
 
@@ -793,7 +799,18 @@ func (s *Service) UpdateMetadata(ref *provider.Reference) {
 	})
 	switch {
 	case errors.Is(err, ErrResourceNotFound):
-		s.upsertResource(ctx, ref, stat, path, nil, nil)
+		// the document only gets created if there is still none, a space walk
+		// that wrote it meanwhile read the resource before this change
+		err = s.upsertResource(ctx, ref, stat, path, DocVersion{}, nil, nil)
+		if _, ok := errors.AsType[*ChangedMeanwhileError](err); ok {
+			err = s.engine.Update(ctx, storagespace.FormatResourceID(stat.GetInfo().GetId()), MetadataUpdate{
+				Tags:      doc.Tags,
+				Favorites: doc.Favorites,
+			})
+			if err != nil {
+				s.logger.Error().Err(err).Interface("id", stat.GetInfo().GetId()).Msg("failed to update the resource metadata in the index")
+			}
+		}
 	case err != nil:
 		s.logger.Error().Err(err).Interface("id", stat.GetInfo().GetId()).Msg("failed to update the resource metadata in the index")
 	}
@@ -908,21 +925,68 @@ func (s *Service) MoveItem(ref *provider.Reference) {
 	}
 }
 
-// doUpsertItem indexes or stores Resource data fields.
-func (s *Service) doUpsertItem(ctx context.Context, ref *provider.Reference, batch BatchOperator, unreachable *unreachableExtractions) {
-	stat, path := s.resInfo(ctx, ref)
-	if stat == nil || path == "" {
+// pushSpaceBatch writes what a space walk queued. A resource whose document
+// changed after the walk read it, e.g. trashed or tagged by another instance of
+// the service, is read and written once more: the walk's copy is older. If it
+// changed again meanwhile, the next event or walk catches up.
+func (s *Service) pushSpaceBatch(ctx context.Context, batch BatchOperator, unreachable *unreachableExtractions) {
+	err := batch.Push()
+	changed, ok := errors.AsType[*ChangedMeanwhileError](err)
+	if !ok {
+		if err != nil {
+			s.logger.Error().Err(err).Msg("failed to end batch")
+		}
 		return
 	}
-	s.upsertResource(ctx, ref, stat, path, batch, unreachable)
+	if err != error(changed) {
+		s.logger.Error().Err(err).Msg("failed to end batch")
+	}
+
+	s.logger.Debug().Strs("ids", changed.IDs).Msg("indexing the resources that changed during the space walk again")
+	for _, id := range changed.IDs {
+		rid, err := storagespace.ParseID(id)
+		if err != nil {
+			s.logger.Error().Err(err).Str("id", id).Msg("invalid id of a resource that changed during the space walk")
+			continue
+		}
+		_, seen, err := s.engine.Get(ctx, id)
+		switch {
+		case errors.Is(err, ErrResourceNotFound):
+		case err != nil:
+			s.logger.Error().Err(err).Str("id", id).Msg("failed to look up a resource that changed during the space walk")
+			continue
+		}
+		_ = s.doUpsertItem(ctx, &provider.Reference{ResourceId: &rid}, seen, batch, unreachable)
+	}
+
+	err = batch.Push()
+	changed, ok = errors.AsType[*ChangedMeanwhileError](err)
+	if ok {
+		s.logger.Info().Strs("ids", changed.IDs).Msg("resources changed again while indexing them, the next change indexes them")
+	}
+	if err != nil && err != error(changed) {
+		s.logger.Error().Err(err).Msg("failed to end batch")
+	}
 }
 
-// upsertResource extracts and indexes the resource stat describes, a space walk
-// passes unreachable to retry extractions that could not reach tika or the file
-func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, stat *provider.StatResponse, path string, batch BatchOperator, unreachable *unreachableExtractions) {
+// doUpsertItem indexes or stores Resource data fields, as long as the indexed
+// document is still at the version seen.
+func (s *Service) doUpsertItem(ctx context.Context, ref *provider.Reference, seen DocVersion, batch BatchOperator, unreachable *unreachableExtractions) error {
+	stat, path := s.resInfo(ctx, ref)
+	if stat == nil || path == "" {
+		return nil
+	}
+	return s.upsertResource(ctx, ref, stat, path, seen, batch, unreachable)
+}
+
+// upsertResource extracts and indexes the resource stat describes, as long as the
+// indexed document is still at the version seen. A space walk passes unreachable
+// to retry extractions that could not reach tika or the file. It returns the error
+// of the write, the other errors are logged.
+func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, stat *provider.StatResponse, path string, seen DocVersion, batch BatchOperator, unreachable *unreachableExtractions) error {
 	if utils.IsProcessing(stat.GetInfo()) {
 		s.logger.Debug().Str("path", path).Msg("resource is still being processed. Skipping.")
-		return
+		return nil
 	}
 
 	// a failed extraction still yields the name, path and tags, the resource
@@ -949,7 +1013,7 @@ func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, s
 		var write bool
 		r.ExtractionFailure, write = s.nextExtractionFailure(ctx, r.ID, stat.GetInfo(), path, !isUnreachable(err))
 		if !write {
-			return
+			return nil
 		}
 	}
 
@@ -958,19 +1022,23 @@ func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, s
 	}
 
 	if batch != nil {
-		err = batch.Upsert(r.ID, r)
+		err = batch.Upsert(r.ID, r, seen)
 	} else {
-		err = s.engine.Upsert(r.ID, r)
+		err = s.engine.Upsert(r.ID, r, seen)
 	}
-	if err != nil {
+	writeErr := err
+	switch _, changed := errors.AsType[*ChangedMeanwhileError](err); {
+	case changed:
+		s.logger.Debug().Str("path", path).Msg("the indexed resource changed meanwhile, not overwriting it")
+	case err != nil:
 		s.logger.Error().Err(err).Msg("error adding updating the resource in the index")
-	} else {
+	default:
 		logDocCount(s.engine, s.logger)
 	}
 
 	// without an extraction the facets are unknown, not gone
 	if extractionFailed {
-		return
+		return writeErr
 	}
 
 	// determine if metadata needs to be stored in storage as well
@@ -996,13 +1064,13 @@ func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, s
 		}
 	}
 	if len(metadata) == 0 && len(stale) == 0 {
-		return
+		return writeErr
 	}
 
 	gatewayClient, err := s.gatewaySelector.Next()
 	if err != nil {
 		s.logger.Error().Err(err).Msg("could not retrieve client to store metadata")
-		return
+		return writeErr
 	}
 
 	if len(metadata) > 0 {
@@ -1016,7 +1084,7 @@ func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, s
 		})
 		if err != nil || resp.GetStatus().GetCode() != rpc.Code_CODE_OK {
 			s.logger.Error().Err(err).Int32("status", int32(resp.GetStatus().GetCode())).Msg("error storing metadata")
-			return
+			return writeErr
 		}
 	}
 
@@ -1031,6 +1099,7 @@ func (s *Service) upsertResource(ctx context.Context, ref *provider.Reference, s
 			s.logger.Error().Err(err).Int32("status", int32(resp.GetStatus().GetCode())).Msg("error removing stale metadata")
 		}
 	}
+	return writeErr
 }
 
 // extract runs the content extraction and retries it while tika or the file is
@@ -1088,21 +1157,24 @@ func (s *Service) extractOnce(ctx context.Context, info *provider.ResourceInfo, 
 	return doc, probeErr
 }
 
-// isIndexed reports whether the index holds a live document for info that is at least as new
-func (s *Service) isIndexed(ctx context.Context, info *provider.ResourceInfo) bool {
-	r, err := s.engine.Get(ctx, storagespace.FormatResourceID(info.GetId()))
+// isIndexed reports whether the index holds a live document for info that is at
+// least as new, and the version of the document a write of info is based on
+func (s *Service) isIndexed(ctx context.Context, info *provider.ResourceInfo) (bool, DocVersion) {
+	r, seen, err := s.engine.Get(ctx, storagespace.FormatResourceID(info.GetId()))
 	switch {
 	case errors.Is(err, ErrResourceNotFound):
-		return false
+		return false, DocVersion{}
 	case err != nil:
+		// writing as if there were no document is safe: an existing one makes the
+		// write fail, and the resource is read and written once more after the walk
 		s.logger.Error().Err(err).Interface("id", info.GetId()).Msg("failed to look up the indexed resource, indexing it again")
-		return false
+		return false, DocVersion{}
 	}
 	if r.Deleted || r.Mtime == nil || r.Mtime.Before(utils.TSToTime(info.GetMtime())) {
-		return false
+		return false, seen
 	}
 	f := r.ExtractionFailure
-	return f == nil || f.Count > len(extractionRetryDelays) || (f.RetryAt != nil && time.Now().Before(*f.RetryAt))
+	return f == nil || f.Count > len(extractionRetryDelays) || (f.RetryAt != nil && time.Now().Before(*f.RetryAt)), seen
 }
 
 // nextExtractionFailure counts a failure on top of the ones the indexed entry
@@ -1112,7 +1184,7 @@ func (s *Service) isIndexed(ctx context.Context, info *provider.ResourceInfo) bo
 // entry has to stay as it is.
 func (s *Service) nextExtractionFailure(ctx context.Context, id string, info *provider.ResourceInfo, path string, counted bool) (f *ExtractionFailure, write bool) {
 	var previous *Resource
-	r, err := s.engine.Get(ctx, id)
+	r, _, err := s.engine.Get(ctx, id)
 	switch {
 	case errors.Is(err, ErrResourceNotFound):
 	case err != nil:

@@ -47,6 +47,38 @@ var ErrOptimizeUnsupported = errors.New("the search engine merges its index on i
 // ErrOptimizeInProgress is returned while another optimization of the index runs
 var ErrOptimizeInProgress = errors.New("the index is being optimized already")
 
+// DocVersion is the version of an index document as a reader saw it. A write
+// that passes it only replaces the document while it is still at that version,
+// so it can't overwrite a change made after the read, e.g. by another instance
+// of the search service. The zero value means the reader found no document: the
+// write then only creates one. Engines that don't track versions ignore it.
+type DocVersion struct {
+	SeqNo       int64
+	PrimaryTerm int64
+
+	unconditional bool
+}
+
+// AnyDocVersion lets a write replace whatever the index holds.
+var AnyDocVersion = DocVersion{unconditional: true}
+
+// IsAny reports whether a write may replace whatever the index holds.
+func (v DocVersion) IsAny() bool {
+	return v.unconditional
+}
+
+// ChangedMeanwhileError is returned for writes the index refused because their
+// document changed after the version they were based on was read. The caller
+// reads the resources again and writes them anew.
+type ChangedMeanwhileError struct {
+	IDs []string
+}
+
+// Error lists the documents that changed.
+func (e *ChangedMeanwhileError) Error() string {
+	return "documents changed since they were read: " + strings.Join(e.IDs, ", ")
+}
+
 // IndexQuery is one search against the index. The engine owns the query it
 // is given and may rewrite it while compiling.
 type IndexQuery struct {
@@ -74,13 +106,17 @@ type Engine interface {
 	// engine merges on its own
 	Optimize(ctx context.Context) error
 
-	Upsert(id string, r Resource) error
+	// Upsert writes r, as long as the document is still at the version seen,
+	// *ChangedMeanwhileError if it isn't
+	Upsert(id string, r Resource, seen DocVersion) error
 	Move(id string, parentID string, targetPath string) error
 	Delete(id string) error
 	Restore(id string) error
 	Purge(id string, onlyDeleted bool) error
 	PurgeSpace(rootID string) error
-	Get(ctx context.Context, id string) (*Resource, error)
+	// Get returns the document and its version, to be passed on to the Upsert
+	// that is based on it
+	Get(ctx context.Context, id string) (*Resource, DocVersion, error)
 	// Update rewrites the fields u carries on the indexed document and keeps the
 	// rest, ErrResourceNotFound if the index holds no document with that id
 	Update(ctx context.Context, id string, u MetadataUpdate) error
@@ -100,7 +136,9 @@ type MetadataUpdate struct {
 }
 
 type BatchOperator interface {
-	Upsert(id string, r Resource) error
+	// Upsert queues writing r, as long as the document is still at the version
+	// seen; Push reports the documents that weren't in a *ChangedMeanwhileError
+	Upsert(id string, r Resource, seen DocVersion) error
 	Move(id string, parentID string, targetPath string) error
 	Delete(id string) error
 	Restore(id string) error

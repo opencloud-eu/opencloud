@@ -43,7 +43,8 @@ func NewBatch(index bleve.Index, size int) (*Batch, error) {
 	}, nil
 }
 
-func (b *Batch) Upsert(id string, r search.Resource) error {
+// Upsert ignores seen: bleve doesn't track versions, its index belongs to one process
+func (b *Batch) Upsert(id string, r search.Resource, _ search.DocVersion) error {
 	return b.withSizeLimit(func() error {
 		return b.indexResource(id, r)
 	})

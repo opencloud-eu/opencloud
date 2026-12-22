@@ -27,14 +27,14 @@ var _ = Describe("Get", Ordered, func() {
 				Skip(e.unavailable)
 			}
 
-			r, err := e.backend.Get(context.Background(), failed.ID)
+			r, _, err := e.backend.Get(context.Background(), failed.ID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.ExtractionFailure).NotTo(BeNil())
 			Expect(r.ExtractionFailure.Count).To(Equal(2))
 			Expect(r.ExtractionFailure.RetryAt).NotTo(BeNil())
 			Expect(*r.ExtractionFailure.RetryAt).To(BeTemporally("==", *failed.ExtractionFailure.RetryAt))
 
-			r, err = e.backend.Get(context.Background(), extracted.ID)
+			r, _, err = e.backend.Get(context.Background(), extracted.ID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.ExtractionFailure).To(BeNil())
 		})

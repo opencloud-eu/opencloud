@@ -137,8 +137,8 @@ var _ = Describe("Searchprovider", func() {
 			}, nil)
 			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
 			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
-			batch.On("Upsert", mock.Anything, mock.Anything).Return(nil)
-			indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+			batch.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.DocVersion{}, search.ErrResourceNotFound)
 			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
 				Status: status.NewOK(context.Background()),
 				Info:   ri,
@@ -146,6 +146,74 @@ var _ = Describe("Searchprovider", func() {
 
 			err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 			Expect(err).ShouldNot(HaveOccurred())
+		})
+
+		Context("when the index refuses a write because the document changed meanwhile", func() {
+			var (
+				batch   *engineMocks.BatchOperator
+				changed = &search.ChangedMeanwhileError{IDs: []string{"storageid!opaqueid"}}
+				fresh   = search.DocVersion{SeqNo: 7, PrimaryTerm: 1}
+				seen    []search.DocVersion
+			)
+
+			BeforeEach(func() {
+				seen = nil
+				batch = &engineMocks.BatchOperator{}
+				gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+					Status: status.NewOK(context.Background()),
+					User:   user,
+				}, nil)
+				extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
+				indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+				batch.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					seen = append(seen, args.Get(2).(search.DocVersion))
+				}).Return(nil)
+				// the walk finds no document, the document written meanwhile is found afterwards
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.DocVersion{}, search.ErrResourceNotFound).Once()
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(&search.Resource{}, fresh, nil)
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewOK(context.Background()),
+					Info:   ri,
+				}, nil)
+			})
+
+			It("indexes the resource once more based on the document written meanwhile", func() {
+				batch.EXPECT().Push().Return(changed).Once()
+				batch.EXPECT().Push().Return(nil).Once()
+
+				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+				Expect(seen).To(Equal([]search.DocVersion{{}, fresh}))
+			})
+
+			It("leaves a resource that changed again to the next change", func() {
+				batch.EXPECT().Push().Return(changed).Twice()
+
+				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
+				Expect(seen).To(HaveLen(2))
+				batch.AssertNumberOfCalls(GinkgoT(), "Push", 2)
+			})
+		})
+
+		It("writes unchanged resources during a forced rescan, over the version it read", func() {
+			batch := &engineMocks.BatchOperator{}
+			batch.EXPECT().Push().Return(nil)
+			gatewayClient.On("GetUserByClaim", mock.Anything, mock.Anything).Return(&userv1beta1.GetUserByClaimResponse{
+				Status: status.NewOK(context.Background()),
+				User:   user,
+			}, nil)
+			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
+			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
+			indexedAt := time.Unix(4000, 0)
+			seen := search.DocVersion{SeqNo: 3, PrimaryTerm: 1}
+			indexClient.On("Get", mock.Anything, mock.Anything).Return(&search.Resource{Document: content.Document{Mtime: &indexedAt}}, seen, nil)
+			batch.On("Upsert", mock.Anything, mock.Anything, seen).Return(nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info:   ri,
+			}, nil)
+
+			Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, true)).To(Succeed())
+			batch.AssertNumberOfCalls(GinkgoT(), "Upsert", 1)
 		})
 
 		It("descends into an unchanged folder and indexes only what is missing or outdated below it", func() {
@@ -207,18 +275,18 @@ var _ = Describe("Searchprovider", func() {
 				Infos:  children,
 			}, nil)
 			indexClient.On("Get", mock.Anything, mock.Anything).Return(
-				func(_ context.Context, id string) (*search.Resource, error) {
+				func(_ context.Context, id string) (*search.Resource, search.DocVersion, error) {
 					if r, ok := indexed[id]; ok {
-						return r, nil
+						return r, search.DocVersion{}, nil
 					}
-					return nil, search.ErrResourceNotFound
+					return nil, search.DocVersion{}, search.ErrResourceNotFound
 				})
 			extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
 
 			var upserted []string
 			batch := &engineMocks.BatchOperator{}
 			batch.EXPECT().Push().Return(nil)
-			batch.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			batch.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 				upserted = append(upserted, args.String(0))
 			}).Return(nil)
 			indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
@@ -241,6 +309,7 @@ var _ = Describe("Searchprovider", func() {
 				extract   func(name string, attempt int) (content.Document, error)
 				attempts  map[string]int
 				upserted  map[string]search.Resource
+				pushes    []error
 				unreached = fmt.Errorf("%w: connection refused", content.ErrUnreachable)
 			)
 
@@ -248,6 +317,7 @@ var _ = Describe("Searchprovider", func() {
 				DeferCleanup(search.SetUnreachableRetryDelay(time.Millisecond))
 				attempts = map[string]int{}
 				upserted = map[string]search.Resource{}
+				pushes = nil
 
 				root := &sprovider.ResourceInfo{
 					Id:    &sprovider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "spaceid"},
@@ -276,7 +346,8 @@ var _ = Describe("Searchprovider", func() {
 				gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(
 					func(_ context.Context, req *sprovider.StatRequest, _ ...grpc.CallOption) (*sprovider.StatResponse, error) {
 						for _, child := range children() {
-							if req.GetRef().GetPath() == "./"+child.GetPath() {
+							byID := req.GetRef().GetPath() == "" && req.GetRef().GetResourceId().GetOpaqueId() == child.GetId().GetOpaqueId()
+							if byID || req.GetRef().GetPath() == "./"+child.GetPath() {
 								return &sprovider.StatResponse{Status: status.NewOK(context.Background()), Info: child}, nil
 							}
 						}
@@ -286,7 +357,7 @@ var _ = Describe("Searchprovider", func() {
 					func(context.Context, *sprovider.ListContainerRequest, ...grpc.CallOption) (*sprovider.ListContainerResponse, error) {
 						return &sprovider.ListContainerResponse{Status: status.NewOK(context.Background()), Infos: children()}, nil
 					})
-				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.DocVersion{}, search.ErrResourceNotFound)
 				extractor.On("Extract", mock.Anything, mock.Anything).Return(
 					func(_ context.Context, info *sprovider.ResourceInfo) (content.Document, error) {
 						if info.GetType() == sprovider.ResourceType_RESOURCE_TYPE_CONTAINER {
@@ -297,8 +368,16 @@ var _ = Describe("Searchprovider", func() {
 					})
 
 				batch := &engineMocks.BatchOperator{}
-				batch.EXPECT().Push().Return(nil)
-				batch.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				// pushes are the answers of the pushes, in order, then nil
+				batch.EXPECT().Push().RunAndReturn(func() error {
+					if len(pushes) == 0 {
+						return nil
+					}
+					err := pushes[0]
+					pushes = pushes[1:]
+					return err
+				})
+				batch.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 					upserted[args.String(0)] = args.Get(1).(search.Resource)
 				}).Return(nil)
 				indexClient.On("NewBatch", mock.Anything).Return(batch, nil)
@@ -318,6 +397,29 @@ var _ = Describe("Searchprovider", func() {
 				r := upserted["storageid$spaceid!report.pdf"]
 				Expect(r.Content).To(Equal("quarterly numbers"))
 				Expect(r.ExtractionFailure).To(BeNil())
+			})
+
+			It("reports tika not answering while it indexes a file again that changed during the walk", func() {
+				files = []string{"report.pdf"}
+				extract = func(name string, attempt int) (content.Document, error) {
+					if attempt > 1 {
+						return content.Document{Name: name}, unreached
+					}
+					return content.Document{Name: name, Content: "quarterly numbers"}, nil
+				}
+				pushes = []error{&search.ChangedMeanwhileError{IDs: []string{"storageid$spaceid!report.pdf"}}}
+				gatewayClient.On("GetPath", mock.Anything, mock.Anything).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(context.Background()),
+					Path:   "./report.pdf",
+				}, nil)
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return unreached }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
+
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(attempts["report.pdf"]).To(BeNumerically(">", 1))
 			})
 
 			It("indexes a file by name and reports it when tika does not answer, even below the streak limit", func() {
@@ -503,7 +605,7 @@ var _ = Describe("Searchprovider", func() {
 				extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, nil)
 
 				var indexed search.Resource
-				indexClient.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				indexClient.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 					indexed = args.Get(1).(search.Resource)
 				}).Return(nil)
 
@@ -528,13 +630,13 @@ var _ = Describe("Searchprovider", func() {
 				}, nil)
 				extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{Name: "scan.png"}, fmt.Errorf("%w %q", content.ErrUnparsable, "scan.png"))
 				if previous == nil {
-					indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+					indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.DocVersion{}, search.ErrResourceNotFound)
 				} else {
-					indexClient.On("Get", mock.Anything, mock.Anything).Return(previous, nil)
+					indexClient.On("Get", mock.Anything, mock.Anything).Return(previous, search.DocVersion{}, nil)
 				}
 
 				var indexed search.Resource
-				indexClient.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				indexClient.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 					indexed = args.Get(1).(search.Resource)
 				}).Return(nil)
 
@@ -568,10 +670,10 @@ var _ = Describe("Searchprovider", func() {
 					Info:   ri,
 				}, nil)
 				extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{Name: "scan.png"}, fmt.Errorf("%w: connection refused", content.ErrUnreachable))
-				indexClient.On("Get", mock.Anything, mock.Anything).Return(previous, getErr)
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(previous, search.DocVersion{}, getErr)
 
 				var indexed []search.Resource
-				indexClient.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				indexClient.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 					indexed = append(indexed, args.Get(1).(search.Resource))
 				}).Return(nil)
 
@@ -633,7 +735,7 @@ var _ = Describe("Searchprovider", func() {
 					Status: status.NewOK(context.Background()),
 					Path:   info.GetPath(),
 				}, nil)
-				indexClient.On("Upsert", mock.Anything, mock.Anything).Return(nil)
+				indexClient.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				gatewayClient.On("SetArbitraryMetadata", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 					calls = append(calls, "set")
 					set = args.Get(1).(*sprovider.SetArbitraryMetadataRequest).GetArbitraryMetadata().GetMetadata()
@@ -701,7 +803,7 @@ var _ = Describe("Searchprovider", func() {
 
 			It("keeps the stored facets when the extraction failed", func() {
 				extractor.On("Extract", mock.Anything, mock.Anything, mock.Anything).Return(content.Document{}, content.ErrUnparsable)
-				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.ErrResourceNotFound)
+				indexClient.On("Get", mock.Anything, mock.Anything).Return(nil, search.DocVersion{}, search.ErrResourceNotFound)
 
 				s.UpdateMetadata(&sprovider.Reference{ResourceId: info.GetId()})
 				Expect(calls).To(BeEmpty())
@@ -783,13 +885,27 @@ var _ = Describe("Searchprovider", func() {
 			extractor.On("Extract", mock.Anything, mock.Anything).Return(content.Document{Tags: []string{"alpha", "beta"}}, nil)
 
 			var indexed search.Resource
-			indexClient.On("Upsert", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			indexClient.On("Upsert", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 				indexed = args.Get(1).(search.Resource)
 			}).Return(nil)
 
 			s.UpdateMetadata(&sprovider.Reference{ResourceId: info.GetId()})
 			Expect(indexed.ID).To(Equal("storageid$spaceid!tagged-opaqueid"))
 			gatewayClient.AssertNumberOfCalls(GinkgoT(), "Stat", 1)
+			indexClient.AssertCalled(GinkgoT(), "Upsert", mock.Anything, mock.Anything, search.DocVersion{})
+		})
+
+		It("updates the document a space walk created meanwhile instead of overwriting it", func() {
+			update := search.MetadataUpdate{Tags: []string{"alpha", "beta"}, Favorites: []string{"user-1"}}
+			indexClient.On("Update", mock.Anything, "storageid$spaceid!tagged-opaqueid", update).Return(search.ErrResourceNotFound).Once()
+			indexClient.On("Update", mock.Anything, "storageid$spaceid!tagged-opaqueid", update).Return(nil).Once()
+			extractor.On("Extract", mock.Anything, mock.Anything).Return(content.Document{Tags: []string{"alpha", "beta"}}, nil)
+			indexClient.On("Upsert", mock.Anything, mock.Anything, search.DocVersion{}).Return(
+				&search.ChangedMeanwhileError{IDs: []string{"storageid$spaceid!tagged-opaqueid"}})
+
+			s.UpdateMetadata(&sprovider.Reference{ResourceId: info.GetId()})
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Upsert", 1)
+			indexClient.AssertNumberOfCalls(GinkgoT(), "Update", 2)
 		})
 
 		It("does not extract the content when the update fails for another reason", func() {

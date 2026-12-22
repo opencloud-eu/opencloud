@@ -46,7 +46,7 @@ var _ = Describe("zapx segment buffer", func() {
 		upsert := func(r search.Resource) {
 			b, err := bleve.NewBatch(idx, 1)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(b.Upsert(r.ID, r)).To(Succeed())
+			Expect(b.Upsert(r.ID, r, search.AnyDocVersion)).To(Succeed())
 			Expect(b.Push()).To(Succeed())
 		}
 

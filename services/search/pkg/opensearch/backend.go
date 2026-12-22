@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"time"
@@ -224,13 +225,32 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	}, nil
 }
 
-func (b *Backend) Get(ctx context.Context, id string) (*search.Resource, error) {
-	resource, err := searchResourceByID(ctx, b.client, b.index, id)
-	if err != nil {
-		return nil, err
+// Get returns the document and its version. It reads through the document API,
+// which sees every write at once, also one no refresh has made searchable yet: a
+// write based on an older version would only be refused again.
+func (b *Backend) Get(ctx context.Context, id string) (*search.Resource, search.DocVersion, error) {
+	resp, err := b.client.Document.Get(ctx, opensearchgoAPI.DocumentGetReq{
+		Index:      b.index,
+		DocumentID: id,
+	})
+	var structErr *opensearchgo.StructError
+	switch {
+	// a missing document comes without an error body, a missing index with one
+	case err != nil && !errors.As(err, &structErr) &&
+		resp != nil && resp.Inspect().Response != nil && resp.Inspect().Response.StatusCode == http.StatusNotFound:
+		return nil, search.DocVersion{}, fmt.Errorf("document with id %s: %w", id, search.ErrResourceNotFound)
+	case err != nil:
+		return nil, search.DocVersion{}, fmt.Errorf("failed to get the document %s: %w", id, err)
+	case !resp.Found:
+		return nil, search.DocVersion{}, fmt.Errorf("document with id %s: %w", id, search.ErrResourceNotFound)
 	}
 
-	return &resource, nil
+	resource, err := conversions.To[search.Resource](resp.Source)
+	if err != nil {
+		return nil, search.DocVersion{}, fmt.Errorf("failed to convert the document source: %w", err)
+	}
+
+	return &resource, search.DocVersion{SeqNo: int64(resp.SeqNo), PrimaryTerm: int64(resp.PrimaryTerm)}, nil
 }
 
 // Update sends a partial document, OpenSearch merges it into the stored one, so
@@ -267,7 +287,7 @@ func (b *Backend) Update(ctx context.Context, id string, u search.MetadataUpdate
 		DocumentID: id,
 		Body:       bytes.NewReader(body),
 		Params: opensearchgoAPI.UpdateParams{
-			Refresh:         "wait_for",
+			Refresh:         refreshWaitFor,
 			RetryOnConflict: new(updateRetries),
 		},
 	})
@@ -346,13 +366,14 @@ func (b *Backend) Optimize(context.Context) error {
 	return search.ErrOptimizeUnsupported
 }
 
-func (b *Backend) Upsert(id string, r search.Resource) error {
+// Upsert writes r as long as the document is still at the version seen
+func (b *Backend) Upsert(id string, r search.Resource, seen search.DocVersion) error {
 	batch, err := b.NewBatch(defaultBatchSize)
 	if err != nil {
 		return err
 	}
 
-	if err := batch.Upsert(id, r); err != nil {
+	if err := batch.Upsert(id, r, seen); err != nil {
 		return err
 	}
 
