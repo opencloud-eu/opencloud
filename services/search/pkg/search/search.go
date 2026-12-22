@@ -420,12 +420,8 @@ func pinnedRootID(nodes []ast.Node, groupKey string) (pinned string, ok bool) {
 			key, value = node.Key, node.Value
 		case *ast.GroupNode:
 			key, group, isGroup = node.Key, node.Nodes, true
-		case ast.GroupNode:
-			key, group, isGroup = node.Key, node.Nodes, true
 		}
-		if key == "" {
-			key = groupKey
-		}
+		key = cmp.Or(key, groupKey)
 
 		root := ""
 		switch {
@@ -453,39 +449,22 @@ func pinnedRootID(nodes []ast.Node, groupKey string) (pinned string, ok bool) {
 }
 
 // ReplaceRootID returns a copy of the query in which every driveId/RootID
-// restriction that names one of the given drives names root instead, wherever
-// it stands.
-func ReplaceRootID(a *ast.Ast, root string, isDrive func(value string) bool) *ast.Ast {
+// restriction with a value that matches names root instead, wherever it
+// stands.
+func ReplaceRootID(a *ast.Ast, root string, match func(value string) bool) *ast.Ast {
 	c := &ast.Ast{Base: a.Base, Nodes: cloneNodes(a.Nodes, nil)}
-	replaceRootID(c.Nodes, root, isDrive, "")
+	replaceRootID(c.Nodes, root, match, "")
 	return c
 }
 
-// replaceRootID works on a copy. A restriction without a key takes the key of
-// the group around it.
-func replaceRootID(nodes []ast.Node, root string, isDrive func(value string) bool, groupKey string) {
-	keyOf := func(key string) string {
-		if key == "" {
-			return groupKey
-		}
-		return key
-	}
-	for i, n := range nodes {
+func replaceRootID(nodes []ast.Node, root string, match func(value string) bool, groupKey string) {
+	for _, n := range nodes {
 		switch node := n.(type) {
 		case *ast.GroupNode:
-			replaceRootID(node.Nodes, root, isDrive, keyOf(node.Key))
-		case ast.GroupNode:
-			node.Nodes = cloneNodes(node.Nodes, nil)
-			replaceRootID(node.Nodes, root, isDrive, keyOf(node.Key))
-			nodes[i] = &node
+			replaceRootID(node.Nodes, root, match, cmp.Or(node.Key, groupKey))
 		case *ast.StringNode:
-			if isRootKey(keyOf(node.Key)) && isDrive(node.Value) {
+			if isRootKey(cmp.Or(node.Key, groupKey)) && match(node.Value) {
 				node.Value = root
-			}
-		case ast.StringNode:
-			if isRootKey(keyOf(node.Key)) && isDrive(node.Value) {
-				node.Value = root
-				nodes[i] = &node
 			}
 		}
 	}

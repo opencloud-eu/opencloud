@@ -179,7 +179,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		return nil, err
 	}
 	ExpandFavorites(queryAst.Nodes, currentUser.GetId().GetOpaqueId())
-	nodes, scope, err := ExtractScope(queryAst.Nodes)
+	nodes, rawScope, err := ExtractScope(queryAst.Nodes)
 	if err != nil {
 		return nil, errtypes.BadRequest(err.Error())
 	}
@@ -188,9 +188,9 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		return nil, errtypes.BadRequest("empty query provided")
 	}
 
-	var scoped *searchScope
-	if len(scope) > 0 {
-		scopedID, err := storagespace.ParseID(scope)
+	var scope *searchScope
+	if len(rawScope) > 0 {
+		scopedID, err := storagespace.ParseID(rawScope)
 		if err != nil {
 			s.logger.Error().Err(err).Msg("failed to parse scope")
 		}
@@ -215,7 +215,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		default:
 			return nil, errtypes.NewErrtypeFromStatus(statRes.GetStatus())
 		}
-		scoped = &searchScope{root: statRes.GetInfo().GetId()}
+		scope = &searchScope{root: statRes.GetInfo().GetId()}
 
 		// A user who only got a share sees the path from the shared folder on, the index needs it
 		// from the space root. The user's Stat checked the access. Keep the path out of req.
@@ -223,15 +223,15 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		if err != nil {
 			return nil, err
 		}
-		if scoped.path, err = getPath(serviceCtx, gatewayClient, scoped.root); err != nil {
+		if scope.path, err = getPath(serviceCtx, gatewayClient, scope.root); err != nil {
 			return nil, err
 		}
 
 		req.Ref = &searchmsg.Reference{
 			ResourceId: &searchmsg.ResourceID{
-				StorageId: scoped.root.GetStorageId(),
-				SpaceId:   scoped.root.GetSpaceId(),
-				OpaqueId:  scoped.root.GetSpaceId(),
+				StorageId: scope.root.GetStorageId(),
+				SpaceId:   scope.root.GetSpaceId(),
+				OpaqueId:  scope.root.GetSpaceId(),
 			},
 		}
 	}
@@ -244,7 +244,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 			switch {
 			case isShareDrive(&rid):
 				pinnedShare = &rid
-			case req.Ref == nil:
+			case req.GetRef() == nil:
 				pinnedRoot = &rid
 			}
 		}
@@ -284,10 +284,14 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		spaces = append(spaces, space)
 	}
 
-	// a folder shared with the user more than once has several mountpoints
-	mountpointMap := map[string][]string{}
+	mounted := map[string]mountpoints{}
 	for _, space := range spaces {
 		if space.SpaceType != _spaceTypeMountpoint {
+			continue
+		}
+		mountpoint, err := storagespace.ParseID(space.GetId().GetOpaqueId())
+		if err != nil {
+			s.logger.Error().Err(err).Str("mountpointId", space.GetId().GetOpaqueId()).Msg("invalid mountpoint space id")
 			continue
 		}
 		opaqueMap := sdk.DecodeOpaqueMap(space.Opaque)
@@ -296,18 +300,18 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 			SpaceId:   opaqueMap["grantSpaceID"],
 			OpaqueId:  opaqueMap["grantOpaqueID"],
 		})
-		mountpointMap[grantSpaceID] = append(mountpointMap[grantSpaceID], space.Id.OpaqueId)
+		mounted[grantSpaceID] = append(mounted[grantSpaceID], &mountpoint)
 	}
 
 	if pinnedShare != nil {
-		spaces = mountedAt(spaces, mountpointMap, pinnedShare)
+		spaces = grantSpacesOf(spaces, mounted, pinnedShare)
 	}
-	shares, err := s.resolveShares(ctx, spaces, mountpointMap, pinnedShare)
+	shares, err := s.resolveShares(ctx, spaces, mounted, pinnedShare)
 	if err != nil {
 		return nil, err
 	}
-	if scoped != nil || pinnedShare != nil {
-		spaces = onePlace(spaces, shares, scoped)
+	if scope != nil || pinnedShare != nil {
+		spaces = narrowToOneSpace(spaces, shares, scope)
 	}
 
 	matches := matchArray{}
@@ -338,7 +342,7 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	for i := 0; i < numWorkers; i++ {
 		errg.Go(func() error {
 			for space := range work {
-				res, err := s.searchIndex(ctx, req, queryAst, space, shares[space.GetId().GetOpaqueId()], scoped)
+				res, err := s.searchIndex(ctx, req, queryAst, space, shares[space.GetId().GetOpaqueId()], scope)
 				if err != nil && err != errSkipSpace {
 					return err
 				}
@@ -452,16 +456,29 @@ type searchScope struct {
 	path string
 }
 
+// mountpoints are the mountpoints of one shared folder. Someone who got the
+// folder more than once has several.
+type mountpoints []*provider.ResourceId
+
+func (m mountpoints) contain(id *provider.ResourceId) bool {
+	return slices.ContainsFunc(m, func(mountpoint *provider.ResourceId) bool {
+		return utils.ResourceIDEqual(mountpoint, id)
+	})
+}
+
 // share is a received share: a folder in the space of someone else, mounted
 // for the user.
 type share struct {
 	// the mountpoint the hits are answered in
-	mountpoint *searchmsg.ResourceID
-	// all mountpoints of the folder
-	mountpoints []*provider.ResourceId
+	mountpoint  *searchmsg.ResourceID
+	mountpoints mountpoints
 	// path of the folder in the space of its owner
 	path   string
 	hidden bool
+}
+
+func (sh *share) searchable() bool {
+	return sh != nil && !sh.hidden
 }
 
 func (sh *share) contains(p string) bool {
@@ -469,12 +486,9 @@ func (sh *share) contains(p string) bool {
 	return sh.path == "." || p == sh.path || strings.HasPrefix(p, sh.path+"/")
 }
 
-// isMountedAt tells whether a drive ID names one of the mountpoints.
 func (sh *share) isMountedAt(drive string) bool {
 	id, err := storagespace.ParseID(drive)
-	return err == nil && slices.ContainsFunc(sh.mountpoints, func(m *provider.ResourceId) bool {
-		return utils.ResourceIDEqual(m, &id)
-	})
+	return err == nil && sh.mountpoints.contain(&id)
 }
 
 func getPath(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *provider.ResourceId) (string, error) {
@@ -488,35 +502,24 @@ func getPath(ctx context.Context, gatewayClient gateway.GatewayAPIClient, id *pr
 	return res.GetPath(), nil
 }
 
-// resolveShare returns nil for a grant space that cannot be searched. The hits
-// of a folder with several mountpoints are answered in the pinned one.
-func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace, mountpointIDs []string, pinned *provider.ResourceId) (sh *share, err error) {
+// resolveShare answers errSkipSpace for a grant space that cannot be searched.
+// The hits of a folder with several mountpoints are answered in the pinned one.
+func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace, mounts mountpoints, pinned *provider.ResourceId) (sh *share, err error) {
 	// the callers run in an errgroup, which does not recover, one failing share must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
 			s.logger.Error().Interface("recover", r).Str("space", space.GetId().GetOpaqueId()).Msg("failed to resolve a share")
-			sh, err = nil, nil
+			sh, err = nil, errSkipSpace
 		}
 	}()
 
-	var mountpoints []*provider.ResourceId
-	for _, mountpointID := range mountpointIDs {
-		id, err := storagespace.ParseID(mountpointID)
-		if err != nil {
-			s.logger.Error().Err(err).Str("space", space.GetId().GetOpaqueId()).Str("mountpointId", mountpointID).Msg("invalid mountpoint space id")
-			continue
-		}
-		mountpoints = append(mountpoints, &id)
-	}
-	if len(mountpoints) == 0 {
+	if len(mounts) == 0 {
 		s.logger.Warn().Interface("space", space).Msg("could not find mountpoint space for grant space")
-		return nil, nil
+		return nil, errSkipSpace
 	}
-	mountpoint := mountpoints[len(mountpoints)-1]
-	for _, m := range mountpoints {
-		if utils.ResourceIDEqual(m, pinned) {
-			mountpoint = m
-		}
+	mountpoint := mounts[len(mounts)-1]
+	if mounts.contain(pinned) {
+		mountpoint = pinned
 	}
 
 	gatewayClient, err := s.gatewaySelector.Next()
@@ -532,7 +535,7 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 	root, err := getPath(serviceCtx, gatewayClient, space.GetRoot())
 	if err != nil {
 		s.logger.Error().Err(err).Str("space", space.GetId().GetOpaqueId()).Msg("failed to get path for grant space root")
-		return nil, nil
+		return nil, errSkipSpace
 	}
 	rs, err := gatewayClient.GetReceivedShare(ctx, &collaborationv1beta1.GetReceivedShareRequest{
 		Ref: &collaborationv1beta1.ShareReference{
@@ -549,15 +552,14 @@ func (s *Service) resolveShare(ctx context.Context, space *provider.StorageSpace
 
 	return &share{
 		mountpoint:  &searchmsg.ResourceID{StorageId: mountpoint.GetStorageId(), SpaceId: mountpoint.GetSpaceId(), OpaqueId: mountpoint.GetOpaqueId()},
-		mountpoints: mountpoints,
+		mountpoints: mounts,
 		path:        utils.MakeRelativePath(root),
 		hidden:      rs.GetStatus().GetCode() == rpcv1beta1.Code_CODE_OK && rs.GetShare().GetHidden(),
 	}, nil
 }
 
-// resolveShares resolves the grant spaces among the given ones, by the ID of
-// their space.
-func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageSpace, mountpoints map[string][]string, pinned *provider.ResourceId) (map[string]*share, error) {
+// The shares come by the ID of their grant space.
+func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageSpace, mounted map[string]mountpoints, pinned *provider.ResourceId) (map[string]*share, error) {
 	var grants []*provider.StorageSpace
 	for _, space := range spaces {
 		if space.GetSpaceType() == _spaceTypeGrant {
@@ -569,9 +571,13 @@ func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageS
 	errg, ctx := errgroup.WithContext(ctx)
 	errg.SetLimit(_spaceWorkers)
 	for i, space := range grants {
-		errg.Go(func() (err error) {
-			resolved[i], err = s.resolveShare(ctx, space, mountpoints[space.GetId().GetOpaqueId()], pinned)
-			return err
+		errg.Go(func() error {
+			sh, err := s.resolveShare(ctx, space, mounted[space.GetId().GetOpaqueId()], pinned)
+			if err != nil && err != errSkipSpace {
+				return err
+			}
+			resolved[i] = sh
+			return nil
 		})
 	}
 	if err := errg.Wait(); err != nil {
@@ -587,42 +593,35 @@ func (s *Service) resolveShares(ctx context.Context, spaces []*provider.StorageS
 	return shares, nil
 }
 
-// isShareDrive tells the drive of a received share from the drive of a space.
 func isShareDrive(id *provider.ResourceId) bool {
 	return id.GetStorageId() == utils.ShareStorageProviderID && id.GetSpaceId() == utils.ShareStorageSpaceID &&
 		id.GetOpaqueId() != "" && id.GetOpaqueId() != id.GetSpaceId()
 }
 
-// mountedAt leaves the grant spaces of the share with the given drive.
-func mountedAt(spaces []*provider.StorageSpace, mountpoints map[string][]string, drive *provider.ResourceId) []*provider.StorageSpace {
+// grantSpacesOf leaves the grant spaces of the share with the given drive.
+func grantSpacesOf(spaces []*provider.StorageSpace, mounted map[string]mountpoints, drive *provider.ResourceId) []*provider.StorageSpace {
 	var grants []*provider.StorageSpace
 	for _, space := range spaces {
-		if space.GetSpaceType() != _spaceTypeGrant {
-			continue
-		}
-		if slices.ContainsFunc(mountpoints[space.GetId().GetOpaqueId()], func(mountpointID string) bool {
-			mountpoint, err := storagespace.ParseID(mountpointID)
-			return err == nil && utils.ResourceIDEqual(&mountpoint, drive)
-		}) {
+		if space.GetSpaceType() == _spaceTypeGrant && mounted[space.GetId().GetOpaqueId()].contain(drive) {
 			grants = append(grants, space)
 		}
 	}
 	return grants
 }
 
-// onePlace leaves the one place a search with a scope or the drive of a share
-// looks at: the space for someone who has all of it, otherwise the deepest
-// share around the scope. Any other share of that space would find the same
-// files once more, and one next to the scope below a path it cannot map to
-// its mountpoint.
-func onePlace(spaces []*provider.StorageSpace, shares map[string]*share, scoped *searchScope) []*provider.StorageSpace {
+// narrowToOneSpace leaves the one space a search with a scope or the drive of
+// a share looks at: the space for someone who has all of it, otherwise the
+// deepest share around the scope. Any other share of that space would find
+// the same files once more, and one next to the scope below a path it cannot
+// map to its mountpoint.
+func narrowToOneSpace(spaces []*provider.StorageSpace, shares map[string]*share, scope *searchScope) []*provider.StorageSpace {
 	var deepest *provider.StorageSpace
 	for _, space := range spaces {
 		switch space.GetSpaceType() {
 		case _spaceTypeMountpoint:
 		case _spaceTypeGrant:
 			sh := shares[space.GetId().GetOpaqueId()]
-			if sh == nil || sh.hidden || (scoped != nil && !sh.contains(scoped.path)) {
+			if !sh.searchable() || (scope != nil && !sh.contains(scope.path)) {
 				continue
 			}
 			if deepest == nil || len(sh.path) > len(shares[deepest.GetId().GetOpaqueId()].path) {
@@ -638,7 +637,7 @@ func onePlace(spaces []*provider.StorageSpace, shares map[string]*share, scoped 
 	return []*provider.StorageSpace{deepest}
 }
 
-func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, sh *share, scoped *searchScope) (res *IndexResult, err error) {
+func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest, query *ast.Ast, space *provider.StorageSpace, sh *share, scope *searchScope) (res *IndexResult, err error) {
 	// the workers run in an errgroup, which does not recover, one failing space must not affect the others
 	defer func() {
 		if r := recover(); r != nil {
@@ -667,8 +666,8 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 	)
 	mountpointPrefix := ""
 	searchPathPrefix := req.Ref.GetPath()
-	if scoped != nil {
-		searchPathPrefix = scoped.path
+	if scope != nil {
+		searchPathPrefix = scope.path
 	}
 	switch space.SpaceType {
 	case _spaceTypeMountpoint:
@@ -676,8 +675,7 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 	case _spaceTypeGrant:
 		// In case of grant spaces we search the root of the outer space and translate the paths to the according mountpoint
 		searchRootID.OpaqueId = space.Root.SpaceId
-		// exclude the shares that could not be resolved and the hidden ones
-		if sh == nil || sh.hidden {
+		if !sh.searchable() {
 			return nil, errSkipSpace
 		}
 		mountpointPrefix = sh.path
@@ -686,9 +684,9 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		}
 		// the index only knows the drive of the owner
 		query = ReplaceRootID(query, storagespace.FormatResourceID(&provider.ResourceId{
-			StorageId: space.Root.StorageId,
-			SpaceId:   space.Root.SpaceId,
-			OpaqueId:  space.Root.SpaceId,
+			StorageId: space.GetRoot().GetStorageId(),
+			SpaceId:   space.GetRoot().GetSpaceId(),
+			OpaqueId:  space.GetRoot().GetSpaceId(),
 		}), sh.isMountedAt)
 
 		mountpointRootID = sh.mountpoint
@@ -705,13 +703,13 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 	}
 
 	expanded := s.queryTemplate.Expand(query, space)
-	if scoped != nil {
+	if scope != nil {
 		// the path filter of the engines matches the scope folder as well
 		expanded = &ast.Ast{Nodes: []ast.Node{
 			&ast.GroupNode{Nodes: expanded.Nodes},
 			&ast.OperatorNode{Value: kql.BoolAND},
 			&ast.OperatorNode{Value: kql.BoolNOT},
-			&ast.StringNode{Key: "id", Value: storagespace.FormatResourceID(scoped.root), Exact: true},
+			&ast.StringNode{Key: "id", Value: storagespace.FormatResourceID(scope.root), Exact: true},
 		}}
 	}
 
