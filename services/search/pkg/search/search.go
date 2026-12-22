@@ -343,7 +343,61 @@ func ParseQuery(query string) (*ast.Ast, error) {
 		return nil, errtypes.BadRequest(err.Error())
 	}
 
+	typeValues(a.Nodes, "")
+
 	return a, nil
+}
+
+// typeValues reads a value by the type of its field, which the parser does not
+// know: on a text field a date or a yes or no becomes the text it is written
+// as. A value without a field inherits the key of its group.
+func typeValues(nodes []ast.Node, groupKey string) {
+	for i, n := range nodes {
+		key := ast.NodeKey(n)
+		if key == "" {
+			key = groupKey
+		}
+
+		if group, ok := n.(*ast.GroupNode); ok {
+			typeValues(group.Nodes, key)
+			continue
+		}
+
+		if text := asText(ResolveField(key), n); text != nil {
+			nodes[i] = text
+		}
+	}
+}
+
+// asText returns a date or a yes or no with : or = on a text field as the text
+// it is written as: content:"today" asks for the word.
+func asText(field string, n ast.Node) *ast.StringNode {
+	var key string
+	var base *ast.Base
+	switch node := n.(type) {
+	case *ast.DateTimeNode:
+		key, base = node.Key, node.Base
+	case *ast.BooleanNode:
+		key, base = node.Key, node.Base
+	default:
+		return nil
+	}
+	if !FieldIsText(field) || base == nil || base.Loc == nil || base.Loc.Source == nil {
+		return nil
+	}
+
+	source := *base.Loc.Source
+	operator := strings.IndexAny(source, ":=<>")
+	if operator < 0 || source[operator] == '<' || source[operator] == '>' {
+		return nil
+	}
+
+	value := strings.TrimSpace(source[operator+1:])
+	if len(value) > 1 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		value = value[1 : len(value)-1]
+	}
+
+	return &ast.StringNode{Base: base, Key: key, Value: value, Exact: source[operator] == '='}
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.

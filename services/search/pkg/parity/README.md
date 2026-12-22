@@ -554,6 +554,28 @@ Fixtures:
 | DATEEQUALITY-30 | `name:other.txt OR size:2022-03-15` | other.txt | other.txt | other.txt | ✅ |
 | DATEEQUALITY-31 | `NOT size:2022-03-15` | day.txt, other.txt | day.txt, other.txt | day.txt, other.txt | ✅ |
 
+### valuetypes
+
+Fixtures:
+
+- `notes.txt`, Content = "see you today at noon", Tags = today
+- `today`
+- `2022-03-15`
+- `true`
+
+| Case | Query | expected | bleve | OpenSearch | same? |
+|---|---|---|---|---|---|
+| VALUETYPES-01 | `content:today` | notes.txt | notes.txt | notes.txt | ✅ |
+| VALUETYPES-02 | `content:"today"` | notes.txt | notes.txt | notes.txt | ✅ |
+| VALUETYPES-03 | `(name:"*today*" OR content:"today" OR tag:"*today*")` | notes.txt, today | notes.txt, today | notes.txt, today | ✅ |
+| VALUETYPES-04 | `name:today` | today | today | today | ✅ |
+| VALUETYPES-05 | `tag:today` | notes.txt | notes.txt | notes.txt | ✅ |
+| VALUETYPES-06 | `name:2022-03-15` | 2022-03-15 | 2022-03-15 | 2022-03-15 | ✅ |
+| VALUETYPES-07 | `name="2022-03-15"` | 2022-03-15 | 2022-03-15 | 2022-03-15 | ✅ |
+| VALUETYPES-08 | `name:true` | true | true | true | ✅ |
+| VALUETYPES-09 | `name:today OR name:2022-03-15` | 2022-03-15, today | 2022-03-15, today | 2022-03-15, today | ✅ |
+| VALUETYPES-10 | `NOT name:today` | 2022-03-15, notes.txt, true | 2022-03-15, notes.txt, true | 2022-03-15, notes.txt, true | ✅ |
+
 ### photo
 
 Fixtures:

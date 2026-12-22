@@ -49,6 +49,8 @@ func ParseQueryTemplate(template string) (*QueryTemplate, error) {
 		return nil, fmt.Errorf("search query template: %w", err)
 	}
 
+	typeValues(parsed.Nodes, "")
+
 	t := &QueryTemplate{nodes: parsed.Nodes}
 	t.findMarkers(parsed.Nodes)
 	switch {

@@ -120,6 +120,14 @@ var _ = Describe("QueryTemplate", func() {
 		Expect(render(expanded.Nodes)).To(Equal(render(parse(`name:(x OR y)`).Nodes)))
 	})
 
+	It("reads the values of the template by the type of their fields", func() {
+		t, err := search.ParseQueryTemplate(`({{.QUERY}}) AND NOT name:today`)
+		Expect(err).ToNot(HaveOccurred())
+
+		expanded := t.Expand(parse(`name:x`), &sprovider.StorageSpace{})
+		Expect(render(expanded.Nodes)).To(Equal(`(name:x) AND NOT name:today`))
+	})
+
 	It("expands an empty template to the query itself", func() {
 		t, err := search.ParseQueryTemplate("")
 		Expect(err).ToNot(HaveOccurred())
