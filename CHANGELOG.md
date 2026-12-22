@@ -72,6 +72,7 @@
 
 ### 📦️ Dependencies
 
+- chore(idp): update node dependencies with security fixes [[#4439](https://github.com/opencloud-eu/opencloud/pull/4439)]
 - build(deps): bump the go-dependencies group across 1 directory with 14 updates [[#4436](https://github.com/opencloud-eu/opencloud/pull/4436)]
 - Upgrade OpenCloud to Go 1.27 [[#4420](https://github.com/opencloud-eu/opencloud/pull/4420)]
 - [full-ci] Merge reva into this repository [[#4405](https://github.com/opencloud-eu/opencloud/pull/4405)]
