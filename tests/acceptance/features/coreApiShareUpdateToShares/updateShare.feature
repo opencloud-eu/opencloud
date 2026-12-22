@@ -123,7 +123,7 @@ Feature: sharing
       | 1               | 200              | create,delete |
       | 2               | 400              | create,delete |
 
-  @issue-2442
+
   Scenario Outline: share ownership change after moving a shared file to another share
     Given using <dav-path-version> DAV path
     And these users have been created with default attributes:
@@ -146,7 +146,9 @@ Feature: sharing
       | shareType       | user         |
       | permissionsRole | Editor       |
     When user "Brian" moves folder "/Shares/Alice-folder/folder2" to "/Shares/Carol-folder/folder2" using the WebDAV API
-    Then the HTTP status code should be "502"
+    Then the HTTP status code should be "201"
+    And as "Carol" folder "/Carol-folder/folder2" should exist
+    But as "Alice" folder "/Alice-folder/folder2" should not exist
     Examples:
       | dav-path-version |
       | old              |
