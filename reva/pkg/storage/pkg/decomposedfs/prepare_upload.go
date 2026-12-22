@@ -577,6 +577,16 @@ func (fs *Decomposedfs) retireUploadRevision(ctx context.Context, n *node.Node, 
 	}
 	defer func() { _ = revisionUnlock() }()
 
+	// without the mark the upload was committed, its revision is a regular version
+	mark, err := fs.lu.MetadataBackend().Get(ctx, revision, prefixes.StatusPrefix)
+	if err != nil && !metadata.IsAttrUnset(err) {
+		log.Error().Err(err).Msg("could not read the processing mark of the upload's revision")
+		return
+	}
+	if string(mark) != node.ProcessingStatus+sessionID {
+		return
+	}
+
 	if nodeExisted {
 		removeRevision(ctx, fs.lu, &revision.BaseNode)
 		return
