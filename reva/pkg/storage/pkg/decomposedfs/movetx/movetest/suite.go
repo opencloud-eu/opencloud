@@ -658,6 +658,33 @@ func DescribeMoves(name string, newEnv func() Env) bool {
 				s.env.Restart()
 				expectUnchanged(after, s.snapshot())
 			})
+
+			It("keeps its blobs when a move of a file in the folder stops in the middle", func() {
+				s = setup()
+				src, srcPath, dst, dstPath := s.prepare(treeFixture, projectToProject)
+				before := s.snapshot()
+				staged, nested := false, false
+				s.env.SetMoveHook(func(_ int, step string) error {
+					switch {
+					case nested:
+						return movetx.ErrSimulatedCrash
+					case !staged && strings.HasPrefix(step, "stage: "):
+						staged, nested = true, true
+						Expect(s.move(src, srcPath+"/sub/b.bin", dst, "b.bin")).ToNot(Succeed())
+						nested = false
+					}
+					return nil
+				})
+				DeferCleanup(s.env.SetMoveHook, movetx.Hook(nil))
+				Expect(s.move(src, srcPath, dst, dstPath)).To(Succeed())
+				if !staged {
+					Skip("the storage copies nothing before it locks the spaces")
+				}
+				s.env.SetMoveHook(nil)
+				s.env.Restart()
+				expectMoved(before, s.snapshot(), src.GetSpaceId(), srcPath, dst.GetSpaceId(), dstPath)
+				Expect(s.env.PendingMoves()).To(BeEmpty())
+			})
 		})
 
 		Context("when a move into another space commits", func() {

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 )
 
 type fakeExecutor struct {
@@ -71,11 +73,15 @@ func newEngine(t *testing.T, ex Executor) (*Engine, string) {
 	return e, root
 }
 
+func ops(ops ...Op) func() ([]Op, error) {
+	return func() ([]Op, error) { return ops, nil }
+}
+
 func journal() *Journal {
 	return &Journal{
 		Before: []Op{{Kind: "copy-a"}, {Kind: "copy-b"}},
 		Commit: Op{Kind: "commit", Node: "n1"},
-		After:  []Op{{Kind: "cleanup-a"}, {Kind: "cleanup-b"}},
+		After:  []Op{{Kind: "cleanup-a"}, {Kind: "cleanup-b", Node: "n1"}},
 	}
 }
 
@@ -183,7 +189,7 @@ func TestRunContinuesAStage(t *testing.T) {
 	ex := &fakeExecutor{fail: map[string]error{}}
 	e, _ := newEngine(t, ex)
 
-	st, err := e.Stage(context.Background(), []Op{{Kind: "stage-a"}, {Kind: "stage-b"}})
+	st, err := e.Stage(context.Background(), "space", ops([]Op{{Kind: "stage-a"}, {Kind: "stage-b"}}...))
 	require.NoError(t, err)
 	require.True(t, st.Has(Op{Kind: "stage-a"}))
 	require.Len(t, e.Pending(), 1)
@@ -204,7 +210,7 @@ func TestAFailedMoveUndoesItsStage(t *testing.T) {
 	ex := &fakeExecutor{fail: map[string]error{"copy-b": errors.New("boom")}}
 	e, _ := newEngine(t, ex)
 
-	st, err := e.Stage(context.Background(), []Op{{Kind: "stage-a"}})
+	st, err := e.Stage(context.Background(), "space", ops([]Op{{Kind: "stage-a"}}...))
 	require.NoError(t, err)
 	j := journal()
 	j.ID = st.ID()
@@ -220,7 +226,7 @@ func TestDiscardUndoesAStage(t *testing.T) {
 	ex := &fakeExecutor{fail: map[string]error{}}
 	e, _ := newEngine(t, ex)
 
-	st, err := e.Stage(context.Background(), []Op{{Kind: "stage-a"}, {Kind: "stage-b"}})
+	st, err := e.Stage(context.Background(), "space", ops([]Op{{Kind: "stage-a"}, {Kind: "stage-b"}}...))
 	require.NoError(t, err)
 	st.Discard(context.Background())
 
@@ -236,7 +242,7 @@ func TestAStageLeavesOutWhatIsThereAndUndoesAFailure(t *testing.T) {
 	}}
 	e, _ := newEngine(t, ex)
 
-	_, err := e.Stage(context.Background(), []Op{{Kind: "stage-a"}, {Kind: "stage-b"}, {Kind: "stage-c"}})
+	_, err := e.Stage(context.Background(), "space", ops([]Op{{Kind: "stage-a"}, {Kind: "stage-b"}, {Kind: "stage-c"}}...))
 	require.Error(t, err)
 
 	_, undone := ex.state()
@@ -254,7 +260,7 @@ func TestRecoverUndoesTheStageOfAStoppedProcess(t *testing.T) {
 		return nil
 	})
 
-	_, err := e.Stage(context.Background(), []Op{{Kind: "stage-a"}, {Kind: "stage-b"}})
+	_, err := e.Stage(context.Background(), "space", ops([]Op{{Kind: "stage-a"}, {Kind: "stage-b"}}...))
 	require.ErrorIs(t, err, ErrSimulatedCrash)
 	require.Len(t, e.Pending(), 1)
 
@@ -361,4 +367,41 @@ func TestHoldsSeesEveryChangeOfTheJournals(t *testing.T) {
 
 	require.NoError(t, e.Recover(context.Background()))
 	require.False(t, e.Holds("n1"))
+}
+
+func TestAStageOfTheBlobsOfAnotherMoveIsRefused(t *testing.T) {
+	ex := &fakeExecutor{fail: map[string]error{}}
+	e, _ := newEngine(t, ex)
+	st, err := e.Stage(context.Background(), "a", ops(Op{Kind: "copy", Space: "a", To: "b", Node: "folder", Blob: "blob"}))
+	require.NoError(t, err)
+
+	same := Op{Kind: "copy", Space: "a", To: "b", Node: "file", Blob: "blob"}
+	_, err = e.Stage(context.Background(), "a", ops(same))
+	require.ErrorAs(t, err, new(errtypes.Unavailable))
+	j := journal()
+	j.Before = append(j.Before, same)
+	require.ErrorAs(t, e.Run(context.Background(), j), new(errtypes.Unavailable))
+	_, undone := ex.state()
+	require.Empty(t, undone)
+	require.Equal(t, []string{st.ID()}, e.Pending())
+
+	st.Discard(context.Background())
+	again, err := e.Stage(context.Background(), "a", ops(same))
+	require.NoError(t, err)
+	again.Discard(context.Background())
+}
+
+func TestACommittedMoveOnlyHoldsWhatItStillChanges(t *testing.T) {
+	ex := &fakeExecutor{fail: map[string]error{"publish": errors.New("boom")}}
+	e, _ := newEngine(t, ex)
+	e.retryDelay = time.Hour
+	j := journal()
+	j.After = []Op{{Kind: "remove", Node: "n1", Blob: "blob"}, {Kind: "publish"}}
+	require.NoError(t, e.Run(context.Background(), j))
+
+	require.Len(t, e.Pending(), 1)
+	require.False(t, e.Holds("n1"))
+	st, err := e.Stage(context.Background(), "a", ops(Op{Kind: "copy", Space: "a", To: "b", Blob: "blob"}))
+	require.NoError(t, err)
+	st.Discard(context.Background())
 }

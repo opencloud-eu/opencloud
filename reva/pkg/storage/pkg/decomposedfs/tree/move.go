@@ -91,16 +91,14 @@ func (t *Tree) StageMove(ctx context.Context, oldNode, newNode *node.Node) (*mov
 	if t.moves.Holds(oldNode.ID) {
 		return nil, errtypes.Unavailable("the node is changed by a move that is not finished yet")
 	}
-	nodes, err := t.collectMovedNodes(ctx, oldNode.SpaceID, oldNode.ID)
-	if err != nil {
-		t.log.Debug().Err(err).Str("node", oldNode.ID).Msg("could not stage a move, copying the blobs while the spaces are locked")
-		return nil, nil
-	}
-	ops := t.copyBlobOps(nodes, oldNode.SpaceID, newNode.SpaceID, oldNode.ID)
-	if len(ops) == 0 {
-		return nil, nil
-	}
-	return t.moves.Stage(ctx, ops)
+	return t.moves.Stage(ctx, oldNode.SpaceID, func() ([]movetx.Op, error) {
+		nodes, err := t.collectMovedNodes(ctx, oldNode.SpaceID, oldNode.ID)
+		if err != nil {
+			t.log.Debug().Err(err).Str("node", oldNode.ID).Msg("could not stage a move, copying the blobs while the spaces are locked")
+			return nil, nil
+		}
+		return t.copyBlobOps(nodes, oldNode.SpaceID, newNode.SpaceID, oldNode.ID), nil
+	})
 }
 
 func (t *Tree) copyBlobOps(nodes []movedNode, src, dst, moved string) []movetx.Op {

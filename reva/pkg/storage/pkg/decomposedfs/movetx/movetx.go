@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,8 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 )
 
 // Hook is called before each step of a move runs, with the number of the step, counted from 0,
@@ -88,6 +91,14 @@ type Journal struct {
 	Committed bool `json:"committed,omitempty"`
 	// Done counts the operations after the commit that completed
 	Done int `json:"done"`
+}
+
+// pendingOps are the operations of the move that may still change the storage
+func (j *Journal) pendingOps() []Op {
+	if j.Committed {
+		return j.After[min(j.Done, len(j.After)):]
+	}
+	return slices.Concat([]Op{j.Commit}, j.Staged, j.Before, j.After)
 }
 
 // Executor runs the operations of a storage.
@@ -277,6 +288,66 @@ func (e *Engine) write(j *Journal) error {
 	return syncDir(e.dir)
 }
 
+// claimBlobs locks the blobs of a space against other moves that start to copy them, until the
+// journal of the move is written, see writeClaim.
+func (e *Engine) claimBlobs(space string) (func(), error) {
+	l, err := e.lock("claims-" + space)
+	if err != nil {
+		return nil, fmt.Errorf("movetx: could not lock the blobs of a space: %w", err)
+	}
+	return func() { e.unlock(l, false) }, nil
+}
+
+// writeClaim writes the journal, unless another move that was not completed or undone changes
+// one of the blobs that j copies. An undo deletes the copies, so it must be the only move that
+// makes them: otherwise the undo of one move takes away the blobs of the other.
+func (e *Engine) writeClaim(j *Journal) error {
+	blobs := map[string]bool{}
+	for _, op := range slices.Concat(j.Staged, j.Before) {
+		if op.Blob != "" {
+			blobs[op.Blob] = true
+		}
+	}
+	if len(blobs) > 0 {
+		for _, id := range e.Pending() {
+			if id == j.ID {
+				continue
+			}
+			other, err := e.read(id)
+			if err != nil {
+				continue
+			}
+			for _, op := range other.pendingOps() {
+				if blobs[op.Blob] {
+					return errtypes.Unavailable("a blob is changed by a move that is not finished yet")
+				}
+			}
+		}
+	}
+	if err := e.write(j); err != nil {
+		return fmt.Errorf("movetx: could not write the journal: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) register(j *Journal) error {
+	var spaces []string
+	for _, op := range j.Before {
+		if op.Blob != "" {
+			spaces = append(spaces, op.Space)
+		}
+	}
+	slices.Sort(spaces)
+	for _, space := range slices.Compact(spaces) {
+		release, err := e.claimBlobs(space)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return e.writeClaim(j)
+}
+
 func (e *Engine) remove(j *Journal) error {
 	if err := os.Remove(e.path(j.ID)); err != nil && !os.IsNotExist(err) {
 		return err
@@ -347,12 +418,12 @@ func (e *Engine) RunStaged(ctx context.Context, j *Journal, st *Stage) error {
 		}
 		call = e.step()
 	}
-	if err := e.write(j); err != nil {
+	if err := e.register(j); err != nil {
 		if st != nil {
-			return e.abort(ctx, l, &Journal{ID: j.ID, Spaces: j.Spaces, Staged: j.Staged}, 0, fmt.Errorf("movetx: could not write the journal: %w", err))
+			return e.abort(ctx, l, &Journal{ID: j.ID, Spaces: j.Spaces, Staged: j.Staged}, 0, err)
 		}
 		e.unlock(l, true)
-		return fmt.Errorf("movetx: could not write the journal: %w", err)
+		return err
 	}
 
 	for i, op := range j.Before {
@@ -525,7 +596,7 @@ func (e *Engine) nodesOfPending(skip string) map[string]bool {
 		if err != nil {
 			continue
 		}
-		for _, op := range append(append(append([]Op{j.Commit}, j.Staged...), j.Before...), j.After...) {
+		for _, op := range j.pendingOps() {
 			if op.Node != "" {
 				nodes[op.Node] = true
 			}
@@ -684,20 +755,32 @@ type Stage struct {
 	done bool
 }
 
-// Stage runs the operations ahead of a move and returns the move to continue with RunStaged,
-// or to Discard. An operation that finds its target in place is left out. If an operation
-// fails, the ones that ran are undone. The stage is journaled, so the recovery undoes it if
-// the process stops before the move commits.
-func (e *Engine) Stage(ctx context.Context, ops []Op) (*Stage, error) {
+// Stage runs the operations plan returns ahead of a move out of the space and returns the move to
+// continue with RunStaged, or to Discard, or nil if there are none. No other move starts to copy
+// blobs of the space while plan runs, so that it sees all that finished before. An operation that
+// finds its target in place is left out. If an operation fails, the ones that ran are undone. The
+// stage is journaled, so the recovery undoes it if the process stops before the move commits.
+func (e *Engine) Stage(ctx context.Context, space string, plan func() ([]Op, error)) (*Stage, error) {
+	release, err := e.claimBlobs(space)
+	if err != nil {
+		return nil, err
+	}
+	release = sync.OnceFunc(release)
+	defer release()
+	ops, err := plan()
+	if err != nil || len(ops) == 0 {
+		return nil, err
+	}
 	j := &Journal{ID: uuid.New().String(), Staged: ops}
 	l, err := e.lock(j.ID)
 	if err != nil {
 		return nil, fmt.Errorf("movetx: could not lock the journal: %w", err)
 	}
-	if err := e.write(j); err != nil {
+	if err := e.writeClaim(j); err != nil {
 		e.unlock(l, true)
-		return nil, fmt.Errorf("movetx: could not write the journal: %w", err)
+		return nil, err
 	}
+	release()
 	call := e.step()
 	done := make([]Op, 0, len(ops))
 	for i, op := range ops {
