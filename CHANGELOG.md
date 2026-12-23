@@ -14,16 +14,9 @@
 
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
-### ✅ Tests
-
-- test: audit record of a request with an invalid token [[#4440](https://github.com/opencloud-eu/opencloud/pull/4440)]
-- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
-- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
-- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
-
 ### 🐛 Bug Fixes
 
+- Don't delete the blob when an upload is committed twice [[#4437](https://github.com/opencloud-eu/opencloud/pull/4437)]
 - fix(search): apply operator precedence in both engines [[#4428](https://github.com/opencloud-eu/opencloud/pull/4428)]
 - fix(search): keep zero values in OpenSearch queries [[#4430](https://github.com/opencloud-eu/opencloud/pull/4430)]
 - fix(kql): rank the implicit operator last [[#4429](https://github.com/opencloud-eu/opencloud/pull/4429)]
@@ -60,6 +53,14 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### ✅ Tests
+
+- test: audit record of a request with an invalid token [[#4440](https://github.com/opencloud-eu/opencloud/pull/4440)]
+- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 📈 Enhancement
 
