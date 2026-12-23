@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -64,6 +65,22 @@ func (s *blockingService) UnprotectedEndpoints() []string {
 
 var blocking *blockingService
 
+// testCloser counts how often it is closed. A Close blocks until block is closed, when block is set.
+type testCloser struct {
+	closed atomic.Int32
+	block  chan struct{}
+}
+
+func (c *testCloser) Close() error {
+	c.closed.Add(1)
+	if c.block != nil {
+		<-c.block
+	}
+	return nil
+}
+
+var closer *testCloser
+
 // authInterceptorConf configures the auth interceptor, which every started server sets up, with a token manager.
 var authInterceptorConf = map[string]interface{}{
 	"token_manager":  "jwt",
@@ -84,6 +101,13 @@ func init() {
 	})
 	rgrpc.RegisterUnaryInterceptor("rgrpc-test-failing", func(map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
 		return nil, 0, nil, errFailingTest
+	})
+	rgrpc.RegisterUnaryInterceptor("rgrpc-test-closer", func(map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
+		passThrough := func(ctx context.Context, req interface{}, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
+			return handler(ctx, req)
+		}
+		// set up by the spec before Start, so that the spec reads it without a race
+		return passThrough, 0, closer, nil
 	})
 }
 
@@ -199,6 +223,105 @@ var _ = Describe("Server", func() {
 			Eventually(graceful).Should(Receive(BeNil()))
 			Eventually(done).Should(Receive(BeNil()))
 			Expect(blocking.closed).To(Equal(1))
+		})
+	})
+
+	Context("when an interceptor has something to close", func() {
+		closerConf := map[string]interface{}{
+			"rgrpc-test-closer": map[string]interface{}{},
+			"auth":              authInterceptorConf,
+		}
+
+		// waitServing waits until the server serves: a client connection only gets ready once the gRPC server answered it
+		waitServing := func() {
+			conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func() { _ = conn.Close() })
+			conn.Connect()
+			Eventually(func() connectivity.State {
+				conn.Connect()
+				return conn.GetState()
+			}).Should(Equal(connectivity.Ready))
+		}
+
+		BeforeEach(func() {
+			closer = &testCloser{}
+		})
+
+		It("closes it once when the server is stopped gracefully", func() {
+			s := newServer(map[string]interface{}{"interceptors": closerConf})
+			done := make(chan error, 1)
+			go func() { done <- s.Start(ln) }()
+			waitServing()
+			Expect(closer.closed.Load()).To(BeZero())
+
+			Expect(s.GracefulStop()).To(Succeed())
+			Eventually(done).Should(Receive(BeNil()))
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+
+			Expect(s.Stop()).To(Succeed())
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+		})
+
+		It("closes it once, and only after the graceful stop, when the server is stopped while a graceful stop waits for a call", func() {
+			blocking = &blockingService{health: &blockingHealth{called: make(chan struct{})}}
+			s := newServer(map[string]interface{}{
+				"services":     map[string]interface{}{"rgrpc-test-blocking": map[string]interface{}{}},
+				"interceptors": closerConf,
+			})
+			done := make(chan error, 1)
+			go func() { done <- s.Start(ln) }()
+
+			conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func() { _ = conn.Close() })
+			go func() {
+				// the call fails once the server stops: its error doesn't matter
+				_, _ = healthpb.NewHealthClient(conn).Check(context.Background(), &healthpb.HealthCheckRequest{})
+			}()
+			Eventually(blocking.health.called).Should(BeClosed())
+
+			graceful := make(chan error, 1)
+			go func() { graceful <- s.GracefulStop() }()
+			Consistently(graceful, 200*time.Millisecond).ShouldNot(Receive())
+			Expect(closer.closed.Load()).To(BeZero())
+
+			Expect(s.Stop()).To(Succeed())
+			Eventually(graceful).Should(Receive(BeNil()))
+			Eventually(done).Should(Receive(BeNil()))
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+		})
+
+		It("stops waiting for it after the close timeout", func() {
+			closer.block = make(chan struct{})
+			DeferCleanup(func() { close(closer.block) })
+			old := rgrpc.SetInterceptorCloseTimeout(100 * time.Millisecond)
+			DeferCleanup(func() { rgrpc.SetInterceptorCloseTimeout(old) })
+			s := newServer(map[string]interface{}{"interceptors": closerConf})
+			done := make(chan error, 1)
+			go func() { done <- s.Start(ln) }()
+			waitServing()
+
+			start := time.Now()
+			Expect(s.GracefulStop()).To(Succeed())
+			Expect(time.Since(start)).To(BeNumerically("<", time.Second))
+			Eventually(done).Should(Receive(BeNil()))
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+		})
+
+		It("closes it once when the server fails to start after it created the interceptor", func() {
+			s := newServer(map[string]interface{}{
+				"interceptors": map[string]interface{}{
+					"rgrpc-test-closer": map[string]interface{}{},
+					// the auth interceptor is created after all the others
+					"auth": map[string]interface{}{"token_manager": "rgrpc-test-missing"},
+				},
+			})
+			Expect(s.Start(ln)).To(MatchError(ContainSubstring("token manager does not exist")))
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+
+			Expect(s.GracefulStop()).To(Succeed())
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
 		})
 	})
 })
