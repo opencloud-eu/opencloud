@@ -292,6 +292,46 @@ var _ = Describe("Server", func() {
 			Expect(closer.closed.Load()).To(Equal(int32(1)))
 		})
 
+		It("makes a concurrent Stop and GracefulStop return only once it is closed", func() {
+			closer.block = make(chan struct{})
+			old := rgrpc.SetInterceptorCloseTimeout(10 * time.Second)
+			DeferCleanup(func() { rgrpc.SetInterceptorCloseTimeout(old) })
+			blocking = &blockingService{health: &blockingHealth{called: make(chan struct{})}}
+			s := newServer(map[string]interface{}{
+				"services":     map[string]interface{}{"rgrpc-test-blocking": map[string]interface{}{}},
+				"interceptors": closerConf,
+			})
+			done := make(chan error, 1)
+			go func() { done <- s.Start(ln) }()
+
+			conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func() { _ = conn.Close() })
+			go func() {
+				// the call fails once the server stops: its error doesn't matter
+				_, _ = healthpb.NewHealthClient(conn).Check(context.Background(), &healthpb.HealthCheckRequest{})
+			}()
+			Eventually(blocking.health.called).Should(BeClosed())
+
+			graceful := make(chan error, 1)
+			go func() { graceful <- s.GracefulStop() }()
+			Consistently(graceful, 200*time.Millisecond).ShouldNot(Receive())
+
+			stopped := make(chan error, 1)
+			go func() { stopped <- s.Stop() }()
+			Eventually(closer.closed.Load).Should(Equal(int32(1)))
+
+			// the interceptor still flushes: neither of them may return yet
+			Consistently(graceful, 200*time.Millisecond).ShouldNot(Receive())
+			Consistently(stopped, 200*time.Millisecond).ShouldNot(Receive())
+
+			close(closer.block)
+			Eventually(graceful).Should(Receive(BeNil()))
+			Eventually(stopped).Should(Receive(BeNil()))
+			Eventually(done).Should(Receive(BeNil()))
+			Expect(closer.closed.Load()).To(Equal(int32(1)))
+		})
+
 		It("stops waiting for it after the close timeout", func() {
 			closer.block = make(chan struct{})
 			DeferCleanup(func() { close(closer.block) })

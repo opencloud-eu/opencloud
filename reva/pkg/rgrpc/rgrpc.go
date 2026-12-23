@@ -128,6 +128,8 @@ type Server struct {
 	// servicesMu guards the swap of services and interceptorClosers in cleanupServices: Stop and GracefulStop may
 	// run at the same time, e.g. when a graceful stop takes too long
 	servicesMu sync.Mutex
+	// cleanupMu serializes cleanupServices, so that a caller returns only once the services and interceptors are closed
+	cleanupMu sync.Mutex
 }
 
 // NewServer returns a new Server.
@@ -273,6 +275,11 @@ func (s *Server) registerServices() error {
 
 // TODO(labkode): make closing with deadline.
 func (s *Server) cleanupServices() {
+	// a concurrent caller waits here until the running cleanup has finished, so that the process doesn't exit
+	// while the interceptors are still flushing
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
+
 	// forget the services and interceptors before closing them, so that a Stop at the same time or later doesn't
 	// close them again
 	s.servicesMu.Lock()
