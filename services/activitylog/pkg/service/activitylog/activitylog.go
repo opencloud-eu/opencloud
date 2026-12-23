@@ -27,6 +27,8 @@ func init() {
 	tracer = otel.Tracer("github.com/opencloud-eu/opencloud/services/activitylog/pkg/service/activitylog")
 }
 
+const batchKeyParts = 3
+
 var (
 	_maxActivitiesDefault = 6000
 	_writeBufferDuration  = 10 * time.Second
@@ -390,16 +392,70 @@ func (a *ActivityLog) activities(rid *provider.ResourceId) ([]RawActivity, error
 	return activities, nil
 }
 
+// RemoveActivities removes the activities from the given resource
+func (a *ActivityLog) RemoveActivities(rid *provider.ResourceId, toDelete map[string]struct{}) error {
+	if rid == nil {
+		return errors.New("resource id is required")
+	}
+	if len(toDelete) == 0 {
+		return nil
+	}
+
+	a.lock.Lock()
+	defer a.lock.Unlock()
+
+	keys, values, err := a.batchKeys(storagespace.FormatResourceID(rid))
+	if err != nil {
+		return err
+	}
+
+	for _, key := range keys {
+		batch := values[key]
+		kept := make([]RawActivity, 0, len(batch))
+		for _, act := range batch {
+			if _, ok := toDelete[act.EventID]; !ok {
+				kept = append(kept, act)
+			}
+		}
+
+		switch {
+		case len(kept) == len(batch):
+			continue
+		case len(kept) == 0:
+			if err := a.natskv.Delete(key); err != nil {
+				return fmt.Errorf("could not delete key %s: %w", key, err)
+			}
+		default:
+			// keep the original timestamp so the batch keeps its position for enforceMaxActivities,
+			// but update the count, which enforceMaxActivities parses from the key
+			parts := strings.SplitN(key, ".", batchKeyParts)
+			if len(parts) < batchKeyParts {
+				return fmt.Errorf("invalid activitylog key %s", key)
+			}
+			newKey := fmt.Sprintf("%s.%d.%s", parts[0], len(kept), parts[2])
+
+			b, err := msgpack.Marshal(kept)
+			if err != nil {
+				return err
+			}
+			if err := a.replaceBatch(key, newKey, b); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // watchBatches calls fn for every batch of the resource. It fails if the watcher
 // did not deliver all of them, so that callers never treat a partial list as complete.
 func (a *ActivityLog) watchBatches(resourceID string, fn func(nats.KeyValueEntry) error, opts ...nats.WatchOpt) error {
-	glob := fmt.Sprintf("%s.>", base32.StdEncoding.EncodeToString([]byte(resourceID)))
+	glob := base32.StdEncoding.EncodeToString([]byte(resourceID)) + ".>"
 
 	watcher, err := a.natskv.Watch(glob, append(opts, nats.IgnoreDeletes())...)
 	if err != nil {
 		return err
 	}
-	defer watcher.Stop()
+	defer func() { _ = watcher.Stop() }()
 
 	for update := range watcher.Updates() {
 		if update == nil {
@@ -450,60 +506,6 @@ func (a *ActivityLog) batchKeys(resourceID string) ([]string, map[string][]RawAc
 		return nil, nil, err
 	}
 	return keys, values, nil
-}
-
-// RemoveActivities removes the activities from the given resource
-func (a *ActivityLog) RemoveActivities(rid *provider.ResourceId, toDelete map[string]struct{}) error {
-	if rid == nil {
-		return fmt.Errorf("resource id is required")
-	}
-	if len(toDelete) == 0 {
-		return nil
-	}
-
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	keys, values, err := a.batchKeys(storagespace.FormatResourceID(rid))
-	if err != nil {
-		return err
-	}
-
-	for _, key := range keys {
-		batch := values[key]
-		kept := make([]RawActivity, 0, len(batch))
-		for _, act := range batch {
-			if _, ok := toDelete[act.EventID]; !ok {
-				kept = append(kept, act)
-			}
-		}
-
-		switch {
-		case len(kept) == len(batch):
-			continue
-		case len(kept) == 0:
-			if err := a.natskv.Delete(key); err != nil {
-				return fmt.Errorf("could not delete key %s: %w", key, err)
-			}
-		default:
-			// keep the original timestamp so the batch keeps its position for enforceMaxActivities,
-			// but update the count, which enforceMaxActivities parses from the key
-			parts := strings.SplitN(key, ".", 3)
-			if len(parts) < 3 {
-				return fmt.Errorf("invalid activitylog key %s", key)
-			}
-			newKey := fmt.Sprintf("%s.%d.%s", parts[0], len(kept), parts[2])
-
-			b, err := msgpack.Marshal(kept)
-			if err != nil {
-				return err
-			}
-			if err := a.replaceBatch(key, newKey, b); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // replaceBatch stores value under newKey and removes oldKey. NATS KV has no atomic
