@@ -149,6 +149,21 @@ class AuthContext implements Context {
 
 	/**
 	 *
+	 * @param string $url
+	 * @param string $method
+	 * @param string $token
+	 *
+	 * @return void
+	 */
+	#[When('a user requests :url with :method and bearer token :token')]
+	public function userRequestsURLWithBearerToken(string $url, string $method, string $token): void {
+		$this->featureContext->setResponse(
+			$this->sendRequest($url, $method, null, ['Authorization' => "Bearer $token"])
+		);
+	}
+
+	/**
+	 *
 	 * @param string $method
 	 * @param string $body
 	 * @param string $ofUser
