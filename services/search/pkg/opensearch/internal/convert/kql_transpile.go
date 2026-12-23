@@ -108,28 +108,10 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 	case *ast.BooleanNode:
 		return osu.NewTermQuery[bool](node.Key).Value(node.Value), nil
 	case *ast.StringNode:
-		// hidden takes bool words only; anything else matches nothing
-		if node.Key == "Hidden" {
-			b, err := strconv.ParseBool(node.Value)
-			if err != nil {
-				return osu.NewMatchNoneQuery(), nil
-			}
-			return osu.NewTermQuery[bool](node.Key).Value(b), nil
-		}
-
-		// a numeric field takes a number, which : and = both match as a whole.
-		// Anything else matches nothing instead of failing the search:
+		// a number, a yes or no and a date arrive as a node of their type. Text
+		// on such a field matches nothing instead of failing the search:
 		// size:>100 is the value ">100" and not the range size>100
-		if query.FieldIsNumeric(node.Key) {
-			v, ok := query.ParseNumber(node.Value)
-			if !ok {
-				return osu.NewMatchNoneQuery(), nil
-			}
-			return osu.NewTermQuery[float64](node.Key).Value(v), nil
-		}
-
-		// a date arrives as a date node, text on a date field is none
-		if query.FieldIsDatetime(node.Key) {
+		if query.FieldIsNumeric(node.Key) || query.FieldIsBool(node.Key) || query.FieldIsDatetime(node.Key) {
 			return osu.NewMatchNoneQuery(), nil
 		}
 
@@ -272,6 +254,8 @@ func numberNodeQuery(node *ast.NumberNode) (osu.Builder, error) {
 	query := osu.NewRangeQuery[float64](node.Key)
 
 	switch node.Operator.Value {
+	case ":", "=":
+		return osu.NewTermQuery[float64](node.Key).Value(node.Value), nil
 	case ">":
 		return query.Gt(node.Value), nil
 	case ">=":

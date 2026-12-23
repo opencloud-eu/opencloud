@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -343,7 +345,193 @@ func ParseQuery(query string) (*ast.Ast, error) {
 		return nil, errtypes.BadRequest(err.Error())
 	}
 
+	if err := typeValues(a.Nodes, ""); err != nil {
+		return nil, errtypes.BadRequest(err.Error())
+	}
+
 	return a, nil
+}
+
+// typeValues reads a value by the type of its field, which the parser does not
+// know. On a text field a date or a yes or no becomes the text it is written
+// as, on a bool field a word for yes or no a bool node and on a numeric field
+// a number a number node. A value that fits none of them is an error. A field
+// the index does not know takes any value. A value without a field inherits
+// the key of its group.
+func typeValues(nodes []ast.Node, groupKey string) error {
+	for i, n := range nodes {
+		key := ast.NodeKey(n)
+		if key == "" {
+			key = groupKey
+		}
+
+		if group, ok := n.(*ast.GroupNode); ok {
+			// the parser reads every value in a group as text
+			if group.Key != "" && FieldType(ResolveField(key)) == mapping.TypeDatetime {
+				return fmt.Errorf("%s takes one date and no group of values", key)
+			}
+			if err := typeValues(group.Nodes, key); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if key == "" {
+			continue
+		}
+
+		field := ResolveField(key)
+		if text := asText(field, n); text != nil {
+			nodes[i] = text
+			continue
+		}
+		if b := asBool(field, n); b != nil {
+			nodes[i] = b
+			continue
+		}
+		if number := asNumber(field, n); number != nil {
+			nodes[i] = number
+			continue
+		}
+
+		if takes := expects(field, n); takes != "" {
+			return fmt.Errorf("%s takes %s: %s", key, takes, written(n))
+		}
+	}
+	return nil
+}
+
+// asText returns a date or a yes or no with : or = on a text field as the text
+// it is written as: content:"today" asks for the word.
+func asText(field string, n ast.Node) *ast.StringNode {
+	var key string
+	var base *ast.Base
+	switch node := n.(type) {
+	case *ast.DateTimeNode:
+		key, base = node.Key, node.Base
+	case *ast.BooleanNode:
+		key, base = node.Key, node.Base
+	default:
+		return nil
+	}
+	if !FieldIsText(field) || base == nil || base.Loc == nil || base.Loc.Source == nil {
+		return nil
+	}
+
+	source := *base.Loc.Source
+	operator := strings.IndexAny(source, ":=<>")
+	if operator < 0 || source[operator] == '<' || source[operator] == '>' {
+		return nil
+	}
+
+	value := strings.TrimSpace(source[operator+1:])
+	if len(value) > 1 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		value = value[1 : len(value)-1]
+	}
+
+	return &ast.StringNode{Base: base, Key: key, Value: value, Exact: source[operator] == '='}
+}
+
+// asBool returns a word for yes or no on a bool field as a bool node: 1, 0 and
+// true, yes, false or no, in any case. The beginning of such a word counts for
+// the word, as in the search of OneDrive.
+func asBool(field string, n ast.Node) *ast.BooleanNode {
+	text, ok := n.(*ast.StringNode)
+	if !ok || text.Value == "" || FieldType(field) != mapping.TypeBool {
+		return nil
+	}
+
+	word := strings.ToLower(text.Value)
+	switch {
+	case word == "1", strings.HasPrefix("true", word), strings.HasPrefix("yes", word):
+		return &ast.BooleanNode{Base: text.Base, Key: text.Key, Value: true}
+	case word == "0", strings.HasPrefix("false", word), strings.HasPrefix("no", word):
+		return &ast.BooleanNode{Base: text.Base, Key: text.Key, Value: false}
+	}
+	return nil
+}
+
+// asNumber returns a number on a numeric field as a number node, which : and =
+// match as a whole. type takes file and folder for their numbers. Zero comes
+// without a sign, because bleve tells -0 from 0.
+func asNumber(field string, n ast.Node) *ast.NumberNode {
+	text, ok := n.(*ast.StringNode)
+	if !ok || FieldType(field) != mapping.TypeNumeric {
+		return nil
+	}
+
+	value := text.Value
+	if field == "Type" {
+		value = resourceType(value)
+	}
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+		return nil
+	}
+	if number == 0 {
+		number = 0
+	}
+
+	operator := ":"
+	if text.Exact {
+		operator = "="
+	}
+	return &ast.NumberNode{Base: text.Base, Key: text.Key, Operator: &ast.OperatorNode{Value: operator}, Value: number}
+}
+
+// resourceType maps the type categories to the stored resource type value,
+// every other value passes through.
+func resourceType(value string) string {
+	switch strings.ToLower(value) {
+	case "file":
+		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_FILE), 10)
+	case "folder":
+		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_CONTAINER), 10)
+	default:
+		return value
+	}
+}
+
+// expects tells what a field takes when the value of n is something else, ""
+// when it fits.
+func expects(field string, n ast.Node) string {
+	_, isText := n.(*ast.StringNode)
+	_, isDate := n.(*ast.DateTimeNode)
+	_, isNumber := n.(*ast.NumberNode)
+	_, isBool := n.(*ast.BooleanNode)
+	if !isText && !isDate && !isNumber && !isBool {
+		return ""
+	}
+
+	takes, fits := "", true
+	switch FieldType(field) {
+	case mapping.TypeNumeric:
+		takes, fits = "a number", isNumber
+		if field == "Type" {
+			takes = "file, folder or a number"
+		}
+	case mapping.TypeDatetime:
+		takes, fits = "a date", isDate
+	case mapping.TypeBool:
+		takes, fits = "true or false", isBool
+	default:
+		if FieldIsText(field) {
+			takes, fits = "text and no comparison", isText
+		}
+	}
+
+	if fits {
+		return ""
+	}
+	return takes
+}
+
+// written returns a restriction as the query spells it.
+func written(n ast.Node) string {
+	if loc := n.Location(); loc != nil && loc.Source != nil {
+		return strings.TrimSpace(*loc.Source)
+	}
+	return ""
 }
 
 // validateGeoKeys rejects a geo predicate on a field that is not a geopoint.

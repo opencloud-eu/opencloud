@@ -2,10 +2,8 @@
 package query
 
 import (
-	"strconv"
 	"strings"
 
-	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"reflect"
 
@@ -50,9 +48,6 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 			}
 			if FieldValueIsNormalized(node.Key) {
 				node.Value = strings.ToLower(node.Value)
-			}
-			if node.Key == "Type" {
-				node.Value = resourceType(node.Value)
 			}
 			if node.Key == "RootID" {
 				node.Value = search.CompleteRootID(node.Value)
@@ -159,17 +154,4 @@ func toPointer(n ast.Node) ast.Node {
 		return pn
 	}
 	return n
-}
-
-// resourceType maps the type categories to the stored resource type value;
-// unknown values pass through and become dead term queries.
-func resourceType(value string) string {
-	switch strings.ToLower(value) {
-	case "file":
-		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_FILE), 10)
-	case "folder":
-		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_CONTAINER), 10)
-	default:
-		return value
-	}
 }
