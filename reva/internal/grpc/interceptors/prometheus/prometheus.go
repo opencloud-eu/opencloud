@@ -20,6 +20,7 @@ package prometheus
 
 import (
 	"context"
+	"io"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc"
 	"github.com/prometheus/client_golang/prometheus"
@@ -37,12 +38,12 @@ func init() {
 
 // NewUnary returns a new unary interceptor
 // that counts grpc calls.
-func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) {
+func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
 	interceptor, err := interceptorFromConfig(m)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	return interceptor, defaultPriority, nil
+	return interceptor, defaultPriority, nil, nil
 }
 
 func interceptorFromConfig(m map[string]interface{}) (grpc.UnaryServerInterceptor, error) {
