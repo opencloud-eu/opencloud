@@ -25,6 +25,7 @@ import (
 	"net"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	grpc_middleware "github.com/grpc-ecosystem/go-grpc-middleware"
@@ -48,11 +49,15 @@ import (
 	"google.golang.org/grpc/reflection"
 )
 
+// interceptorCloseTimeout bounds how long the shutdown waits for one interceptor to close, e.g. to flush a buffer.
+var interceptorCloseTimeout = 5 * time.Second
+
 // UnaryInterceptors is a map of registered unary grpc interceptors.
 var UnaryInterceptors = map[string]NewUnaryInterceptor{}
 
 // NewUnaryInterceptor is the type that unary interceptors need to register.
-type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error)
+// The returned io.Closer, which may be nil, is closed when the server is stopped, after the gRPC server stopped.
+type NewUnaryInterceptor func(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error)
 
 // RegisterUnaryInterceptor registers a new unary interceptor.
 func RegisterUnaryInterceptor(name string, newFunc NewUnaryInterceptor) {
@@ -118,9 +123,13 @@ type Server struct {
 	log            zerolog.Logger
 	tracerProvider trace.TracerProvider
 	services       map[string]Service
-	// servicesMu guards the swap of services in cleanupServices: Stop and GracefulStop may run at the same time,
-	// e.g. when a graceful stop takes too long
+	// interceptorClosers holds what the interceptors need closed when the server is stopped, e.g. to flush a buffer
+	interceptorClosers map[string]io.Closer
+	// servicesMu guards the swap of services and interceptorClosers in cleanupServices: Stop and GracefulStop may
+	// run at the same time, e.g. when a graceful stop takes too long
 	servicesMu sync.Mutex
+	// cleanupMu serializes cleanupServices, so that a caller returns only once the services and interceptors are closed
+	cleanupMu sync.Mutex
 }
 
 // NewServer returns a new Server.
@@ -163,7 +172,13 @@ func NewServer(m interface{}, log zerolog.Logger, tp trace.TracerProvider) (*Ser
 		conf.TLSSettings.tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
 	}
 
-	server := &Server{conf: conf, log: log, tracerProvider: tp, services: map[string]Service{}}
+	server := &Server{
+		conf:               conf,
+		log:                log,
+		tracerProvider:     tp,
+		services:           map[string]Service{},
+		interceptorClosers: map[string]io.Closer{},
+	}
 
 	return server, nil
 }
@@ -260,10 +275,18 @@ func (s *Server) registerServices() error {
 
 // TODO(labkode): make closing with deadline.
 func (s *Server) cleanupServices() {
-	// forget the services before closing them, so that a Stop at the same time or later doesn't close them again
+	// a concurrent caller waits here until the running cleanup has finished, so that the process doesn't exit
+	// while the interceptors are still flushing
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
+
+	// forget the services and interceptors before closing them, so that a Stop at the same time or later doesn't
+	// close them again
 	s.servicesMu.Lock()
 	services := s.services
 	s.services = map[string]Service{}
+	interceptorClosers := s.interceptorClosers
+	s.interceptorClosers = map[string]io.Closer{}
 	s.servicesMu.Unlock()
 
 	for name, svc := range services {
@@ -272,6 +295,29 @@ func (s *Server) cleanupServices() {
 		} else {
 			s.log.Info().Msgf("service %q correctly closed", name)
 		}
+	}
+
+	// the interceptors are closed after the services, as a service may still use them until it is closed
+	for name, c := range interceptorClosers {
+		s.closeInterceptor(name, c)
+	}
+}
+
+// closeInterceptor closes c, and gives up waiting for it after interceptorCloseTimeout.
+func (s *Server) closeInterceptor(name string, c io.Closer) {
+	// buffered, so that the goroutine can finish when nobody waits for it anymore
+	done := make(chan error, 1)
+	go func() { done <- c.Close() }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			s.log.Error().Err(err).Msgf("error closing interceptor %q", name)
+		} else {
+			s.log.Info().Msgf("interceptor %q correctly closed", name)
+		}
+	case <-time.After(interceptorCloseTimeout):
+		s.log.Error().Msgf("interceptor %q not closed within %s, buffered data may be lost", name, interceptorCloseTimeout)
 	}
 }
 
@@ -309,10 +355,16 @@ func (s *Server) getInterceptors(unprotected []string) ([]grpc.ServerOption, err
 	unaryTriples := []*unaryInterceptorTriple{}
 	for name, newFunc := range UnaryInterceptors {
 		if s.isInterceptorEnabled(name) {
-			inter, prio, err := newFunc(s.conf.Interceptors[name])
+			inter, prio, closer, err := newFunc(s.conf.Interceptors[name])
 			if err != nil {
 				err = errors.Wrapf(err, "rgrpc: error creating unary interceptor: %s,", name)
 				return nil, err
+			}
+			if closer != nil {
+				// keep it right away, so that a later failure doesn't leak it: Start closes it with the services
+				s.servicesMu.Lock()
+				s.interceptorClosers[name] = closer
+				s.servicesMu.Unlock()
 			}
 			triple := &unaryInterceptorTriple{
 				Name:        name,

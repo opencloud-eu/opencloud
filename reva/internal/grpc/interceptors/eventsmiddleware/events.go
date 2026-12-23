@@ -21,8 +21,11 @@ package eventsmiddleware
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
@@ -46,6 +49,10 @@ const (
 	defaultPriority = 200
 )
 
+// inflightWaitTimeout is how long the closer waits for the running calls before it flushes the audit emitter.
+// It is shorter than the 5s the server waits for an interceptor to close, so that the flush still gets its time.
+var inflightWaitTimeout = 2 * time.Second
+
 func init() {
 	rgrpc.RegisterUnaryInterceptor("eventsmiddleware", NewUnary)
 }
@@ -54,20 +61,26 @@ func init() {
 // no lint because of the switch statement that should be extendable
 //
 //nolint:gocritic
-func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) {
+func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
 	publisher, err := publisherFromConfig(m)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	emitter, err := emitterFromConfig(m)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	linkAccesses := newLinkAccesses()
 	_, auditOff := emitter.(audit.Discard)
 	auditOn := !auditOff
+	calls := &atomic.Int64{}
 
 	interceptor := func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
+		if auditOn {
+			calls.Add(1)
+			defer calls.Add(-1)
+		}
+
 		// Register slots so the storage driver can pass data back up through
 		// the immutable context chain; values are read here after the handler returns.
 		ctx = storagespace.ContextRegisterSpaceOwnerSlot(ctx)
@@ -263,7 +276,28 @@ func NewUnary(m map[string]interface{}) (grpc.UnaryServerInterceptor, int, error
 
 		return res, nil
 	}
-	return interceptor, defaultPriority, nil
+	var closer io.Closer
+	if auditOn {
+		closer = emitterCloser{Emitter: emitter, calls: calls}
+	}
+	return interceptor, defaultPriority, closer, nil
+}
+
+// emitterCloser flushes the audit emitter, so that the records still in its buffer are stored on shutdown.
+// It first waits for the calls that are running, as they may still emit a record.
+type emitterCloser struct {
+	audit.Emitter
+	calls *atomic.Int64
+}
+
+func (c emitterCloser) Close() error {
+	// when the calls do not end in time, the flush still happens
+	deadline := time.Now().Add(inflightWaitTimeout)
+	for c.calls.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	audit.CloseEmitter(c.Emitter)
+	return nil
 }
 
 // common interface to all responses

@@ -20,6 +20,7 @@ package readonly
 
 import (
 	"context"
+	"io"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	registry "github.com/cs3org/go-cs3apis/cs3/storage/registry/v1beta1"
@@ -41,7 +42,7 @@ func init() {
 
 // NewUnary returns a new unary interceptor
 // that checks grpc calls and blocks write requests.
-func NewUnary(map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) {
+func NewUnary(map[string]interface{}) (grpc.UnaryServerInterceptor, int, io.Closer, error) {
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		log := appctx.GetLogger(ctx)
 
@@ -146,5 +147,5 @@ func NewUnary(map[string]interface{}) (grpc.UnaryServerInterceptor, int, error) 
 			log.Debug().Msg("storage is readonly")
 			return nil, status.Errorf(codes.PermissionDenied, "permission denied: tried to execute an unknown operation: %T!", req)
 		}
-	}, defaultPriority, nil
+	}, defaultPriority, nil, nil
 }
