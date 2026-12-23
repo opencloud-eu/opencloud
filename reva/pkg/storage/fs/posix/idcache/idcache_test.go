@@ -1,13 +1,16 @@
 package idcache_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/cache"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/idcache"
 	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/testhelpers"
+	"github.com/rs/zerolog"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -117,6 +120,17 @@ var _ = Describe("IDCache", func() {
 			It("should not delete an entry from the cache if the path does not exist", func() {
 				err := c.DeleteByPath(context.TODO(), "nonexistent")
 				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("does not log an error when the entries were already deleted", func() {
+				Expect(c.Set(context.TODO(), "spaceID", "nodeID2", "path/child")).To(Succeed())
+
+				var logs bytes.Buffer
+				logger := zerolog.New(&logs).Level(zerolog.InfoLevel)
+				ctx := appctx.WithLogger(context.TODO(), &logger)
+				Expect(c.DeleteByPath(ctx, "path")).To(Succeed())
+				Expect(c.DeleteByPath(ctx, "path")).To(Succeed())
+				Expect(logs.String()).To(BeEmpty())
 			})
 
 			It("deletes recursively", func() {
