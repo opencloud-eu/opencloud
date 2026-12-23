@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(audit): flush the audit records of the events middleware on shutdown [[#4452](https://github.com/opencloud-eu/opencloud/pull/4452)]
 - fix(search): read a value by the type of its field [[#4435](https://github.com/opencloud-eu/opencloud/pull/4435)]
 - Fix unstable tests of the common grpc_client_tls settings [[#4443](https://github.com/opencloud-eu/opencloud/pull/4443)]
 - Don't delete the blob when an upload is committed twice [[#4437](https://github.com/opencloud-eu/opencloud/pull/4437)]
