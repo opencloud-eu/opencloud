@@ -692,7 +692,14 @@ func (c *coordinator) commit(ctx context.Context, session Session) (*provider.Re
 	ref := session.Reference()
 
 	f, err := os.Open(session.BinPath())
-	if err != nil {
+	switch {
+	case err == nil:
+		defer f.Close()
+	case errors.Is(err, os.ErrNotExist):
+		// This may be a repeated event of an upload that is already committed, only the
+		// driver can tell: go on without a body, it fails if the bytes are still needed.
+		appctx.GetLogger(ctx).Info().Str("uploadid", session.ID()).Msg("the staged file is gone, checking if the upload is already committed")
+	default:
 		return nil, err
 	}
 	// The verdict rides along with the bytes, so a committed blob always carries
@@ -701,16 +708,17 @@ func (c *coordinator) commit(ctx context.Context, session Session) (*provider.Re
 
 	// CommitUpload does not own the body; we opened it, so we close it. The path
 	// lets a driver that can move the staged file into place skip the copy.
-	err = c.fs.CommitUpload(ctx, &ref, session.ID(), storage.UploadSource{
-		Body:           f,
+	source := storage.UploadSource{
 		Path:           session.BinPath(),
 		Length:         session.Size(),
 		ObsoleteBlobID: session.ObsoleteBlobID(),
 		ScanResult:     scanResult,
 		ScanDate:       scanDate,
-	})
-	f.Close()
-	if err != nil {
+	}
+	if f != nil {
+		source.Body = f
+	}
+	if err := c.fs.CommitUpload(ctx, &ref, session.ID(), source); err != nil {
 		return nil, err
 	}
 

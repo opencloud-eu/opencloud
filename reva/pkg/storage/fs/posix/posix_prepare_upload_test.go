@@ -281,6 +281,29 @@ var _ = Describe("PrepareUpload on posix", func() {
 		Expect(revisions).To(BeEmpty())
 	})
 
+	It("keeps a file whose upload is committed while the rollback waits for the lock", func() {
+		newRef := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "./raced.txt"}
+		Expect(env.Fs.TouchFile(env.Ctx, newRef, false, "")).Error().To(Succeed())
+		_, err := env.Fs.PrepareUpload(env.Ctx, newRef, "session-new", storage.UploadInfo{Size: 20})
+		Expect(err).ToNot(HaveOccurred())
+
+		// hold the lock like a commit, which removes the mark before it releases the lock
+		n, err := env.Lookup.NodeFromResource(env.Ctx, newRef)
+		Expect(err).ToNot(HaveOccurred())
+		unlock, err := env.Lookup.MetadataBackend().Lock(n)
+		Expect(err).ToNot(HaveOccurred())
+		rolledBack := make(chan error, 1)
+		go func() {
+			rolledBack <- env.Fs.RollbackUpload(env.Ctx, newRef, "session-new", storage.RollbackInfo{SizeDiff: 20})
+		}()
+		Consistently(rolledBack, "300ms").ShouldNot(Receive())
+		Expect(n.RemoveXattr(env.Ctx, prefixes.StatusPrefix)).To(Succeed())
+		Expect(unlock()).To(Succeed())
+
+		Eventually(rolledBack).Should(Receive(BeNil()))
+		Expect(n.InternalPath()).To(BeAnExistingFile())
+	})
+
 	It("removes a file the upload created on rollback", func() {
 		newRef := &provider.Reference{ResourceId: env.SpaceRootRes, Path: "./new.txt"}
 		Expect(env.Fs.TouchFile(env.Ctx, newRef, false, "")).Error().To(Succeed())

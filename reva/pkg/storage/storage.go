@@ -281,6 +281,8 @@ type SpaceDisabledListableFS interface {
 
 // UploadSource carries the staged bytes for a CommitUpload call.
 type UploadSource struct {
+	// Body is nil when the staged file at Path is gone, as in a repeated commit. A driver
+	// that still needs the bytes must fail then, not store an empty file.
 	Body   io.ReadCloser
 	Length int64
 	// Path is the staged file, if the caller has one. Drivers may move it into
