@@ -11,6 +11,7 @@ package upload
 import (
 	"context"
 	"errors"
+	"os"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/rs/zerolog"
@@ -224,6 +225,13 @@ func (c *coordinator) rollbackNode(ctx context.Context, session Session, reason 
 		return
 	}
 	c.unmarkProcessing(ctx, session, &ref)
+
+	// Without the staged bytes there is nothing to restart. Another consumer may have finished
+	// the upload meanwhile, so don't bring its session back.
+	if _, err := os.Stat(session.BinPath()); errors.Is(err, os.ErrNotExist) {
+		session.Cleanup(ctx, true, true)
+		return
+	}
 
 	// the size was given back, so a later cleanup of the kept session must not
 	// release it again

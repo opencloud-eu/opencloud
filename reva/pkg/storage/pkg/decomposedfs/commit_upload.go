@@ -19,6 +19,7 @@ package decomposedfs
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -80,6 +81,11 @@ func (fs *Decomposedfs) MarkProcessing(ctx context.Context, ref *provider.Refere
 // over the node in the meantime, the bytes go to the revision that upload created
 // for this session instead. Without such a revision (versioning disabled) they are
 // discarded: nothing references them anymore.
+//
+// The upload must still carry the processing mark PrepareUpload set. Without it CommitUpload
+// writes nothing and returns no error, so that a repeated commit does no harm. Uploads that
+// PrepareUpload finished itself (PrepareUploadResult.Committed) have no mark and must not be
+// committed again.
 func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Reference, sessionID string, source storage.UploadSource) error {
 	if source.Body == nil && source.Path == "" {
 		return errtypes.BadRequest("Decomposedfs: source has neither body nor path")
@@ -152,14 +158,36 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 		target = revision
 	}
 
+	// PrepareUpload marked the node for this upload. Without the mark the upload was already
+	// committed or rolled back, and this is a repeated delivery of its event: the staged bytes
+	// may be gone, and the blob belongs to the finished upload, so leave both alone.
+	mark, err := fs.lu.MetadataBackend().Get(ctx, target, prefixes.StatusPrefix)
+	if err != nil && !metadata.IsAttrUnset(err) {
+		return errors.Wrap(err, "Decomposedfs: could not read processing mark")
+	}
+	if string(mark) != node.ProcessingStatus+sessionID {
+		appctx.GetLogger(ctx).Info().Str("nodeid", n.ID).Str("sessionid", sessionID).Msg("upload was already committed or rolled back, nothing to do")
+		return nil
+	}
+
 	if source.Path != "" {
 		err = fs.tp.WriteBlob(target, source.Path)
 	} else {
 		err = fs.tp.WriteBlobFromReader(target, source.Body, source.Length)
 	}
 	if err != nil {
-		if derr := fs.tp.DeleteBlob(target); derr != nil {
-			appctx.GetLogger(ctx).Error().Err(derr).Str("nodeid", n.ID).Str("blobid", sessionID).Msg("could not clean up orphaned blob after failed write")
+		// Without the staged file this commit may not have written anything, and the blob may be
+		// from an earlier one whose mark could not be removed. Checked after the write, because
+		// the file can go away until the blobstore opens it. Rather leak a blob than lose it.
+		cleanup := true
+		if source.Path != "" {
+			_, serr := os.Stat(source.Path)
+			cleanup = serr == nil
+		}
+		if cleanup {
+			if derr := fs.tp.DeleteBlob(target); derr != nil {
+				appctx.GetLogger(ctx).Error().Err(derr).Str("nodeid", n.ID).Str("blobid", sessionID).Msg("could not clean up orphaned blob after failed write")
+			}
 		}
 		return errors.Wrap(err, "Decomposedfs: failed to write blob")
 	}
@@ -178,12 +206,13 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 		}
 	}
 
+	// This upload is done. Remove its mark before the lock is released, a repeated commit that
+	// waits for the lock must not find it. On a revision it also keeps a restore from marking
+	// the node again.
+	if err := target.RemoveXattr(ctx, prefixes.StatusPrefix); err != nil && !metadata.IsAttrUnset(err) {
+		appctx.GetLogger(ctx).Error().Err(err).Str("nodeid", target.ID).Msg("could not remove the processing mark")
+	}
 	if target != n {
-		// the revision kept this upload's processing mark for a rollback of the newer
-		// upload; this upload is done, so restoring it must not mark the node again
-		if err := target.RemoveXattr(ctx, prefixes.StatusPrefix); err != nil && !metadata.IsAttrUnset(err) {
-			appctx.GetLogger(ctx).Error().Err(err).Str("nodeid", target.ID).Msg("could not remove the processing mark from the revision")
-		}
 		cleanupRevisions = true
 	} else {
 		// revisions kept only for a rollback of this upload served their purpose; versions

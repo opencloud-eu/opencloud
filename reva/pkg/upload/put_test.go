@@ -561,13 +561,18 @@ var _ = Describe("the finish path", func() {
 	})
 
 	Describe("committing", func() {
-		It("cannot commit once the staged bytes are gone", func() {
+		// Only the driver can tell whether the upload is already committed, so it is asked
+		// even without the bytes. It must be able to see that there are none.
+		It("leaves it to the driver to fail once the staged bytes are gone", func() {
 			session := stagedSession(ctx, store, true)
 			fs.afterPrepare = func() { Expect(os.Remove(session.BinPath())).To(Succeed()) }
+			fs.commitErr = errors.New("the staged file is gone")
 
 			_, err := c.finishUpload(ctx, session)
 
 			Expect(err).To(HaveOccurred())
+			Expect(fs.committed.Body).To(BeNil())
+			Expect(fs.committed.Path).To(Equal(session.BinPath()))
 			Expect(fs.calls).To(ContainElement("RollbackUpload(nodeExisted=true,sizeDiff=0)"))
 		})
 
