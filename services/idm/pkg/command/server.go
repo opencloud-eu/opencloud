@@ -204,7 +204,8 @@ func isBlankDatabase(path string) (bool, error) {
 	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
 		return err == nil, err
 	}
-	db, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: true})
+	// The file exists and is opened read-only, so the mode is not used.
+	db, err := bolt.Open(path, 0, &bolt.Options{ReadOnly: true})
 	if err != nil {
 		return false, err
 	}
