@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- Fix unstable tests of the common grpc_client_tls settings [[#4443](https://github.com/opencloud-eu/opencloud/pull/4443)]
 - Don't delete the blob when an upload is committed twice [[#4437](https://github.com/opencloud-eu/opencloud/pull/4437)]
 - fix(search): apply operator precedence in both engines [[#4428](https://github.com/opencloud-eu/opencloud/pull/4428)]
 - fix(search): keep zero values in OpenSearch queries [[#4430](https://github.com/opencloud-eu/opencloud/pull/4430)]
