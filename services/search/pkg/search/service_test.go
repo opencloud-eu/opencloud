@@ -862,11 +862,11 @@ var _ = Describe("Searchprovider", func() {
 
 			It("does not mess with field-based searches", func() {
 				_, err := s.Search(ctx, &searchsvc.SearchRequest{
-					Query: "Size:<10",
+					Query: "Size<10",
 				})
 				Expect(err).ToNot(HaveOccurred())
 				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-					return render(req.Query.Nodes) == render(parse("Size:<10").Nodes)
+					return render(req.Query.Nodes) == render(parse("Size<10").Nodes)
 				}))
 			})
 

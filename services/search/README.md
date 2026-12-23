@@ -105,6 +105,19 @@ Restrictions without an operator between them all have to match, except for thos
 | `tag:a name:x tag:b` | `(tag:a OR tag:b) AND name:x` |
 | `tag:a tag:b AND name:x` | `tag:a AND tag:b AND name:x` |
 
+### Values
+
+A value has to fit the type of its property. Otherwise the search answers with a bad request that names the property and what it takes.
+
+| Property holds | Takes | Bad request |
+|---|---|---|
+| a number, as `size` | a number: `size:50`, `size>=50` | `size:big`, `size:>50`, `size:50..500`, `size:2022-03-15` |
+| a date, as `mtime` | a date, a date and time or a keyword: `mtime:2022-03-15`, `mtime>=2022-03-15T12:00:00Z`, `mtime:today` | `mtime:soon`, `mtime:5`, `mtime:(2022-03-15 OR 2022-03-16)` |
+| a yes or no, as `hidden` | `true`, `false`, `yes`, `no`, `1` and `0`, in any case. The beginning of a word counts for it: `hidden:t` | `hidden:maybe`, `hidden>5` |
+| text, as `name` | any text, a date and `true` included: `name:2022-03-15`, `content:today` | a comparison: `name>5` |
+
+`type` takes `file`, `folder` or a number. A property the index does not know takes any value and matches nothing.
+
 ### KQL Extensions
 
 OpenCloud extends KQL with predicates that are not part of Microsoft's
@@ -164,7 +177,7 @@ The quotes only decide what the value is. Whether a character takes part in the 
 *   `({{.QUERY}})` the user's search. Keep the parentheses.
 *   `{{.SPACE_ROOT_PERSONAL}}` / `{{.SPACE_ROOT_PROJECT}}` become the current space root, else a non-matching id.
 
-Empty turns it off. The service checks the template at startup.
+Empty turns it off. The service checks the template at startup, the [values](#values) of its restrictions included.
 
 ## Paging and counts
 

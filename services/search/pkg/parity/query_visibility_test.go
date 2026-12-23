@@ -19,7 +19,7 @@ func visibilityGroup() queryGroup {
 			{id: 3, query: `hidden:false`, want: []string{"visible.txt"}},
 			{id: 4, query: `name:"*secret*"`, want: []string{"secret.txt"}},
 			{id: 5, query: `path:"./.private"`, want: []string{".private", "secret.txt"}},
-			{id: 6, query: `hidden:banana`},
+			{id: 6, query: `hidden:banana`, wantBadRequest: true},
 			{id: 7, query: `hidden:"true"`, want: []string{"dotfile.txt", ".private", "secret.txt"}},
 		},
 	}

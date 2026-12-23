@@ -69,6 +69,7 @@ var _ = Describe("QueryTemplate", func() {
 		Entry("unbalanced parentheses", `(({{.QUERY}})`, false),
 		Entry("dangling operators", `({{.QUERY}}) AND AND`, false),
 		Entry("trailing operator", `({{.QUERY}}) AND`, false),
+		Entry("a value that does not fit its field", `({{.QUERY}}) AND size:big`, false),
 	)
 
 	DescribeTable("Expand fills the space roots",
@@ -118,6 +119,14 @@ var _ = Describe("QueryTemplate", func() {
 
 		expanded := t.Expand(parse(`x OR y`), &sprovider.StorageSpace{})
 		Expect(render(expanded.Nodes)).To(Equal(render(parse(`name:(x OR y)`).Nodes)))
+	})
+
+	It("reads the values of the template by the type of their fields", func() {
+		t, err := search.ParseQueryTemplate(`({{.QUERY}}) AND NOT name:today AND NOT hidden:T AND NOT type:folder`)
+		Expect(err).ToNot(HaveOccurred())
+
+		expanded := t.Expand(parse(`name:x`), &sprovider.StorageSpace{})
+		Expect(render(expanded.Nodes)).To(Equal(`(name:x) AND NOT name:today AND NOT hidden:true AND NOT type:2`))
 	})
 
 	It("expands an empty template to the query itself", func() {

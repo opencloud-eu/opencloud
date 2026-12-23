@@ -43,13 +43,13 @@ func dateEqualityGroup() queryGroup {
 			{id: 23, query: `mtime:"2022-03-15T12:00:00"`, want: []string{"day.txt"}},
 			{id: 24, query: `mtime:"2022-03-15T13:00:00"`},
 			{id: 25, query: `mtime>2022-03-15T12:00:00`, want: []string{"other.txt"}},
-			// a date on a field of another type finds nothing
-			{id: 26, query: `size:2022-03-15`},
-			{id: 27, query: `size>2022-03-15`},
-			{id: 28, query: `size:today`},
+			// a date fits no number field, on a text field it is text
+			{id: 26, query: `size:2022-03-15`, wantBadRequest: true},
+			{id: 27, query: `size>2022-03-15`, wantBadRequest: true},
+			{id: 28, query: `size:today`, wantBadRequest: true},
 			{id: 29, query: `name:2022-03-15`},
-			{id: 30, query: `name:other.txt OR size:2022-03-15`, want: []string{"other.txt"}},
-			{id: 31, query: `NOT size:2022-03-15`, want: []string{"day.txt", "other.txt"}},
+			{id: 30, query: `name:other.txt OR size:2022-03-15`, wantBadRequest: true},
+			{id: 31, query: `NOT size:2022-03-15`, wantBadRequest: true},
 		},
 	}
 }

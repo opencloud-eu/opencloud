@@ -52,13 +52,40 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 			Want: osu.NewWildcardQuery("Name_lowercase").Value(`*"a"\\b*`),
 		},
 		{
-			Name: "a numeric field takes a number",
+			Name: "a numeric field takes a number node",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
-					&ast.StringNode{Key: "Size", Value: "50", Exact: true},
+					&ast.NumberNode{Key: "Size", Operator: &ast.OperatorNode{Value: "="}, Value: 50},
 				},
 			},
 			Want: osu.NewTermQuery[float64]("Size").Value(50),
+		},
+		{
+			Name: "text on a numeric field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "Size", Value: "50"},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
+			Name: "a bool field takes a bool node",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.BooleanNode{Key: "audio.hasDrm", Value: true},
+				},
+			},
+			Want: osu.NewTermQuery[bool]("audio.hasDrm").Value(true),
+		},
+		{
+			Name: "text on a bool field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "audio.hasDrm", Value: "true"},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
 		},
 		{
 			Name: "a colon before the comparison is no number and matches nothing",

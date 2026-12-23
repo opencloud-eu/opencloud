@@ -110,6 +110,7 @@ func queryGroups() []queryGroup {
 		everythingGroup(),
 		rangeGroup(),
 		dateEqualityGroup(),
+		valueTypesGroup(),
 		photoGroup(),
 		extractionGroup(),
 		geoGroup(),
