@@ -13,23 +13,6 @@ The following request authentication schemes are implemented:
 -   Signed URL
 -   Public Share Token
 
-### OIDC profile pictures
-
-When the proxy sees a new OIDC session, it asks Graph to sync the user's photo
-from the `picture` claim. Set `PROXY_OIDC_PICTURE_CLAIM` to use a different claim,
-or set it to an empty string to disable syncing. Account auto-provisioning is
-independent of this setting.
-
-Graph accepts photo URLs from the OIDC issuer's origin by default. Set
-`GRAPH_PROFILE_PICTURE_URL_ALLOWLIST` if your provider serves photos from a
-different origin, for example `https://cdn.example.org/avatars/*`. Graph only
-accepts HTTP(S) URLs and does not follow redirects.
-
-Graph normally queues at most one download per user every five minutes per
-instance, even when an access token refresh triggers another request. If the
-queue is full, a later session can retry. A successful sync replaces the stored
-photo, including a photo the user uploaded through OpenCloud.
-
 ### OIDC Access Token Audiences
 
 For production deployments, **enable audience validation** so that OpenCloud only
@@ -95,6 +78,22 @@ The disabled default is a compatibility decision. It does not relax the
 [audience validation requirement in RFC 9068, Section 4](https://www.rfc-editor.org/rfc/rfc9068.html#name-validating-jwt-access-token):
 a resource server following that JWT access token profile must reject tokens
 whose audience does not identify the resource server.
+
+### OIDC Profile Pictures
+
+When the proxy sees a new OIDC session, it asks Graph to sync the user's photo
+from the `picture` claim. Set `PROXY_OIDC_PICTURE_CLAIM` to use a different claim,
+or set it to an empty string to disable syncing. Account auto-provisioning is
+independent of this setting.
+
+Graph accepts photo URLs from the OIDC issuer's origin by default. Set
+`GRAPH_PROFILE_PICTURE_URL_ALLOWLIST` if your provider serves photos from a
+different origin, for example `https://cdn.example.org/avatars/*`. Graph only
+accepts HTTP(S) URLs and does not follow redirects.
+
+To limit repeat downloads on token refresh, each Graph instance normally
+syncs a user's photo at most once every five minutes. A successful sync replaces
+the stored photo, including a photo uploaded through OpenCloud.
 
 ## Configuring Routes
 

@@ -67,7 +67,7 @@ func (UserProfilePictureSyncRequested) Unmarshal(v []byte) (interface{}, error) 
 	return e, err
 }
 
-// UserProfilePictureUpdated  can be consumed by frontend-facing services to refresh the avatar without a page reload.
+// UserProfilePictureUpdated is published after a profile picture is synced.
 type UserProfilePictureUpdated struct {
 	Executant *user.UserId
 	Timestamp *types.Timestamp

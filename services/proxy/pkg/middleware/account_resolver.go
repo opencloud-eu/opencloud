@@ -278,8 +278,6 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				auditLogin(revactx.ContextSetUser(ctx, user), m.auditEmitter, user)
 			}
 
-			// If the OIDC claims contain a profile picture URL, request
-			// the graph service to sync it.
 			if pictureURL := m.readProfilePictureURL(claims, user.Id.GetOpaqueId()); pictureURL != "" && m.eventsPublisher != nil {
 				if err := events.Publish(req.Context(), m.eventsPublisher, ocevents.UserProfilePictureSyncRequested{
 					Executant:  user.Id,
