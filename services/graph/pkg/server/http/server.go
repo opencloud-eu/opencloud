@@ -8,7 +8,7 @@ import (
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"go-micro.dev/v4"
 	"go-micro.dev/v4/events"
 
@@ -85,16 +85,19 @@ func Server(identityBackend identity.Backend, eduBackend identity.EducationBacke
 	var roleService svc.RoleService
 	var valueService settingssvc.ValueService
 	var gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
-	grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithTraceProvider(options.TraceProvider))...)
+	grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithKeepaliveParams(options.Config.GRPCClientOptions), grpc.WithTraceProvider(options.TraceProvider), grpc.WithLogger(options.Logger))...)
 	if err != nil {
 		return http.Service{}, err
 	}
 	if options.Config.HTTP.APIToken == "" {
-		middlewares = append(middlewares,
-			graphMiddleware.Auth(
-				account.Logger(options.Logger),
-				account.JWTSecret(options.Config.TokenManager.JWTSecret),
-			))
+		auth, err := graphMiddleware.Auth(
+			account.Logger(options.Logger),
+			account.JWTSecret(options.Config.TokenManager.JWTSecret),
+		)
+		if err != nil {
+			return http.Service{}, err
+		}
+		middlewares = append(middlewares, auth)
 		roleService = settingssvc.NewRoleService("eu.opencloud.api.settings", grpcClient)
 		valueService = settingssvc.NewValueService("eu.opencloud.api.settings", grpcClient)
 		gatewaySelector, err = pool.GatewaySelector(

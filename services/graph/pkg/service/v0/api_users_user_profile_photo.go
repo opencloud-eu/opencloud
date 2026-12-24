@@ -13,7 +13,7 @@ import (
 
 	"github.com/go-chi/render"
 	"github.com/gobwas/glob"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
@@ -53,32 +53,34 @@ var (
 type UsersUserProfilePhotoService struct {
 	storage      metadata.Storage
 	httpClient   HTTPClient
-	urlAllowlist []string
-	oidcIssuer   string
+	urlAllowlist []photoURLPattern
 }
 
 // UserProfilePhotoOption configures a UsersUserProfilePhotoService.
-type UserProfilePhotoOption func(*UsersUserProfilePhotoService)
+type UserProfilePhotoOption func(*UsersUserProfilePhotoService) error
 
-// WithProfilePictureSync configures the service to sync profile pictures
-// from OIDC claims. The HTTP client is used to download images, the
-// allowlist restricts which URLs are accepted, and oidcIssuer is used
-// to derive the default allowlist when urlAllowlist is empty.
-func WithProfilePictureSync(httpClient HTTPClient, urlAllowlist []string, oidcIssuer string) UserProfilePhotoOption {
-	return func(s *UsersUserProfilePhotoService) {
+// WithProfilePictureSync configures the client and validates the download allowlist.
+func WithProfilePictureSync(httpClient HTTPClient, urlAllowlist []string) UserProfilePhotoOption {
+	return func(s *UsersUserProfilePhotoService) error {
 		s.httpClient = httpClient
-		s.urlAllowlist = urlAllowlist
-		s.oidcIssuer = oidcIssuer
+		for _, raw := range urlAllowlist {
+			pattern, err := parsePhotoURLPattern(raw)
+			if err != nil {
+				return err
+			}
+			s.urlAllowlist = append(s.urlAllowlist, pattern)
+		}
+		return nil
 	}
 }
 
-// NewUsersUserProfilePhotoService creates a new UsersUserProfilePhotoService
+// NewUsersUserProfilePhotoService creates a new UsersUserProfilePhotoService.
 func NewUsersUserProfilePhotoService(storage metadata.Storage, opts ...UserProfilePhotoOption) (UsersUserProfilePhotoService, error) {
-	svc := UsersUserProfilePhotoService{
-		storage: storage,
-	}
+	svc := UsersUserProfilePhotoService{storage: storage}
 	for _, opt := range opts {
-		opt(&svc)
+		if err := opt(&svc); err != nil {
+			return UsersUserProfilePhotoService{}, err
+		}
 	}
 	return svc, nil
 }
@@ -172,75 +174,69 @@ func (s UsersUserProfilePhotoService) fetchProfilePicture(ctx context.Context, r
 }
 
 func (s UsersUserProfilePhotoService) isProfilePictureURLAllowed(rawURL string) bool {
-	parsedURL, err := url.Parse(rawURL)
-	if err != nil || parsedURL.Host == "" || parsedURL.User != nil {
-		return false
-	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+	target, err := url.Parse(rawURL)
+	if err != nil || target.Host == "" || target.User != nil ||
+		(target.Scheme != "http" && target.Scheme != "https") || !validPhotoURLPath(target) {
 		return false
 	}
 
-	for _, pattern := range s.profilePictureAllowlistPatterns() {
-		if urlPatternMatches(pattern, parsedURL) {
+	for _, pattern := range s.urlAllowlist {
+		if pattern.matches(target) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s UsersUserProfilePhotoService) profilePictureAllowlistPatterns() []string {
-	if len(s.urlAllowlist) > 0 {
-		return s.urlAllowlist
-	}
-	issuerURL, err := url.Parse(s.oidcIssuer)
-	if err != nil || issuerURL.Host == "" {
-		return nil
-	}
-	return []string{fmt.Sprintf("%s://%s", issuerURL.Scheme, issuerURL.Host)}
+type photoURLPattern struct {
+	scheme   string
+	host     string
+	hostGlob *glob.Pattern
+	path     string
 }
 
-// urlPatternMatches accepts HTTP(S) URL patterns with host globs and an optional
-// exact path or trailing path wildcard after decoding and cleaning dot segments.
-// Empty and root paths allow any path.
-// Query strings and fragments do not restrict targets and are invalid in patterns.
-func urlPatternMatches(pattern string, target *url.URL) bool {
-	if target == nil || target.Host == "" || target.User != nil ||
-		(target.Scheme != "http" && target.Scheme != "https") {
-		return false
+func parsePhotoURLPattern(raw string) (photoURLPattern, error) {
+	if raw == "*" {
+		return photoURLPattern{}, nil
 	}
-	if pattern == "*" {
-		return true
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || !validPhotoURLPath(u) {
+		return photoURLPattern{}, fmt.Errorf("invalid profile picture URL pattern %q", raw)
 	}
-
-	parsedPattern, err := url.Parse(pattern)
-	if err != nil || parsedPattern.Host == "" || parsedPattern.User != nil ||
-		(parsedPattern.Scheme != "http" && parsedPattern.Scheme != "https") ||
-		parsedPattern.RawQuery != "" || parsedPattern.ForceQuery || parsedPattern.Fragment != "" || strings.Contains(pattern, "#") {
-		return false
-	}
-	if parsedPattern.Scheme != target.Scheme {
-		return false
-	}
-	if !strings.EqualFold(parsedPattern.Host, target.Host) {
-		// IPv6 brackets are literal host delimiters, not glob character classes.
-		if strings.HasPrefix(parsedPattern.Host, "[") {
-			return false
-		}
-		hostMatcher, err := glob.Compile(strings.ToLower(parsedPattern.Host))
-		if err != nil || !hostMatcher.Match(strings.ToLower(target.Host)) {
-			return false
+	pattern := photoURLPattern{scheme: u.Scheme, host: strings.ToLower(u.Host), path: u.Path}
+	// Brackets around IPv6 addresses are literal.
+	if !strings.HasPrefix(pattern.host, "[") {
+		pattern.hostGlob, err = glob.Compile(pattern.host)
+		if err != nil {
+			return photoURLPattern{}, fmt.Errorf("invalid profile picture host pattern %q: %w", u.Host, err)
 		}
 	}
+	return pattern, nil
+}
 
-	patternPath := path.Clean(parsedPattern.Path)
-	if parsedPattern.Path == "" || patternPath == "/" {
+func validPhotoURLPath(u *url.URL) bool {
+	escaped := strings.ToLower(u.EscapedPath())
+	return (u.Path == "" || path.Clean(u.Path) == u.Path) &&
+		!strings.Contains(escaped, "%2f") && !strings.Contains(escaped, "%5c")
+}
+
+func (p photoURLPattern) matches(target *url.URL) bool {
+	if p.scheme == "" {
 		return true
 	}
-	targetPath := path.Clean(target.Path)
-	if strings.HasSuffix(patternPath, "*") {
-		return strings.HasPrefix(targetPath, strings.TrimSuffix(patternPath, "*"))
+	host := strings.ToLower(target.Host)
+	if p.scheme != target.Scheme || (p.host != host && (p.hostGlob == nil || !p.hostGlob.Match(host))) {
+		return false
 	}
-	return patternPath == targetPath
+	if p.path == "" || p.path == "/" {
+		return true
+	}
+	if prefix, ok := strings.CutSuffix(p.path, "*"); ok {
+		return strings.HasPrefix(target.Path, prefix)
+	}
+	return p.path == target.Path
 }
 
 // UsersUserProfilePhotoApi contains all photo related api endpoints

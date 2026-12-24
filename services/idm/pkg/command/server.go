@@ -33,7 +33,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var cancel context.CancelFunc
@@ -64,7 +64,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				}
 
 				if err := os.MkdirAll(path.Join(defaults.BaseDataPath(), "idm"), 0700); err != nil {
-					logger.Fatal().Err(err).Msgf("Could not create data directory for idm")
+					return fmt.Errorf("could not create data directory for idm: %w", err)
 				}
 
 				if _, err := os.Stat(servercfg.BoltDBFile); errors.Is(err, os.ErrNotExist) {

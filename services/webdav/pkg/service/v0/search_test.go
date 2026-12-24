@@ -2,6 +2,8 @@ package svc
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -11,6 +13,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	merrors "go-micro.dev/v4/errors"
 
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -122,5 +126,22 @@ var _ = Describe("searchRequestOf", func() {
 		},
 		Entry("a negative offset", reportSearchFilesSearch{Pattern: "notes", Offset: -1}),
 		Entry("a limit below -1", reportSearchFilesSearch{Pattern: "notes", Limit: -2}),
+	)
+})
+
+var _ = Describe("searchErrorResponse", func() {
+	It("passes on what was wrong with a bad request", func() {
+		res := searchErrorResponse(merrors.BadRequest("search", "invalid query: missing closing quote"))
+		Expect(res.HTTPStatusCode).To(Equal(http.StatusBadRequest))
+		Expect(res.Message).To(Equal("invalid query: missing closing quote"))
+	})
+	DescribeTable("keeps the details of other errors to the log",
+		func(err error) {
+			res := searchErrorResponse(err)
+			Expect(res.HTTPStatusCode).To(Equal(http.StatusInternalServerError))
+			Expect(res.Message).To(Equal("could not get search results"))
+		},
+		Entry("an internal error of the search service", merrors.InternalServerError("search", "open /var/lib/opencloud/storage/users/indexes/x: no such file or directory")),
+		Entry("an error that isn't one of the search service", errors.New("dial tcp 10.0.0.1:9220: connect: connection refused")),
 	)
 })

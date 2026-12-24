@@ -15,7 +15,7 @@ import (
 	"github.com/jellydator/ttlcache/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/opencloud-eu/opencloud/pkg/log"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/vmihailenco/msgpack/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
@@ -42,6 +42,7 @@ type ActivityLog struct {
 	debouncer     *Debouncer
 	parentIdCache *ttlcache.Cache
 	natskv        nats.KeyValue
+	js            nats.JetStreamContext
 
 	maxActivities int
 }
@@ -75,6 +76,7 @@ func New(kv nats.KeyValue, opts ...Option) (*ActivityLog, error) {
 		parentIdCache: cache,
 		maxActivities: o.MaxActivities,
 		natskv:        kv,
+		js:            o.JetStream,
 	}
 	s.debouncer = NewDebouncer(o.WriteBufferDuration, s.StoreActivity)
 

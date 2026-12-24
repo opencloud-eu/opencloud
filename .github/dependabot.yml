@@ -3,13 +3,38 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "0 4 * * 1,4" # Monday and Thursday at 04:00 UTC
+    groups:
+      go-dependencies:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # This release silently drops file creation errors in WriteReader.
+      - dependency-name: "github.com/spf13/afero"
+        versions: ["= 1.16.1"]
     open-pull-requests-limit: 4
 
   - package-ecosystem: "npm"
     directory: "/services/idp"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "0 4 * * 1,4" # Monday and Thursday at 04:00 UTC
+    groups:
+      npm-dependencies:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 4
     cooldown:
       default-days: 1
+
+  - package-ecosystem: "composer"
+    directories:
+      - "/"
+      - "/vendor-bin/behat"
+      - "/vendor-bin/opencloud-codestyle"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 4
+    cooldown:
+      default-days: 7

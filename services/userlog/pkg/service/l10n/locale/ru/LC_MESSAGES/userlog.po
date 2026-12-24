@@ -12,7 +12,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-11-17 23:16+0000\n"
+"POT-Creation-Date: 2026-12-07 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Danila Kononov, 2026\n"
 "Language-Team: Russian (https://app.transifex.com/opencloud-eu/teams/204053/ru/)\n"
@@ -26,11 +26,11 @@ msgstr ""
 msgid "Access to Space {space} lost"
 msgstr "Доступ к пространству {space} потерян"
 
-#: pkg/service/templates.go:59
+#: pkg/service/templates.go:85
 msgid "Access to {resource} expired"
 msgstr "Доступ к {resource} больше не действителен"
 
-#: pkg/service/templates.go:64
+#: pkg/service/templates.go:90
 msgid ""
 "Attention! The instance will be shut down and deprovisioned on {date}. "
 "Download all your data before that date as no access past that date is "
@@ -39,7 +39,7 @@ msgstr ""
 "Внимание! Система будет отключена {date}. Выгрузите все ваши данные до этой "
 "даты - после этого сделать это будет невозможно."
 
-#: pkg/service/templates.go:63
+#: pkg/service/templates.go:89
 msgid "Instance will be shut down and deprovisioned"
 msgstr "Система будет отключена"
 
@@ -55,17 +55,35 @@ msgstr "Правила применены"
 msgid "Removed from Space"
 msgstr "Удалить из пространства"
 
-#: pkg/service/templates.go:43
+#: pkg/service/templates.go:43 pkg/service/templates.go:54
+#: pkg/service/templates.go:67
 msgid "Resource shared"
 msgstr "Ресурс доступен для совместного использования"
 
-#: pkg/service/templates.go:48
+#: pkg/service/templates.go:48 pkg/service/templates.go:60
+#: pkg/service/templates.go:74
 msgid "Resource unshared"
 msgstr "Ресурс не доступен для совместного использования"
 
-#: pkg/service/templates.go:58
+#: pkg/service/templates.go:84
 msgid "Share expired"
 msgstr "Срок совместного использования истек"
+
+#: pkg/service/templates.go:55
+msgid "Someone at {provider} shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:61
+msgid "Someone at {provider} unshared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:68
+msgid "Someone shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:75
+msgid "Someone unshared {resource} with you"
+msgstr ""
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"
@@ -98,7 +116,7 @@ msgid "Virus found in {resource}. Upload not possible. Virus: {virus}"
 msgstr ""
 "В ресурсе {resource} обнаружен вирус. Загрузка невозможна. Вирус: {virus}"
 
-#: pkg/service/templates.go:53
+#: pkg/service/templates.go:79
 msgid "You have been mentioned"
 msgstr ""
 
@@ -114,7 +132,7 @@ msgstr "{user} удалил(-ла) пространство {space}"
 msgid "{user} disabled Space {space}"
 msgstr "{user} отключил пространство {space}"
 
-#: pkg/service/templates.go:54
+#: pkg/service/templates.go:80
 msgid "{user} mentioned you in {resource}"
 msgstr ""
 

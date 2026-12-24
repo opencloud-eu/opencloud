@@ -118,6 +118,11 @@ class SpacesContext implements Context {
 	private array $availableSpaces = [];
 
 	/**
+	 * Personal spaces fetched in this scenario, by the id of their owner
+	 */
+	private array $personalSpaces = [];
+
+	/**
 	 * @return array
 	 */
 	public function getAvailableSpaces(): array {
@@ -195,8 +200,15 @@ class SpacesContext implements Context {
 		}
 		// If it's a personal space and not found in the getCreatedSpace() — fetch via Graph API
 		// GET /graph/v1.0/users/{userId}?$select=&$expand=drive
+		// The personal space of a user doesn't change in a scenario, so it is fetched only once.
+		// It is remembered by the id of the user, so that a user who was deleted and created
+		// again gets the new space.
 		if ($spaceName === "Personal" && $user !== 'admin') {
-			return $this->getPersonalSpace($user);
+			$userId = $this->featureContext->getAttributeOfCreatedUser($user, 'id');
+			if (!$userId) {
+				return $this->getPersonalSpace($user);
+			}
+			return $this->personalSpaces[$userId] ??= $this->getPersonalSpace($user);
 		}
 		// If the space is not found in the getCreatedSpace() and it's not personal — call API to list available spaces
 		// Admin: GET /graph/v1.0/drives
@@ -520,6 +532,10 @@ class SpacesContext implements Context {
 	 * @throws GuzzleException
 	 */
 	public function getEtagOfASpace(string $user, string $spaceName): string {
+		// the eTag changes with every change in the space: don't take it from the remembered personal space
+		if ($spaceName === "Personal" && $user !== 'admin' && $this->getCreatedSpace($spaceName) === null) {
+			return $this->getPersonalSpace($user)["root"]["eTag"];
+		}
 		return $this->getSpaceByName($user, $spaceName)["root"]["eTag"];
 	}
 

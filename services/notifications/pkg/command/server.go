@@ -6,9 +6,9 @@ import (
 	"os/signal"
 	"reflect"
 
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	ocEvents "github.com/opencloud-eu/opencloud/pkg/events"
@@ -25,7 +25,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/notifications/pkg/server/debug"
 	"github.com/opencloud-eu/opencloud/services/notifications/pkg/service"
 
-	"github.com/opencloud-eu/reva/v3/pkg/store"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	"github.com/spf13/cobra"
 	microstore "go-micro.dev/v4/store"
 
@@ -38,7 +38,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
@@ -50,8 +50,10 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcClient, err := grpc.NewClient(
 				append(
-					grpc.GetClientOptions(&cfg.GRPCClientTLS),
+					grpc.GetClientOptions(cfg.GRPCClientTLS),
+					grpc.WithKeepaliveParams(&cfg.GRPCClientOptions),
 					grpc.WithTraceProvider(traceProvider),
+					grpc.WithLogger(logger),
 				)...,
 			)
 			if err != nil {
@@ -125,7 +127,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				pool.WithTracerProvider(traceProvider),
 			)
 			if err != nil {
-				logger.Fatal().Err(err).Str("addr", cfg.Notifications.RevaGateway).Msg("could not get reva gateway selector")
+				return fmt.Errorf("could not get reva gateway selector %s: %w", cfg.Notifications.RevaGateway, err)
 			}
 			valueService := settingssvc.NewValueService("eu.opencloud.api.settings", grpcClient)
 			historyClient := ehsvc.NewEventHistoryService("eu.opencloud.api.eventhistory", grpcClient)

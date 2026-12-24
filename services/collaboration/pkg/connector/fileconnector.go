@@ -27,10 +27,10 @@ import (
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/golang/protobuf/proto"
 	"github.com/google/uuid"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
 	microstore "go-micro.dev/v4/store"
 
@@ -50,6 +50,14 @@ const (
 	// https://learn.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/files/checkfileinfo/checkfileinfo-other#lastmodifiedtime
 	lastModifiedTimeFormat = "2006-01-02T15:04:05.0000000Z"
 )
+
+// collaboraLastModifiedTime formats an mtime for Collabora's CheckFileInfo and
+// linkaccess. Collabora compares the times of a linked file as strings: from
+// CheckFileInfo, from linkaccess and from the web client, which registers the
+// file with its WebDAV mtime in whole seconds. So all of them use whole seconds.
+func collaboraLastModifiedTime(mtime *typesv1beta1.Timestamp) string {
+	return utils.TSToTime(mtime).UTC().Truncate(time.Second).Format(lastModifiedTimeFormat)
+}
 
 // FileConnectorService is the interface to implement the "Files"
 // endpoint. Basically lock operations on the file plus the CheckFileInfo.
@@ -75,6 +83,9 @@ type FileConnectorService interface {
 	UnLock(ctx context.Context, lockID string) (*ConnectorResponse, error)
 	// CheckFileInfo will return the file information of the target file
 	CheckFileInfo(ctx context.Context) (*ConnectorResponse, error)
+	// LinkAccess resolves the persistent links of linked slides (Collabora
+	// remote links) to files the user can read.
+	LinkAccess(ctx context.Context, persistentLinks []string) (*ConnectorResponse, error)
 	// PutRelativeFileSuggested will create a new file based on the contents of the
 	// current file. Target is the filename that will be used for this
 	// new file.
@@ -719,7 +730,7 @@ func (f *FileConnector) PutRelativeFileSuggested(ctx context.Context, ccs Conten
 		newCtx := middleware.WopiContextToCtx(newLogger.WithContext(ctx), wopiContext)
 
 		// try to put the file. It mustn't return a 400 or 409
-		putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "")
+		putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "", "")
 		if err != nil {
 			newLogger.Error().Err(err).Msg("PutRelativeFileSuggested: put file failed") // fails here
 			return nil, err
@@ -838,7 +849,7 @@ func (f *FileConnector) PutRelativeFileRelative(ctx context.Context, ccs Content
 	newCtx := middleware.WopiContextToCtx(newLogger.WithContext(ctx), wopiContext)
 
 	// try to put the file
-	putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "")
+	putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "", "")
 	if err != nil {
 		newLogger.Error().Err(err).Msg("PutRelativeFileRelative: put file failed") // or here
 		return nil, err
@@ -1340,6 +1351,18 @@ func (f *FileConnector) CheckFileInfo(ctx context.Context) (*ConnectorResponse, 
 	// only the collabora integration in web handles UI_Edit, the other office apps would post into the void
 	if strings.ToLower(f.cfg.App.Product) == "collabora" {
 		infoMap[fileinfo.KeyEditModePostMessage] = true
+
+		// whole seconds, the same time linkaccess answers with
+		if mtime := statRes.GetInfo().GetMtime(); mtime != nil {
+			infoMap[fileinfo.KeyLastModifiedTime] = collaboraLastModifiedTime(mtime)
+		}
+
+		// presentations can contain linked slides, which are resolved via linkaccess.
+		// Collabora only resolves them in views that can change the document.
+		if isPresentation(statRes.GetInfo().GetPath()) &&
+			wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+			infoMap[fileinfo.KeySupportsLinkAccess] = true
+		}
 	}
 
 	switch wopiContext.ViewMode {

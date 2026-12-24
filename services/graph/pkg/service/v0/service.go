@@ -15,9 +15,9 @@ import (
 	"github.com/riandyrn/otelchi"
 	microstore "go-micro.dev/v4/store"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/bytesize"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/bytesize"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/roles"
@@ -219,7 +219,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 	}
 
 	if options.PermissionService == nil {
-		grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithTraceProvider(options.TraceProvider))...)
+		grpcClient, err := grpc.NewClient(append(grpc.GetClientOptions(options.Config.GRPCClientTLS), grpc.WithKeepaliveParams(options.Config.GRPCClientOptions), grpc.WithTraceProvider(options.TraceProvider), grpc.WithLogger(options.Logger))...)
 		if err != nil {
 			return svc, err
 		}

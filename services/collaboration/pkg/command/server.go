@@ -8,9 +8,8 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
-	"github.com/spf13/afero"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	"github.com/spf13/cobra"
 	"go-micro.dev/v4/selector"
 	microstore "go-micro.dev/v4/store"
@@ -20,7 +19,6 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
-	"github.com/opencloud-eu/opencloud/pkg/x/io/fsx"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/connector"
@@ -37,7 +35,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
@@ -80,10 +78,11 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			ticker := time.NewTicker(cfg.CS3Api.APPRegistrationInterval)
 			defer ticker.Stop()
+			discoveryClient := helpers.NewDiscoveryClient(cfg.App.Insecure)
 			go func() {
 				for ; true; <-ticker.C {
 					// fetch and store the app URLs
-					v, err := helpers.GetAppURLs(cfg, logger)
+					v, err := helpers.GetAppURLs(discoveryClient, cfg, logger)
 					if err != nil {
 						logger.Warn().Err(err).Msg("Failed to get app URLs")
 						// empty map to clear previous URLs
@@ -146,8 +145,8 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			var fontService font.Service
 			{
-				fontFS := afero.NewBasePathFs(fsx.NewOsFs(), cfg.Font.AssetPath)
-				if err := fontFS.MkdirAll("/", 0o755); err != nil {
+				fontFS, err := font.NewFS(cfg.Font.AssetPath, logger)
+				if err != nil {
 					logger.Error().Err(err).Msg("Failed to initialize the fonts directory")
 					return err
 				}

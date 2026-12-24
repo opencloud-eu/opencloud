@@ -17,14 +17,14 @@ import (
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/share"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/share"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
@@ -456,18 +456,18 @@ func (g BaseGraphService) cs3UserSharesToDriveItems(ctx context.Context, shares 
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil
@@ -556,18 +556,18 @@ func (g BaseGraphService) cs3OCMSharesToDriveItems(ctx context.Context, shares [
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil
@@ -633,7 +633,11 @@ func (g BaseGraphService) cs3UserShareToPermission(ctx context.Context, share *c
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -718,7 +722,11 @@ func (g BaseGraphService) cs3OCMShareToPermission(ctx context.Context, share *oc
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -804,18 +812,18 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 			return nil
 		})
 	}
-	// Wait for things to settle down, then close results chan
-	go func() {
-		_ = errg.Wait() // error is checked later
-		close(results)
-	}()
+
+	// Wait for all workers to finish before collecting the results. The workers
+	// read from driveItems, so writing to it below must not overlap with them.
+	// The results channel is buffered with len(shares), which is at least the
+	// number of items the workers can send, so they never block on the handover.
+	if err := errg.Wait(); err != nil {
+		return nil, err
+	}
+	close(results)
 
 	for item := range results {
 		driveItems[item.GetId()] = *item
-	}
-
-	if err := errg.Wait(); err != nil {
-		return nil, err
 	}
 
 	return driveItems, nil

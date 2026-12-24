@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/shared"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 )
 
 // Config combines all available configuration parts.
@@ -22,15 +22,16 @@ type Config struct {
 
 	API API `yaml:"api"`
 
-	Reva          *shared.Reva          `yaml:"reva"`
-	TokenManager  *TokenManager         `yaml:"token_manager"`
-	GRPCClientTLS *shared.GRPCClientTLS `yaml:"grpc_client_tls"`
+	Reva              *shared.Reva              `yaml:"reva"`
+	TokenManager      *TokenManager             `yaml:"token_manager"`
+	GRPCClientTLS     *shared.GRPCClientTLS     `yaml:"grpc_client_tls"`
+	GRPCClientOptions *shared.GRPCClientOptions `yaml:"grpc_client_options"`
 
 	Application                Application  `yaml:"application"`
 	Spaces                     Spaces       `yaml:"spaces"`
 	Identity                   Identity     `yaml:"identity"`
 	OIDCIssuer                 string       `yaml:"oidc_issuer" env:"OC_URL;OC_OIDC_ISSUER;GRAPH_OIDC_ISSUER" desc:"URL of the OIDC issuer, used as the default origin for profile picture downloads. Defaults to the URL of the builtin IDP." introductionVersion:"%%NEXT%%"`
-	ProfilePictureURLAllowlist []string     `yaml:"profile_picture_url_allowlist" env:"GRAPH_PROFILE_PICTURE_URL_ALLOWLIST" desc:"A comma separated allowlist of HTTP(S) URL patterns accepted for profile picture sync events. Host globs are case insensitive and include any explicit port. An omitted path or / allows every path; other paths are URL-decoded and cleaned of dot segments before exact matching, with an optional trailing * for prefix matching. Target query strings and fragments are ignored; patterns containing credentials, query strings or fragments are rejected. Use * to allow all HTTP(S) URLs (dangerous: only use if the IdP is fully trusted to provide safe URLs, otherwise this is an SSRF attack vector). If empty, the OIDC issuer scheme and host are allowed by default, without its path (OC_OIDC_ISSUER or GRAPH_OIDC_ISSUER; defaults to OC_URL). Redirects are not followed." introductionVersion:"%%NEXT%%"`
+	ProfilePictureURLAllowlist []string     `yaml:"profile_picture_url_allowlist" env:"GRAPH_PROFILE_PICTURE_URL_ALLOWLIST" desc:"A comma separated allowlist of HTTP(S) URL patterns accepted for profile picture sync events. Host globs are case insensitive and include any explicit port. An omitted path or / allows every path; other paths must be canonical and are matched after URL decoding, with an optional trailing * for prefix matching. Dot segments, repeated slashes, and encoded path separators are rejected. Target query strings and fragments are ignored; patterns containing credentials, query strings or fragments are rejected. Use * to allow all HTTP(S) URLs (dangerous: only use if the IdP is fully trusted to provide safe URLs, otherwise this is an SSRF attack vector). If empty, the OIDC issuer scheme and host are allowed by default, without its path (OC_OIDC_ISSUER or GRAPH_OIDC_ISSUER; defaults to OC_URL). Redirects are not followed." introductionVersion:"%%NEXT%%"`
 	ProfilePictureInsecure     bool         `yaml:"profile_picture_insecure" env:"OC_INSECURE;GRAPH_PROFILE_PICTURE_INSECURE" desc:"Disable TLS certificate validation when downloading OIDC profile pictures. Do not enable in production environments." introductionVersion:"%%NEXT%%"`
 	IncludeOCMSharees          bool         `yaml:"include_ocm_sharees" env:"OC_ENABLE_OCM;GRAPH_INCLUDE_OCM_SHAREES" desc:"Include OCM sharees when listing users." introductionVersion:"1.0.0"`
 	Events                     Events       `yaml:"events"`
@@ -39,7 +40,7 @@ type Config struct {
 	MaxConcurrency             int          `yaml:"max_concurrency" env:"OC_MAX_CONCURRENCY;GRAPH_MAX_CONCURRENCY" desc:"The maximum number of concurrent requests the service will handle." introductionVersion:"1.0.0"`
 	Thumbnails                 Thumbnails   `yaml:"thumbnails"`
 
-	ReceivedSharesStatTimeout time.Duration `yaml:"received_shares_stat_timeout" env:"GRAPH_RECEIVED_SHARES_STAT_TIMEOUT" desc:"The maximum duration to wait for the storage to respond while resolving a single received share's resource when listing 'sharedWithMe'. Bounding each resource lookup individually prevents one slow or unreachable resource from consuming the request deadline shared by all the other shares. A share whose resource cannot be statted within this time is still listed as a degraded item instead of being dropped. Defaults to '10s'. See the Environment Variable Types description for more details." introductionVersion:"%%NEXT%%"`
+	ReceivedSharesStatTimeout time.Duration `yaml:"received_shares_stat_timeout" env:"GRAPH_RECEIVED_SHARES_STAT_TIMEOUT" desc:"The maximum duration to wait for the storage to respond while resolving a single received share's resource when listing 'sharedWithMe'. Bounding each resource lookup individually prevents one slow or unreachable resource from consuming the request deadline shared by all the other shares. A share whose resource cannot be statted within this time is still listed as a degraded item instead of being dropped. Defaults to '10s'. See the Environment Variable Types description for more details." introductionVersion:"9.3.0"`
 
 	Keycloak       Keycloak       `yaml:"keycloak"`
 	ServiceAccount ServiceAccount `yaml:"service_account"`
@@ -146,14 +147,14 @@ type API struct {
 	AssignDefaultUserRole       bool   `yaml:"graph_assign_default_user_role" env:"GRAPH_ASSIGN_DEFAULT_USER_ROLE" desc:"Whether to assign newly created users the default role 'User'. Set this to 'false' if you want to assign roles manually, or if the role assignment should happen at first login. Set this to 'true' (the default) to assign the role 'User' when creating a new user." introductionVersion:"1.0.0"`
 	IdentitySearchMinLength     int    `yaml:"graph_identity_search_min_length" env:"GRAPH_IDENTITY_SEARCH_MIN_LENGTH" desc:"The minimum length the search term needs to have for unprivileged users when searching for users or groups." introductionVersion:"1.0.0"`
 	ShowUserEmailInResults      bool   `yaml:"show_email_in_results" env:"OC_SHOW_USER_EMAIL_IN_RESULTS" desc:"Include user email addresses in responses. If absent or set to false emails will be omitted from results. Please note that admin users can always see all email addresses." introductionVersion:"1.0.0"`
-	DisableNewUserShares        bool   `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user, group and federated shares. Existing shares keep working. Adding members to spaces is not affected." introductionVersion:"%%NEXT%%"`
+	DisableNewUserShares        bool   `yaml:"disable_new_user_shares" env:"OC_DISABLE_NEW_USER_SHARES" desc:"Reject the creation of new user, group and federated shares. Existing shares keep working. Adding members to spaces is not affected." introductionVersion:"9.3.0"`
 	ExportPersonalDataRateLimit int    `yaml:"export_personal_data_rate_limit" env:"GRAPH_EXPORT_PERSONAL_DATA_RATE_LIMIT" desc:"The maximum number of personal data exports a user can start per minute. Each instance of the graph service counts on its own, so with several instances, a user can start up to this number of exports on each of them. Set it to 0 to disable the limit." introductionVersion:"9.2.0"`
 }
 
 // Audit configures the audit events of the service.
 type Audit struct {
-	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;GRAPH_AUDIT_ENABLED" desc:"Emit audit events for user, group and role changes to the audit stream." introductionVersion:"%%NEXT%%"`
-	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;GRAPH_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"%%NEXT%%"`
+	Enabled bool   `yaml:"enabled" env:"OC_AUDIT_ENABLED;GRAPH_AUDIT_ENABLED" desc:"Emit audit events for user, group and role changes to the audit stream." introductionVersion:"9.3.0"`
+	Mode    string `yaml:"mode" env:"OC_AUDIT_MODE;GRAPH_AUDIT_MODE" desc:"What happens when an audit event can't be stored. 'best_effort', the only mode for now, never blocks a request and counts dropped events." introductionVersion:"9.3.0"`
 }
 
 // Events combines the configuration options for the event bus.
@@ -237,5 +238,5 @@ type Thumbnails struct {
 
 // Validation holds limits that requests to the graph service are checked against.
 type Validation struct {
-	MaxTagLength int `yaml:"max_tag_length" env:"OC_MAX_TAG_LENGTH" desc:"The maximum length of a single tag, in characters. Longer tags are rejected when they are assigned; tags that already exist are not affected. Clients are told the limit through the graph.tags.max_tag_length capability, which is why the graph and frontend services share this setting: when setting it in the configuration files of the services instead, set it to the same value for both. Set to 0 to not limit the length of tags." introductionVersion:"%%NEXT%%"`
+	MaxTagLength int `yaml:"max_tag_length" env:"OC_MAX_TAG_LENGTH" desc:"The maximum length of a single tag, in characters. Longer tags are rejected when they are assigned; tags that already exist are not affected. Clients are told the limit through the graph.tags.max_tag_length capability, which is why the graph and frontend services share this setting: when setting it in the configuration files of the services instead, set it to the same value for both. Set to 0 to not limit the length of tags." introductionVersion:"9.3.0"`
 }

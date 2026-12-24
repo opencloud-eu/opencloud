@@ -4,25 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	collaborationv1beta1 "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	sprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/status"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -319,7 +325,24 @@ var _ = Describe("Searchprovider", func() {
 				Expect(r.ExtractionFailure).To(BeNil())
 			})
 
-			It("indexes a file still out of reach by name without failing the walk", func() {
+			It("indexes a file by name and reports it when tika does not answer, even below the streak limit", func() {
+				files = []string{"gone.pdf"}
+				extract = func(name string, _ int) (content.Document, error) {
+					return content.Document{Name: name}, unreached
+				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return unreached }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
+
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(content.ErrUnreachable))
+				Expect(err).To(MatchError(ContainSubstring("1 files indexed by name only")))
+				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
+			})
+
+			It("indexes a file by name without failing the walk when only the download is out of reach", func() {
 				files = []string{"gone.pdf", "report.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					if name == "gone.pdf" {
@@ -327,9 +350,14 @@ var _ = Describe("Searchprovider", func() {
 					}
 					return content.Document{Name: name}, nil
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
 				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(Succeed())
 				Expect(attempts).To(Equal(map[string]int{"gone.pdf": 6, "report.pdf": 1}))
+				Expect(upserted).To(HaveKey("storageid$spaceid!report.pdf"))
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure).To(Equal(&search.ExtractionFailure{}))
 			})
 
@@ -354,14 +382,19 @@ var _ = Describe("Searchprovider", func() {
 				Expect(upserted["storageid$spaceid!gone.pdf"].ExtractionFailure.Count).To(Equal(1))
 			})
 
-			It("stops retrying once tika stays down, indexes the remaining files by name and reports it", func() {
+			It("stops retrying once the files stay out of reach, indexes the remaining files by name and reports it as no tika outage", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "f.pdf", "g.pdf"}
 				extract = func(name string, _ int) (content.Document, error) {
 					return content.Document{Name: name}, unreached
 				}
+				probing := probingExtractor{Extractor: extractor, remote: remoteFiles, probe: func() error { return nil }}
+				var err error
+				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
+				Expect(err).ToNot(HaveOccurred())
 
-				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
 				Expect(err).To(MatchError(unreached))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(err).To(MatchError(ContainSubstring("7 files indexed by name only")))
 				Expect(attempts).To(Equal(map[string]int{
 					"a.pdf": 6, "b.pdf": 6, "c.pdf": 6, "d.pdf": 6, "e.pdf": 6,
@@ -372,7 +405,7 @@ var _ = Describe("Searchprovider", func() {
 				}
 			})
 
-			It("retries again once an extraction succeeds after tika was down", func() {
+			It("retries again once an extraction succeeds after the files were out of reach", func() {
 				files = []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "back.pdf", "z.pdf"}
 				extract = func(name string, attempt int) (content.Document, error) {
 					switch {
@@ -384,8 +417,10 @@ var _ = Describe("Searchprovider", func() {
 					return content.Document{Name: name}, unreached
 				}
 
-				// tika was down during the walk, which is still reported
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				// the files were out of reach during the walk, which is still reported
+				err := s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("5 files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("back.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("z.pdf", 2))
 			})
@@ -409,7 +444,9 @@ var _ = Describe("Searchprovider", func() {
 				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 				Expect(err).ToNot(HaveOccurred())
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(search.ErrTikaUnreachable))
+				Expect(err).To(MatchError(unreached))
 				Expect(attempts).To(Equal(map[string]int{"a.pdf": 1, "g.pdf": 1}))
 				for _, name := range files {
 					Expect(upserted).To(HaveKey("storageid$spaceid!" + name))
@@ -436,7 +473,9 @@ var _ = Describe("Searchprovider", func() {
 				s, err = search.NewService(gatewaySelector, indexClient, probing, nil, logger, &config.Config{})
 				Expect(err).ToNot(HaveOccurred())
 
-				Expect(s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)).To(MatchError(unreached))
+				err = s.IndexSpace(&sprovider.StorageSpaceId{OpaqueId: "storageid$spaceid!spaceid"}, false)
+				Expect(err).To(MatchError(ContainSubstring("files indexed by name only")))
+				Expect(errors.Is(err, search.ErrTikaUnreachable)).To(BeFalse())
 				Expect(attempts).To(HaveKeyWithValue("huge.pdf", 1))
 				Expect(attempts).To(HaveKeyWithValue("f.pdf", 1))
 			})
@@ -823,11 +862,11 @@ var _ = Describe("Searchprovider", func() {
 
 			It("does not mess with field-based searches", func() {
 				_, err := s.Search(ctx, &searchsvc.SearchRequest{
-					Query: "Size:<10",
+					Query: "Size<10",
 				})
 				Expect(err).ToNot(HaveOccurred())
 				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
-					return render(req.Query.Nodes) == render(parse("Size:<10").Nodes)
+					return render(req.Query.Nodes) == render(parse("Size<10").Nodes)
 				}))
 			})
 
@@ -980,6 +1019,48 @@ var _ = Describe("Searchprovider", func() {
 			})
 		})
 
+		Context("with two personal spaces returning photos", func() {
+			photoMatch := func(space, name string, taken int64, score float32) *searchmsg.Match {
+				return &searchmsg.Match{Score: score, Entity: &searchmsg.Entity{
+					Id:    &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: name},
+					Ref:   &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: "storageid", SpaceId: space, OpaqueId: space}, Path: "./" + name},
+					Name:  name,
+					Photo: &searchmsg.Photo{TakenDateTime: &timestamppb.Timestamp{Seconds: taken}},
+				}}
+			}
+			names := func(req *searchsvc.SearchRequest) []string {
+				res, err := s.Search(ctx, req)
+				Expect(err).ToNot(HaveOccurred())
+				out := []string{}
+				for _, m := range res.Matches {
+					out = append(out, m.GetEntity().GetName())
+				}
+				return out
+			}
+
+			BeforeEach(func() {
+				listsSpacesAB()
+				searchOfSpace("a").Return(&search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{
+					photoMatch("a", "a-old.jpg", 100, 0.9), photoMatch("a", "a-new.jpg", 300, 0.1),
+				}}, nil)
+				searchOfSpace("b").Return(&search.IndexResult{TotalMatches: 2, Matches: []*searchmsg.Match{
+					photoMatch("b", "b-newest.jpg", 400, 0.5), photoMatch("b", "b-mid.jpg", 200, 0.4),
+				}}, nil)
+			})
+
+			It("forwards order_by to the engine and merges matches across spaces in that order", func() {
+				byTaken := []*searchsvc.SortProperty{{Name: "photo.takenDateTime", IsDescending: true}}
+				Expect(names(&searchsvc.SearchRequest{Query: "mediatype:image", OrderBy: byTaken})).To(Equal([]string{"b-newest.jpg", "a-new.jpg", "b-mid.jpg", "a-old.jpg"}))
+				indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+					return len(req.OrderBy) == 1 && req.OrderBy[0].GetName() == "photo.takenDateTime" && req.OrderBy[0].GetIsDescending()
+				}))
+			})
+
+			It("merges matches by score when no order_by is given", func() {
+				Expect(names(&searchsvc.SearchRequest{Query: "mediatype:image"})).To(Equal([]string{"a-old.jpg", "b-newest.jpg", "b-mid.jpg", "a-new.jpg"}))
+			})
+		})
+
 		Context("with two personal spaces returning matches of the same score", func() {
 			match := func(space, name string) *searchmsg.Match {
 				return &searchmsg.Match{Score: 1, Entity: &searchmsg.Entity{
@@ -1112,6 +1193,477 @@ var _ = Describe("Searchprovider", func() {
 					return render(req.Query.Nodes) == render(parse(`(foo) AND NOT id:"storageid$personalspace!scopefolder"`).Nodes)
 				}))
 			})
+		})
+
+		Context("with a scope inside a received share", func() {
+			var (
+				grantSpace = &sprovider.StorageSpace{
+					SpaceType: "grant",
+					Owner:     otherUser,
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!sharedfolder"},
+					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sharedfolder"},
+					RootInfo: &sprovider.ResourceInfo{
+						Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sharedfolder"},
+					},
+				}
+				mountpointSpace = &sprovider.StorageSpace{
+					SpaceType: "mountpoint",
+					Owner:     otherUser,
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "sharejail$sharejail!shareid"},
+					Root:      &sprovider.ResourceId{StorageId: "sharejail", SpaceId: "sharejail", OpaqueId: "shareid"},
+					Opaque: &typesv1beta1.Opaque{
+						Map: map[string]*typesv1beta1.OpaqueEntry{
+							"grantStorageID": {Decoder: "plain", Value: []byte("storageproviderid")},
+							"grantSpaceID":   {Decoder: "plain", Value: []byte("spaceid")},
+							"grantOpaqueID":  {Decoder: "plain", Value: []byte("sharedfolder")},
+						},
+					},
+				}
+				byUser = func(c context.Context) bool {
+					_, ok := revactx.ContextGetUser(c)
+					return ok
+				}
+				byService = func(c context.Context) bool { return !byUser(c) }
+				pathOf    = func(id string) any {
+					return mock.MatchedBy(func(req *sprovider.GetPathRequest) bool { return req.GetResourceId().GetOpaqueId() == id })
+				}
+			)
+
+			BeforeEach(func() {
+				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
+					Status:        status.NewOK(ctx),
+					StorageSpaces: []*sprovider.StorageSpace{personalSpace, grantSpace, mountpointSpace},
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byUser), pathOf("sub")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/sharedfolder/sub",
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("sub")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/owner/folders/sharedfolder/sub",
+				}, nil)
+				gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("sharedfolder")).Return(&sprovider.GetPathResponse{
+					Status: status.NewOK(ctx),
+					Path:   "/owner/folders/sharedfolder",
+				}, nil)
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(&search.IndexResult{
+					TotalMatches: 1,
+					Matches: []*searchmsg.Match{{
+						Entity: &searchmsg.Entity{
+							Ref: &searchmsg.Reference{
+								ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+								Path:       "./owner/folders/sharedfolder/sub/Song.mp3",
+							},
+							Id:   &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "song"},
+							Name: "Song.mp3",
+						},
+					}},
+				}, nil)
+			})
+
+			DescribeTable("searches below the whole path of the scope",
+				func(scope, folder, below string) {
+					asked := scope[strings.Index(scope, "!")+1:]
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.MatchedBy(func(req *sprovider.StatRequest) bool {
+						return req.GetRef().GetResourceId().GetOpaqueId() == asked
+					})).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: folder}},
+					}, nil)
+
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:" + scope})
+
+					Expect(err).ToNot(HaveOccurred())
+					Expect(res.Matches).To(HaveLen(1))
+					Expect(res.Matches[0].Entity.Ref.ResourceId.OpaqueId).To(Equal("shareid"))
+					Expect(res.Matches[0].Entity.Ref.Path).To(Equal("./sub/Song.mp3"), "nothing above the shared folder")
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 1)
+					indexClient.AssertCalled(GinkgoT(), "Search", mock.Anything, mock.MatchedBy(func(req *search.IndexQuery) bool {
+						return req.Ref.Path == below
+					}))
+				},
+				Entry("a folder in the share", "storageproviderid$spaceid!sub", "sub", "/owner/folders/sharedfolder/sub"),
+				Entry("the share by the id of its mountpoint", "sharejail$sharejail!shareid", "sharedfolder", "/owner/folders/sharedfolder"),
+			)
+
+			It("fails without searching when the Stat of the folder fails", func() {
+				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewInternal(ctx, "storage down"),
+				}, nil)
+
+				_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"})
+
+				Expect(err).To(HaveOccurred())
+				indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+			})
+
+			DescribeTable("fails without searching when the path lookup returns",
+				func(getPath func(*mock.Call)) {
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "other"}},
+					}, nil)
+					getPath(gatewayClient.On("GetPath", mock.MatchedBy(byService), pathOf("other")))
+
+					_, err := s.Search(ctx, &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!other"})
+
+					Expect(err).To(HaveOccurred())
+					indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+				},
+				Entry("an error", func(c *mock.Call) { c.Return(nil, errors.New("gateway down")) }),
+				Entry("a failed status", func(c *mock.Call) {
+					c.Return(&sprovider.GetPathResponse{Status: status.NewInternal(ctx, "storage down")}, nil)
+				}),
+			)
+
+			It("keeps the whole path out of the request", func() {
+				gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{
+					Status: status.NewOK(ctx),
+					Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "sub"}},
+				}, nil)
+				req := &searchsvc.SearchRequest{Query: "foo scope:storageproviderid$spaceid!sub"}
+
+				_, err := s.Search(ctx, req)
+
+				Expect(err).ToNot(HaveOccurred())
+				Expect(req.GetRef().GetPath()).To(BeEmpty())
+			})
+
+			DescribeTable("finds nothing and does not look up the path when the Stat of the user answers",
+				func(stat func() *rpcv1beta1.Status) {
+					gatewayClient.On("Stat", mock.MatchedBy(byUser), mock.Anything).Return(&sprovider.StatResponse{Status: stat()}, nil)
+
+					res, err := s.Search(ctx, &searchsvc.SearchRequest{
+						Query:        "foo scope:storageproviderid$spaceid!sub",
+						Aggregations: []*searchsvc.AggregationOption{{Field: "audio.artist", Size: 10}},
+					})
+
+					Expect(err).ToNot(HaveOccurred())
+					Expect(res.Matches).To(BeEmpty())
+					Expect(res.Aggregations).To(HaveLen(1), "the requested aggregations, empty")
+					gatewayClient.AssertNotCalled(GinkgoT(), "GetPath", mock.Anything, mock.Anything)
+					indexClient.AssertNotCalled(GinkgoT(), "Search", mock.Anything, mock.Anything)
+				},
+				Entry("not found", func() *rpcv1beta1.Status { return status.NewNotFound(ctx, "not found") }),
+				Entry("permission denied", func() *rpcv1beta1.Status {
+					return status.NewPermissionDenied(ctx, errors.New("denied"), "denied")
+				}),
+			)
+		})
+
+		Context("with several shares from one space", func() {
+			type position int
+			const (
+				atTopLevel position = iota
+				inBrackets
+				nextToOR
+			)
+			type given struct {
+				shares []string
+				hidden []string
+				member bool
+				drive  string
+				where  position
+				scope  string
+			}
+			var (
+				jail  = "a0ca6a90-a365-4782-871e-d44447bbc668"
+				files = map[string]string{
+					"song1": "./Music/A/sub/Song1.mp3",
+					"song2": "./Music/A/B/Song2.mp3",
+					"song3": "./Music/C/Song3.mp3",
+					"song4": "./Music/AB/Song4.mp3",
+					"song5": "./Private/Song5.mp3",
+					"song6": "./A/sub/Song6.mp3",
+				}
+				folders = map[string]string{
+					"a":   "/Music/A",
+					"sub": "/Music/A/sub",
+					"b":   "/Music/A/B",
+					"c":   "/Music/C",
+					"ab":  "/Music/AB",
+				}
+				projectSpace = &sprovider.StorageSpace{
+					SpaceType: "project",
+					Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!spaceid"},
+					Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+				}
+				// "a-group" is a second share of the folder "a"
+				folderOf         = func(share string) string { return strings.TrimSuffix(share, "-group") }
+				pathForRecipient = func(shares []string, p string) string {
+					out := p
+					for _, s := range shares {
+						root := folders[folderOf(s)]
+						if p != root && !strings.HasPrefix(p, root+"/") {
+							continue
+						}
+						if rel := path.Join("/", path.Base(root), strings.TrimPrefix(p, root)); out == p || len(rel) > len(out) {
+							out = rel
+						}
+					}
+					return out
+				}
+				mountpoint = func(share string) string { return jail + "$" + jail + "!share-" + share }
+				share      = func(name string) []*sprovider.StorageSpace {
+					folder := folderOf(name)
+					return []*sprovider.StorageSpace{
+						{
+							SpaceType: "grant",
+							Owner:     otherUser,
+							Id:        &sprovider.StorageSpaceId{OpaqueId: "storageproviderid$spaceid!" + folder},
+							Root:      &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: folder},
+						},
+						{
+							SpaceType: "mountpoint",
+							Owner:     otherUser,
+							Id:        &sprovider.StorageSpaceId{OpaqueId: mountpoint(name)},
+							Root:      &sprovider.ResourceId{StorageId: jail, SpaceId: jail, OpaqueId: "share-" + name},
+							Opaque: &typesv1beta1.Opaque{
+								Map: map[string]*typesv1beta1.OpaqueEntry{
+									"grantStorageID": {Decoder: "plain", Value: []byte("storageproviderid")},
+									"grantSpaceID":   {Decoder: "plain", Value: []byte("spaceid")},
+									"grantOpaqueID":  {Decoder: "plain", Value: []byte(folder)},
+								},
+							},
+						},
+					}
+				}
+				// the index of the owner's space, it answers with the files below the requested path
+				index = func(_ context.Context, q *search.IndexQuery) (*search.IndexResult, error) {
+					res := &search.IndexResult{}
+					if q.Ref.GetResourceId().GetSpaceId() != "spaceid" {
+						return res, nil
+					}
+					if drive := driveOf(q.Query.Nodes); drive != "" && drive != "storageproviderid$spaceid!spaceid" {
+						return res, nil
+					}
+					below := "." + path.Join("/", q.Ref.GetPath())
+					for id, p := range files {
+						if below != "./" && !strings.HasPrefix(p, below+"/") {
+							continue
+						}
+						res.Matches = append(res.Matches, &searchmsg.Match{Entity: &searchmsg.Entity{
+							Id:   &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: id},
+							Name: path.Base(p),
+							Ref: &searchmsg.Reference{
+								ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"},
+								Path:       p,
+							},
+						}})
+					}
+					res.TotalMatches = int32(len(res.Matches))
+					return res, nil
+				}
+			)
+
+			run := func(g given, query string) *searchsvc.SearchResponse {
+				GinkgoHelper()
+				spaces := []*sprovider.StorageSpace{personalSpace}
+				if g.member {
+					spaces = append(spaces, projectSpace)
+				}
+				for _, name := range g.shares {
+					spaces = append(spaces, share(name)...)
+				}
+				gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&sprovider.ListStorageSpacesResponse{
+					Status:        status.NewOK(ctx),
+					StorageSpaces: spaces,
+				}, nil)
+				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Unset()
+				gatewayClient.On("GetReceivedShare", mock.Anything, mock.Anything).Return(
+					func(_ context.Context, in *collaborationv1beta1.GetReceivedShareRequest, _ ...grpc.CallOption) (*collaborationv1beta1.GetReceivedShareResponse, error) {
+						name := strings.TrimPrefix(in.GetRef().GetId().GetOpaqueId(), "share-")
+						return &collaborationv1beta1.GetReceivedShareResponse{
+							Status: status.NewOK(ctx),
+							Share:  &collaborationv1beta1.ReceivedShare{Hidden: slices.Contains(g.hidden, name)},
+						}, nil
+					})
+				gatewayClient.On("GetPath", mock.Anything, mock.Anything).Return(
+					func(c context.Context, in *sprovider.GetPathRequest, _ ...grpc.CallOption) (*sprovider.GetPathResponse, error) {
+						p := folders[in.GetResourceId().GetOpaqueId()]
+						if _, asUser := revactx.ContextGetUser(c); asUser && !g.member {
+							p = pathForRecipient(g.shares, p)
+						}
+						return &sprovider.GetPathResponse{Status: status.NewOK(ctx), Path: p}, nil
+					})
+				if g.scope != "" {
+					gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info: &sprovider.ResourceInfo{
+							Id:    &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.scope},
+							Space: projectSpace,
+						},
+					}, nil)
+					query += " scope:storageproviderid$spaceid!" + g.scope
+				}
+				indexClient.On("Search", mock.Anything, mock.Anything).Return(index)
+
+				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: query})
+
+				Expect(err).ToNot(HaveOccurred())
+				return res
+			}
+
+			queryOf := func(g given) string {
+				switch {
+				case g.drive == "":
+					return "foo"
+				case g.where == nextToOR:
+					return `foo AND (bar OR driveId:"` + mountpoint(g.drive) + `")`
+				case g.where == inBrackets:
+					return `foo AND (driveId:"` + mountpoint(g.drive) + `")`
+				default:
+					return `foo AND driveId:"` + mountpoint(g.drive) + `"`
+				}
+			}
+
+			expectFound := func(g given, want ...string) {
+				GinkgoHelper()
+				res := run(g, queryOf(g))
+
+				found := []string{}
+				for _, m := range res.GetMatches() {
+					ref := m.GetEntity().GetRef()
+					found = append(found, ref.GetResourceId().GetOpaqueId()+" "+ref.GetPath())
+					if ref.GetResourceId().GetOpaqueId() != "spaceid" {
+						Expect(ref.GetPath()).ToNot(ContainSubstring("Music"), "nothing above the shared folder")
+					}
+				}
+				Expect(found).To(ConsistOf(want))
+				Expect(res.GetTotalMatches()).To(Equal(int32(len(want))))
+			}
+
+			DescribeTable("finds a file in the one space it searches",
+				func(g given, want ...string) {
+					expectFound(g, want...)
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 1)
+				},
+				Entry("in the shared folder, not in a folder of the owner with the path the recipient sees",
+					given{shares: []string{"a"}, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
+				Entry("through the share around the scope, not through the one next to it",
+					given{shares: []string{"a", "c"}, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
+				Entry("through the deepest of two nested shares",
+					given{shares: []string{"a", "b"}, scope: "b"},
+					"share-b ./Song2.mp3"),
+				Entry("through the outer share, not through one inside the scope",
+					given{shares: []string{"a", "b"}, scope: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the outer share when the deepest one is hidden",
+					given{shares: []string{"a", "b"}, hidden: []string{"b"}, scope: "b"},
+					"share-a ./B/Song2.mp3"),
+				Entry("in the space for a member, not through a share from it",
+					given{member: true, shares: []string{"a"}, scope: "sub"},
+					"spaceid ./Music/A/sub/Song1.mp3"),
+				Entry("through the share a driveId names, not through any other",
+					given{shares: []string{"a", "b", "c"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the named share inside another one",
+					given{shares: []string{"a", "b"}, drive: "b"},
+					"share-b ./Song2.mp3"),
+				Entry("through the named share, not through the deepest one around the scope",
+					given{shares: []string{"a", "b"}, drive: "a", scope: "b"},
+					"share-a ./B/Song2.mp3"),
+				Entry("through the named share for a member of its space",
+					given{member: true, shares: []string{"a"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the named share of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the other share of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, drive: "a-group"},
+					"share-a-group ./sub/Song1.mp3", "share-a-group ./B/Song2.mp3"),
+				Entry("through the share a driveId in brackets names, not through any other",
+					given{shares: []string{"a", "b", "c"}, drive: "a", where: inBrackets},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the share brackets name, not through the deepest one around the scope",
+					given{shares: []string{"a", "b"}, drive: "a", where: inBrackets, scope: "b"},
+					"share-a ./B/Song2.mp3"),
+				Entry("through the share brackets name of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, drive: "a", where: inBrackets},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the share around the scope when a driveId next to an OR names it",
+					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR, scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
+			)
+
+			DescribeTable("searches no space",
+				func(g given) {
+					expectFound(g)
+					indexClient.AssertNumberOfCalls(GinkgoT(), "Search", 0)
+				},
+				Entry("nowhere when the only share around the scope is hidden",
+					given{shares: []string{"a"}, hidden: []string{"a"}, scope: "sub"}),
+				Entry("nowhere when a share only starts like the folder of the scope",
+					given{shares: []string{"a", "ab"}, hidden: []string{"ab"}, scope: "ab"}),
+				Entry("nowhere when the named share is hidden and the other one of the folder is not",
+					given{shares: []string{"a", "a-group"}, hidden: []string{"a"}, drive: "a"}),
+				Entry("nowhere when the scope lies outside the named share",
+					given{shares: []string{"a", "c"}, drive: "c", scope: "sub"}),
+				Entry("nowhere when the named share is hidden",
+					given{shares: []string{"a"}, hidden: []string{"a"}, drive: "a"}),
+				Entry("nowhere when the named share is not one of the user's",
+					given{shares: []string{"a"}, drive: "x"}),
+			)
+
+			DescribeTable("finds a file in every space it reaches the user through",
+				func(g given, want ...string) {
+					expectFound(g, want...)
+				},
+				Entry("through every share around it without a scope",
+					given{shares: []string{"a", "b", "c"}},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-b ./Song2.mp3", "share-c ./Song3.mp3"),
+				Entry("in the space and through a share from it without a scope",
+					given{member: true, shares: []string{"a"}},
+					"spaceid ./Music/A/sub/Song1.mp3", "spaceid ./Music/A/B/Song2.mp3", "spaceid ./Music/C/Song3.mp3",
+					"spaceid ./Music/AB/Song4.mp3", "spaceid ./Private/Song5.mp3", "spaceid ./A/sub/Song6.mp3",
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the share a driveId names next to an OR",
+					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("nowhere when a driveId next to an OR names a hidden share",
+					given{shares: []string{"a", "c"}, hidden: []string{"a"}, drive: "a", where: nextToOR}),
+				Entry("nowhere when a driveId next to an OR names a share that is not one of the user's",
+					given{shares: []string{"a"}, drive: "x", where: nextToOR}),
+			)
+
+			// the drive the index gets asked for, by the path it is searched below
+			drivesAsked := func() map[string]string {
+				asked := map[string]string{}
+				for _, call := range indexClient.Calls {
+					if call.Method == "Search" {
+						q := call.Arguments.Get(1).(*search.IndexQuery)
+						asked[q.Ref.GetPath()] = driveOf(q.Query.Nodes)
+					}
+				}
+				return asked
+			}
+
+			DescribeTable("asks the share for the drive of the owner where the drive of the share does not pin",
+				func(query string) {
+					run(given{shares: []string{"a", "c"}}, fmt.Sprintf(query, mountpoint("a")))
+
+					Expect(drivesAsked()).To(Equal(map[string]string{
+						"":          mountpoint("a"),
+						"./Music/A": "storageproviderid$spaceid!spaceid",
+						"./Music/C": mountpoint("a"),
+					}))
+				},
+				Entry("joined with OR", `foo OR driveId:"%s"`),
+				Entry("negated", `foo AND NOT driveId:"%s"`),
+				Entry("inside a group with an OR", `foo AND (bar OR driveId:"%s")`),
+			)
+
+			DescribeTable("takes each mountpoint of a folder shared twice where it does not pin",
+				func(named string) {
+					run(given{shares: []string{"a", "a-group"}}, `foo AND (bar OR driveId:"`+mountpoint(named)+`")`)
+
+					Expect(drivesAsked()).To(HaveKeyWithValue("./Music/A", "storageproviderid$spaceid!spaceid"))
+				},
+				Entry("the first one", "a"),
+				Entry("the second one", "a-group"),
+			)
 		})
 
 		Context("with received shares", func() {
@@ -1381,6 +1933,23 @@ var _ = Describe("Searchprovider", func() {
 
 func ptr[T any](v T) *T {
 	return &v
+}
+
+// driveOf returns the drive a query is restricted to, wherever the restriction sits
+func driveOf(nodes []ast.Node) string {
+	for _, n := range nodes {
+		switch node := n.(type) {
+		case *ast.StringNode:
+			if strings.EqualFold(node.Key, "driveId") {
+				return node.Value
+			}
+		case *ast.GroupNode:
+			if drive := driveOf(node.Nodes); drive != "" {
+				return drive
+			}
+		}
+	}
+	return ""
 }
 
 // probingExtractor makes the extractor mock one that hands files to tika

@@ -13,6 +13,8 @@ func scopeGroup() queryGroup {
 		}
 	}
 
+	nowhere := &searchMessage.Reference{ResourceId: &searchMessage.ResourceID{}}
+
 	return queryGroup{
 		name: "scope",
 		fixtures: []search.Resource{
@@ -31,6 +33,7 @@ func scopeGroup() queryGroup {
 			{id: 7, query: `driveid:"1$1"`, want: []string{"parent", "child.pdf", "outside.txt"}},
 			{id: 8, query: `NOT driveid:"2$2"`, want: []string{"parent", "child.pdf", "outside.txt"}},
 			{id: 9, query: `name:"*elsewhere*" AND driveid:"2$2"`, want: []string{"elsewhere.txt"}},
+			{id: 10, query: `*`, ref: nowhere, want: nil},
 		},
 	}
 }

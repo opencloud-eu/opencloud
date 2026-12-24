@@ -359,8 +359,16 @@ func VersionCompare(v1, v2, op string) bool {
 
 // parseVersion 将版本号字符串解析为整数数组
 func parseVersion(version string) []int {
+	if version == "" {
+		return nil
+	}
 	if version[0] == 'v' || version[0] == 'V' {
 		version = version[1:]
+	}
+
+	// 忽略构建元数据: 1.2.3+build.5 (SemVer: build metadata does not affect precedence)
+	if idx := strings.IndexByte(version, '+'); idx >= 0 {
+		version = version[:idx]
 	}
 
 	// 处理 Git 描述格式: v1.7.1-16-gc43a587

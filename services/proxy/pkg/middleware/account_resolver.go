@@ -11,10 +11,10 @@ import (
 	tenantpb "github.com/cs3org/go-cs3apis/cs3/identity/tenant/v1beta1"
 	rpcpb "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/jellydator/ttlcache/v3"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -22,11 +22,11 @@ import (
 	ocevents "github.com/opencloud-eu/opencloud/pkg/events"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 // AccountResolver provides a middleware which mints a jwt and adds it to the proxied request based
@@ -233,6 +233,19 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
+				// refresh the user and token so that the request is processed with the updated group memberships
+				userID := user.GetId().GetOpaqueId()
+				user, token, err = m.userProvider.GetUserByClaims(req.Context(), "userid", userID)
+				switch {
+				case errors.Is(err, backend.ErrAccountNotFound), errors.Is(err, backend.ErrAccountDisabled):
+					m.logger.Debug().Err(err).Str("userid", userID).Msg("User not found or disabled after group membership synchronization")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				case err != nil:
+					m.logger.Error().Err(err).Str("userid", userID).Msg("Could not refresh user after group membership synchronization")
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 				m.lastGroupSyncCache.Set(user.GetId().GetOpaqueId(), struct{}{}, ttlcache.DefaultTTL)
 			}
 		}
@@ -311,9 +324,6 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	span.SetAttributes(attribute.String("enduser.id", user.GetId().GetOpaqueId()))
 
 	ri := router.ContextRoutingInfo(ctx)
-	if ri.RemoteUserHeader() != "" {
-		req.Header.Set(ri.RemoteUserHeader(), user.GetId().GetOpaqueId())
-	}
 	if !ri.SkipXAccessToken() {
 		req.Header.Set(revactx.TokenHeader, token)
 	}

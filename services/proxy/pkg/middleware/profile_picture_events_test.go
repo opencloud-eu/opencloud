@@ -9,11 +9,11 @@ import (
 	ocevents "github.com/opencloud-eu/opencloud/pkg/events"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend"
 	backendmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend/mocks"
 	rolemocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles/mocks"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/stretchr/testify/mock"
 	microevents "go-micro.dev/v4/events"
 )

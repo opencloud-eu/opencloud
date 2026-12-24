@@ -182,22 +182,36 @@ func resolveCSPConfigFiles(locations []string) ([]string, error) {
 	return files, nil
 }
 
+// SecurityOptions are the settings of the Security middleware.
+type SecurityOptions struct {
+	// ForceStrictTransportSecurity sends the Strict-Transport-Security header
+	// also on responses to plain HTTP requests, for setups where a reverse
+	// proxy in front of the proxy service terminates HTTPS.
+	ForceStrictTransportSecurity bool
+}
+
 // Security is a middleware to apply security relevant http headers like CSP.
-func Security(cspConfig *config.CSP) func(h http.Handler) http.Handler {
+func Security(cspConfig *config.CSP, opts SecurityOptions) func(h http.Handler) http.Handler {
 	cspBuilder := cspbuilder.Builder{
 		Directives: cspConfig.Directives,
 	}
 
+	// CustomBrowserXssValue "0" turns off the XSS filter of old browsers that
+	// still have one: it is on by default there, and can make otherwise safe
+	// pages vulnerable. Current browsers have none, and the recommended
+	// protection against XSS is the CSP. See
+	// https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#x-xss-protection
 	secureMiddleware := secure.New(secure.Options{
-		BrowserXssFilter:             true,
 		ContentSecurityPolicy:        cspBuilder.MustBuild(),
 		ContentTypeNosniff:           true,
+		CustomBrowserXssValue:        "0",
 		CustomFrameOptionsValue:      "SAMEORIGIN",
 		FrameDeny:                    true,
 		ReferrerPolicy:               "strict-origin-when-cross-origin",
 		STSSeconds:                   315360000,
 		STSIncludeSubdomains:         true,
 		STSPreload:                   true,
+		ForceSTSHeader:               opts.ForceStrictTransportSecurity,
 		PermittedCrossDomainPolicies: "none",
 		RobotTag:                     "none",
 	})

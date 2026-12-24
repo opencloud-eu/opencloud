@@ -32,8 +32,11 @@ Node <-
 ////////////////////////////////////////////////////////
 
 GroupNode <-
-    k:Key? (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+    k:Key (OperatorColonNode / OperatorEqualNode) "(" v:Nodes ")" {
         return buildGroupNode(k, v, c.text, c.pos)
+    } /
+    (OperatorColonNode / OperatorEqualNode)? "(" v:Nodes ")" {
+        return buildGroupNode(nil, v, c.text, c.pos)
     }
 
 ////////////////////////////////////////////////////////
@@ -44,6 +47,7 @@ PropertyRestrictionNodes <-
     YesNoPropertyRestrictionNode /
     DateTimeRestrictionNode /
     NumberRestrictionNode /
+    GeoPropertyRestrictionNode /
     TextPropertyRestrictionNode
 
 YesNoPropertyRestrictionNode <-
@@ -62,11 +66,11 @@ DateTimeRestrictionNode <-
     ) v:DateTimeValue {
         return buildDateTimeNode(k, o, v, c.text, c.pos)
     } /
-    k:Key (
+    k:Key o:(
         OperatorEqualNode /
         OperatorColonNode
     ) v:NaturalLanguageDateTimeValue {
-        return buildNaturalLanguageDateTimeNodes(k, v, c.text, c.pos)
+        return buildNaturalLanguageDateTimeNode(k, o, v, c.text, c.pos)
     }
 
 NumberRestrictionNode <-
@@ -85,6 +89,35 @@ TextPropertyRestrictionNode <-
     } /
     k:Key OperatorColonNode v:(String / [^ ()"]+) {
         return buildStringNode(k, v, false, c.text, c.pos)
+    }
+
+////////////////////////////////////////////////////////
+// geo property restrictions
+////////////////////////////////////////////////////////
+
+GeoPropertyRestrictionNode <-
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.distance(" a:GeoArgs ")" {
+        return buildGeoDistanceNode(k, a, c.text, c.pos)
+    } /
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.bbox(" a:GeoArgs ")" {
+        return buildGeoBoundingBoxNode(k, a, c.text, c.pos)
+    } /
+    k:Key (OperatorColonNode / OperatorEqualNode) "geo.polygon(" a:GeoArgs ")" {
+        return buildGeoPolygonNode(k, a, c.text, c.pos)
+    } /
+    "geo.distance(" a:GeoArgs ")" {
+        return buildGeoDistanceNode("", a, c.text, c.pos)
+    } /
+    "geo.bbox(" a:GeoArgs ")" {
+        return buildGeoBoundingBoxNode("", a, c.text, c.pos)
+    } /
+    "geo.polygon(" a:GeoArgs ")" {
+        return buildGeoPolygonNode("", a, c.text, c.pos)
+    }
+
+GeoArgs <-
+    [^)]* {
+        return string(c.text), nil
     }
 
 ////////////////////////////////////////////////////////
@@ -115,19 +148,23 @@ OperatorBooleanNodes <-
     OperatorBooleanOrNode
 
 OperatorBooleanAndNode <-
-    ("AND" / "+") {
+    ("AND" KeywordEnd / "+") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanNotNode <-
-    ("NOT" / "-") {
+    ("NOT" KeywordEnd / "-") {
         return buildOperatorNode(c.text, c.pos)
     }
 
 OperatorBooleanOrNode <-
-    ("OR") {
+    ("OR" KeywordEnd) {
         return buildOperatorNode(c.text, c.pos)
     }
+
+// a keyword is only an operator when the word ends there, ORANGE is a word
+KeywordEnd <-
+    ![^ \t:()"]
 
 OperatorColonNode <-
     ":" {
@@ -199,14 +236,29 @@ FullDate <-
         return c.text, nil
     }
 
-FullTime <-
-    TimeHour ":" TimeMinute ":" TimeSecond ("." Digit+)? ("Z" / ("+" / "-") TimeHour ":" TimeMinute) {
+PartialTime <-
+    TimeHour ":" TimeMinute ":" TimeSecond ("." Digit+)? {
         return c.text, nil
     }
 
+TimeZone <-
+    ("Z" / ("+" / "-") TimeHour ":" TimeMinute) {
+        return c.text, nil
+    }
+
+FullTime <-
+    PartialTime TimeZone {
+        return c.text, nil
+    }
+
+// a date and time without a zone is UTC
 DateTime  <-
-    FullDate "T" FullTime {
-      return c.text, nil
+    FullDate "T" PartialTime zone:TimeZone? {
+        if zone == nil {
+            return string(c.text) + "Z", nil
+        }
+
+        return c.text, nil
     }
 
 NaturalLanguageDateTime  <-

@@ -1,6 +1,7 @@
 package defaults
 
 import (
+	"net/url"
 	"strings"
 	"time"
 
@@ -200,6 +201,9 @@ func EnsureDefaults(cfg *config.Config) {
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
 	}
+	if cfg.GRPCClientOptions == nil && cfg.Commons != nil {
+		cfg.GRPCClientOptions = structs.CopyOrZeroValue(cfg.Commons.GRPCClientOptions)
+	}
 
 	if cfg.Commons != nil {
 		cfg.HTTP.TLS = cfg.Commons.HTTPServiceTLS
@@ -235,6 +239,16 @@ func EnsureDefaults(cfg *config.Config) {
 
 // Sanitize sanitized the configuration
 func Sanitize(cfg *config.Config) {
+	if len(cfg.ProfilePictureURLAllowlist) == 0 {
+		issuer := cfg.OIDCIssuer
+		if issuer == "" && cfg.Commons != nil {
+			issuer = cfg.Commons.OpenCloudURL
+		}
+		if u, err := url.Parse(issuer); err == nil && u.Host != "" && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			cfg.ProfilePictureURLAllowlist = []string{u.Scheme + "://" + u.Host}
+		}
+	}
+
 	// sanitize config
 	if cfg.HTTP.Root != "/" {
 		cfg.HTTP.Root = strings.TrimSuffix(cfg.HTTP.Root, "/")

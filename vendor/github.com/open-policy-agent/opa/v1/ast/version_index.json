@@ -529,6 +529,11 @@
       "Minor": 25,
       "Patch": 0
     },
+    "json.pointer_escape": {
+      "Major": 1,
+      "Minor": 23,
+      "Patch": 0
+    },
     "json.remove": {
       "Major": 0,
       "Minor": 18,
@@ -1051,6 +1056,16 @@
     "rego_v1_import": {
       "Major": 0,
       "Minor": 59,
+      "Patch": 0
+    },
+    "rego_v2": {
+      "Major": 1,
+      "Minor": 22,
+      "Patch": 0
+    },
+    "rego_v2_import": {
+      "Major": 1,
+      "Minor": 22,
       "Patch": 0
     },
     "rule_head_ref_string_prefixes": {

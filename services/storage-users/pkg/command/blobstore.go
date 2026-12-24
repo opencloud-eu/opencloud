@@ -11,12 +11,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
+	"github.com/opencloud-eu/opencloud/reva/pkg/bytesize"
+	decomposedbs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed/blobstore"
+	s3bs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3/blobstore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
-	"github.com/opencloud-eu/reva/v3/pkg/bytesize"
-	decomposedbs "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed/blobstore"
-	s3bs "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3/blobstore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
 	"github.com/spf13/cobra"
 )
 
@@ -34,7 +34,7 @@ func BlobstoreCheck(cfg *config.Config) *cobra.Command {
 		Use:   "check",
 		Short: "check blobstore connectivity via an upload/download/delete round-trip",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bs, err := initBlobstore(cfg)
@@ -65,7 +65,7 @@ func BlobstoreGet(cfg *config.Config) *cobra.Command {
 		Use:   "get",
 		Short: "get a blob from the blobstore by ID",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bs, err := initBlobstore(cfg)

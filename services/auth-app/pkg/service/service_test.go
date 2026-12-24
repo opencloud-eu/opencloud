@@ -17,11 +17,11 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config"
 	settings "github.com/opencloud-eu/opencloud/services/settings/pkg/service/v0"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -79,7 +79,12 @@ func newTestService(t *testing.T, gwc gateway.GatewayAPIClient, allowImpersonati
 
 func newCreateRequest(t *testing.T, query string, roleID string) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth-app/tokens?"+query, nil)
+	return newRequest(t, http.MethodPost, query, roleID)
+}
+
+func newRequest(t *testing.T, method, query string, roleID string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(method, "/auth-app/tokens?"+query, nil)
 	ctx := ctxpkg.ContextSetUser(req.Context(), &userpb.User{Id: &userpb.UserId{OpaqueId: "admin-id"}, Username: "admin"})
 	roleIDs, err := json.Marshal([]string{roleID})
 	require.NoError(t, err)
@@ -217,7 +222,8 @@ func TestHandleCreateImpersonationExistingUser(t *testing.T) {
 	rec := httptest.NewRecorder()
 	newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, "expiry=72h&userName=alice", adminRoleID))
 
-	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	var token AuthAppToken
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 	assert.Equal(t, "app-password", token.Token)
@@ -285,10 +291,82 @@ func TestHandleCreateLabel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			newTestService(t, gwc, true).ServeHTTP(rec, newCreateRequest(t, tt.query, adminRoleID))
 
-			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, http.StatusCreated, rec.Code)
 			var token AuthAppToken
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &token))
 			assert.Equal(t, tt.wantLabel, token.Label)
 		})
 	}
+}
+
+func TestHandleCreateRefusesAnExpiryShorterThanASecond(t *testing.T) {
+	for _, expiry := range []string{"0s", "-1h", "-30m", "1ms", "999ms"} {
+		t.Run(expiry, func(t *testing.T) {
+			// no app password is generated: the mock fails on any call
+			gwc := cs3mocks.NewGatewayAPIClient(t)
+
+			rec := httptest.NewRecorder()
+			newTestService(t, gwc, false).ServeHTTP(rec, newCreateRequest(t, "expiry="+expiry, userRoleID))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		})
+	}
+}
+
+func TestHandleCreateRefusedByReva(t *testing.T) {
+	gwc := cs3mocks.NewGatewayAPIClient(t)
+	gwc.EXPECT().GenerateAppPassword(mock.Anything, mock.Anything).Return(&applications.GenerateAppPasswordResponse{
+		Status: &rpc.Status{Code: rpc.Code_CODE_INVALID_ARGUMENT, Message: "error: bad request: the expiration of an app password must be in the future"},
+	}, nil).Once()
+
+	rec := httptest.NewRecorder()
+	newTestService(t, gwc, false).ServeHTTP(rec, newCreateRequest(t, "expiry=1s", userRoleID))
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "error: bad request: the expiration of an app password must be in the future\n", rec.Body.String())
+}
+
+func TestHandleDelete(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     rpc.Code
+		wantCode int
+	}{
+		{name: "deleted", code: rpc.Code_CODE_OK, wantCode: http.StatusOK},
+		{name: "not found", code: rpc.Code_CODE_NOT_FOUND, wantCode: http.StatusNotFound},
+		{name: "internal error", code: rpc.Code_CODE_INTERNAL, wantCode: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gwc := cs3mocks.NewGatewayAPIClient(t)
+			gwc.EXPECT().InvalidateAppPassword(mock.Anything, mock.MatchedBy(func(req *applications.InvalidateAppPasswordRequest) bool {
+				return req.GetPassword() == "token-id"
+			})).Return(&applications.InvalidateAppPasswordResponse{
+				Status: &rpc.Status{Code: tt.code, Message: tt.code.String()},
+			}, nil).Once()
+
+			rec := httptest.NewRecorder()
+			newTestService(t, gwc, false).ServeHTTP(rec, newRequest(t, http.MethodDelete, "token=token-id", userRoleID))
+
+			assert.Equal(t, tt.wantCode, rec.Code)
+		})
+	}
+}
+
+func TestHandleList(t *testing.T) {
+	gwc := cs3mocks.NewGatewayAPIClient(t)
+	gwc.EXPECT().ListAppPasswords(mock.Anything, mock.Anything).Return(&applications.ListAppPasswordsResponse{
+		Status:       &rpc.Status{Code: rpc.Code_CODE_OK},
+		AppPasswords: []*applications.AppPassword{{Password: "app-password", Label: "Generated via API"}},
+	}, nil).Once()
+
+	rec := httptest.NewRecorder()
+	newTestService(t, gwc, false).ServeHTTP(rec, newRequest(t, http.MethodGet, "", userRoleID))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var tokens []AuthAppToken
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tokens))
+	assert.Len(t, tokens, 1)
 }

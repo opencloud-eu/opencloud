@@ -7,14 +7,17 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/go-tika/tika"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/config"
@@ -35,6 +38,7 @@ type Tika struct {
 	tika                       *tika.Client
 	tikaURL                    string
 	ContentExtractionSizeLimit uint64
+	ContentExtractionTextLimit uint64
 	CleanStopWords             bool
 	Timeout                    time.Duration
 }
@@ -47,11 +51,16 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 	}
 
 	tk := tika.NewClient(nil, cfg.Extractor.Tika.TikaURL)
-	tkv, err := tk.Version(context.Background())
+	// the version is only logged, a tika that is not up yet must not fail the
+	// start: extractions retry an unreachable tika on their own
+	versionCtx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	tkv, err := tk.Version(versionCtx)
+	cancel()
 	if err != nil {
-		return nil, err
+		logger.Warn().Err(err).Str("url", redactURL(cfg.Extractor.Tika.TikaURL)).Msg("could not get the tika version, starting anyway")
+	} else {
+		logger.Info().Msgf("Tika version: %s", tkv)
 	}
-	logger.Info().Msgf("Tika version: %s", tkv)
 
 	return &Tika{
 		Basic:                      basic,
@@ -59,9 +68,20 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 		tika:                       tika.NewClient(nil, cfg.Extractor.Tika.TikaURL),
 		tikaURL:                    cfg.Extractor.Tika.TikaURL,
 		ContentExtractionSizeLimit: cfg.ContentExtractionSizeLimit,
+		ContentExtractionTextLimit: cfg.ContentExtractionTextLimit,
 		CleanStopWords:             cfg.Extractor.Tika.CleanStopWords,
 		Timeout:                    cfg.Extractor.Tika.Timeout,
 	}, nil
+}
+
+// redactURL hides the password of a tika URL with basic auth, so that it can be
+// logged
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparsable)"
+	}
+	return u.Redacted()
 }
 
 // Extract loads a resource from its underlying storage, passes it to tika and processes the result into a Document.
@@ -143,6 +163,14 @@ func (t Tika) Extract(ctx context.Context, ri *provider.ResourceInfo) (Document,
 		); err == nil {
 			doc.Content = strings.TrimSpace(fmt.Sprintf("%s %s", doc.Content, content))
 		}
+	}
+
+	// the file size limit does not bound the text, tika can turn a few
+	// megabytes of binary it takes for text into many more, and indexing costs
+	// a multiple of the text in memory
+	if limit := t.ContentExtractionTextLimit; limit > 0 && uint64(len(doc.Content)) > limit {
+		t.logger.Info().Interface("ResourceID", ri.GetId()).Str("Name", ri.GetName()).Int("textSize", len(doc.Content)).Uint64("limit", limit).Msg("extracted text exceeds the text limit. indexing only the beginning.")
+		doc.Content = truncateText(doc.Content, int(limit))
 	}
 
 	t.addFacets(&doc, metas)
@@ -228,4 +256,26 @@ func (t Tika) detectLanguage(ctx context.Context, content string) string {
 		}
 	}
 	return ""
+}
+
+// truncateText cuts s to at most n bytes without splitting a character, and
+// before the last word if that starts close to the cut
+func truncateText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	next, _ := utf8.DecodeRuneInString(s[n:])
+	s = s[:n]
+	if unicode.IsSpace(next) {
+		return strings.TrimRightFunc(s, unicode.IsSpace)
+	}
+	// a longer stretch without a space is no word worth keeping whole
+	const maxWordBytes = 100
+	if i := strings.LastIndexFunc(s, unicode.IsSpace); i >= 0 && len(s)-i <= maxWordBytes {
+		s = s[:i]
+	}
+	return strings.TrimRightFunc(s, unicode.IsSpace)
 }

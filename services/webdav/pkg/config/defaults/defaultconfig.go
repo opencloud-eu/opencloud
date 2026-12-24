@@ -7,6 +7,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/structs"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 )
 
 // FullDefaultConfig returns a fully initialized default configuration
@@ -44,6 +45,9 @@ func DefaultConfig() *config.Config {
 		WebdavNamespace:    "/users/{{.Id.OpaqueId}}",
 		RevaGateway:        shared.DefaultRevaConfig().Address,
 
+		TikaThumbnailPreset:    "thumbnail",
+		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,
+
 		Thumbnails: config.Thumbnails{
 			GeneratorURL:     "http://127.0.0.1:9186",
 			GeneratorTimeout: "30s",
@@ -66,6 +70,9 @@ func EnsureDefaults(cfg *config.Config) {
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
 	}
+	if cfg.GRPCClientOptions == nil && cfg.Commons != nil {
+		cfg.GRPCClientOptions = structs.CopyOrZeroValue(cfg.Commons.GRPCClientOptions)
+	}
 
 	if cfg.Commons != nil {
 		cfg.HTTP.TLS = cfg.Commons.HTTPServiceTLS
@@ -78,6 +85,8 @@ func Sanitize(cfg *config.Config) {
 	if cfg.HTTP.Root != "/" {
 		cfg.HTTP.Root = strings.TrimSuffix(cfg.HTTP.Root, "/")
 	}
+
+	cfg.TikaThumbnailPreset = strings.TrimSpace(cfg.TikaThumbnailPreset)
 
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here

@@ -15,6 +15,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	svcProtogen "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/policies/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/engine/opa"
@@ -22,7 +23,6 @@ import (
 	"github.com/opencloud-eu/opencloud/services/policies/pkg/server/debug"
 	svcEvent "github.com/opencloud-eu/opencloud/services/policies/pkg/service/event"
 	svcGRPC "github.com/opencloud-eu/opencloud/services/policies/pkg/service/grpc"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/spf13/cobra"
@@ -34,7 +34,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", "policies"),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var cancel context.CancelFunc
@@ -81,7 +81,9 @@ func Server(cfg *config.Config) *cobra.Command {
 				grpcClient, err := grpc.NewClient(
 					append(
 						grpc.GetClientOptions(cfg.GRPCClientTLS),
+						grpc.WithKeepaliveParams(cfg.GRPCClientOptions),
 						grpc.WithTraceProvider(traceProvider),
+						grpc.WithLogger(logger),
 					)...,
 				)
 				if err != nil {

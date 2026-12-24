@@ -6,10 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/graph/pkg/config/defaults"
 	svc "github.com/opencloud-eu/opencloud/services/graph/pkg/service/v0"
 )
 
@@ -29,16 +30,21 @@ var minimalPNG = []byte{
 // testPhotoService creates a UsersUserProfilePhotoService configured for
 // profile picture sync with the given allowlist and issuer.
 func testPhotoService(httpClient svc.HTTPClient, urlAllowlist []string, oidcIssuer string) svc.UsersUserProfilePhotoService {
-	s, err := svc.NewUsersUserProfilePhotoService(nil, svc.WithProfilePictureSync(httpClient, urlAllowlist, oidcIssuer))
+	cfg := config.Config{OIDCIssuer: oidcIssuer, ProfilePictureURLAllowlist: urlAllowlist}
+	defaults.Sanitize(&cfg)
+	s, err := svc.NewUsersUserProfilePhotoService(nil, svc.WithProfilePictureSync(httpClient, cfg.ProfilePictureURLAllowlist))
 	Expect(err).To(Succeed())
 	return s
 }
 
 var _ = Describe("profile pictures", func() {
 	DescribeTable("profile picture URL pattern matching", func(pattern, target string, want bool) {
-		parsed, err := url.Parse(target)
-		Expect(err).To(Succeed())
-		Expect(svc.URLPatternMatches(pattern, parsed)).To(Equal(want))
+		s, err := svc.NewUsersUserProfilePhotoService(nil, svc.WithProfilePictureSync(http.DefaultClient, []string{pattern}))
+		if err != nil {
+			Expect(want).To(BeFalse())
+			return
+		}
+		Expect(svc.IsProfilePictureURLAllowed(s, target)).To(Equal(want))
 	},
 		// Host glob patterns
 		Entry("glob subdomain", "https://*.example.com", "https://cdn.example.com", true),
@@ -75,18 +81,18 @@ var _ = Describe("profile pictures", func() {
 		Entry("empty fragment in pattern rejected", "https://example.com#", "https://example.com/avatar.png", false),
 		Entry("target query ignored", "https://example.com/avatar.png", "https://example.com/avatar.png?size=128#photo", true),
 
-		// Ports are part of the host pattern; paths are decoded and normalized.
+		// Ports are part of the host pattern. Paths must be canonical.
 		Entry("port match", "https://example.com:8443", "https://example.com:8443/avatar.png", true),
 		Entry("port mismatch", "https://example.com:8443", "https://example.com/avatar.png", false),
 		Entry("explicit default port differs", "https://example.com", "https://example.com:443/avatar.png", false),
 		Entry("path prefix boundary", "https://example.com/img/*", "https://example.com/images/avatar.png", false),
 		Entry("path case sensitive", "https://example.com/Avatar.png", "https://example.com/avatar.png", false),
-		Entry("path is normalized", "https://example.com/avatar.png", "https://example.com/other/../avatar.png", true),
-		Entry("encoded separator is normalized", "https://example.com/img/*", "https://example.com/img%2Favatar.png", true),
+		Entry("noncanonical path rejected", "https://example.com/avatar.png", "https://example.com/other/../avatar.png", false),
+		Entry("encoded separator is rejected", "https://example.com/img/*", "https://example.com/img%2Favatar.png", false),
 		Entry("path traversal rejected", "https://example.com/img/*", "https://example.com/img/../other.png", false),
 		Entry("encoded path traversal rejected", "https://example.com/img/*", "https://example.com/img/%2e%2e/other.png", false),
 		Entry("encoded separator traversal rejected", "https://example.com/img/*", "https://example.com/img%2f..%2fother.png", false),
-		Entry("internal traversal normalized", "https://example.com/img/*", "https://example.com/img/sub/../avatar.png", true),
+		Entry("internal traversal rejected", "https://example.com/img/*", "https://example.com/img/sub/../avatar.png", false),
 		Entry("encoded path exact", "https://example.com/my%20avatar.png", "https://example.com/my%20avatar.png", true),
 
 		// IPv6 literals must not be interpreted as glob character classes.
@@ -103,8 +109,9 @@ var _ = Describe("profile pictures", func() {
 		Entry("case insensitive host", "https://*.Example.COM", "https://cdn.example.com", true),
 	)
 
-	It("rejects a nil profile picture URL", func() {
-		Expect(svc.URLPatternMatches("*", nil)).To(BeFalse())
+	It("fails startup with a noncanonical allowlist path", func() {
+		_, err := svc.NewUsersUserProfilePhotoService(nil, svc.WithProfilePictureSync(http.DefaultClient, []string{"https://example.com/a/../avatar.png"}))
+		Expect(err).To(HaveOccurred())
 	})
 
 	DescribeTable("profile picture URL allowlist", func(allowlist []string, oidcIssuer, targetURL string, want bool) {

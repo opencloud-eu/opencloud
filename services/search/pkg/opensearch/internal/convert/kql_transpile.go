@@ -108,28 +108,10 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 	case *ast.BooleanNode:
 		return osu.NewTermQuery[bool](node.Key).Value(node.Value), nil
 	case *ast.StringNode:
-		// hidden takes bool words only; anything else matches nothing
-		if node.Key == "Hidden" {
-			b, err := strconv.ParseBool(node.Value)
-			if err != nil {
-				return osu.NewMatchNoneQuery(), nil
-			}
-			return osu.NewTermQuery[bool](node.Key).Value(b), nil
-		}
-
-		// a numeric field takes a number, which : and = both match as a whole.
-		// Anything else matches nothing instead of failing the search:
+		// a number, a yes or no and a date arrive as a node of their type. Text
+		// on such a field matches nothing instead of failing the search:
 		// size:>100 is the value ">100" and not the range size>100
-		if query.FieldIsNumeric(node.Key) {
-			v, ok := query.ParseNumber(node.Value)
-			if !ok {
-				return osu.NewMatchNoneQuery(), nil
-			}
-			return osu.NewTermQuery[float64](node.Key).Value(v), nil
-		}
-
-		// a date arrives as a date node, text on a date field is none
-		if query.FieldIsDatetime(node.Key) {
+		if query.FieldIsNumeric(node.Key) || query.FieldIsBool(node.Key) || query.FieldIsDatetime(node.Key) {
 			return osu.NewMatchNoneQuery(), nil
 		}
 
@@ -202,6 +184,31 @@ func (t kqlOpensearchTranspiler) toBuilder(node ast.Node) (osu.Builder, error) {
 		}
 
 		return group, nil
+	case *ast.GeoDistanceNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		return osu.NewGeoDistanceQuery(field).
+			Distance(strconv.FormatFloat(node.Radius, 'f', -1, 64)+"m").
+			Point(node.Lat, node.Lon), nil
+	case *ast.GeoBoundingBoxNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		return osu.NewGeoBoundingBoxQuery(field).
+			Box(node.MinLat, node.MinLon, node.MaxLat, node.MaxLon), nil
+	case *ast.GeoPolygonNode:
+		field, err := query.GeopointField(node.Key)
+		if err != nil {
+			return nil, err
+		}
+		q := osu.NewGeoPolygonQuery(field)
+		for _, p := range node.Points {
+			q.Point(p.Lat, p.Lon)
+		}
+		return q, nil
 	}
 
 	return nil, fmt.Errorf("%w: %T", ErrUnsupportedNodeType, node)
@@ -213,17 +220,23 @@ func dateTimeNodeQuery(node *ast.DateTimeNode) (osu.Builder, error) {
 		return nil, fmt.Errorf("date time node without operator: %w", ErrUnsupportedNodeType)
 	}
 
+	if !query.FieldIsDatetime(node.Key) {
+		return osu.NewMatchNoneQuery(), nil
+	}
+
 	query := osu.NewRangeQuery[time.Time](node.Key)
 
 	switch node.Operator.Value {
 	case ">":
-		return query.Gt(node.Value), nil
+		return query.Gt(node.Until), nil
 	case ">=":
 		return query.Gte(node.Value), nil
 	case "<":
 		return query.Lt(node.Value), nil
 	case "<=":
-		return query.Lte(node.Value), nil
+		return query.Lte(node.Until), nil
+	case ":", "=":
+		return query.Gte(node.Value).Lte(node.Until), nil
 	}
 
 	return nil, fmt.Errorf("unsupported operator %s for date time node: %w", node.Operator.Value, ErrUnsupportedNodeType)
@@ -241,6 +254,8 @@ func numberNodeQuery(node *ast.NumberNode) (osu.Builder, error) {
 	query := osu.NewRangeQuery[float64](node.Key)
 
 	switch node.Operator.Value {
+	case ":", "=":
+		return osu.NewTermQuery[float64](node.Key).Value(node.Value), nil
 	case ">":
 		return query.Gt(node.Value), nil
 	case ">=":

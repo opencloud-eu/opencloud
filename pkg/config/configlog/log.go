@@ -2,7 +2,6 @@ package configlog
 
 import (
 	"fmt"
-	"os"
 )
 
 // Error logs the error
@@ -18,13 +17,4 @@ func ReturnError(err error) error {
 		fmt.Printf("%v\n", err)
 	}
 	return err
-}
-
-// ReturnFatal logs the error and calls os.Exit(1) and returns nil if no error is passed
-func ReturnFatal(err error) error {
-	if err != nil {
-		fmt.Printf("%v\n", err)
-		os.Exit(1)
-	}
-	return nil
 }

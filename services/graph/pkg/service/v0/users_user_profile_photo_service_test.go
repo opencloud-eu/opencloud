@@ -13,6 +13,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/graph/pkg/config/defaults"
 	svc "github.com/opencloud-eu/opencloud/services/graph/pkg/service/v0"
 )
 
@@ -26,6 +27,7 @@ var _ = Describe("profile pictures", func() {
 		}
 		cfg := config.Config{Commons: &shared.Commons{OpenCloudURL: "https://cloud.example.com"}}
 		Expect(envdecode.Decode(&cfg)).To(Succeed())
+		defaults.Sanitize(&cfg)
 		provider, err := svc.NewConfiguredUserProfilePhotoService(context.Background(), &cfg)
 		Expect(err).To(Succeed())
 		photoService := provider.(svc.UsersUserProfilePhotoService)

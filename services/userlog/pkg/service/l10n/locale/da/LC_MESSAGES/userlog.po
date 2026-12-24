@@ -1,0 +1,149 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+# 
+# Translators:
+# Søren Torp, 2025
+# Ulrik, 2026
+# 
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"Report-Msgid-Bugs-To: EMAIL\n"
+"POT-Creation-Date: 2026-12-07 23:15+0000\n"
+"PO-Revision-Date: 2025-01-27 10:17+0000\n"
+"Last-Translator: Ulrik, 2026\n"
+"Language-Team: Danish (https://app.transifex.com/opencloud-eu/teams/204053/da/)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: da\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: pkg/service/templates.go:39
+msgid "Access to Space {space} lost"
+msgstr "Adgangen til arbejdsområdet {space} er ophørt"
+
+#: pkg/service/templates.go:85
+msgid "Access to {resource} expired"
+msgstr "Adgangen til {resource} er udløbet"
+
+#: pkg/service/templates.go:90
+msgid ""
+"Attention! The instance will be shut down and deprovisioned on {date}. "
+"Download all your data before that date as no access past that date is "
+"possible."
+msgstr ""
+"Bemærk: Denne installation lukkes og fjernes den {date}. Download alle dine "
+"data inden da. Derefter har du ikke længere adgang."
+
+#: pkg/service/templates.go:89
+msgid "Instance will be shut down and deprovisioned"
+msgstr "Installationen bliver lukket og fjernet"
+
+#: pkg/service/templates.go:38
+msgid "Membership expired"
+msgstr "Medlemskab udløbet"
+
+#: pkg/service/templates.go:13
+msgid "Policies enforced"
+msgstr "Regler håndhævet"
+
+#: pkg/service/templates.go:23
+msgid "Removed from Space"
+msgstr "Fjernet fra arbejdsområde"
+
+#: pkg/service/templates.go:43 pkg/service/templates.go:54
+#: pkg/service/templates.go:67
+msgid "Resource shared"
+msgstr "Ressource delt"
+
+#: pkg/service/templates.go:48 pkg/service/templates.go:60
+#: pkg/service/templates.go:74
+msgid "Resource unshared"
+msgstr "Deling af ressource ophævet"
+
+#: pkg/service/templates.go:84
+msgid "Share expired"
+msgstr "Deling udløbet"
+
+#: pkg/service/templates.go:55
+msgid "Someone at {provider} shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:61
+msgid "Someone at {provider} unshared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:68
+msgid "Someone shared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:75
+msgid "Someone unshared {resource} with you"
+msgstr ""
+
+#: pkg/service/templates.go:33
+msgid "Space deleted"
+msgstr "Arbejdsområde slettet"
+
+#: pkg/service/templates.go:28
+msgid "Space disabled"
+msgstr "Arbejdsområde deaktiveret"
+
+#: pkg/service/templates.go:18
+msgid "Space shared"
+msgstr "Arbejdsområde delt"
+
+#: pkg/service/templates.go:14
+msgid ""
+"The file {resource} was deleted because it violates the restrictions of this"
+" cloud. This could be due to an unsupported file type, potentially harmful "
+"or prohibited content, or file size limits."
+msgstr ""
+"Filen {resource} blev slettet, fordi den ikke overholder reglerne for denne "
+"cloudtjeneste. Det kan skyldes filtypen, potentielt skadeligt eller forbudt "
+"indhold, eller at filen er for stor."
+
+#: pkg/service/templates.go:8
+msgid "Virus found"
+msgstr "Virus fundet"
+
+#: pkg/service/templates.go:9
+msgid "Virus found in {resource}. Upload not possible. Virus: {virus}"
+msgstr ""
+"Der blev fundet virus i {resource}. Filen kan ikke uploades. Virus: {virus}"
+
+#: pkg/service/templates.go:79
+msgid "You have been mentioned"
+msgstr "Du er blevet nævnt"
+
+#: pkg/service/templates.go:19
+msgid "{user} added you to Space {space}"
+msgstr "{user} føjede dig til arbejdsområdet {space}"
+
+#: pkg/service/templates.go:34
+msgid "{user} deleted Space {space}"
+msgstr "{user} slettede arbejdsområdet {space}"
+
+#: pkg/service/templates.go:29
+msgid "{user} disabled Space {space}"
+msgstr "{user} deaktiverede arbejdsområdet {space}"
+
+#: pkg/service/templates.go:80
+msgid "{user} mentioned you in {resource}"
+msgstr "{user} nævnte dig i {resource}"
+
+#: pkg/service/templates.go:24
+msgid "{user} removed you from Space {space}"
+msgstr "{user} fjernede dig fra arbejdsområdet {space}"
+
+#: pkg/service/templates.go:44
+msgid "{user} shared {resource} with you"
+msgstr "{user} delte {resource} med dig"
+
+#: pkg/service/templates.go:49
+msgid "{user} unshared {resource} with you"
+msgstr "{user} ophævede delingen af {resource} med dig"

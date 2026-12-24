@@ -1,14 +1,18 @@
 package internal
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 
 	"github.com/google/pprof/profile"
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/onsi/ginkgo/v2/types"
 	"golang.org/x/tools/cover"
@@ -26,7 +30,58 @@ func AbsPathForGeneratedAsset(assetName string, suite TestSuite, cliConfig types
 	return filepath.Join(outputDir, suite.NamespacedName()+"_"+assetName+suffix)
 }
 
+// AbsPathForGeneratedReport is where a suite writes its report.  An absolute report path bypasses --output-dir.
+// With --keep-separate-reports each suite's report lands beside it, named with the suite prefix.
+// Otherwise the per-suite reports wait in a scratch directory that Ginkgo owns until they are merged, so nothing transient touches the user's directory.
+func AbsPathForGeneratedReport(reportName string, suite TestSuite, cliConfig types.CLIConfig) string {
+	prefix := suite.reportPrefix() + "_"
+	switch {
+	case filepath.IsAbs(reportName) && cliConfig.KeepSeparateReports:
+		return filepath.Join(filepath.Dir(reportName), prefix+filepath.Base(reportName))
+	case filepath.IsAbs(reportName):
+		digest := sha256.Sum256([]byte(reportName))
+		return filepath.Join(reportScratchDir(), hex.EncodeToString(digest[:6])+"_"+prefix+filepath.Base(reportName))
+	case cliConfig.OutputDir != "":
+		outputDir, _ := filepath.Abs(cliConfig.OutputDir)
+		return filepath.Join(outputDir, prefix+reportName)
+	}
+	return filepath.Join(suite.AbsPath(), reportName)
+}
+
+var reportScratch struct {
+	sync.Mutex
+	dir string
+}
+
+func reportScratchDir() string {
+	reportScratch.Lock()
+	defer reportScratch.Unlock()
+	if reportScratch.dir == "" {
+		dir, err := os.MkdirTemp("", "ginkgo-reports-")
+		command.AbortIfError("Failed to create a scratch directory for reports", err)
+		reportScratch.dir = dir
+	}
+	return reportScratch.dir
+}
+
+func CleanupReportScratchDir() {
+	reportScratch.Lock()
+	defer reportScratch.Unlock()
+	if reportScratch.dir != "" {
+		os.RemoveAll(reportScratch.dir)
+		reportScratch.dir = ""
+	}
+}
+
+func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
+	if cliConfig.OutputDir != "" && !filepath.IsAbs(reportName) {
+		return filepath.Join(cliConfig.OutputDir, reportName)
+	}
+	return reportName
+}
+
 func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) ([]string, error) {
+	defer CleanupReportScratchDir()
 	messages := []string{}
 	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed) //anything else won't have actually run and generated a profile
 
@@ -121,7 +176,17 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 		}
 
 		for _, format := range reportFormats {
-			format.GenerateFunc(report, AbsPathForGeneratedAsset(format.ReportName, suite, cliConfig, 0))
+			format.GenerateFunc(report, AbsPathForGeneratedReport(format.ReportName, suite, cliConfig))
+		}
+	}
+
+	// Process 1 is the only process that writes a suite's report files, so when it vanishes the CLI writes them
+	for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
+		if suite.ReportOfVanishedPrimaryProc == nil {
+			continue
+		}
+		for _, format := range reportFormats {
+			format.GenerateFunc(*suite.ReportOfVanishedPrimaryProc, AbsPathForGeneratedReport(format.ReportName, suite, cliConfig))
 		}
 	}
 
@@ -130,13 +195,9 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 		for _, format := range reportFormats {
 			reports := []string{}
 			for _, suite := range reportableSuites {
-				reports = append(reports, AbsPathForGeneratedAsset(format.ReportName, suite, cliConfig, 0))
+				reports = append(reports, AbsPathForGeneratedReport(format.ReportName, suite, cliConfig))
 			}
-			dst := format.ReportName
-			if cliConfig.OutputDir != "" {
-				dst = filepath.Join(cliConfig.OutputDir, format.ReportName)
-			}
-			mergeMessages, err := format.MergeFunc(reports, dst)
+			mergeMessages, err := format.MergeFunc(reports, PathForMergedReport(format.ReportName, cliConfig))
 			messages = append(messages, mergeMessages...)
 			if err != nil {
 				return messages, err
@@ -176,6 +237,9 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	cmd := exec.Command("go", "tool", "cover", "-func", profile)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if coverage, parseErr := recordedStatementCoverage(profile); parseErr == nil {
+			return coverage, nil
+		}
 		return 0, fmt.Errorf("Could not process Coverprofile %s: %s - %s", profile, err.Error(), string(output))
 	}
 	re := regexp.MustCompile(`total:\s*\(statements\)\s*(\d*\.\d*)\%`)
@@ -190,6 +254,26 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	}
 
 	return coverage, nil
+}
+
+func recordedStatementCoverage(profile string) (float64, error) {
+	profiles, err := cover.ParseProfiles(profile)
+	if err != nil {
+		return 0, err
+	}
+	var covered, total int64
+	for _, file := range profiles {
+		for _, block := range file.Blocks {
+			total += int64(block.NumStmt)
+			if block.Count > 0 {
+				covered += int64(block.NumStmt)
+			}
+		}
+	}
+	if total == 0 {
+		return 0, nil
+	}
+	return 100 * float64(covered) / float64(total), nil
 }
 
 func MergeProfiles(profilePaths []string, destination string) error {

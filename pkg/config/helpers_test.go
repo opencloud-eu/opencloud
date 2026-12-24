@@ -8,6 +8,29 @@ import (
 	"gotest.tools/v3/assert"
 )
 
+func TestBindSourcesToStructs_GRPCClientTLSInsecure(t *testing.T) {
+	// setup test env
+	yaml := `
+grpc_client_tls:
+  mode: insecure
+  insecure: true
+`
+	filePath := "etc/opencloud/foo.yaml"
+	fs := fstest.MapFS{
+		filePath: {Data: []byte(yaml)},
+	}
+	// perform test
+	c := Config{}
+	err := binder.BindSourcesToStructsFS(fs, filePath, "foo", &c)
+	if err != nil {
+		t.Error(err)
+	}
+
+	assert.Assert(t, c.GRPCClientTLS != nil)
+	assert.Equal(t, c.GRPCClientTLS.Mode, "insecure")
+	assert.Equal(t, c.GRPCClientTLS.Insecure, true)
+}
+
 func TestBindSourcesToStructs_NoEnvVar(t *testing.T) {
 	// setup test env
 	yaml := `
@@ -142,4 +165,31 @@ clientlog:
 	}
 
 	assert.Equal(t, c.Graph.Identity.LDAP.BindPassword, "$ZZ8fSJR&YA02jBBPx6IRCzW0kVZ#cBO")
+}
+
+func TestBindSourcesToStructs_Registry(t *testing.T) {
+	// setup test env
+	yaml := `
+service_registry:
+  addresses:
+  - nats-1:9233
+  - nats-2:9233
+  auth_username: registry-user
+  auth_password: registry-password
+`
+	filePath := "etc/opencloud/opencloud.yaml"
+	fs := fstest.MapFS{
+		filePath: {Data: []byte(yaml)},
+	}
+	// perform test
+	c := DefaultConfig()
+	err := binder.BindSourcesToStructsFS(fs, filePath, "opencloud", c)
+	if err != nil {
+		t.Error(err)
+	}
+
+	assert.Equal(t, c.ServiceRegistry.Type, "nats-js-kv")
+	assert.DeepEqual(t, c.ServiceRegistry.Addresses, []string{"nats-1:9233", "nats-2:9233"})
+	assert.Equal(t, c.ServiceRegistry.AuthUsername, "registry-user")
+	assert.Equal(t, c.ServiceRegistry.AuthPassword, "registry-password")
 }

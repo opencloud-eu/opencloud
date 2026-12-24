@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/pkg/kql"
@@ -46,6 +46,10 @@ func ParseQueryTemplate(template string) (*QueryTemplate, error) {
 
 	parsed, err := kql.Builder{}.Build(source)
 	if err != nil {
+		return nil, fmt.Errorf("search query template: %w", err)
+	}
+
+	if err := typeValues(parsed.Nodes, ""); err != nil {
 		return nil, fmt.Errorf("search query template: %w", err)
 	}
 

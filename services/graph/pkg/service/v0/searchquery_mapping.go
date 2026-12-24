@@ -8,7 +8,7 @@ import (
 
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
@@ -39,6 +39,7 @@ var driveItemFields = map[string]string{
 	"lastModifiedDateTime": "Mtime",
 	"mimeType":             "MimeType",
 	"@libre.graph.tags":    "Tags",
+	"location":             "location",
 }
 
 // indexField resolves a field spelled like the driveItem property, and only
@@ -94,6 +95,9 @@ func libregraphAggregationsToSearch(in []libregraph.AggregationOption) []*search
 		}
 		if md := a.LibreGraphMetricDefinition; md != nil {
 			agg.MetricDefinition = &searchsvc.MetricDefinition{Kind: metricKinds[md.Kind]}
+		}
+		if gd := a.LibreGraphGeohashDefinition; gd != nil {
+			agg.GeohashDefinition = &searchsvc.GeohashDefinition{Precision: gd.Precision}
 		}
 		out = append(out, agg)
 	}

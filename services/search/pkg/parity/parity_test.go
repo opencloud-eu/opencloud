@@ -8,7 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
 
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -105,14 +105,20 @@ func queryGroups() []queryGroup {
 		filterGroup(),
 		booleanGroup(),
 		samenameGroup(),
+		implicitGroup(),
 		stressGroup(),
 		everythingGroup(),
 		rangeGroup(),
+		dateEqualityGroup(),
+		valueTypesGroup(),
 		photoGroup(),
 		extractionGroup(),
+		geoGroup(),
 		scopeGroup(),
+		subtreeGroup(),
 		invalidGroup(),
 		quotingGroup(),
+		zeroGroup(),
 	}
 }
 

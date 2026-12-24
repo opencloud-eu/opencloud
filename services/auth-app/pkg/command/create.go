@@ -2,10 +2,11 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	authpb "github.com/cs3org/go-cs3apis/cs3/auth/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
 	"github.com/spf13/cobra"
 
 	"time"
@@ -13,10 +14,10 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config/parser"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 
 	applicationsv1beta1 "github.com/cs3org/go-cs3apis/cs3/auth/applications/v1beta1"
 	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -35,6 +36,14 @@ func Create(cfg *config.Config) *cobra.Command {
 			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			expiry, err := cmd.Flags().GetDuration("expiration")
+			if err != nil {
+				return err
+			}
+			if err := checkExpiration(expiry); err != nil {
+				return err
+			}
+
 			traceProvider, err := tracing.GetTraceProvider(cmd.Context(), cfg.Commons.TracesExporter, cfg.Service.Name)
 			if err != nil {
 				return err
@@ -85,11 +94,6 @@ func Create(cfg *config.Config) *cobra.Command {
 				return err
 			}
 
-			expiry, err := cmd.Flags().GetDuration("expiration")
-			if err != nil {
-				return err
-			}
-
 			appPassword, err := next.GenerateAppPassword(granteeCtx, &applicationsv1beta1.GenerateAppPasswordRequest{
 				TokenScope: scopes,
 				Label:      "Generated via CLI",
@@ -99,6 +103,9 @@ func Create(cfg *config.Config) *cobra.Command {
 			})
 			if err != nil {
 				return err
+			}
+			if appPassword.GetStatus().GetCode() != rpc.Code_CODE_OK {
+				return fmt.Errorf("error creating app token: %s", appPassword.GetStatus().GetMessage())
 			}
 
 			fmt.Printf("App token created for %s", authRes.GetUser().GetUsername())
@@ -121,4 +128,14 @@ func Create(cfg *config.Config) *cobra.Command {
 	)
 
 	return createCmd
+}
+
+// checkExpiration returns an error for an expiration shorter than one second:
+// the expiration is stored in whole seconds, so a shorter one may already be
+// over when the app token is created.
+func checkExpiration(expiration time.Duration) error {
+	if expiration < time.Second {
+		return errors.New("the expiration must be at least 1s, e.g. 72h")
+	}
+	return nil
 }

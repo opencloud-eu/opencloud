@@ -13,13 +13,13 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/revaconfig"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/server/debug"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/server/http"
-	"github.com/opencloud-eu/reva/v3/cmd/revad/runtime"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 
 	"github.com/spf13/cobra"
 )
@@ -30,7 +30,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cfg.AllowImpersonation {
@@ -86,7 +86,7 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			tm, err := pool.StringToTLSMode(cfg.GRPCClientTLS.Mode)
@@ -107,7 +107,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			}
 
 			grpcClient, err := ogrpc.NewClient(
-				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithTraceProvider(traceProvider))...,
+				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithKeepaliveParams(cfg.GRPCClientOptions), ogrpc.WithTraceProvider(traceProvider), ogrpc.WithLogger(logger))...,
 			)
 			if err != nil {
 				return err
@@ -124,7 +124,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					http.TracerProvider(traceProvider),
 				)
 				if err != nil {
-					logger.Fatal().Err(err).Msg("failed to initialize http server")
+					return fmt.Errorf("failed to initialize http server: %w", err)
 				}
 
 				gr.Add(runner.NewGoMicroHttpServerRunner("auth-app_http", server))

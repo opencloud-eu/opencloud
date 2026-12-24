@@ -15,6 +15,7 @@ import (
 func TestSecurityStrictTransportSecurity(t *testing.T) {
 	tests := []struct {
 		name    string
+		opts    SecurityOptions
 		url     string
 		headers map[string]string
 		want    string
@@ -35,16 +36,28 @@ func TestSecurityStrictTransportSecurity(t *testing.T) {
 			headers: map[string]string{"X-Forwarded-Proto": "https"},
 			want:    "",
 		},
+		{
+			name: "forced: plain http request gets the full header",
+			opts: SecurityOptions{ForceStrictTransportSecurity: true},
+			url:  "http://cloud.example.com/",
+			want: "max-age=315360000; includeSubDomains; preload",
+		},
+		{
+			name: "forced: https request gets the full header",
+			opts: SecurityOptions{ForceStrictTransportSecurity: true},
+			url:  "https://cloud.example.com/",
+			want: "max-age=315360000; includeSubDomains; preload",
+		},
 	}
 
 	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := Security(cspConfig)(next)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			handler := Security(cspConfig, tt.opts)(next)
 			req := httptest.NewRequest(http.MethodGet, tt.url, nil)
 			for k, v := range tt.headers {
 				req.Header.Set(k, v)
@@ -57,6 +70,22 @@ func TestSecurityStrictTransportSecurity(t *testing.T) {
 			assert.Equal(t, rec.Header().Get("Strict-Transport-Security"), tt.want)
 		})
 	}
+}
+
+func TestSecurityXSSProtection(t *testing.T) {
+	cspConfig := &config.CSP{Directives: map[string][]string{"default-src": {"'none'"}}}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := Security(cspConfig, SecurityOptions{})(next)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://cloud.example.com/", nil))
+
+	assert.Equal(t, rec.Code, http.StatusOK)
+	// "0", not left out: without the header, old browsers that still have an
+	// XSS filter turn it on, and the filter can make safe pages vulnerable
+	assert.DeepEqual(t, rec.Header().Values("X-XSS-Protection"), []string{"0"})
 }
 
 func TestLoadCSPConfig(t *testing.T) {

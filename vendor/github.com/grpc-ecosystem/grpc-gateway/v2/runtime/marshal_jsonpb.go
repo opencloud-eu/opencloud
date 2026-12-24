@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // JSONPb is a Marshaler which marshals/unmarshals into/from JSON
@@ -31,6 +33,21 @@ func (*JSONPb) ContentType(_ interface{}) string {
 
 // Marshal marshals "v" into JSON.
 func (j *JSONPb) Marshal(v interface{}) ([]byte, error) {
+	if p, ok := v.(proto.Message); ok {
+		// protojson already returns a freshly allocated slice that the caller owns, so
+		// routing it through a bytes.Buffer only added an allocation and a copy of the
+		// whole message per call. Every unary response goes through here.
+		//
+		// The error is returned with a nil slice rather than whatever protojson produced
+		// alongside it, matching what the bytes.Buffer path did: marshalTo returned before
+		// writing anything, so a failed Marshal never handed back partial output.
+		b, err := j.MarshalOptions.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		return b, nil
+	}
+
 	var buf bytes.Buffer
 	if err := j.marshalTo(&buf, v); err != nil {
 		return nil, err
@@ -45,7 +62,7 @@ func (j *JSONPb) marshalTo(w io.Writer, v interface{}) error {
 		if err != nil {
 			return err
 		}
-		if j.Indent != "" {
+		if j.Indent != "" && len(buf) > 0 {
 			b := &bytes.Buffer{}
 			if err := json.Indent(b, buf, "", j.Indent); err != nil {
 				return err
@@ -89,6 +106,11 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 
 	if rv.Kind() == reflect.Slice {
 		if rv.IsNil() {
+			// A bytes field is not a list, so neither "[]" nor "null" fits:
+			// write nothing for an unpopulated one.
+			if rv.Type().Elem().Kind() == reflect.Uint8 {
+				return nil, nil
+			}
 			if j.EmitUnpopulated {
 				return []byte("[]"), nil
 			}
@@ -129,10 +151,10 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 					}
 				}
 				var err error
-				if j.UseEnumNumbers {
-					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
+				if name, ok := enumName(rv.Index(i)); ok && !j.UseEnumNumbers {
+					_, err = buf.WriteString("\"" + name + "\"")
 				} else {
-					_, err = buf.WriteString("\"" + rv.Index(i).Interface().(protoEnum).String() + "\"")
+					_, err = buf.WriteString(strconv.FormatInt(rv.Index(i).Int(), 10))
 				}
 				if err != nil {
 					return nil, err
@@ -141,6 +163,24 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 			if err := buf.WriteByte(']'); err != nil {
 				return nil, err
 			}
+
+			return buf.Bytes(), nil
+		}
+
+		if k := rv.Type().Elem().Kind(); k == reflect.Float32 || k == reflect.Float64 {
+			var buf bytes.Buffer
+			buf.WriteByte('[')
+			for i := 0; i < rv.Len(); i++ {
+				if i != 0 {
+					buf.WriteByte(',')
+				}
+				b, err := j.marshalNonProtoField(rv.Index(i).Interface())
+				if err != nil {
+					return nil, err
+				}
+				buf.Write(b)
+			}
+			buf.WriteByte(']')
 
 			return buf.Bytes(), nil
 		}
@@ -157,8 +197,22 @@ func (j *JSONPb) marshalNonProtoField(v interface{}) ([]byte, error) {
 		}
 		return json.Marshal(m)
 	}
-	if enum, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
-		return json.Marshal(enum.String())
+	if _, ok := rv.Interface().(protoEnum); ok && !j.UseEnumNumbers {
+		if name, ok := enumName(rv); ok {
+			return json.Marshal(name)
+		}
+	}
+	if k := rv.Kind(); k == reflect.Float32 || k == reflect.Float64 {
+		// encoding/json refuses NaN and infinities, which protojson writes
+		// as these strings.
+		switch f := rv.Float(); {
+		case math.IsNaN(f):
+			return []byte(`"NaN"`), nil
+		case math.IsInf(f, 1):
+			return []byte(`"Infinity"`), nil
+		case math.IsInf(f, -1):
+			return []byte(`"-Infinity"`), nil
+		}
 	}
 	return json.Marshal(rv.Interface())
 }
@@ -252,18 +306,36 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 			return fmt.Errorf("unsupported type of map field key: %v", rv.Type().Key())
 		}
 
-		m := make(map[string]*json.RawMessage)
-		if err := d.Decode(&m); err != nil {
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
 			return err
 		}
+		m := make(map[string]*json.RawMessage)
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return err
+		}
+		// encoding/json keeps the last value of a repeated key, while protojson
+		// rejects a duplicate map key, also when two spellings convert to the
+		// same key (e.g. "1" and "01"). Reject both here too.
+		if err := checkObjectKeys(raw, unmarshaler); err != nil {
+			return err
+		}
+		seen := make(map[any]struct{}, len(m))
 		for k, v := range m {
 			result := conv.Call([]reflect.Value{reflect.ValueOf(k)})
 			if err := result[1].Interface(); err != nil {
 				return err.(error)
 			}
 			bk := result[0]
+			if _, ok := seen[bk.Interface()]; ok {
+				return fmt.Errorf("duplicate map key %q", k)
+			}
+			seen[bk.Interface()] = struct{}{}
 			bv := reflect.New(rv.Type().Elem())
 			if v == nil {
+				if err := rejectNullEnumItem(rv.Type().Elem()); err != nil {
+					return err
+				}
 				null := json.RawMessage("null")
 				v = &null
 			}
@@ -276,14 +348,7 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 	}
 	if rv.Kind() == reflect.Slice {
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
-			var sl []byte
-			if err := d.Decode(&sl); err != nil {
-				return err
-			}
-			if sl != nil {
-				rv.SetBytes(sl)
-			}
-			return nil
+			return decodeScalarField(d, unmarshaler, &wrapperspb.BytesValue{}, v, rv)
 		}
 
 		var sl []json.RawMessage
@@ -294,6 +359,11 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 			rv.Set(reflect.MakeSlice(rv.Type(), 0, 0))
 		}
 		for _, item := range sl {
+			if string(item) == "null" {
+				if err := rejectNullEnumItem(rv.Type().Elem()); err != nil {
+					return err
+				}
+			}
 			bv := reflect.New(rv.Type().Elem())
 			if err := unmarshalJSONPb([]byte(item), unmarshaler, bv.Interface()); err != nil {
 				return err
@@ -309,7 +379,17 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 		}
 		switch v := repr.(type) {
 		case string:
-			// TODO(yugui) Should use proto.StructProperties?
+			// protojson writes enums by name, so accept the name here too.
+			if e, ok := rv.Interface().(protoreflect.Enum); ok {
+				if ev := e.Descriptor().Values().ByName(protoreflect.Name(v)); ev != nil {
+					rv.SetInt(int64(ev.Number()))
+					return nil
+				}
+				if unmarshaler.DiscardUnknown {
+					return nil
+				}
+				return fmt.Errorf("invalid value %q for enum %s", v, e.Descriptor().FullName())
+			}
 			return fmt.Errorf("unmarshaling of symbolic enum %q not supported: %T", repr, rv.Interface())
 		case float64:
 			// Enum values are int32 on the wire. A fractional or out-of-range
@@ -320,11 +400,111 @@ func decodeNonProtoField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions
 			}
 			rv.Set(reflect.ValueOf(int32(v)).Convert(rv.Type()))
 			return nil
+		case nil:
+			// protojson leaves a null enum field unset.
+			return nil
 		default:
 			return fmt.Errorf("cannot assign %#v into Go type %T", repr, rv.Interface())
 		}
 	}
+	if w := scalarWrapper(rv.Kind()); w != nil {
+		return decodeScalarField(d, unmarshaler, w, v, rv)
+	}
 	return d.Decode(v)
+}
+
+// scalarWrapper returns an empty wrapper message whose JSON form is the bare
+// value of a numeric or string field of kind k, or nil if k is neither.
+func scalarWrapper(k reflect.Kind) proto.Message {
+	switch k {
+	case reflect.String:
+		return &wrapperspb.StringValue{}
+	case reflect.Int32:
+		return &wrapperspb.Int32Value{}
+	case reflect.Int64:
+		return &wrapperspb.Int64Value{}
+	case reflect.Uint32:
+		return &wrapperspb.UInt32Value{}
+	case reflect.Uint64:
+		return &wrapperspb.UInt64Value{}
+	case reflect.Float32:
+		return &wrapperspb.FloatValue{}
+	case reflect.Float64:
+		return &wrapperspb.DoubleValue{}
+	}
+	return nil
+}
+
+// decodeScalarField decodes a numeric, string or bytes value into rv, the value
+// v points to, the way protojson decodes the same field in a message.
+// encoding/json rejects some of what protojson accepts and writes: 64-bit
+// integers as quoted strings, numbers in quotes, "NaN" and "Infinity", and
+// URL-safe base64. It also accepts strings protojson rejects, replacing
+// invalid UTF-8 and unpaired surrogate escapes with U+FFFD.
+func decodeScalarField(d *json.Decoder, unmarshaler protojson.UnmarshalOptions, w proto.Message, v interface{}, rv reflect.Value) error {
+	var b json.RawMessage
+	if err := d.Decode(&b); err != nil {
+		return err
+	}
+	if string(b) == "null" {
+		// Leave null to encoding/json, which clears an optional field.
+		return json.Unmarshal(b, v)
+	}
+	if err := unmarshaler.Unmarshal(b, w); err != nil {
+		return err
+	}
+	m := w.ProtoReflect()
+	val := m.Get(m.Descriptor().Fields().ByName("value")).Interface()
+	if bs, ok := val.([]byte); ok {
+		rv.SetBytes(append([]byte{}, bs...))
+		return nil
+	}
+	rv.Set(reflect.ValueOf(val).Convert(rv.Type()))
+	return nil
+}
+
+// rejectNullEnumItem returns an error when t is an enum other than
+// google.protobuf.NullValue. protojson leaves a null enum field unset, but
+// rejects null as a list item or map value of such an enum.
+func rejectNullEnumItem(t reflect.Type) error {
+	e, ok := reflect.Zero(t).Interface().(protoreflect.Enum)
+	if !ok || e.Descriptor().FullName() == "google.protobuf.NullValue" {
+		return nil
+	}
+	return fmt.Errorf("invalid value null for enum %s", e.Descriptor().FullName())
+}
+
+// checkObjectKeys returns an error for the first key of the JSON object in
+// data that appears more than once, or that protojson rejects as a string.
+// encoding/json replaces invalid UTF-8 and unpaired surrogate escapes in a key
+// with U+FFFD, so each key is checked in its raw form.
+func checkObjectKeys(data []byte, unmarshaler protojson.UnmarshalOptions) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for d.More() {
+		start := d.InputOffset()
+		t, err := d.Token()
+		if err != nil {
+			return nil
+		}
+		rawKey := bytes.TrimLeft(data[start:d.InputOffset()], ", \t\r\n")
+		if err := unmarshaler.Unmarshal(rawKey, &wrapperspb.StringValue{}); err != nil {
+			return fmt.Errorf("invalid map key: %w", err)
+		}
+		k, _ := t.(string)
+		if _, ok := seen[k]; ok {
+			return fmt.Errorf("duplicate map key %q", k)
+		}
+		seen[k] = struct{}{}
+		var v json.RawMessage
+		if err := d.Decode(&v); err != nil {
+			return nil
+		}
+	}
+	return nil
 }
 
 type protoEnum interface {
@@ -333,6 +513,20 @@ type protoEnum interface {
 }
 
 var typeProtoEnum = reflect.TypeFor[protoEnum]()
+
+// enumName returns the name of the enum value rv. Like protojson, it reports
+// false for a value of an open enum that has no name, which is written as its
+// number instead: its String method would return the number as a name.
+func enumName(rv reflect.Value) (string, bool) {
+	if e, ok := rv.Interface().(protoreflect.Enum); ok {
+		ev := e.Descriptor().Values().ByNumber(e.Number())
+		if ev == nil {
+			return "", false
+		}
+		return string(ev.Name()), true
+	}
+	return rv.Interface().(protoEnum).String(), true
+}
 
 var typeProtoMessage = reflect.TypeFor[proto.Message]()
 

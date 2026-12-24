@@ -9,6 +9,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,8 +81,12 @@ type UnroutedHandler struct {
 	composer      *StoreComposer
 	isBasePathAbs bool
 	basePath      string
-	logger        *slog.Logger
-	extensions    string
+	// basePathPath is the path component of basePath. It equals basePath,
+	// unless basePath is an absolute URL (e.g. https://example.com/files/),
+	// in which case it is only the path (e.g. /files/).
+	basePathPath string
+	logger       *slog.Logger
+	extensions   string
 
 	// CompleteUploads is used to send notifications whenever an upload is
 	// completed by a user. The HookEvent will contain information about this
@@ -136,10 +141,22 @@ func NewUnroutedHandler(config Config) (*UnroutedHandler, error) {
 		extensions += ",creation-defer-length"
 	}
 
+	// The base path has already been validated and normalized by config.validate,
+	// so an absolute URL ends with a slash and its path is at least "/".
+	basePathPath := config.BasePath
+	if config.isAbs {
+		uri, err := url.Parse(config.BasePath)
+		if err != nil {
+			return nil, err
+		}
+		basePathPath = uri.Path
+	}
+
 	handler := &UnroutedHandler{
 		config:            config,
 		composer:          config.StoreComposer,
 		basePath:          config.BasePath,
+		basePathPath:      basePathPath,
 		isBasePathAbs:     config.isAbs,
 		CompleteUploads:   make(chan HookEvent),
 		TerminatedUploads: make(chan HookEvent),
@@ -306,7 +323,7 @@ func (handler *UnroutedHandler) PostFile(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Parse Upload-Concat header
-	isPartial, isFinal, partialUploadIDs, err := parseConcat(concatHeader, handler.basePath)
+	isPartial, isFinal, partialUploadIDs, err := parseConcat(concatHeader, handler.basePathPath)
 	if err != nil {
 		handler.sendError(c, err)
 		return
@@ -341,8 +358,8 @@ func (handler *UnroutedHandler) PostFile(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Test whether the size is still allowed
-	if handler.config.MaxSize > 0 && size > handler.config.MaxSize {
-		handler.sendError(c, ErrMaxSizeExceeded)
+	if err := handler.validateMaxSize(size); err != nil {
+		handler.sendError(c, err)
 		return
 	}
 
@@ -480,6 +497,13 @@ func (handler *UnroutedHandler) PostFileV2(w http.ResponseWriter, r *http.Reques
 
 	size, sizeIsDeferred, err := getIETFDraftUploadLength(r)
 	if err != nil {
+		handler.sendError(c, err)
+		return
+	}
+
+	// Enforce MaxSize for known lengths. Deferred uploads (size 0 here) are
+	// bounded later in writeChunk.
+	if err := handler.validateMaxSize(size); err != nil {
 		handler.sendError(c, err)
 		return
 	}
@@ -815,8 +839,10 @@ func (handler *UnroutedHandler) PatchFile(w http.ResponseWriter, r *http.Request
 			handler.sendError(c, ErrInvalidUploadLength)
 			return
 		}
-		uploadLength, err := strconv.ParseInt(r.Header.Get("Upload-Length"), 10, 64)
-		if err != nil || uploadLength < 0 || uploadLength < info.Offset || (handler.config.MaxSize > 0 && uploadLength > handler.config.MaxSize) {
+		uploadLength, err := parseUploadLength(r.Header.Get("Upload-Length"))
+		if err != nil || uploadLength < info.Offset || handler.validateMaxSize(uploadLength) != nil {
+			// Keep ErrInvalidUploadLength for PATCH length declaration failures,
+			// including MaxSize violations, to preserve existing client-facing behavior.
 			handler.sendError(c, ErrInvalidUploadLength)
 			return
 		}
@@ -893,8 +919,10 @@ func (handler *UnroutedHandler) writeChunk(c *httpContext, resp HTTPResponse, up
 			maxSize = math.MaxInt64
 		}
 	}
+	// Cap by Content-Length when present, but never raise the limit above the
+	// MaxSize/remaining-size clamp computed above (see #1032).
 	if length > 0 {
-		maxSize = length
+		maxSize = min(maxSize, length)
 	}
 
 	c.log.InfoContext(c, "ChunkWriteStart", "maxSize", maxSize, "offset", offset)
@@ -1416,6 +1444,23 @@ func (handler *UnroutedHandler) sizeOfUploads(ctx context.Context, ids []string)
 	return
 }
 
+// parseUploadLength parses an Upload-Length header value and rejects negative lengths.
+func parseUploadLength(header string) (int64, error) {
+	uploadLength, err := strconv.ParseInt(header, 10, 64)
+	if err != nil || uploadLength < 0 {
+		return 0, ErrInvalidUploadLength
+	}
+	return uploadLength, nil
+}
+
+// validateMaxSize returns ErrMaxSizeExceeded if size is larger than the configured maximum.
+func (handler *UnroutedHandler) validateMaxSize(size int64) error {
+	if handler.config.MaxSize > 0 && size > handler.config.MaxSize {
+		return ErrMaxSizeExceeded
+	}
+	return nil
+}
+
 // Verify that the Upload-Length and Upload-Defer-Length headers are acceptable for creating a
 // new upload
 func (handler *UnroutedHandler) validateNewUploadLengthHeaders(uploadLengthHeader string, uploadDeferLengthHeader string) (uploadLength int64, uploadLengthDeferred bool, err error) {
@@ -1432,10 +1477,7 @@ func (handler *UnroutedHandler) validateNewUploadLengthHeaders(uploadLengthHeade
 	} else if lengthIsDeferred {
 		uploadLengthDeferred = true
 	} else {
-		uploadLength, err = strconv.ParseInt(uploadLengthHeader, 10, 64)
-		if err != nil || uploadLength < 0 {
-			err = ErrInvalidUploadLength
-		}
+		uploadLength, err = parseUploadLength(uploadLengthHeader)
 	}
 
 	return
@@ -1549,9 +1591,9 @@ func getIETFDraftUploadLength(r *http.Request) (length int64, lengthIsDeferred b
 	uploadLengthStr := r.Header.Get("Upload-Length")
 	if uploadLengthStr != "" {
 		var err error
-		lengthFromUploadLength, err = strconv.ParseInt(uploadLengthStr, 10, 64)
+		lengthFromUploadLength, err = parseUploadLength(uploadLengthStr)
 		if err != nil {
-			return 0, false, ErrInvalidUploadLength
+			return 0, false, err
 		}
 
 		hasLengthFromUploadLength = true
@@ -1680,12 +1722,26 @@ func extractIDFromPath(path string) (string, error) {
 }
 
 // extractIDFromURL extracts the upload ID from a full URL or a full path
-// (including the base path). For example:
+// (including the base path). For example, with the base path /files/:
 //
 //	https://example.com/files/1234/5678 -> 1234/5678
+//	https://example.com/files/1234?x=1  -> 1234
+//	https://example.com/api/files/1234  -> 1234
 //	/files/1234/5678 -> 1234/5678
-func extractIDFromURL(url string, basePath string) (string, error) {
-	_, id, ok := strings.Cut(url, basePath)
+//
+// The value is parsed as a URL and only its path is considered, so the scheme,
+// host, query and fragment never become part of the ID. basePath must be a
+// path (e.g. /files/), not an absolute URL; see UnroutedHandler.basePathPath.
+// Anything in front of the base path (e.g. a prefix added by a reverse proxy)
+// is ignored. Note that the path is cut at the first occurrence of the base
+// path, so such a prefix must not contain the base path itself.
+func extractIDFromURL(value string, basePath string) (string, error) {
+	u, err := url.Parse(value)
+	if err != nil {
+		return "", ErrNotFound
+	}
+
+	_, id, ok := strings.Cut(u.Path, basePath)
 	if !ok {
 		return "", ErrNotFound
 	}

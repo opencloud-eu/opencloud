@@ -91,12 +91,19 @@ func (us UserScope) Validate(vr *ValidationResults) {
 	}
 }
 
+func signingKeyMatches(pubKey, pubOrID string) bool {
+	if pubKey == pubOrID {
+		return true
+	}
+	return nkeys.MatchPublicKeyToID(pubKey, pubOrID) == nil
+}
+
 func (us UserScope) ValidateScopedSigner(c Claims) error {
 	uc, ok := c.(*UserClaims)
 	if !ok {
 		return fmt.Errorf("not an user claim - scoped signing key requires user claim")
 	}
-	if uc.Claims().Issuer != us.Key {
+	if !signingKeyMatches(us.Key, uc.Claims().Issuer) {
 		return errors.New("issuer not the scoped signer")
 	}
 	if !uc.HasEmptyPermissions() {
@@ -112,6 +119,9 @@ func (sk SigningKeys) Validate(vr *ValidationResults) {
 	for k, v := range sk {
 		// regular signing keys won't have a scope
 		if v != nil {
+			if v.SigningKey() != k {
+				vr.AddError("scoped signing key %q does not match map key %q", v.SigningKey(), k)
+			}
 			v.Validate(vr)
 		} else {
 			if !nkeys.IsValidPublicAccountKey(k) {
@@ -142,18 +152,22 @@ func (sk *SigningKeys) MarshalJSON() ([]byte, error) {
 }
 
 func (sk *SigningKeys) UnmarshalJSON(data []byte) error {
-	if *sk == nil {
-		*sk = make(SigningKeys)
-	}
-	// read an array - we can have a string or an map
+	// read an array - we can have a string or an object
 	var a []interface{}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
+	parsed := make(SigningKeys, len(a))
 	for _, i := range a {
 		switch v := i.(type) {
 		case string:
-			(*sk)[v] = nil
+			if existing, dup := parsed[v]; dup {
+				if nkeys.Algorithm(v).IsPostQuantum() || existing != nil {
+					return fmt.Errorf("duplicate signing key %q", v)
+				}
+				continue
+			}
+			parsed[v] = nil
 		case map[string]interface{}:
 			d, err := json.Marshal(v)
 			if err != nil {
@@ -165,12 +179,20 @@ func (sk *SigningKeys) UnmarshalJSON(data []byte) error {
 				if err := json.Unmarshal(d, &us); err != nil {
 					return err
 				}
-				(*sk)[us.Key] = us
+				if existing, dup := parsed[us.Key]; dup {
+					if nkeys.Algorithm(us.Key).IsPostQuantum() || existing == nil {
+						return fmt.Errorf("duplicate signing key %q", us.Key)
+					}
+				}
+				parsed[us.Key] = us
 			default:
-				return fmt.Errorf("unknown signing key scope %q", v["type"])
+				return fmt.Errorf("unknown signing key scope %q", v["kind"])
 			}
+		default:
+			return fmt.Errorf("invalid signing key entry type %T", i)
 		}
 	}
+	*sk = parsed
 	return nil
 }
 
@@ -182,17 +204,32 @@ func (sk SigningKeys) Keys() []string {
 	return keys
 }
 
-// GetScope returns nil if the key is not associated
-func (sk SigningKeys) GetScope(k string) (Scope, bool) {
-	v, ok := sk[k]
-	if !ok {
-		return nil, false
+// find returns the map key for k (full public key or canonical key ID): an
+// exact entry first, else a public key whose ID is k.
+func (sk SigningKeys) find(k string) (string, bool) {
+	if _, ok := sk[k]; ok {
+		return k, true
 	}
-	return v, true
+	for pub := range sk {
+		if nkeys.MatchPublicKeyToID(pub, k) == nil {
+			return pub, true
+		}
+	}
+	return "", false
 }
 
+// GetScope returns the Scope associated with k (which may be a full public key
+// or canonical key ID), or nil if unscoped.
+func (sk SigningKeys) GetScope(k string) (Scope, bool) {
+	if pub, ok := sk.find(k); ok {
+		return sk[pub], true
+	}
+	return nil, false
+}
+
+// Contains reports whether k (full public key or canonical key ID) is present.
 func (sk SigningKeys) Contains(k string) bool {
-	_, ok := sk[k]
+	_, ok := sk.find(k)
 	return ok
 }
 
@@ -206,8 +243,13 @@ func (sk SigningKeys) AddScopedSigner(s Scope) {
 	sk[s.SigningKey()] = s
 }
 
+// Remove deletes each key (full public key or canonical key ID) from SigningKeys.
 func (sk SigningKeys) Remove(keys ...string) {
 	for _, k := range keys {
-		delete(sk, k)
+		for pub := range sk {
+			if signingKeyMatches(pub, k) {
+				delete(sk, pub)
+			}
+		}
 	}
 }

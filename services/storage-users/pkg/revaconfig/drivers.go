@@ -106,6 +106,8 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 		"propagator":                  cfg.Drivers.Posix.Propagator,
 
 		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
 		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
 		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
 		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
@@ -142,7 +144,9 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 			"cache_tls_root_ca_certificate": cfg.FilemetadataCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -218,6 +222,8 @@ func Decomposed(cfg *config.Config) map[string]any {
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 
 		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
 		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
 		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
 		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
@@ -248,7 +254,9 @@ func Decomposed(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -285,6 +293,8 @@ func DecomposedNoEvents(cfg *config.Config) map[string]any {
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 
 		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
 		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
 		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
 		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
@@ -357,6 +367,8 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 		"asyncfileuploads":            cfg.Drivers.DecomposedS3.AsyncUploads,
 
 		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
 		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
 		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
 		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,
@@ -387,7 +399,9 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -428,6 +442,8 @@ func DecomposedS3NoEvents(cfg *config.Config) map[string]any {
 		"lock_cycle_duration_factor":  cfg.Drivers.DecomposedS3.LockCycleDurationFactor,
 
 		"revisions_cleanup_strategy":                 cfg.RevisionsCleanup.Strategy,
+		"revisions_cleanup_strategy_personal":        cfg.RevisionsCleanup.StrategyPersonal,
+		"revisions_cleanup_strategy_project":         cfg.RevisionsCleanup.StrategyProject,
 		"revisions_cleanup_async":                    cfg.RevisionsCleanup.Async,
 		"revisions_cleanup_async_workers":            cfg.RevisionsCleanup.AsyncWorkers,
 		"revisions_cleanup_async_queue_size":         cfg.RevisionsCleanup.AsyncQueueSize,

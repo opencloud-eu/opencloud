@@ -70,6 +70,12 @@ type NkeyUser struct {
 	AllowedConnectionTypes map[string]struct{} `json:"connection_types,omitempty"`
 	ProxyRequired          bool                `json:"proxy_required,omitempty"`
 	defaultPerms           bool
+	bearerToken            bool
+	jwtIssuer              string
+	jwtIssuerAccount       string
+	jwtAlg                 string
+	// Limits from the user JWT, set if built from one.
+	limits *jwt.NatsLimits
 }
 
 // User is for multiple accounts/users.
@@ -352,8 +358,8 @@ func (s *Server) configureAuthorization() {
 		}
 		for _, u := range opts.AuthCallout.AuthUsers {
 			// Check for user in users and nkeys since this is server config.
-			var found bool
-			if len(s.users) > 0 {
+			found := u != _EMPTY_ && (u == opts.Username || u == opts.Websocket.Username || u == opts.MQTT.Username)
+			if !found && len(s.users) > 0 {
 				_, found = s.users[u]
 			}
 			if !found && len(s.nkeys) > 0 {
@@ -430,6 +436,10 @@ func (s *Server) checkAuthentication(c *client) bool {
 // isClientAuthorized will check the client against the proper authorization method and data.
 // This could be nkey, token, or username/password based.
 func (s *Server) isClientAuthorized(c *client) bool {
+	return s.isClientAuthorizedWithReload(c, false)
+}
+
+func (s *Server) isClientAuthorizedWithReload(c *client, isReload bool) bool {
 	opts := s.getOpts()
 
 	// Check custom auth first, then jwts, then nkeys, then
@@ -439,7 +449,7 @@ func (s *Server) isClientAuthorized(c *client) bool {
 		return false
 	}
 
-	if opts.CustomClientAuthentication == nil && !s.processClientOrLeafAuthentication(c, opts) {
+	if opts.CustomClientAuthentication == nil && !s.processClientOrLeafAuthentication(c, opts, isReload) {
 		return false
 	}
 
@@ -651,16 +661,22 @@ func processUserPermissionsTemplate(lim jwt.UserPermissionLimits, ujwt *jwt.User
 	return lim, nil
 }
 
-func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (authorized bool) {
+func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options, isReload bool) (authorized bool) {
 	var (
 		nkey *NkeyUser
 		ujwt string
 		juc  *jwt.UserClaims
+		ut   *jwt.UnverifiedToken
 		acc  *Account
 		user *User
 		ok   bool
 		err  error
 		ao   bool // auth override
+		// Set if account registration failed, the connection is already closed.
+		regErr error
+
+		username string
+		token    string
 	)
 
 	// Little helper that will log the error as a debug statement, set the auth error in
@@ -670,6 +686,12 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		c.setAuthError(err)
 		return false
 	}
+
+	// Clear any previous callout authorization. processClientOrLeafCallout
+	// sets this flag only after successfully authorizing the client.
+	c.mu.Lock()
+	c.flags.clear(authCallout)
+	c.mu.Unlock()
 
 	// Indicate if this connection came from a trusted proxy. Note that if
 	// trustedProxy could be false even if the connection is proxied, but it
@@ -682,6 +704,10 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 	var proxyRequired bool
 	// Check if we have auth callouts enabled at the server level or in the bound account.
 	defer func() {
+		// Not an auth failure, skip the auth error event and auth callout.
+		if regErr != nil {
+			return
+		}
 		authErr := c.getAuthError()
 		if authErr == nil {
 			authErr = ErrAuthentication
@@ -698,8 +724,14 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		// to the auth callout service.
 		if juc != nil && !acc.hasExternalAuth() {
 			if !authorized {
-				s.sendAccountAuthErrorEvent(c, c.acc, reason)
+				s.sendAccountAuthErrorEvent(c, acc, reason)
 			}
+			return
+		}
+		// In operator mode, a JWT is a sentinel for the account's auth callout.
+		// It must pass local validation before any credentials are delegated.
+		if juc != nil && !authorized {
+			s.sendAccountAuthErrorEvent(c, acc, reason)
 			return
 		}
 		// Check config-mode. The global account is a condition since users that
@@ -731,16 +763,20 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		// We have auth callout set here.
 		var skip bool
 		// Check if we are on the list of auth_users.
-		userID := c.getRawAuthUser()
 		if juc != nil {
-			skip = acc.isExternalAuthUser(userID)
+			skip = acc.isExternalAuthUser(juc.Subject)
 		} else {
-			for _, u := range opts.AuthCallout.AuthUsers {
-				if userID == u {
-					skip = true
-					break
-				}
+			var userID string
+			switch {
+			case nkey != nil:
+				userID = nkey.Nkey
+			case user != nil:
+				userID = user.Username
+			case token == _EMPTY_ && username != _EMPTY_ && c.opts.Username == username:
+				// Single user, or websocket/MQTT auth override.
+				userID = username
 			}
+			skip = userID != _EMPTY_ && slices.Contains(opts.AuthCallout.AuthUsers, userID)
 		}
 
 		// If we are here we have an auth callout defined and we have failed auth so far
@@ -748,17 +784,18 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		if !skip {
 			authorized, reason = s.processClientOrLeafCallout(c, opts, proxyRequired, trustedProxy, ujwt)
 		}
-		// Check if we are authorized and in the auth callout account, and if so add in deny publish permissions for the auth subject.
+		// Check if we are authorized and in the auth callout account, and if so add in deny permissions for the auth subject.
 		if authorized {
-			var authAccountName string
-			if juc == nil && opts.AuthCallout != nil {
-				authAccountName = opts.AuthCallout.Account
-			} else if juc != nil {
-				authAccountName = acc.Name
-			}
 			c.mu.Lock()
-			if c.acc != nil && c.acc.Name == authAccountName {
-				c.mergeDenyPermissions(pub, []string{AuthCalloutSubject})
+			var inAuthAccount bool
+			if juc == nil && opts.AuthCallout != nil {
+				inAuthAccount = c.acc != nil && c.acc.Name == opts.AuthCallout.Account
+			} else if juc != nil {
+				// Any account with external auth receives auth requests, also if another account placed us there.
+				inAuthAccount = c.acc.hasExternalAuth()
+			}
+			if inAuthAccount {
+				c.denyAuthCalloutSubjects(skip)
 			}
 			c.mu.Unlock()
 		} else {
@@ -795,9 +832,7 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		return true
 	}
 	var (
-		username      string
 		password      string
-		token         string
 		noAuthUser    string
 		pinnedAcounts map[string]struct{}
 	)
@@ -855,7 +890,7 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		// Don't set juc here, leave that to the next s.trustedKeys != nil block,
 		// so that we don't try to trust a JWT when we aren't in operator mode. We
 		// will allow it to be passed through auth callout though.
-		if _, err := jwt.DecodeUserClaims(c.opts.Password); err == nil {
+		if parsed, err := jwt.ParseUnverified(c.opts.Password); err == nil && parsed.Type() == jwt.UserClaim {
 			ujwt = c.opts.Password
 		}
 	}
@@ -865,7 +900,7 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		if ujwt == _EMPTY_ {
 			// Need to be sure that it's a NATS JWT, otherwise we will not correctly
 			// attempt the default sentinel below.
-			if _, err = jwt.DecodeUserClaims(c.opts.JWT); err == nil {
+			if parsed, err := jwt.ParseUnverified(c.opts.JWT); err == nil && parsed.Type() == jwt.UserClaim {
 				ujwt = c.opts.JWT
 			}
 		}
@@ -882,20 +917,9 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 			c.Debugf("Authentication requires a user JWT")
 			return false
 		}
-		if juc, err = jwt.DecodeUserClaims(ujwt); err != nil {
+		if ut, err = jwt.ParseUnverified(ujwt); err != nil || ut.Type() != jwt.UserClaim {
 			s.mu.Unlock()
 			c.Debugf("User JWT not valid: %v", err)
-			return false
-		}
-		if proxyRequired = juc.ProxyRequired; proxyRequired && !trustedProxy {
-			s.mu.Unlock()
-			return setProxyAuthError(ErrAuthProxyRequired)
-		}
-		vr := jwt.CreateValidationResults()
-		juc.Validate(vr)
-		if vr.IsBlocking(true) {
-			s.mu.Unlock()
-			c.Debugf("User JWT no longer valid: %+v", vr)
 			return false
 		}
 		pinnedAcounts = opts.resolverPinnedAccounts
@@ -1003,12 +1027,13 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 	}
 	s.mu.Unlock()
 
-	// If we have a jwt and a userClaim, make sure we have the Account, etc associated.
-	// We need to look up the account. This will use an account resolver if one is present.
-	if juc != nil {
-		issuer := juc.Issuer
-		if juc.IssuerAccount != _EMPTY_ {
-			issuer = juc.IssuerAccount
+	// If we have a parsed user JWT, look up the Account first so we can resolve
+	// parent issuer public keys (required for post-quantum ML-DSA tokens) before
+	// cryptographically verifying the user JWT signature.
+	if ut != nil {
+		issuer := ut.Issuer()
+		if issAcc := ut.IssuerAccount(); issAcc != _EMPTY_ {
+			issuer = issAcc
 		}
 		if pinnedAcounts != nil {
 			if _, ok := pinnedAcounts[issuer]; !ok {
@@ -1023,12 +1048,58 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		}
 		acc.mu.RLock()
 		aissuer := acc.Issuer
+		accClaimAlg := acc.claimAlg
+		accClaimJWT := acc.claimJWT
 		acc.mu.RUnlock()
-		if !s.isTrustedIssuer(aissuer) {
+		trusted := s.isTrustedIssuer(aissuer)
+		if !trusted && isReload {
+			trusted = s.isTrustedIssuerIgnoringExpiry(aissuer)
+		}
+		if !trusted {
 			c.Debugf("Account JWT not signed by trusted operator")
 			return false
 		}
-		if scope, ok := acc.hasIssuer(juc.Issuer); !ok {
+		if accClaimAlg == _EMPTY_ && accClaimJWT != _EMPTY_ {
+			if accUT, err := jwt.ParseUnverified(accClaimJWT); err == nil {
+				accClaimAlg = accUT.Algorithm()
+			}
+		}
+		if accClaimAlg != _EMPTY_ && !s.isJWTAlgorithmAllowed(accClaimAlg) {
+			c.Debugf("Account JWT uses disallowed algorithm %q", accClaimAlg)
+			return false
+		}
+		verified, err := ut.Verify(acc.resolveKey, s.verifyOptions()...)
+		if err != nil {
+			c.Debugf("User JWT not valid: %v", err)
+			return false
+		}
+		verifiedJuc, ok := verified.(*jwt.UserClaims)
+		if !ok {
+			c.Debugf("User JWT not valid")
+			return false
+		}
+		if proxyRequired = verifiedJuc.ProxyRequired; proxyRequired && !trustedProxy {
+			return setProxyAuthError(ErrAuthProxyRequired)
+		}
+		vr := jwt.CreateValidationResults()
+		verifiedJuc.Validate(vr)
+		if vr.IsBlocking(true) {
+			c.Debugf("User JWT no longer valid: %+v", vr)
+			return false
+		}
+		// Assign juc only after validation and proxy checks succeed so an invalid
+		// or expired sentinel does not fall through to deferred auth callout.
+		juc = verifiedJuc
+		// Enforce unified 2-step child-claim issuer rule:
+		// 1. Account match: (IssuerAccount == "" && Issuer == acc.Name) || IssuerAccount == acc.Name
+		// 2. Active signer match: acc.hasIssuer(juc.Issuer) (honors opStrict || accStrict and PrincipalID)
+		if (juc.IssuerAccount == _EMPTY_ && juc.Issuer != acc.Name) ||
+			(juc.IssuerAccount != _EMPTY_ && juc.IssuerAccount != acc.Name) {
+			c.Debugf("User JWT issuer account mismatch")
+			return false
+		}
+		scope, ok, signerGen := acc.hasIssuerWithGen(juc.Issuer)
+		if !ok {
 			c.Debugf("User JWT issuer is not known")
 			return false
 		} else if scope != nil {
@@ -1041,6 +1112,10 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 			} else if juc.UserPermissionLimits, err = processUserPermissionsTemplate(uSc.Template, juc, acc); err != nil {
 				c.Debugf("User JWT generated invalid permissions")
 				return false
+			}
+			// The scoped template may have introduced a proxy requirement.
+			if proxyRequired = juc.ProxyRequired; proxyRequired && !trustedProxy {
+				return setProxyAuthError(ErrAuthProxyRequired)
 			}
 		}
 		if acc.IsExpired() {
@@ -1100,12 +1175,20 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 					return false
 				}
 			}
-			pub, err := nkeys.FromPublicKey(juc.Subject)
+			userPub := juc.SubjectPublicKey()
+			if userPub == _EMPTY_ {
+				userPub = juc.Subject
+			}
+			if !s.isKeyAlgorithmAllowed(nkeys.Algorithm(userPub)) {
+				c.Debugf("User nkey algorithm %s not allowed", nkeys.Algorithm(userPub))
+				return false
+			}
+			pub, err := nkeys.FromPublicKey(userPub)
 			if err != nil {
 				c.Debugf("User nkey not valid: %v", err)
 				return false
 			}
-			if err := pub.Verify(c.nonce, sig); err != nil {
+			if err := verifyAuthNonce(pub, c.nonce, sig, authNonceContextForKind(c.kind)); err != nil {
 				c.Debugf("Signature not verified")
 				return false
 			}
@@ -1125,7 +1208,13 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		}
 
 		nkey = buildInternalNkeyUser(juc, allowedConnTypes, acc)
+		nkey.jwtAlg = ut.Algorithm()
 		if err := c.RegisterNkeyUser(nkey); err != nil {
+			return false
+		}
+		// Recheck signer if active account signers changed while auth was in flight.
+		if !acc.signersUnchangedSince(signerGen) {
+			c.Debugf("Account signing keys changed while the user JWT was verified")
 			return false
 		}
 
@@ -1192,17 +1281,21 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 					return false
 				}
 			}
+			if !s.isKeyAlgorithmAllowed(nkeys.Algorithm(c.opts.Nkey)) {
+				c.Debugf("User nkey algorithm %s not allowed", nkeys.Algorithm(c.opts.Nkey))
+				return false
+			}
 			pub, err := nkeys.FromPublicKey(c.opts.Nkey)
 			if err != nil {
 				c.Debugf("User nkey not valid: %v", err)
 				return false
 			}
-			if err := pub.Verify(c.nonce, sig); err != nil {
+			if err := verifyAuthNonce(pub, c.nonce, sig, authNonceContextForKind(c.kind)); err != nil {
 				c.Debugf("Signature not verified")
 				return false
 			}
 		}
-		if err := c.RegisterNkeyUser(nkey); err != nil {
+		if regErr = c.RegisterNkeyUser(nkey); regErr != nil {
 			return false
 		}
 		return true
@@ -1222,7 +1315,9 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		// If we are authorized, register the user which will properly setup any permissions
 		// for pub/sub authorizations.
 		if ok {
-			c.RegisterUser(user)
+			if regErr = c.registerUser(user); regErr != nil {
+				return false
+			}
 		}
 		return ok
 	}
@@ -1242,6 +1337,27 @@ func (s *Server) processClientOrLeafAuthentication(c *client, opts *Options) (au
 		}
 	}
 	return false
+}
+
+func authNonceContextForKind(kind int) string {
+	if kind == LEAF {
+		return nkeys.ContextLeafAuthNonceV1
+	}
+	return nkeys.ContextClientAuthNonceV1
+}
+
+func verifyAuthNonce(pub nkeys.KeyPair, nonce, sig []byte, ctx string) error {
+	if pub.Algorithm().IsPostQuantum() {
+		return pub.VerifyWithContext(nonce, sig, ctx)
+	}
+	return pub.Verify(nonce, sig)
+}
+
+func signAuthNonce(kp nkeys.KeyPair, nonce []byte, ctx string) ([]byte, error) {
+	if kp.Algorithm().IsPostQuantum() {
+		return kp.SignWithContext(nonce, ctx)
+	}
+	return kp.Sign(nonce)
 }
 
 // If there are configured trusted proxies and this connection comes
@@ -1271,8 +1387,11 @@ func (s *Server) proxyCheck(c *client, opts *Options) (bool, bool) {
 	keys := slices.Clone(s.proxiesKeyPairs)
 	s.mu.RUnlock()
 	for _, kp := range keys {
+		if !s.isKeyAlgorithmAllowed(kp.Algorithm()) {
+			continue
+		}
 		// We stop at the first that is valid.
-		if err := kp.Verify(c.nonce, sig); err == nil {
+		if err := verifyAuthNonce(kp, c.nonce, sig, nkeys.ContextProxyAuthNonceV1); err == nil {
 			pub, _ := kp.PublicKey()
 			// Need to hold both locks so the proxiedConns is only
 			// registered while the client isn't closed.
@@ -1612,12 +1731,16 @@ func (s *Server) isLeafNodeAuthorized(c *client) bool {
 				return false
 			}
 		}
+		if !s.isKeyAlgorithmAllowed(nkeys.Algorithm(c.opts.Nkey)) {
+			c.Debugf("Leaf user nkey algorithm %s not allowed", nkeys.Algorithm(c.opts.Nkey))
+			return false
+		}
 		pub, err := nkeys.FromPublicKey(c.opts.Nkey)
 		if err != nil {
 			c.Debugf("User nkey not valid: %v", err)
 			return false
 		}
-		if err := pub.Verify(c.nonce, sig); err != nil {
+		if err := verifyAuthNonce(pub, c.nonce, sig, nkeys.ContextLeafAuthNonceV1); err != nil {
 			c.Debugf("Signature not verified")
 			return false
 		}
@@ -1721,6 +1844,26 @@ func validateAuth(o *Options) error {
 		}
 		if err := validatePermissionSubjects(u.Permissions); err != nil {
 			return fmt.Errorf("invalid permissions for nkey %q: %w", u.Nkey, err)
+		}
+	}
+	if o.AuthCallout != nil && len(o.AllowedAlgorithms) > 0 {
+		allowed := allowedKeyAlgsFromList(o.AllowedAlgorithms)
+		if o.AuthCallout.Issuer != _EMPTY_ {
+			if alg := nkeys.Algorithm(o.AuthCallout.Issuer); alg != nkeys.AlgUnknown {
+				if _, ok := allowed[alg]; !ok {
+					return fmt.Errorf("auth_callout issuer %q uses disallowed algorithm %q", o.AuthCallout.Issuer, alg)
+				}
+			}
+		}
+		// An X-Wing xkey makes the server sign callout requests with an ML-DSA key.
+		if nkeys.Algorithm(o.AuthCallout.XKey) == nkeys.AlgXWingMLDSA44 {
+			var pqAllowed bool
+			for alg := range allowed {
+				pqAllowed = pqAllowed || alg.IsPostQuantum()
+			}
+			if !pqAllowed {
+				return fmt.Errorf("auth_callout xkey %q requires an ML-DSA algorithm in allowed_algorithms", o.AuthCallout.XKey)
+			}
 		}
 	}
 	return validateNoAuthUser(o, o.NoAuthUser)

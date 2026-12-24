@@ -1,6 +1,8 @@
 package bleve
 
 import (
+	"strconv"
+
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/search/query"
 
@@ -44,6 +46,12 @@ func aggregationFilterQueries(filters []*searchService.AggregationFilter) ([]que
 			default:
 				add(bleve.NewTermQuery(term.Key))
 			}
+		}
+		for _, c := range buckets.Cells {
+			q := bleve.NewTermQuery(strconv.Itoa(len(c.Geohash)) + "/" + c.Geohash)
+			q.SetField(f.GetField() + geohashSuffix)
+			q.SetBoost(0)
+			selected = append(selected, q)
 		}
 		for _, r := range buckets.Ranges.Numeric {
 			add(bleve.NewNumericRangeInclusiveQuery(r.From, r.To, &inclusive, &exclusive))

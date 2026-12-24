@@ -11,7 +11,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-11-20 23:16+0000\n"
+"POT-Creation-Date: 2026-12-21 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Daniel Nylander <po@danielnylander.se>, 2026\n"
 "Language-Team: Swedish (https://app.transifex.com/opencloud-eu/teams/204053/sv/)\n"
@@ -62,7 +62,7 @@ msgstr "Kan hantera"
 #. UnifiedRole EditorLite, Role DisplayName (resolves directly)
 #: pkg/unifiedrole/roles.go:219
 msgid "Can upload"
-msgstr "Kan skicka upp"
+msgstr "Kan ladda upp"
 
 #. UnifiedRole Viewer, Role DisplayName (resolves directly)
 #. UnifiedRole ViewerWithVersions, Role DisplayName (resolves directly)
@@ -105,13 +105,13 @@ msgstr "Visa och ladda ner, inklusive historiken."
 #. UnifiedRole SpaceViewer, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:114 pkg/unifiedrole/roles.go:132
 msgid "View and download."
-msgstr "Visa och hämta ner."
+msgstr "Visa och ladda ner."
 
 #. UnifiedRole SecureViewer, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:228
 msgid "View only documents, images and PDFs. Watermarks will be applied."
 msgstr ""
-"Visa endast dokument, bilder och PDF. Vattenstämplar kommer att tillämpas."
+"Visa endast dokument, bilder och PDF-filer. Vattenstämplar läggs till."
 
 #. UnifiedRole FileEditorWithVErsions, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:210
@@ -121,22 +121,22 @@ msgstr "Visa, ladda ner och redigera, inklusive historiken."
 #. UnifiedRole FileEditor, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:192
 msgid "View, download and edit."
-msgstr "Visa, hämta ner och redigera."
+msgstr "Visa, ladda ner och redigera."
 
 #. UnifiedRole ViewerListGrants, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:126
 msgid "View, download and show all invited people."
-msgstr "Visa, hämta ner och visa alla inbjudna personer."
+msgstr "Visa, ladda ner och visa alla inbjudna personer."
 
 #. UnifiedRole EditorLite, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:216
 msgid "View, download and upload."
-msgstr "Visa. hämta ner och skicka upp."
+msgstr "Visa, ladda ner och ladda upp."
 
 #. UnifiedRole FileEditorListGrants, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:198
 msgid "View, download, edit and show all invited people."
-msgstr "Visa, hämta ner, redigera och visa alla inbjudna personer."
+msgstr "Visa, ladda ner, redigera och visa alla inbjudna personer."
 
 #. UnifiedRole Editor, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:150
@@ -153,20 +153,20 @@ msgstr ""
 #: pkg/unifiedrole/roles.go:144 pkg/unifiedrole/roles.go:174
 #: pkg/unifiedrole/roles.go:186
 msgid "View, download, upload, edit, add and delete."
-msgstr "Visa, hämta ner, skicka upp, redigera, lägga till och ta bort."
+msgstr "Visa, ladda ner, ladda upp, redigera, lägga till och ta bort."
 
 #. UnifiedRole Manager, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:222
 msgid "View, download, upload, edit, add, delete and manage members."
 msgstr ""
-"Visa, hämta ner, skicka upp, redigera, lägga till, ta bort och hantera "
+"Visa, ladda ner, ladda upp, redigera, lägga till, ta bort och hantera "
 "medlemmar."
 
 #. UnifiedRoleListGrants Editor, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:156
 msgid "View, download, upload, edit, add, delete and show all invited people."
 msgstr ""
-"Visa, hämta ner, skicka upp, redigera, lägga till, ta bort och visa alla "
+"Visa, ladda ner, ladda upp, redigera, lägga till, ta bort och visa alla "
 "inbjudna personer."
 
 #. UnifiedRole SpaseEditor, Role Description (resolves directly)
@@ -175,7 +175,7 @@ msgstr ""
 #: pkg/unifiedrole/roles.go:168 pkg/unifiedrole/roles.go:180
 msgid "View, download, upload, edit, add, delete including the history."
 msgstr ""
-"Visa, hämta ner, skicka upp, redigera, lägga till, ta bort inklusive "
+"Visa, ladda ner, ladda upp, redigera, lägga till och ta bort, inklusive "
 "historiken."
 
 #. UnifiedRole EditorListGrantsWithVersions, Role Description (resolves
@@ -185,7 +185,7 @@ msgid ""
 "View, download, upload, edit, delete, show all versions and all invited "
 "people."
 msgstr ""
-"Visa, hämta, skicka upp, redigera, ta bort, visa alla versioner och alla "
+"Visa, ladda ner, ladda upp, redigera, ta bort, visa alla versioner och alla "
 "inbjudna personer."
 
 #. UnifiedRole FileEditorListGrantsWithVersions, Role Description (resolves
@@ -194,5 +194,5 @@ msgstr ""
 msgid ""
 "View, download, upload, edit, show all versions and all invited people."
 msgstr ""
-"Visa, hämta, skicka upp, redigera, visa alla versioner och alla inbjudna "
+"Visa, ladda ner, ladda upp, redigera, visa alla versioner och alla inbjudna "
 "personer."

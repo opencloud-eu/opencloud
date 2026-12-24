@@ -18,17 +18,19 @@ FROM quay.io/opencloudeu/nodejs-ci:24 AS generate
 
 COPY ./ /opencloud/
 
-WORKDIR /opencloud/opencloud
+WORKDIR /opencloud
 RUN make node-generate-prod
 
-FROM quay.io/opencloudeu/golang-ci:1.26 AS build
+FROM quay.io/opencloudeu/golang-ci:1.27 AS build
 
 COPY --from=generate /opencloud /opencloud
 
 WORKDIR /opencloud/opencloud
 RUN make go-generate build
 
-FROM alpine:3.24
+FROM alpine:3
+
+RUN apk update && apk upgrade
 
 RUN apk add --no-cache attr ca-certificates curl mailcap tree && \
 	echo 'hosts: files dns' >| /etc/nsswitch.conf

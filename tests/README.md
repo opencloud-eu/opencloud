@@ -181,6 +181,8 @@ docker compose -f tests/acceptance/docker/src/wopi-validator-test.yml up -d
 
 ## Running Test Suite in Local Environment
 
+Running the tests locally needs PHP 8.4.1 or newer with the `ldap` extension, and Composer 2.
+
 ### Run OpenCloud
 
 Create an up-to-date OpenCloud binary by [building OpenCloud]({{< ref "build" >}})
@@ -367,8 +369,12 @@ Test suites that are tagged with `@tikaServiceNeeded` require tika service.
 Run the following docker command to setup tika service
 
 ```bash
-docker run -d -p 127.0.0.1:9998:9998 apache/tika
+docker run -d -p 127.0.0.1:9998:9998 -e TIKA_PRESETS=thumbnail apache/tika:4.2.0-SNAPSHOT-full
 ```
+
+The thumbnail suites ask Tika for `PUT /unpack/preset/thumbnail`, which the
+`thumbnail` catalog preset serves, so it has to be activated and Tika has to be
+4.2.0 or newer. The `-full` image carries the parsers the preset reads.
 
 #### Run OpenCloud
 

@@ -13,6 +13,9 @@
   <a href="https://pkg.go.dev/github.com/gabriel-vasile/mimetype">
     <img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/gabriel-vasile/mimetype.svg">
   </a>
+  <a href="https://github.com/gabriel-vasile/mimetype/actions/workflows/go.yml">
+    <img alt="Tests" src="https://github.com/gabriel-vasile/mimetype/actions/workflows/go.yml/badge.svg">
+  </a>
   <a href="https://codecov.io/gh/gabriel-vasile/mimetype">
     <img alt="Code coverage" src="https://codecov.io/gh/gabriel-vasile/mimetype/graph/badge.svg">
   </a>
@@ -20,6 +23,8 @@
     <img alt="License" src="https://img.shields.io/badge/License-MIT-green.svg">
   </a>
 </p>
+
+Into self-hosting? I'm building [ownscale.net](https://github.com/ownscalenet/ownscale), a Tailscale backend and UI with support for multiple tailnets.
 
 ## Features
 - fast and precise MIME type and file extension detection

@@ -12,10 +12,10 @@ import (
 	ocldap "github.com/opencloud-eu/opencloud/pkg/ldap"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils/ldap"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/metrics"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/utils/ldap"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -66,7 +66,7 @@ func CreateIdentityBackends(name string, cfg *config.Config, logger *log.Logger,
 			if err := ocldap.WaitForCA(*logger,
 				cfg.Identity.LDAP.Insecure,
 				cfg.Identity.LDAP.CACert); err != nil {
-				logger.Fatal().Err(err).Msg("The configured LDAP CA cert does not exist")
+				return nil, nil, fmt.Errorf("the configured LDAP CA cert does not exist: %w", err)
 			}
 			if tlsConf == nil {
 				tlsConf = &tls.Config{

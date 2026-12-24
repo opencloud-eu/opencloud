@@ -2,21 +2,21 @@
 package query
 
 import (
-	"strconv"
 	"strings"
 
-	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"reflect"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
+	"github.com/opencloud-eu/opencloud/pkg/kql"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query/mimetype"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // Normalize is the shared KQL lowering pass between parse and compile: it
-// resolves keys to real field names (via resolve) and expands media-type
-// restrictions, so the backends compile a plain field:value AST.
+// resolves keys to real field names (via resolve), expands media-type
+// restrictions and ranks the operators, so the backends compile a plain
+// field:value AST that holds AND or OR at a level, never both.
 func Normalize(a *ast.Ast, resolve func(string) string) *ast.Ast {
 	a.Nodes = normalizeNodes(a.Nodes, resolve, "")
 	return a
@@ -49,9 +49,6 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 			if FieldValueIsNormalized(node.Key) {
 				node.Value = strings.ToLower(node.Value)
 			}
-			if node.Key == "Type" {
-				node.Value = resourceType(node.Value)
-			}
 			if node.Key == "RootID" {
 				node.Value = search.CompleteRootID(node.Value)
 			}
@@ -70,6 +67,15 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 		case *ast.NumberNode:
 			node.Key = resolveKey(node.Key)
 			out = append(out, node)
+		case *ast.GeoDistanceNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
+		case *ast.GeoBoundingBoxNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
+		case *ast.GeoPolygonNode:
+			node.Key = resolveKey(node.Key)
+			out = append(out, node)
 		case *ast.GroupNode:
 			groupKey := defaultKey
 			if node.Key != "" {
@@ -82,7 +88,57 @@ func normalizeNodes(nodes []ast.Node, resolve func(string) string, defaultKey st
 			out = append(out, n)
 		}
 	}
-	return out
+	return rankOperators(out)
+}
+
+// rankOperators gives a level the rank of its operators ([MS-KQL] 2.1.13): NOT
+// binds to its operand and AND joins the operands between two ORs. Next to an
+// OR, everything but a plain operand becomes a group. Two NOTs in a row cancel
+// each other.
+func rankOperators(nodes []ast.Node) []ast.Node {
+	alternatives := [][]ast.Node{nil}
+	var ors []ast.Node
+	var not ast.Node
+	for _, n := range nodes {
+		last := len(alternatives) - 1
+		operator, isOperator := n.(*ast.OperatorNode)
+		switch {
+		case isOperator && operator.Value == kql.BoolOR:
+			ors = append(ors, n)
+			alternatives = append(alternatives, nil)
+		case isOperator && operator.Value == kql.BoolNOT && not == nil:
+			not = n
+		case isOperator && operator.Value == kql.BoolNOT:
+			not = nil
+		case isOperator || not == nil:
+			alternatives[last] = append(alternatives[last], n)
+		default:
+			alternatives[last] = append(alternatives[last], not, n)
+			not = nil
+		}
+	}
+	if not != nil {
+		alternatives[len(alternatives)-1] = append(alternatives[len(alternatives)-1], not)
+	}
+
+	if len(alternatives) == 1 {
+		return alternatives[0]
+	}
+
+	ranked := make([]ast.Node, 0, len(nodes))
+	for i, alternative := range alternatives {
+		if i > 0 {
+			ranked = append(ranked, ors[i-1])
+		}
+		switch len(alternative) {
+		case 0:
+		case 1:
+			ranked = append(ranked, alternative[0])
+		default:
+			ranked = append(ranked, &ast.GroupNode{Nodes: alternative})
+		}
+	}
+	return ranked
 }
 
 // toPointer returns n as a pointer; the parser emits some nodes by value and the
@@ -98,17 +154,4 @@ func toPointer(n ast.Node) ast.Node {
 		return pn
 	}
 	return n
-}
-
-// resourceType maps the type categories to the stored resource type value;
-// unknown values pass through and become dead term queries.
-func resourceType(value string) string {
-	switch strings.ToLower(value) {
-	case "file":
-		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_FILE), 10)
-	case "folder":
-		return strconv.FormatUint(uint64(provider.ResourceType_RESOURCE_TYPE_CONTAINER), 10)
-	default:
-		return value
-	}
 }

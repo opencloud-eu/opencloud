@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/storage/metadata"
+	revaMetadata "github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/config"
-	revaMetadata "github.com/opencloud-eu/reva/v3/pkg/storage/utils/metadata"
 )
 
 // NewConfiguredUserProfilePhotoService creates the shared photo storage and download service.
@@ -34,14 +34,9 @@ func NewConfiguredUserProfilePhotoService(ctx context.Context, cfg *config.Confi
 		return nil, fmt.Errorf("could not initialize metadata storage: %w", err)
 	}
 
-	oidcIssuer := cfg.OIDCIssuer
-	if oidcIssuer == "" && cfg.Commons != nil {
-		oidcIssuer = cfg.Commons.OpenCloudURL
-	}
 	userProfilePhotoService, err := NewUsersUserProfilePhotoService(photoStorage, WithProfilePictureSync(
 		newProfilePictureHTTPClient(cfg.ProfilePictureInsecure),
 		cfg.ProfilePictureURLAllowlist,
-		oidcIssuer,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("could not initialize user profile photo service: %w", err)

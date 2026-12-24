@@ -3,13 +3,15 @@ package events
 import (
 	"context"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 	ocevents "github.com/opencloud-eu/opencloud/pkg/events"
 
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
@@ -105,6 +107,8 @@ func NewService(ctx context.Context, consumer events.Consumer, backend identity.
 const (
 	maxConcurrentProfilePictureSyncs = 4
 	profilePictureSyncQueueSize      = 32
+	profilePictureSyncInterval       = 5 * time.Minute
+	profilePictureSyncCacheSize      = 4096
 )
 
 func processEvents(ctx context.Context, consumer events.Consumer, stop *atomic.Bool, stopCh chan struct{},
@@ -118,12 +122,20 @@ func processEvents(ctx context.Context, consumer events.Consumer, stop *atomic.B
 		logger.Error().Err(err).Msg("cannot consume from nats")
 		return err
 	}
+	recentSyncs, err := simplelru.NewLRU[string, time.Time](profilePictureSyncCacheSize, nil)
+	if err != nil {
+		return err
+	}
 	syncCtx, cancelSync := context.WithCancel(ctx)
-	defer cancelSync()
+	var workers sync.WaitGroup
+	defer func() {
+		cancelSync()
+		workers.Wait()
+	}()
 	syncRequests := make(chan ocevents.UserProfilePictureSyncRequested, profilePictureSyncQueueSize)
 	if photoSyncer != nil {
 		for range maxConcurrentProfilePictureSyncs {
-			go func() {
+			workers.Go(func() {
 				for {
 					select {
 					case <-syncCtx.Done():
@@ -132,7 +144,7 @@ func processEvents(ctx context.Context, consumer events.Consumer, stop *atomic.B
 						syncProfilePicture(syncCtx, logger, photoSyncer, publisher, ev)
 					}
 				}
-			}()
+			})
 		}
 	}
 	logger.Debug().Msg("listening for events")
@@ -151,14 +163,20 @@ func processEvents(ctx context.Context, consumer events.Consumer, stop *atomic.B
 					logger.Error().Interface("event", ev).Msg("Received invalid profile picture sync event")
 					continue
 				}
-				if photoSyncer != nil {
-					select {
-					case syncRequests <- ev:
-					case <-stopCh:
-						return nil
-					case <-ctx.Done():
-						return nil
-					}
+				if photoSyncer == nil {
+					continue
+				}
+				userID := ev.Executant.GetOpaqueId()
+				now := time.Now()
+				if last, ok := recentSyncs.Get(userID); ok && now.Sub(last) < profilePictureSyncInterval {
+					continue
+				}
+				select {
+				case syncRequests <- ev:
+					recentSyncs.Add(userID, now)
+				default:
+					m.EventsProcessed.WithLabelValues("UserProfilePictureSyncRequested", "dropped").Inc()
+					logger.Warn().Str("userid", userID).Msg("Profile picture sync queue full, dropping request")
 				}
 			case events.UserSignedIn:
 				name := "UserSignedIn"

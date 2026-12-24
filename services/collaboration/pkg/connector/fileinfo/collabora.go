@@ -88,6 +88,8 @@ type Collabora struct {
 	EnableRemoteLinkPicker bool `json:"EnableRemoteLinkPicker,omitempty"`
 	// If set to true, this will disable the insertion of image chosen from the local device. If EnableInsertRemoteImage is not set to true, then inserting images files is not possible.
 	DisableInsertLocalImage bool `json:"DisableInsertLocalImage,omitempty"`
+	// If set to true, the storage resolves the persistent links of linked slides via linkaccess.
+	SupportsLinkAccess bool `json:"SupportsLinkAccess,omitempty"`
 	// If set to true, hides the print option from the file menu bar in the UI.
 	HidePrintOption bool `json:"HidePrintOption,omitempty"`
 	// If set to true, hides the save button from the toolbar and file menubar in the UI.
@@ -189,6 +191,8 @@ func (cinfo *Collabora) SetProperties(props map[string]any) {
 			cinfo.EnableInsertRemoteFile = value.(bool)
 		case KeyEnableRemoteLinkPicker:
 			cinfo.EnableRemoteLinkPicker = value.(bool)
+		case KeySupportsLinkAccess:
+			cinfo.SupportsLinkAccess = value.(bool)
 		case KeyDisableInsertLocalImage:
 			cinfo.DisableInsertLocalImage = value.(bool)
 		case KeyHidePrintOption:

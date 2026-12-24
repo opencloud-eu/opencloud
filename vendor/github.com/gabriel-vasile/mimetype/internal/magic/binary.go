@@ -49,6 +49,14 @@ func Par1(raw []byte, _ uint32) bool {
 	return bytes.HasPrefix(raw, []byte{0x50, 0x41, 0x52, 0x31})
 }
 
+// Arrow matches an Apache Arrow IPC file. The file format starts with the magic
+// string "ARROW1", padded to an 8 byte boundary. The Arrow streaming format has
+// no magic string, so it cannot be detected.
+// See: https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format
+func Arrow(raw []byte, _ uint32) bool {
+	return bytes.HasPrefix(raw, []byte("ARROW1\x00\x00"))
+}
+
 // CBOR matches a Concise Binary Object Representation https://cbor.io/
 func CBOR(raw []byte, _ uint32) bool {
 	return bytes.HasPrefix(raw, []byte{0xD9, 0xD9, 0xF7})
@@ -109,7 +117,13 @@ func Dbf(raw []byte, limit uint32) bool {
 	// Production MDX flag;
 	// 0x01 if a production .MDX file exists for this table;
 	// 0x00 if no .MDX file exists.
-	if raw[28] > 0x01 {
+	// Visual FoxPro tables (0x30 to 0x32) keep a set of flags here instead:
+	// 0x01 .cdx file, 0x02 memo field, 0x04 .dbc database.
+	maxFlags := byte(0x01)
+	if raw[0] >= 0x30 && raw[0] <= 0x32 {
+		maxFlags = 0x07
+	}
+	if raw[28] > maxFlags {
 		return false
 	}
 
@@ -121,29 +135,22 @@ func Dbf(raw []byte, limit uint32) bool {
 	return slices.Contains(dbfTypes, raw[0])
 }
 
-// ElfObj matches an object file.
-func ElfObj(raw []byte, limit uint32) bool {
-	return len(raw) > 17 && ((raw[16] == 0x01 && raw[17] == 0x00) ||
-		(raw[16] == 0x00 && raw[17] == 0x01))
+func elfType(raw []byte, t byte) bool {
+	return len(raw) > 17 &&
+		((raw[16] == t && raw[17] == 0x00) || (raw[16] == 0x00 && raw[17] == t))
 }
+
+// ElfObj matches an object file.
+func ElfObj(raw []byte, limit uint32) bool { return elfType(raw, 0x01) }
 
 // ElfExe matches an executable file.
-func ElfExe(raw []byte, limit uint32) bool {
-	return len(raw) > 17 && ((raw[16] == 0x02 && raw[17] == 0x00) ||
-		(raw[16] == 0x00 && raw[17] == 0x02))
-}
+func ElfExe(raw []byte, limit uint32) bool { return elfType(raw, 0x02) }
 
 // ElfLib matches a shared library file.
-func ElfLib(raw []byte, limit uint32) bool {
-	return len(raw) > 17 && ((raw[16] == 0x03 && raw[17] == 0x00) ||
-		(raw[16] == 0x00 && raw[17] == 0x03))
-}
+func ElfLib(raw []byte, limit uint32) bool { return elfType(raw, 0x03) }
 
 // ElfDump matches a core dump file.
-func ElfDump(raw []byte, limit uint32) bool {
-	return len(raw) > 17 && ((raw[16] == 0x04 && raw[17] == 0x00) ||
-		(raw[16] == 0x00 && raw[17] == 0x04))
-}
+func ElfDump(raw []byte, limit uint32) bool { return elfType(raw, 0x04) }
 
 // Dcm matches a DICOM medical format file.
 func Dcm(raw []byte, limit uint32) bool {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	searchquery "github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 var timeMustParse = func(t *testing.T, ts string) time.Time {
@@ -325,9 +326,9 @@ func Test_compile(t *testing.T) {
 				Nodes: []ast.Node{
 					&ast.StringNode{Value: "John Smith"},
 					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "Hidden", Value: "T"},
+					&ast.BooleanNode{Key: "Hidden", Value: true},
 					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "hidden", Value: "T"},
+					&ast.BooleanNode{Key: "hidden", Value: true},
 				},
 			},
 			want: query.NewConjunctionQuery([]query.Query{
@@ -338,16 +339,16 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: `a numeric field takes a number, anything else matches nothing`,
+			name: `a numeric field takes a number node, text matches nothing`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{
+					&ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: ":"}, Value: 50},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.NumberNode{Key: "size", Operator: &ast.OperatorNode{Value: "="}, Value: 50},
+					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "size", Value: "50"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "size", Value: "50", Exact: true},
-					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "size", Value: ">100"},
-					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "size", Value: "50..500"},
 					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "mtime", Value: ">2021-01-01"},
 				},
@@ -356,6 +357,46 @@ func Test_compile(t *testing.T) {
 				numberQuery("Size", 50),
 				numberQuery("Size", 50),
 				query.NewMatchNoneQuery(),
+				query.NewMatchNoneQuery(),
+				query.NewMatchNoneQuery(),
+			}),
+			wantErr: false,
+		},
+		{
+			name: `a bool field takes a bool node, text matches nothing`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.BooleanNode{Key: "audio.hasDrm", Value: true},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.StringNode{Key: "audio.hasDrm", Value: "true"},
+				},
+			},
+			want: query.NewDisjunctionQuery([]query.Query{
+				boolFieldQuery("audio.hasDrm", true),
+				query.NewMatchNoneQuery(),
+			}),
+			wantErr: false,
+		},
+		{
+			name: `a date on a field of another type matches nothing`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "size",
+						Operator: &ast.OperatorNode{Value: ">"},
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+					&ast.OperatorNode{Value: "OR"},
+					&ast.DateTimeNode{
+						Key:      "name",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			want: query.NewDisjunctionQuery([]query.Query{
 				query.NewMatchNoneQuery(),
 				query.NewMatchNoneQuery(),
 			}),
@@ -375,21 +416,67 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: `tag:book AND NOT (tag:read OR tag:old) AND tag:new`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "tag", Value: "book"},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.OperatorNode{Value: "NOT"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "tag", Value: "read"},
+						&ast.OperatorNode{Value: "OR"},
+						&ast.StringNode{Key: "tag", Value: "old"},
+					}},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.StringNode{Key: "tag", Value: "new"},
+				},
+			},
+			want: query.NewConjunctionQuery([]query.Query{
+				query.NewQueryStringQuery(`Tags_lowercase:book`),
+				query.NewBooleanQuery(nil, nil, []query.Query{
+					query.NewDisjunctionQuery([]query.Query{
+						query.NewQueryStringQuery(`Tags_lowercase:read`),
+						query.NewQueryStringQuery(`Tags_lowercase:old`),
+					}),
+				}),
+				query.NewQueryStringQuery(`Tags_lowercase:new`),
+			}),
+			wantErr: false,
+		},
+		{
+			name: `NOT (tag:read) AND tag:book`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.OperatorNode{Value: "NOT"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "tag", Value: "read"},
+					}},
+					&ast.OperatorNode{Value: "AND"},
+					&ast.StringNode{Key: "tag", Value: "book"},
+				},
+			},
+			want: query.NewConjunctionQuery([]query.Query{
+				query.NewBooleanQuery(nil, nil, []query.Query{query.NewQueryStringQuery(`Tags_lowercase:read`)}),
+				query.NewQueryStringQuery(`Tags_lowercase:book`),
+			}),
+			wantErr: false,
+		},
+		{
 			name: `ast.DateTimeNode`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.DateTimeNode{
-						Key: "mtime",
-						// "=" is not supported by bleve, ignore
+						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "="},
 						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
-						Key: "mtime",
-						// ":" is not supported by bleve, ignore
+						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ":"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
@@ -401,46 +488,60 @@ func Test_compile(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ">"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: ">="},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "<"},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 					&ast.OperatorNode{Value: "AND"},
 					&ast.DateTimeNode{
 						Key:      "mtime",
 						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    timeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
 			want: query.NewConjunctionQuery([]query.Query{
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), time.Time{}, &[]bool{false}[0], nil)
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), &[]bool{true}[0], &[]bool{true}[0])
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), time.Time{}, &[]bool{true}[0], nil)
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T00:00:00+02:00"), timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), &[]bool{true}[0], &[]bool{true}[0])
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), nil, &[]bool{false}[0])
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), time.Time{}, &[]bool{false}[0], nil)
 					q.FieldVal = "Mtime"
 					return q
 				}(),
 				func() query.Query {
-					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T08:42:11.23554+02:00"), nil, &[]bool{true}[0])
+					q := query.NewDateRangeInclusiveQuery(timeMustParse(t, "2023-09-05T00:00:00+02:00"), time.Time{}, &[]bool{true}[0], nil)
+					q.FieldVal = "Mtime"
+					return q
+				}(),
+				func() query.Query {
+					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T00:00:00+02:00"), nil, &[]bool{false}[0])
+					q.FieldVal = "Mtime"
+					return q
+				}(),
+				func() query.Query {
+					q := query.NewDateRangeInclusiveQuery(time.Time{}, timeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"), nil, &[]bool{true}[0])
 					q.FieldVal = "Mtime"
 					return q
 				}(),
@@ -657,6 +758,22 @@ func Test_compile(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			// which value a field has does not rank
+			name: `audio.artist:*`,
+			args: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "audio.artist", Value: "*"},
+				},
+			},
+			want: func() query.Query {
+				q := query.NewWildcardQuery("*")
+				q.SetField("audio.artist_lowercase")
+				q.SetBoost(0)
+				return query.NewConjunctionQuery([]query.Query{q})
+			}(),
+			wantErr: false,
+		},
+		{
 			name: `missing right operand`,
 			args: &ast.Ast{
 				Nodes: []ast.Node{
@@ -681,7 +798,7 @@ func Test_compile(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := compile(searchquery.Normalize(tt.args, searchquery.ResolveField))
+			got, err := compile(searchquery.Normalize(tt.args, search.ResolveField))
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("compile() error = %v, wantErr %v", err, tt.wantErr)
@@ -706,7 +823,7 @@ func Test_compileQuotesAndBackslashes(t *testing.T) {
 			for _, exact := range []bool{false, true} {
 				node := &ast.StringNode{Key: key, Value: value, Exact: exact}
 				t.Run(fmt.Sprintf("%s %t %s", key, exact, value), func(t *testing.T) {
-					got, err := compile(searchquery.Normalize(&ast.Ast{Nodes: []ast.Node{node}}, searchquery.ResolveField))
+					got, err := compile(searchquery.Normalize(&ast.Ast{Nodes: []ast.Node{node}}, search.ResolveField))
 					tAssert.NoError(t, err)
 
 					validatable, ok := got.(query.ValidatableQuery)

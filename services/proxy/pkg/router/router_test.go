@@ -29,6 +29,9 @@ func TestPrefixRouteMatcher(t *testing.T) {
 	table := []matchertest{
 		{endpoint: "/foobar", target: "/foobar/baz/some/url", matches: true},
 		{endpoint: "/fobar", target: "/foobar/baz/some/url", matches: false},
+		// Dot segments are not resolved: authentication sees the same path.
+		{endpoint: "/caldav/", target: "/archiver/..%2fcaldav/alice/", matches: false},
+		{endpoint: "/archiver", target: "/archiver/..%2fcaldav/alice/", matches: true},
 	}
 
 	for _, test := range table {
@@ -56,6 +59,7 @@ func TestQueryRouteMatcher(t *testing.T) {
 			matches:  true,
 		},
 		{endpoint: "/fobar", target: "/foobar", matches: false},
+		{endpoint: "/caldav/?parameter=true", target: "/archiver/..%2fcaldav/alice/?parameter=true", matches: false},
 	}
 
 	for _, test := range table {
@@ -73,7 +77,10 @@ func TestRegexRouteMatcher(t *testing.T) {
 	cfg.Policies = defaults.DefaultPolicies()
 	reg := registry.GetRegistry()
 	sel := selector.NewSelector(selector.Registry(reg))
-	rt := New(sel, cfg.PolicySelector, cfg.Policies, log.NewLogger())
+	rt, err := New(sel, cfg.PolicySelector, cfg.Policies, log.NewLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	table := []matchertest{
 		{endpoint: ".*some\\/url.*parameter=true", target: "/foobar/baz/some/url?parameter=true", matches: true},
@@ -135,7 +142,10 @@ func TestRouter(t *testing.T) {
 
 	reg := registry.GetRegistry()
 	sel := selector.NewSelector(selector.Registry(reg))
-	router := New(sel, policySelectorCfg, policies, log.NewLogger())
+	router, err := New(sel, policySelectorCfg, policies, log.NewLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	table := []matchertest{
 		{method: "PROPFIND", endpoint: "/dav/files/demo/", target: "frontend"},
@@ -163,5 +173,20 @@ func TestRouter(t *testing.T) {
 		if pr.Out.URL.Host != test.target {
 			t.Errorf("TestRouter got host %s expected %s", pr.Out.URL.Host, test.target)
 		}
+	}
+}
+
+func TestNewRejectsMisconfiguredRoutes(t *testing.T) {
+	sel := selector.NewSelector(selector.Registry(registry.GetRegistry()))
+	for name, route := range map[string]config.Route{
+		"no backend or service": {Endpoint: "/foo"},
+		"malformed backend":     {Endpoint: "/foo", Backend: "http://[::1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policies := []config.Policy{{Name: "default", Routes: []config.Route{route}}}
+			if _, err := New(sel, nil, policies, log.NopLogger()); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
 	}
 }

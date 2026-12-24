@@ -30,9 +30,7 @@ opencloud/cmd/opencloud/config/
 .idea
 
 # Composer - used for API acceptance tests
-composer.lock
 vendor-bin/**/vendor
-vendor-bin/**/composer.lock
 vendor-php
 
 # API acceptance tests - auto-generated files

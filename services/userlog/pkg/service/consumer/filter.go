@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	micrometadata "go-micro.dev/v4/metadata"
 
 	ocEvents "github.com/opencloud-eu/opencloud/pkg/events"
@@ -47,9 +47,9 @@ func (ulf userlogFilter) filterUsersBySettings(ctx context.Context, users []stri
 	var settingId string
 	// map type to settings key
 	switch event.Event.(type) {
-	case events.ShareCreated:
+	case events.ShareCreated, events.OCMCoreShareCreated:
 		settingId = defaults.SettingUUIDProfileEventShareCreated
-	case events.ShareRemoved:
+	case events.ShareRemoved, events.OCMCoreShareDelete:
 		settingId = defaults.SettingUUIDProfileEventShareRemoved
 	case events.ShareExpired:
 		settingId = defaults.SettingUUIDProfileEventShareExpired

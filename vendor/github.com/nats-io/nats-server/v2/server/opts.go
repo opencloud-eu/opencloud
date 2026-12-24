@@ -89,7 +89,9 @@ type ClusterOpts struct {
 	WriteTimeout      WriteTimeoutPolicy `json:"-"`
 
 	// Not exported (used in tests)
-	resolver netResolver
+	resolver       netResolver
+	dialer         netDialer
+	writeLoopDelay time.Duration
 	// Snapshot of configured TLS options.
 	tlsConfigOpts *TLSConfigOpts
 }
@@ -159,6 +161,8 @@ type GatewayOpts struct {
 	RejectUnknown     bool                 `json:"reject_unknown,omitempty"` // config got renamed to reject_unknown_cluster
 	WriteDeadline     time.Duration        `json:"-"`
 	WriteTimeout      WriteTimeoutPolicy   `json:"-"`
+	PingInterval      time.Duration        `json:"-"`
+	MaxPingsOut       int                  `json:"-"`
 
 	// Not exported, for tests.
 	resolver         netResolver
@@ -237,10 +241,15 @@ type LeafNodeOpts struct {
 	// If not set (or <= 0), DEFAULT_ROUTE_DIAL is used.
 	DialTimeout time.Duration `json:"-"`
 
+	// PingInterval and MaxPingsOut, if set, override the default PingInterval
+	// and MaxPingsOut for leafnode connections.
+	PingInterval time.Duration `json:"-"`
+	MaxPingsOut  int           `json:"-"`
+
 	// Not exported, for tests.
 	resolver  netResolver
 	connDelay time.Duration
-	dialer    leafNodeDialer
+	dialer    netDialer
 
 	// Snapshot of configured TLS options.
 	tlsConfigOpts *TLSConfigOpts
@@ -292,7 +301,7 @@ type RemoteLeafOpts struct {
 		NoMasking   bool `json:"-"`
 	}
 
-	// HTTP Proxy configuration for WebSocket connections
+	// HTTP proxy configuration, used for all remote URLs
 	Proxy struct {
 		// URL of the HTTP proxy server (e.g., "http://proxy.example.com:8080")
 		URL string `json:"-"`
@@ -302,6 +311,10 @@ type RemoteLeafOpts struct {
 		Password string `json:"-"`
 		// Timeout for proxy connection
 		Timeout time.Duration `json:"-"`
+		// TLSConfig for the connection to an https proxy, nil uses system roots
+		TLSConfig *tls.Config `json:"-"`
+		// TLSTimeout for the TLS handshake with an https proxy, in seconds, defaults to DEFAULT_LEAF_TLS_TIMEOUT
+		TLSTimeout float64 `json:"-"`
 	}
 
 	tlsConfigOpts *TLSConfigOpts
@@ -375,7 +388,7 @@ func generateRemoteLeafOptsName(r *RemoteLeafOpts, redacted bool) string {
 type JSLimitOpts struct {
 	MaxRequestBatch           int           `json:"max_request_batch,omitempty"`             // MaxRequestBatch is the maximum amount of updates that can be sent in a batch
 	MaxAckPending             int           `json:"max_ack_pending,omitempty"`               // MaxAckPending is the server limit for maximum amount of outstanding Acks
-	MaxHAAssets               int           `json:"max_ha_assets,omitempty"`                 // MaxHAAssets is the maximum of Streams and Consumers that may have more than 1 replica
+	MaxHAAssets               int           `json:"max_ha_assets,omitempty"`                 // MaxHAAssets is the maximum number of Streams and Consumers that may have more than 1 replica, per server, enforced by the meta leader
 	Duplicates                time.Duration `json:"max_duplicate_window,omitempty"`          // Duplicates is the maximum value for duplicate tracking on Streams
 	MaxBatchInflightPerStream int           `json:"max_batch_inflight_per_stream,omitempty"` // MaxBatchInflightPerStream is the maximum amount of open batches per stream
 	MaxBatchInflightTotal     int           `json:"max_batch_inflight_total,omitempty"`      // MaxBatchInflightTotal is the maximum amount of total open batches per server
@@ -456,6 +469,8 @@ type Options struct {
 	HTTPSPort                  int           `json:"https_port"`
 	AuthTimeout                float64       `json:"auth_timeout"`
 	MaxControlLine             int32         `json:"max_control_line"`
+	MaxConnectLine             int32         `json:"max_connect_line,omitempty"`
+	AllowedAlgorithms          []string      `json:"allowed_algorithms,omitempty"`
 	MaxPayload                 int32         `json:"max_payload"`
 	MaxPending                 int64         `json:"max_pending"`
 	NoFastProducerStall        bool          `json:"-"`
@@ -503,6 +518,7 @@ type Options struct {
 	TLSTimeout                 float64           `json:"tls_timeout"`
 	TLS                        bool              `json:"-"`
 	TLSVerify                  bool              `json:"-"`
+	TLSVerifyOptional          bool              `json:"-"`
 	TLSMap                     bool              `json:"-"`
 	TLSCert                    string            `json:"-"`
 	TLSKey                     string            `json:"-"`
@@ -549,6 +565,10 @@ type Options struct {
 	// CheckConfig configuration file syntax test was successful and exit.
 	CheckConfig bool `json:"-"`
 
+	// CheckReloadTo is a config file to check, together with CheckConfig, whether
+	// a server running with these options can reload it or requires a restart.
+	CheckReloadTo string `json:"-"`
+
 	// DisableJetStreamBanner will not print the ascii art on startup for JetStream enabled servers
 	DisableJetStreamBanner bool `json:"-"`
 
@@ -583,6 +603,10 @@ type Options struct {
 	// defined in config and/or command line params.
 	inConfig  map[string]bool
 	inCmdLine map[string]bool
+
+	// private field, whether setBaselineOptions derived max_connect_line.
+	// Clone resets a derived value, so it's derived again.
+	maxConnectLineDerived bool
 
 	// private fields for operator mode
 	operatorJWT            []string
@@ -804,6 +828,13 @@ type netResolver interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
 }
 
+// netDialer establishes the TCP connection to a remote server.
+// It has the same signature as natsDialTimeout(), which is what is used in
+// production. Tests can substitute their own implementation in order to
+// observe the resolved dial timeout, simulate a slow/unreachable remote, or
+// fail writes, without needing to manipulate the network stack.
+type netDialer func(network, address string, timeout time.Duration) (net.Conn, error)
+
 // Clone performs a deep copy of the Options struct, returning a new clone
 // with all values copied.
 func (o *Options) Clone() *Options {
@@ -842,6 +873,16 @@ func (o *Options) Clone() *Options {
 		for i, g := range o.Gateway.Gateways {
 			clone.Gateway.Gateways[i] = g.clone()
 		}
+	}
+	if len(o.AllowedAlgorithms) > 0 {
+		clone.AllowedAlgorithms = append([]string(nil), o.AllowedAlgorithms...)
+	}
+	if len(o.operatorJWT) > 0 {
+		clone.operatorJWT = append([]string(nil), o.operatorJWT...)
+	}
+	// A derived max_connect_line is derived again, unless the caller sets it.
+	if clone.maxConnectLineDerived {
+		clone.MaxConnectLine, clone.maxConnectLineDerived = 0, false
 	}
 	// FIXME(dlc) - clone leaf node stuff.
 	return clone
@@ -886,6 +927,7 @@ type TLSConfigOpts struct {
 	KeyFile              string
 	CaFile               string
 	Verify               bool
+	VerifyOptional       bool
 	Insecure             bool
 	Map                  bool
 	TLSCheckKnownURLs    bool
@@ -920,6 +962,10 @@ type OCSPConfig struct {
 
 	// OverrideURLs is the http URL endpoint used to get OCSP staples.
 	OverrideURLs []string
+
+	// AllowedClockSkew is the clock difference allowed between this server
+	// and the OCSP responder or peers. Nil means the default of 30 seconds.
+	AllowedClockSkew *time.Duration
 }
 
 // ProxiesConfig represents the options of Proxies.
@@ -956,6 +1002,9 @@ e.g.
         ]
     }
 
+The verify option accepts "true" (require a valid client certificate),
+"false" (do not request one) or "optional" (verify only if provided).
+
 Available cipher suites include:
 `
 
@@ -968,7 +1017,9 @@ func ProcessConfigFile(configFile string) (*Options, error) {
 		if cerr, ok := err.(*processConfigErr); ok && len(cerr.Errors()) == 0 {
 			return opts, nil
 		}
-
+		if opts.AccountResolver != nil {
+			opts.AccountResolver.Close()
+		}
 		return nil, err
 	}
 	return opts, nil
@@ -1351,6 +1402,33 @@ func (o *Options) processConfigFileLine(k string, v any, errors *[]error, warnin
 			return
 		}
 		o.MaxControlLine = int32(v.(int64))
+	case "max_connect_line":
+		if v.(int64) < 0 {
+			err := &configErr{tk, fmt.Sprintf("%s value cannot be negative", k)}
+			*errors = append(*errors, err)
+			return
+		}
+		if v.(int64) > 1<<31-1 {
+			err := &configErr{tk, fmt.Sprintf("%s value is too big", k)}
+			*errors = append(*errors, err)
+			return
+		}
+		o.MaxConnectLine = int32(v.(int64))
+	case "allowed_algorithms":
+		algs, err := parseStringArray("allowed_algorithms", tk, &lt, v, errors)
+		if err != nil {
+			return
+		}
+		if len(algs) == 0 {
+			*errors = append(*errors, &configErr{tk, "allowed_algorithms cannot be empty"})
+			return
+		}
+		for _, alg := range algs {
+			if !jwt.IsAllowedAlgorithm(alg) {
+				*errors = append(*errors, &configErr{tk, fmt.Sprintf("unsupported algorithm %q in allowed_algorithms", alg)})
+			}
+		}
+		o.AllowedAlgorithms = algs
 	case "max_payload":
 		if v.(int64) > 1<<31-1 {
 			err := &configErr{tk, fmt.Sprintf("%s value is too big", k)}
@@ -1444,6 +1522,26 @@ func (o *Options) processConfigFileLine(k string, v any, errors *[]error, warnin
 				case "url":
 					url := v.(string)
 					ocsp.OverrideURLs = []string{url}
+				case "allowed_clockskew":
+					var skew time.Duration
+					switch vv := v.(type) {
+					case int64:
+						skew = time.Duration(vv) * time.Second
+					case string:
+						var err error
+						if skew, err = time.ParseDuration(vv); err != nil {
+							*errors = append(*errors, &configErr{tk, fmt.Sprintf("error parsing ocsp allowed_clockskew: %v", err)})
+							return
+						}
+					default:
+						*errors = append(*errors, &configErr{tk, fmt.Sprintf("error parsing ocsp allowed_clockskew: unsupported type %T", v)})
+						return
+					}
+					if skew < 0 || skew > maxOCSPAllowedClockSkew {
+						*errors = append(*errors, &configErr{tk, fmt.Sprintf("error parsing ocsp allowed_clockskew: %v is not between 0 and %v", skew, maxOCSPAllowedClockSkew)})
+						return
+					}
+					ocsp.AllowedClockSkew = &skew
 				default:
 					*errors = append(*errors, &configErr{tk, fmt.Sprintf("error parsing ocsp config: unsupported field %T", kk)})
 					return
@@ -1515,6 +1613,7 @@ func (o *Options) processConfigFileLine(k string, v any, errors *[]error, warnin
 		}
 		// Assume for now these are file names, but they can also be the JWT itself inline.
 		o.TrustedOperators = make([]*jwt.OperatorClaims, 0, len(opFiles))
+		o.operatorJWT = make([]string, 0, len(opFiles))
 		for _, fname := range opFiles {
 			theJWT, opc, err := readOperatorJWT(fname)
 			if err != nil {
@@ -1533,9 +1632,19 @@ func (o *Options) processConfigFileLine(k string, v any, errors *[]error, warnin
 					o.AccountResolver, _ = NewURLAccResolver(accUrl.String() + "/accounts")
 				}
 			}
-			// In case "system_account" is defined as well, it takes precedence
-			if o.SystemAccount == _EMPTY_ {
-				o.SystemAccount = o.TrustedOperators[0].SystemAccount
+		}
+		// In case "system_account" is defined as well, it takes precedence.
+		// Multiple operators may share a system account, but they must agree on it.
+		if o.SystemAccount == _EMPTY_ {
+			for _, op := range o.TrustedOperators {
+				if op.SystemAccount == _EMPTY_ {
+					continue
+				}
+				if o.SystemAccount != _EMPTY_ && op.SystemAccount != o.SystemAccount {
+					o.SystemAccount = _EMPTY_
+					break
+				}
+				o.SystemAccount = op.SystemAccount
 			}
 		}
 	case "resolver", "account_resolver", "accounts_resolver":
@@ -1706,11 +1815,17 @@ func (o *Options) processConfigFileLine(k string, v any, errors *[]error, warnin
 				continue
 			} else {
 				// Make sure this is a valid account JWT, that is a config error.
-				// We will warn of expirations, etc later.
-				if _, err := jwt.DecodeAccountClaims(jwtstr); err != nil {
+				// Full operator signature verification runs once options are complete.
+				if ut, err := jwt.ParseUnverified(jwtstr); err != nil || ut.Type() != jwt.AccountClaim {
 					err := &configErr{tk, "invalid account JWT"}
 					*errors = append(*errors, err)
 					continue
+				} else if !nkeys.Algorithm(ut.Issuer()).IsPostQuantum() {
+					if _, err := ut.Verify(nil); err != nil {
+						err := &configErr{tk, "invalid account JWT"}
+						*errors = append(*errors, err)
+						continue
+					}
 				}
 				o.resolverPreloads[key] = jwtstr
 			}
@@ -2367,6 +2482,13 @@ func parseGateway(v any, o *Options, errors *[]error, warnings *[]error) error {
 			o.Gateway.WriteDeadline = parseDuration("write_deadline", tk, mv, errors, warnings)
 		case "write_timeout":
 			o.Gateway.WriteTimeout = parseWriteDeadlinePolicy(tk, mv.(string), errors)
+		case "ping_interval":
+			o.Gateway.PingInterval = parseDuration("ping_interval", tk, mv, errors, warnings)
+			if o.Gateway.PingInterval > gatewayMaxPingInterval {
+				*warnings = append(*warnings, &configErr{tk, fmt.Sprintf("Gateway 'ping_interval' will reset to %v which is the max for gateways", gatewayMaxPingInterval)})
+			}
+		case "ping_max":
+			o.Gateway.MaxPingsOut = int(mv.(int64))
 		default:
 			if !tk.IsUsedVariable() {
 				err := &unknownConfigFieldErr{
@@ -2927,6 +3049,10 @@ func parseLeafNodes(v any, opts *Options, errors *[]error, warnings *[]error) er
 			opts.LeafNode.WriteDeadline = parseDuration("write_deadline", tk, mv, errors, warnings)
 		case "write_timeout":
 			opts.LeafNode.WriteTimeout = parseWriteDeadlinePolicy(tk, mv.(string), errors)
+		case "ping_interval":
+			opts.LeafNode.PingInterval = parseDuration("ping_interval", tk, mv, errors, warnings)
+		case "ping_max":
+			opts.LeafNode.MaxPingsOut = int(mv.(int64))
 		default:
 			if !tk.IsUsedVariable() {
 				err := &unknownConfigFieldErr{
@@ -3079,6 +3205,26 @@ func parseLeafUsers(mv any, errors *[]error) ([]*User, error) {
 	return users, nil
 }
 
+// proxyTLSSupportedKeys are the TLS options that apply to the client connection to a proxy.
+var proxyTLSSupportedKeys = map[string]struct{}{
+	"cert_file":                    {},
+	"key_file":                     {},
+	"ca_file":                      {},
+	"insecure":                     {},
+	"cipher_suites":                {},
+	"allow_insecure_cipher_suites": {},
+	"curve_preferences":            {},
+	"min_version":                  {},
+	"timeout":                      {},
+	"cert_store":                   {},
+	"cert_match_by":                {},
+	"cert_match":                   {},
+	"cert_match_skip_invalid":      {},
+	"ca_certs_match":               {},
+	"certs":                        {},
+	"certificates":                 {},
+}
+
 func parseRemoteLeafNodes(v any, errors *[]error, warnings *[]error) ([]*RemoteLeafOpts, error) {
 	var lt token
 	defer convertPanicToErrorList(&lt, errors)
@@ -3140,7 +3286,7 @@ func parseRemoteLeafNodes(v any, errors *[]error, warnings *[]error) ([]*RemoteL
 				remote.Credentials = p
 			case "nkey", "seed":
 				nk := v.(string)
-				if pb, _, err := nkeys.DecodeSeed([]byte(nk)); err != nil || pb != nkeys.PrefixByteUser {
+				if pb, _, _, err := nkeys.DecodeSeedWithAlg([]byte(nk)); err != nil || pb != nkeys.PrefixByteUser {
 					err := &configErr{tk, fmt.Sprintf("Remote leafnode nkey is not a valid seed: %q", v)}
 					*errors = append(*errors, err)
 					continue
@@ -3246,6 +3392,33 @@ func parseRemoteLeafNodes(v any, errors *[]error, warnings *[]error) ([]*RemoteL
 						remote.Proxy.Password = pv.(string)
 					case "timeout":
 						remote.Proxy.Timeout = parseDuration("proxy timeout", tk, pv, errors, warnings)
+					case "tls":
+						var unsupported bool
+						tlsMap, _ := pv.(map[string]any)
+						for tlsKey, tlsValue := range tlsMap {
+							ttk, _ := unwrapValue(tlsValue, &lt)
+							if _, ok := proxyTLSSupportedKeys[strings.ToLower(tlsKey)]; !ok {
+								*errors = append(*errors, &configErr{ttk, fmt.Sprintf("%q is not supported for proxy TLS", tlsKey)})
+								unsupported = true
+							}
+						}
+						if unsupported {
+							continue
+						}
+						tc, err := parseTLS(tk, true)
+						if err != nil {
+							*errors = append(*errors, err)
+							continue
+						}
+						tlsConfig, err := GenTLSConfig(tc)
+						if err != nil {
+							*errors = append(*errors, &configErr{tk, err.Error()})
+							continue
+						}
+						// Used as a client, so ca_file must populate RootCAs.
+						tlsConfig.RootCAs = tlsConfig.ClientCAs
+						remote.Proxy.TLSConfig = tlsConfig
+						remote.Proxy.TLSTimeout = tc.Timeout
 					default:
 						if !tk.IsUsedVariable() {
 							err := &unknownConfigFieldErr{
@@ -3901,7 +4074,14 @@ func parseAccounts(v any, opts *Options, errors *[]error, warnings *[]error) err
 			}
 			accounts = append(accounts, ta)
 		}
-		if err := stream.acc.addStreamExportWithAccountPos(stream.sub, accounts, stream.tPos); err != nil {
+		// Account scoped mapping functions (e.g. {{account-hash()}}) are resolved into literals here, once.
+		sub, err := expandSubjectPlaceholders(stream.sub, subjectPlaceholderContext{account: stream.acc.Name})
+		if err != nil {
+			msg := fmt.Sprintf("Error adding stream export %q: %v", stream.sub, err)
+			*errors = append(*errors, &configErr{tk, msg})
+			continue
+		}
+		if err := stream.acc.addStreamExportWithAccountPos(sub, accounts, stream.tPos); err != nil {
 			msg := fmt.Sprintf("Error adding stream export %q: %v", stream.sub, err)
 			*errors = append(*errors, &configErr{tk, msg})
 			continue
@@ -3919,7 +4099,13 @@ func parseAccounts(v any, opts *Options, errors *[]error, warnings *[]error) err
 			}
 			accounts = append(accounts, ta)
 		}
-		if err := service.acc.addServiceExportWithResponseAndAccountPos(service.sub, service.rt, accounts, service.tPos); err != nil {
+		sub, err := expandSubjectPlaceholders(service.sub, subjectPlaceholderContext{account: service.acc.Name})
+		if err != nil {
+			msg := fmt.Sprintf("Error adding service export %q: %v", service.sub, err)
+			*errors = append(*errors, &configErr{tk, msg})
+			continue
+		}
+		if err := service.acc.addServiceExportWithResponseAndAccountPos(sub, service.rt, accounts, service.tPos); err != nil {
 			msg := fmt.Sprintf("Error adding service export %q: %v", service.sub, err)
 			*errors = append(*errors, &configErr{tk, msg})
 			continue
@@ -3964,14 +4150,21 @@ func parseAccounts(v any, opts *Options, errors *[]error, warnings *[]error) err
 			*errors = append(*errors, &configErr{tk, msg})
 			continue
 		}
+		// Account scoped mapping functions (e.g. {{account-hash-import()}}) are resolved into literals here, once.
+		ictx := subjectPlaceholderContext{account: stream.acc.Name, importAccount: ta.Name}
+		if err := expandSubjectsPlaceholders(ictx, &stream.sub, &stream.pre, &stream.to); err != nil {
+			msg := fmt.Sprintf("Error adding stream import %q: %v", stream.sub, err)
+			*errors = append(*errors, &configErr{tk, msg})
+			continue
+		}
 		if stream.pre != _EMPTY_ {
-			if err := stream.acc.addStreamImportWithClaim(ta, stream.sub, stream.pre, stream.atrc, nil); err != nil {
+			if err := stream.acc.addStreamImportWithClaim(ta, stream.sub, stream.pre, stream.atrc, nil, nil); err != nil {
 				msg := fmt.Sprintf("Error adding stream import %q: %v", stream.sub, err)
 				*errors = append(*errors, &configErr{tk, msg})
 				continue
 			}
 		} else {
-			if err := stream.acc.addMappedStreamImportWithClaim(ta, stream.sub, stream.to, stream.atrc, nil); err != nil {
+			if err := stream.acc.addMappedStreamImportWithClaim(ta, stream.sub, stream.to, stream.atrc, nil, nil); err != nil {
 				msg := fmt.Sprintf("Error adding stream import %q: %v", stream.sub, err)
 				*errors = append(*errors, &configErr{tk, msg})
 				continue
@@ -3982,6 +4175,12 @@ func parseAccounts(v any, opts *Options, errors *[]error, warnings *[]error) err
 		ta := am[service.an]
 		if ta == nil {
 			msg := fmt.Sprintf("%q account not defined for service import", service.an)
+			*errors = append(*errors, &configErr{tk, msg})
+			continue
+		}
+		ictx := subjectPlaceholderContext{account: service.acc.Name, importAccount: ta.Name}
+		if err := expandSubjectsPlaceholders(ictx, &service.sub, &service.to); err != nil {
+			msg := fmt.Sprintf("Error adding service import %q: %v", service.sub, err)
 			*errors = append(*errors, &configErr{tk, msg})
 			continue
 		}
@@ -5166,11 +5365,17 @@ func parseTLS(v any, isClientCtx bool) (t *TLSConfigOpts, retErr error) {
 			}
 			tc.Insecure = insecure
 		case "verify":
-			verify, ok := mv.(bool)
-			if !ok {
-				return nil, &configErr{tk, "error parsing tls config, expected 'verify' to be a boolean"}
+			switch verify := mv.(type) {
+			case bool:
+				tc.Verify = verify
+			case string:
+				if !strings.EqualFold(verify, "optional") {
+					return nil, &configErr{tk, "error parsing tls config, expected 'verify' to be a boolean or 'optional'"}
+				}
+				tc.VerifyOptional = true
+			default:
+				return nil, &configErr{tk, "error parsing tls config, expected 'verify' to be a boolean or 'optional'"}
 			}
-			tc.Verify = verify
 		case "verify_and_map":
 			verify, ok := mv.(bool)
 			if !ok {
@@ -5419,6 +5624,10 @@ func parseTLS(v any, isClientCtx bool) (t *TLSConfigOpts, retErr error) {
 	}
 	if len(tc.Certificates) > 0 && tc.CertFile != _EMPTY_ {
 		return nil, &configErr{tk, "error parsing tls config, cannot combine 'cert_file' option with 'certs' option"}
+	}
+
+	if tc.Verify && tc.VerifyOptional {
+		return nil, &configErr{tk, "error parsing tls config, cannot combine 'verify: optional' with options requiring client certificates"}
 	}
 
 	// If cipher suites were not specified then use the defaults
@@ -5872,10 +6081,19 @@ func GenTLSConfig(tc *TLSConfigOpts) (*tls.Config, error) {
 		}
 	}
 
-	// Require client certificates as needed
-	if tc.Verify {
-		config.ClientAuth = tls.RequireAndVerifyClientCert
+	// Optional verification permits clients without certificates, but verifies
+	// any certificate they present (for example, for an auth callout). Technically
+	// a duplicate check but covers caller building TLSConfigOpts directly.
+	if tc.Verify && tc.VerifyOptional {
+		return nil, fmt.Errorf("cannot enable both required and optional client certificate verification")
 	}
+	switch {
+	case tc.Verify:
+		config.ClientAuth = tls.RequireAndVerifyClientCert
+	case tc.VerifyOptional:
+		config.ClientAuth = tls.VerifyClientCertIfGiven
+	}
+
 	// Add in CAs if applicable.
 	if tc.CaFile != _EMPTY_ {
 		rootPEM, err := os.ReadFile(tc.CaFile)
@@ -6134,6 +6352,14 @@ func setBaselineOptions(opts *Options) {
 	if opts.MaxControlLine == 0 {
 		opts.MaxControlLine = MAX_CONTROL_LINE_SIZE
 	}
+	if opts.MaxConnectLine <= 0 {
+		if opts.MaxControlLine >= MAX_CONTROL_LINE_SIZE && optsNeedsLargeConnectLine(opts) {
+			opts.MaxConnectLine = max(MAX_CONNECT_LINE_SIZE, opts.MaxControlLine)
+		} else {
+			opts.MaxConnectLine = opts.MaxControlLine
+		}
+		opts.maxConnectLineDerived = true
+	}
 	if opts.MaxPayload == 0 {
 		opts.MaxPayload = MAX_PAYLOAD_SIZE
 	}
@@ -6151,6 +6377,10 @@ func setBaselineOptions(opts *Options) {
 	}
 	if opts.LameDuckGracePeriod == 0 {
 		opts.LameDuckGracePeriod = DEFAULT_LAME_DUCK_GRACE_PERIOD
+	}
+	// Same default as the config parser, so the auth callout account is always known.
+	if opts.AuthCallout != nil && opts.AuthCallout.Account == _EMPTY_ {
+		opts.AuthCallout.Account = globalAccountName
 	}
 	if opts.Gateway.Port != 0 {
 		if opts.Gateway.Host == _EMPTY_ {
@@ -6204,6 +6434,42 @@ func setBaselineOptions(opts *Options) {
 	if opts.JetStreamLimits.DefaultMaxConsumers == 0 {
 		opts.JetStreamLimits.DefaultMaxConsumers = JSDefaultMaxConsumersPerStream
 	}
+}
+
+// optsNeedsLargeConnectLine reports whether the server configuration uses
+// operator mode, auth callout, or any post-quantum NKey/XKey/algorithm that
+// requires larger CONNECT frames than the classical 4 KiB control-line default.
+func optsNeedsLargeConnectLine(opts *Options) bool {
+	if opts == nil {
+		return false
+	}
+	if len(opts.TrustedOperators) > 0 || len(opts.TrustedKeys) > 0 {
+		return true
+	}
+	if opts.AuthCallout != nil {
+		return true
+	}
+	for _, alg := range opts.AllowedAlgorithms {
+		if sa, ok := lookupSupportedAlgorithm(alg); ok && sa.nkeyAlg.IsPostQuantum() {
+			return true
+		}
+	}
+	for _, nk := range opts.Nkeys {
+		if nk != nil && nkeys.Algorithm(nk.Nkey).IsPostQuantum() {
+			return true
+		}
+	}
+	if opts.LeafNode.Nkey != _EMPTY_ && nkeys.Algorithm(opts.LeafNode.Nkey).IsPostQuantum() {
+		return true
+	}
+	if opts.Proxies != nil {
+		for _, p := range opts.Proxies.Trusted {
+			if p != nil && nkeys.Algorithm(p.Key).IsPostQuantum() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func getDefaultAuthTimeout(tls *tls.Config, tlsTimeout float64) float64 {
@@ -6265,6 +6531,7 @@ func ConfigureOptions(fs *flag.FlagSet, args []string, printVersion, printHelp, 
 	fs.StringVar(&configFile, "c", _EMPTY_, "Configuration file.")
 	fs.StringVar(&configFile, "config", _EMPTY_, "Configuration file.")
 	fs.BoolVar(&opts.CheckConfig, "t", false, "Check configuration and exit.")
+	fs.StringVar(&opts.CheckReloadTo, "test_reload", _EMPTY_, "With -t, check whether this configuration file can be reloaded.")
 	fs.StringVar(&signal, "sl", "", "Send signal to nats-server process (ldm, stop, quit, term, reopen, reload).")
 	fs.StringVar(&signal, "signal", "", "Send signal to nats-server process (ldm, stop, quit, term, reopen, reload).")
 	fs.StringVar(&opts.PidFile, "P", "", "File to store process pid.")
@@ -6289,7 +6556,18 @@ func ConfigureOptions(fs *flag.FlagSet, args []string, printVersion, printHelp, 
 	fs.StringVar(&opts.Cluster.Name, "cluster_name", _EMPTY_, "Cluster Name, if not set one will be dynamically generated.")
 	fs.BoolVar(&showTLSHelp, "help_tls", false, "TLS help.")
 	fs.BoolVar(&opts.TLS, "tls", false, "Enable TLS.")
-	fs.BoolVar(&opts.TLSVerify, "tlsverify", false, "Enable TLS with client verification.")
+	fs.BoolFunc("tlsverify", "Enable TLS with client verification (true, false, or optional).", func(value string) error {
+		if strings.EqualFold(value, "optional") {
+			opts.TLSVerify, opts.TLSVerifyOptional = false, true
+			return nil
+		}
+		verify, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("expected true, false, or optional: %w", err)
+		}
+		opts.TLSVerify, opts.TLSVerifyOptional = verify, false
+		return nil
+	})
 	fs.StringVar(&opts.TLSCert, "tlscert", _EMPTY_, "Server certificate file.")
 	fs.StringVar(&opts.TLSKey, "tlskey", _EMPTY_, "Private key for server certificate.")
 	fs.StringVar(&opts.TLSCaCert, "tlscacert", _EMPTY_, "Client certificate CA for verification.")
@@ -6397,9 +6675,6 @@ func ConfigureOptions(fs *flag.FlagSet, args []string, printVersion, printHelp, 
 			}
 			// If we get here we only have warnings and can still continue
 			fmt.Fprint(os.Stderr, err)
-		} else if opts.CheckConfig {
-			// Report configuration file syntax test was successful and exit.
-			return opts, nil
 		}
 
 		// Call this again to override config file options with options from command line.
@@ -6478,6 +6753,39 @@ func ConfigureOptions(fs *flag.FlagSet, args []string, printVersion, printHelp, 
 		return nil, errors.New("solicited routes require cluster capabilities, e.g. --cluster")
 	}
 
+	// Validate the same way server startup does, on a copy to not change the options.
+	if opts.CheckConfig {
+		copts := opts.Clone()
+		setBaselineOptions(copts)
+		// When checking a reload, these are the options of a server that's already running.
+		var activeOps []*jwt.OperatorClaims
+		if opts.CheckReloadTo != _EMPTY_ {
+			activeOps = copts.TrustedOperators
+		}
+		if err = validateOptionsWithOperatorTimeCheck(copts, activeOps); err != nil {
+			return nil, err
+		}
+		// Check whether a server running with these options can reload the config file.
+		if opts.CheckReloadTo != _EMPTY_ {
+			newOpts, err := ProcessConfigFile(opts.CheckReloadTo)
+			if err != nil {
+				return nil, err
+			}
+			// A running server doesn't have the options for checking the config.
+			copts.CheckConfig, copts.CheckReloadTo = false, _EMPTY_
+			err = checkReload(copts, newOpts)
+			// The resolver parsed for the check is never used by a server.
+			if newOpts.AccountResolver != nil {
+				newOpts.AccountResolver.Close()
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else if opts.CheckReloadTo != _EMPTY_ {
+		return nil, errors.New("--test_reload can only be used together with -t")
+	}
+
 	return opts, nil
 }
 
@@ -6500,12 +6808,16 @@ func overrideTLS(opts *Options) error {
 	if opts.TLSKey == _EMPTY_ {
 		return errors.New("TLS Server private key must be present and valid")
 	}
+	if opts.TLSVerify && opts.TLSVerifyOptional {
+		return errors.New("cannot enable both required and optional client certificate verification")
+	}
 
 	tc := TLSConfigOpts{}
 	tc.CertFile = opts.TLSCert
 	tc.KeyFile = opts.TLSKey
 	tc.CaFile = opts.TLSCaCert
 	tc.Verify = opts.TLSVerify
+	tc.VerifyOptional = opts.TLSVerifyOptional
 	tc.Ciphers = defaultCipherSuites()
 
 	var err error

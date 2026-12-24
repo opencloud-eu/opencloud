@@ -27,17 +27,38 @@ var (
 	_registryPasswordEnv = "MICRO_REGISTRY_AUTH_PASSWORD"
 
 	_serviceDelimiter = "@"
+
+	// how often and how fast reconnected checks the bucket before giving up
+	_reconnectProbeAttempts = 5
+	_reconnectProbeBackoff  = 200 * time.Millisecond
+
+	_microOptsLock sync.RWMutex
+	_microOpts     []registry.Option
 )
 
 func init() {
 	cmd.DefaultRegistries[_registryName] = NewRegistryMicro
 }
 
+// SetMicroOptions sets options that NewRegistryMicro applies before the ones
+// passed to it. go-micro creates its own registry in service.Init() when
+// MICRO_REGISTRY is set, this makes it connect like the OpenCloud registry.
+func SetMicroOptions(opts ...registry.Option) {
+	_microOptsLock.Lock()
+	defer _microOptsLock.Unlock()
+	_microOpts = append([]registry.Option(nil), opts...)
+}
+
 // NewRegistryMicro returns a new natsjs registry, forcing the service name
 // to be "_go-micro". This is the registry that is intended to be used by
 // go-micro
 func NewRegistryMicro(opts ...registry.Option) registry.Registry {
-	overwrittenOpts := append(opts, ServiceName("_go-micro"))
+	_microOptsLock.RLock()
+	overwrittenOpts := append([]registry.Option(nil), _microOpts...)
+	_microOptsLock.RUnlock()
+
+	overwrittenOpts = append(overwrittenOpts, opts...)
+	overwrittenOpts = append(overwrittenOpts, ServiceName("_go-micro"))
 	return NewRegistry(overwrittenOpts...)
 }
 
@@ -65,6 +86,9 @@ type storeregistry struct {
 	typ        string
 	defaultTTL time.Duration
 	lock       sync.RWMutex
+	// retired holds the connections that were replaced on purpose, so that
+	// closing them does not end the process
+	retired sync.Map
 }
 
 // Init inits the registry
@@ -136,6 +160,58 @@ func (n *storeregistry) Watch(...registry.WatchOption) (registry.Watcher, error)
 // String returns the name of the registry
 func (n *storeregistry) String() string {
 	return n.typ
+}
+
+// reconnected is called when a connection came back after a NATS restart. The
+// client re-subscribes on its own and keeps its KV handle, so there is nothing
+// to do as long as the bucket is still there. If it is gone (a memory bucket on
+// a single server that restarted), a new store creates it again. Its old
+// connection is closed so that it does not stay behind next to the new one.
+// Any other error (JetStream not ready yet, a timeout) is retried a few times
+// and then only logged: the connection and the bucket may well be fine.
+func (n *storeregistry) reconnected(c *nats.Conn) {
+	var err error
+	for attempt := range _reconnectProbeAttempts {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * _reconnectProbeBackoff)
+		}
+		n.lock.RLock()
+		_, err = n.store.List()
+		n.lock.RUnlock()
+		switch {
+		case err == nil:
+			fmt.Println("reconnected to nats")
+			return
+		case bucketGone(err):
+			n.replaceStore(c)
+			return
+		case !c.IsConnected():
+			// disconnected again, the next reconnect checks again
+			return
+		}
+	}
+	fmt.Printf("reconnected to nats, but cannot check the registry bucket: %v\n", err)
+}
+
+// bucketGone reports whether err means that the registry bucket may no longer
+// exist on the server, as opposed to a temporary failure. An empty bucket
+// (ErrNoKeysFound) counts too: replacing the store then only reuses it.
+func bucketGone(err error) bool {
+	return errors.Is(err, nats.ErrStreamNotFound) ||
+		errors.Is(err, nats.ErrBucketNotFound) ||
+		errors.Is(err, nats.ErrNoKeysFound)
+}
+
+// replaceStore creates a new store, which creates the bucket again, and closes
+// the old connection c.
+func (n *storeregistry) replaceStore(c *nats.Conn) {
+	n.retired.Store(c, struct{}{})
+	err := n.Init()
+	if err != nil {
+		fmt.Println("cannot reconnect to nats")
+		os.Exit(1)
+	}
+	c.Close()
 }
 
 func (n *storeregistry) listServices(opts ...store.ListOption) ([]*registry.Service, error) {
@@ -210,14 +286,13 @@ func (n *storeregistry) storeOptions(opts registry.Options) []store.Option {
 
 	natsOptions := nats.GetDefaultOptions()
 	natsOptions.Name = generators.GenerateConnectionName(serviceName, generators.NTypeRegistry)
-	natsOptions.User, natsOptions.Password = getAuth()
-	natsOptions.ReconnectedCB = func(_ *nats.Conn) {
-		if err := n.Init(); err != nil {
-			fmt.Println("cannot reconnect to nats")
-			os.Exit(1)
+	natsOptions.User, natsOptions.Password = getAuth(opts)
+	natsOptions.ReconnectedCB = n.reconnected
+	natsOptions.ClosedCB = func(c *nats.Conn) {
+		if _, ok := n.retired.LoadAndDelete(c); ok {
+			// we closed this connection ourselves, see reconnected
+			return
 		}
-	}
-	natsOptions.ClosedCB = func(_ *nats.Conn) {
 		fmt.Println("nats connection closed")
 		os.Exit(1)
 	}
@@ -230,6 +305,9 @@ func (n *storeregistry) storeOptions(opts registry.Options) []store.Option {
 	return storeoptions
 }
 
-func getAuth() (string, string) {
+func getAuth(opts registry.Options) (string, string) {
+	if a, ok := opts.Context.Value(authKey{}).(auth); ok {
+		return a.username, a.password
+	}
 	return os.Getenv(_registryUsernameEnv), os.Getenv(_registryPasswordEnv)
 }

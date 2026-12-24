@@ -25,8 +25,8 @@ import (
 	"github.com/opencloud-eu/opencloud/services/search/pkg/server/grpc"
 	svcEvent "github.com/opencloud-eu/opencloud/services/search/pkg/service/event"
 
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/spf13/cobra"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -38,7 +38,7 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
@@ -48,7 +48,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			}
 
 			cfg.GrpcClient, err = ogrpc.NewClient(
-				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithTraceProvider(traceProvider))...,
+				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithKeepaliveParams(cfg.GRPCClientOptions), ogrpc.WithTraceProvider(traceProvider), ogrpc.WithLogger(logger))...,
 			)
 			if err != nil {
 				return err
@@ -73,13 +73,15 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
+				backend := bleve.NewBackend(idx, logger)
+
 				defer func() {
-					if err = idx.Close(); err != nil {
+					if err = backend.Close(); err != nil {
 						logger.Error().Err(err).Msg("could not close bleve index")
 					}
 				}()
 
-				eng = bleve.NewBackend(idx, logger)
+				eng = backend
 			case "open-search":
 				client, err := opensearch.NewClient(cfg.Engine.OpenSearch.Client)
 				if err != nil {
@@ -99,11 +101,13 @@ func Server(cfg *config.Config) *cobra.Command {
 				return fmt.Errorf("unknown search engine: %s", cfg.Engine.Type)
 			}
 
+			// a wrapper for the engine that recovers from panics
+			eng = search.NewRecoveringEngine(eng, logger, mtrcs)
+
 			// initialize gateway selector
 			selector, err := pool.GatewaySelector(cfg.Reva.Address, pool.WithRegistry(registry.GetRegistry()), pool.WithTracerProvider(traceProvider))
 			if err != nil {
-				logger.Fatal().Err(err).Msg("could not get reva gateway selector")
-				return err
+				return fmt.Errorf("could not get reva gateway selector: %w", err)
 			}
 
 			// initialize search content extractor
@@ -194,7 +198,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 
-				eventSvc, err := svcEvent.New(ctx, bus, logger, traceProvider, mtrcs, ss, skippedSpaces, cfg.Events.DebounceDuration, cfg.Events.NumConsumers, cfg.Events.AsyncUploads)
+				eventSvc, err := svcEvent.New(ctx, bus, logger, traceProvider, mtrcs, ss, skippedSpaces, cfg.Events.DebounceDuration, cfg.Events.NumConsumers, cfg.Events.AsyncUploads, cfg.Events.IndexRetryDelay, cfg.Events.IndexMaxRuns)
 				if err != nil {
 					logger.Error().Err(err).Str("transport", "event").Msg("Failed to initialize server")
 					return err

@@ -24,7 +24,7 @@ func Optimize(cfg *config.Config) *cobra.Command {
 		Use:   "optimize",
 		Short: "merge the segments of the search index into one, without indexing anything again",
 		PreRunE: func(*cobra.Command, []string) error {
-			return configlog.ReturnFatal(parser.ParseConfig(cfg))
+			return configlog.ReturnError(parser.ParseConfig(cfg))
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, conn, err := dialSearchProvider(cmd, cfg)

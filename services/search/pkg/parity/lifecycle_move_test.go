@@ -12,6 +12,7 @@ func moveLifecycle() lifecycleGroup {
 	odd := fixtureFolder("odd name (1)", withID("1$1!7"))
 	inOdd := fixtureDoc("f:x+y.txt", withID("1$1!8"), withParent(odd.ID), withPath("./odd name (1)/f:x+y.txt"))
 	trashed, live, samePath := fixtureSamePath()
+	pathless, _, withPathless := fixturePathless()
 
 	return lifecycleGroup{
 		name:     "move",
@@ -71,6 +72,15 @@ func moveLifecycle() lifecycleGroup {
 				expect: []expectation{
 					{`path:"./a"`, []string{"a", "x.txt"}},
 					{`path:"./b"`, []string{"b", "y.txt"}},
+				},
+			},
+			{
+				id: 6, title: "moves a resource without a path and nothing else",
+				fixtures: withPathless,
+				do:       func(e search.Engine) error { return e.Move(pathless.ID, pathless.ParentID, "./moved.txt") },
+				expect: []expectation{
+					{`path:"./moved.txt"`, []string{"moved.txt"}},
+					{`path:"./kept.txt"`, []string{"kept.txt"}},
 				},
 			},
 		},

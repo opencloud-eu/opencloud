@@ -52,13 +52,40 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 			Want: osu.NewWildcardQuery("Name_lowercase").Value(`*"a"\\b*`),
 		},
 		{
-			Name: "a numeric field takes a number",
+			Name: "a numeric field takes a number node",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
-					&ast.StringNode{Key: "Size", Value: "50", Exact: true},
+					&ast.NumberNode{Key: "Size", Operator: &ast.OperatorNode{Value: "="}, Value: 50},
 				},
 			},
 			Want: osu.NewTermQuery[float64]("Size").Value(50),
+		},
+		{
+			Name: "text on a numeric field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "Size", Value: "50"},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
+			Name: "a bool field takes a bool node",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.BooleanNode{Key: "audio.hasDrm", Value: true},
+				},
+			},
+			Want: osu.NewTermQuery[bool]("audio.hasDrm").Value(true),
+		},
+		{
+			Name: "text on a bool field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.StringNode{Key: "audio.hasDrm", Value: "true"},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
 		},
 		{
 			Name: "a colon before the comparison is no number and matches nothing",
@@ -74,6 +101,34 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.StringNode{Key: "Mtime", Value: ">2021-01-01"},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
+			Name: "a date on a number field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Size",
+						Operator: &ast.OperatorNode{Value: ">"},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			Want: osu.NewMatchNoneQuery(),
+		},
+		{
+			Name: "a date on a text field matches nothing",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Name",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
 				},
 			},
 			Want: osu.NewMatchNoneQuery(),
@@ -185,11 +240,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ">"},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Gt(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Gt(opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00")),
 		},
 		{
 			Name: "range query >=",
@@ -198,11 +254,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: ">="},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Gte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Gte(opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00")),
 		},
 		{
 			Name: "range query <",
@@ -211,11 +268,12 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "<"},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Lt(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Lt(opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00")),
 		},
 		{
 			Name: "range query <=",
@@ -224,11 +282,44 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 					&ast.DateTimeNode{
 						Key:      "Mtime",
 						Operator: &ast.OperatorNode{Value: "<="},
-						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
 					},
 				},
 			},
-			Want: osu.NewRangeQuery[time.Time]("Mtime").Lte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
+			Want: osu.NewRangeQuery[time.Time]("Mtime").Lte(opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00")),
+		},
+		{
+			Name: "range query :",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: ":"},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00"),
+					},
+				},
+			},
+			Want: osu.NewRangeQuery[time.Time]("Mtime").
+				Gte(opensearchtest.TimeMustParse(t, "2023-09-05T00:00:00+02:00")).
+				Lte(opensearchtest.TimeMustParse(t, "2023-09-05T23:59:59.999999999+02:00")),
+		},
+		{
+			Name: "range query =",
+			Got: &ast.Ast{
+				Nodes: []ast.Node{
+					&ast.DateTimeNode{
+						Key:      "Mtime",
+						Operator: &ast.OperatorNode{Value: "="},
+						Value:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+						Until:    opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00"),
+					},
+				},
+			},
+			Want: osu.NewRangeQuery[time.Time]("Mtime").
+				Gte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")).
+				Lte(opensearchtest.TimeMustParse(t, "2023-09-05T08:42:11.23554+02:00")),
 		},
 		// kql to os dsl - structure tests
 		{
@@ -355,66 +446,70 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 				),
 		},
 		{
-			Name: "[* AND * OR *]",
+			Name: "[[* AND *] OR *]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
-					&ast.StringNode{Key: "a", Value: "a"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "b", Value: "b"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "a", Value: "a"},
+						&ast.OperatorNode{Value: "AND"},
+						&ast.StringNode{Key: "b", Value: "b"},
+					}},
 					&ast.OperatorNode{Value: "OR"},
 					&ast.StringNode{Key: "c", Value: "c"},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
-				Must(
-					osu.NewTermQuery[string]("a").Value("a"),
-				).
 				Should(
-					osu.NewTermQuery[string]("b").Value("b"),
+					osu.NewBoolQuery().Must(
+						osu.NewTermQuery[string]("a").Value("a"),
+						osu.NewTermQuery[string]("b").Value("b"),
+					),
 					osu.NewTermQuery[string]("c").Value("c"),
 				),
 		},
 		{
-			Name: "[* OR * AND *]",
+			Name: "[* OR [* AND *]]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.StringNode{Key: "a", Value: "a"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "b", Value: "b"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "c", Value: "c"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.StringNode{Key: "b", Value: "b"},
+						&ast.OperatorNode{Value: "AND"},
+						&ast.StringNode{Key: "c", Value: "c"},
+					}},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
-				Must(
-					osu.NewTermQuery[string]("b").Value("b"),
-					osu.NewTermQuery[string]("c").Value("c"),
-				).
 				Should(
 					osu.NewTermQuery[string]("a").Value("a"),
+					osu.NewBoolQuery().Must(
+						osu.NewTermQuery[string]("b").Value("b"),
+						osu.NewTermQuery[string]("c").Value("c"),
+					),
 				),
 		},
 		{
-			Name: "[* OR * AND *]",
+			Name: "[* OR [NOT *]]",
 			Got: &ast.Ast{
 				Nodes: []ast.Node{
 					&ast.StringNode{Key: "a", Value: "a"},
 					&ast.OperatorNode{Value: "OR"},
-					&ast.StringNode{Key: "b", Value: "b"},
-					&ast.OperatorNode{Value: "AND"},
-					&ast.StringNode{Key: "c", Value: "c"},
+					&ast.GroupNode{Nodes: []ast.Node{
+						&ast.OperatorNode{Value: "NOT"},
+						&ast.StringNode{Key: "b", Value: "b"},
+					}},
 				},
 			},
 			Want: osu.NewBoolQuery().
 				Params(&osu.BoolQueryParams{MinimumShouldMatch: 1}).
 				Should(
 					osu.NewTermQuery[string]("a").Value("a"),
-				).
-				Must(
-					osu.NewTermQuery[string]("b").Value("b"),
-					osu.NewTermQuery[string]("c").Value("c"),
+					osu.NewBoolQuery().MustNot(
+						osu.NewTermQuery[string]("b").Value("b"),
+					),
 				),
 		},
 		{
@@ -473,6 +568,27 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 				osu.NewTermQuery[string]("d").Value("d"),
 			),
 		},
+		{
+			Name: "geo_distance - geo distance node",
+			Got: &ast.Ast{Nodes: []ast.Node{
+				&ast.GeoDistanceNode{Key: "location", Lat: 48.2, Lon: 16.3, Radius: 5000},
+			}},
+			Want: osu.NewGeoDistanceQuery("location_geopoint").Distance("5000m").Point(48.2, 16.3),
+		},
+		{
+			Name: "geo_bounding_box - geo bbox node",
+			Got: &ast.Ast{Nodes: []ast.Node{
+				&ast.GeoBoundingBoxNode{Key: "location", MinLat: 47.9, MinLon: 16.1, MaxLat: 48.3, MaxLon: 16.5},
+			}},
+			Want: osu.NewGeoBoundingBoxQuery("location_geopoint").Box(47.9, 16.1, 48.3, 16.5),
+		},
+		{
+			Name: "geo_polygon - geo polygon node",
+			Got: &ast.Ast{Nodes: []ast.Node{
+				&ast.GeoPolygonNode{Key: "location", Points: []ast.GeoPoint{{Lat: 48.3, Lon: 16.1}, {Lat: 48.3, Lon: 16.5}, {Lat: 47.9, Lon: 16.5}}},
+			}},
+			Want: osu.NewGeoPolygonQuery("location_geopoint").Point(48.3, 16.1).Point(48.3, 16.5).Point(47.9, 16.5),
+		},
 	}
 
 	for _, test := range tests {
@@ -487,4 +603,11 @@ func TestTranspileKQLToOpenSearch(t *testing.T) {
 			assert.JSONEq(t, opensearchtest.JSONMustMarshal(t, test.Want), opensearchtest.JSONMustMarshal(t, dsl))
 		})
 	}
+}
+
+func TestTranspileRejectsGeoOnNonGeoField(t *testing.T) {
+	_, err := convert.TranspileKQLToOpenSearch([]ast.Node{
+		&ast.GeoDistanceNode{Key: "name", Lat: 48.2, Lon: 16.3, Radius: 5000},
+	})
+	assert.Error(t, err)
 }

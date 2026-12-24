@@ -301,12 +301,14 @@ func (ack BatchFlowAck) MarshalJSON() ([]byte, error) {
 }
 
 // BatchFlowGap is used for reporting gaps when fast batch publishing into a stream.
+// A forward gap means messages were lost, a backward gap means a message was duplicated or reordered.
 // This message is purely informational and could technically be lost without the client receiving it.
 type BatchFlowGap struct {
 	// Type: "gap"
 	Type string `json:"type"`
 	// ExpectedLastSequence is the sequence expected to be received next.
-	// Messages starting from ExpectedLastSequence up to (but not including) CurrentSequence were lost.
+	// If CurrentSequence is higher, messages starting from ExpectedLastSequence up to (but not including) CurrentSequence were lost.
+	// If CurrentSequence is lower or equal, it's a backward gap and the batch is ended, the PubAck confirms what was persisted.
 	ExpectedLastSequence uint64 `json:"last_seq"`
 	// CurrentSequence is the sequence of the message that just came in and detected the gap.
 	CurrentSequence uint64 `json:"seq"`
@@ -562,6 +564,10 @@ type stream struct {
 	// observe a prefix of an inflight batch.
 	isolateMu sync.RWMutex
 
+	// Held for reading while a write decides between storing locally and proposing, the migration holds it to switch.
+	writeMu sync.RWMutex
+	local   bool // Writes go to the store directly, even though we have a node. The migration switches it holding both writeMu and mu.
+
 	// The current last subscription ID for the subscriptions through `client`.
 	// Those subscriptions are for the subjects filters being listened to and captured by the stream.
 	sid atomic.Uint64
@@ -569,6 +575,11 @@ type stream struct {
 	// Whether the stream layer has completed leader setup via setLeader. Unlike isLeader(),
 	// which reads the raft node's current state, this tracks our own processed leadership.
 	leader atomic.Bool
+
+	// The tier is the number of replicas for the stream (e.g. "R1" or "R3"), with its account usage counters.
+	// Both are set on creation, and again when a replicas change moves the stream to another tier.
+	tier  string
+	usage atomic.Pointer[jsaStorage]
 
 	pubAck    []byte                  // The template (prefix) to generate the pubAck responses for this stream quickly.
 	outq      *jsOutQ                 // Queue of *jsPubMsg for sending messages.
@@ -584,7 +595,6 @@ type stream struct {
 	cfgMu     sync.RWMutex            // Config mutex used to solve some races with consumer code
 	created   time.Time               // Time the stream was created.
 	stype     StorageType             // The storage type.
-	tier      string                  // The tier is the number of replicas for the stream (e.g. "R1" or "R3").
 	ddMu      sync.Mutex              // Lock for dedupe state.
 	ddwin     time.Duration           // The dedupe window, mirrors cfg.Duplicates.
 	ddmap     map[string]*ddentry     // The dedupe map.
@@ -710,10 +720,14 @@ type sourceInfo struct {
 	msgs  *ipQueue[*inMsg]    // Intra-process queue for incoming messages.
 	sseq  uint64              // Last stream message sequence number seen from the source.
 	dseq  uint64              // Last delivery (i.e. consumer's) sequence number.
+	cseq  uint64              // Stream message sequence number of the last delivery counted towards dseq.
 	lag   uint64              // 0 or number of messages pending (as last reported by the consumer) - 1.
 	err   *ApiError           // The API error that caused the last consumer setup to fail.
 	fails int                 // The number of times trying to setup the consumer failed.
+	fcid  string              // The last flow control reply subject the consumer reported being stalled on.
+	fcsc  int                 // Consecutive heartbeats reporting the same stalled flow control reply subject.
 	last  atomic.Int64        // Time the consumer was created or of last message it received.
+	hb    time.Duration       // The heartbeat interval of the current consumer.
 	lreq  time.Time           // The last time setupMirrorConsumer/setupSourceConsumer was called.
 	qch   chan struct{}       // Quit channel.
 	sip   bool                // Setup in progress.
@@ -1006,8 +1020,9 @@ func (a *Account) addStreamWithAssignmentAndMode(config *StreamConfig, fsConfig 
 	ic := s.createInternalJetStreamClient()
 
 	// Work out the stream ingest limits.
-	mlen := s.opts.StreamMaxBufferedMsgs
-	msz := uint64(s.opts.StreamMaxBufferedSize)
+	opts := s.getOpts()
+	mlen := opts.StreamMaxBufferedMsgs
+	msz := uint64(opts.StreamMaxBufferedSize)
 	if mlen == 0 {
 		mlen = streamDefaultMaxQueueMsgs
 	}
@@ -1043,6 +1058,7 @@ func (a *Account) addStreamWithAssignmentAndMode(config *StreamConfig, fsConfig 
 		created:   time.Now().UTC(),
 		restoring: restoring,
 	}
+	mset.usage.Store(jsa.tierUsage(tier))
 
 	// Add created timestamp used for the store, must match that of the stream assignment if it exists.
 	if sa != nil {
@@ -1121,8 +1137,17 @@ func (a *Account) addStreamWithAssignmentAndMode(config *StreamConfig, fsConfig 
 		fsCfg.SyncOnFlush = true
 	}
 
+	var removeStoreDir bool
+	if cfg.Storage == FileStorage && !recovering {
+		_, err := os.Stat(storeDir)
+		removeStoreDir = os.IsNotExist(err)
+	}
 	if err := mset.setupStore(fsCfg, recovering || restoring); err != nil {
-		mset.stop(true, false)
+		// Resources have not been reserved, and an existing directory may contain recovery data.
+		mset.stop(false, false)
+		if removeStoreDir {
+			os.RemoveAll(storeDir)
+		}
 		return nil, NewJSStreamStoreFailedError(err)
 	}
 
@@ -1256,6 +1281,21 @@ func (ssi *StreamSource) setIndexName() {
 	ssi.iname = ssi.composeIName()
 }
 
+// matchSourceIndexNames sets the index names on cfg's sources only if they are also set on ocfg's sources.
+// The index name is not encoded, so this ensures a DeepEqual of both configs can succeed.
+func matchSourceIndexNames(cfg *StreamConfig, ocfg *StreamConfig) {
+	currentIName := make(map[string]struct{}, len(ocfg.Sources))
+	for _, s := range ocfg.Sources {
+		currentIName[s.iname] = struct{}{}
+	}
+	for _, s := range cfg.Sources {
+		s.setIndexName()
+		if _, ok := currentIName[s.iname]; !ok {
+			s.iname = _EMPTY_
+		}
+	}
+}
+
 // Composes the consumer index name. Contains the stream name and consumer name used for durable sourcing (if any).
 // When the stream is external we will use the api prefix as part of the index name
 // (as the same stream and consumer names could be used in multiple JS domains)
@@ -1306,6 +1346,11 @@ func (mset *stream) setStreamAssignment(sa *streamAssignment) {
 
 	// Set our node.
 	mset.node = node
+	// Without a node, writes are always local.
+	if node == nil {
+		mset.local = false
+	}
+	mset.syncStoreWriteModeLocked()
 
 	// Stop catching up peers if they're no longer part of the group.
 	for peer := range mset.catchups {
@@ -1634,10 +1679,16 @@ func (mset *stream) rebuildDedupe() {
 	}
 
 	for seq := sseq; seq <= state.LastSeq; seq++ {
-		sm, err := mset.store.LoadMsg(seq, &smv)
-		if err != nil {
+		// Jump over deleted sequences instead of loading each one.
+		sm, nseq, err := mset.store.LoadNextMsg(fwcs, true, seq, &smv)
+		if err == ErrStoreEOF {
+			break
+		} else if err != nil {
 			continue
+		} else if nseq > state.LastSeq {
+			break
 		}
+		seq = nseq
 		var msgId string
 		if len(sm.hdr) > 0 {
 			if msgId = getMsgId(sm.hdr); msgId != _EMPTY_ {
@@ -1645,13 +1696,20 @@ func (mset *stream) rebuildDedupe() {
 			}
 		}
 	}
+
+	// Purge when the oldest entry's window ends.
+	// A full window from now would keep rebuilt entries too long.
+	if mset.ddtmr != nil && mset.ddindex < len(mset.ddarr) {
+		oldest := mset.ddarr[mset.ddindex]
+		mset.ddtmr.Reset(time.Until(time.Unix(0, oldest.ts).Add(mset.ddwin)))
+	}
 }
 
 // Returns true if the underlying store should use the
 // Raft log for replaying the tail of stream during
 // recovery.
 func (mset *stream) shouldReplayFromWAL() bool {
-	if mset == nil || mset.raftNode() == nil || mset.store.Type() != FileStorage {
+	if mset == nil || !mset.IsClustered() || mset.store.Type() != FileStorage {
 		return false
 	}
 	fs, ok := mset.store.(*fileStore)
@@ -2242,6 +2300,9 @@ func (s *Server) checkStreamCfgLocked(config *StreamConfig, acc *Account, pedant
 		if src.FilterSubject != _EMPTY_ && len(src.SubjectTransforms) != 0 {
 			return StreamConfig{}, NewJSSourceMultipleFiltersNotAllowedError()
 		}
+		if src.FilterSubject != _EMPTY_ && !IsValidSubject(src.FilterSubject) {
+			return StreamConfig{}, NewJSSourceInvalidSubjectFilterError(fmt.Errorf("%w %s", ErrBadSubject, src.FilterSubject))
+		}
 
 		for _, tr := range src.SubjectTransforms {
 			if tr.Source != _EMPTY_ && !IsValidSubject(tr.Source) {
@@ -2757,7 +2818,7 @@ func (mset *stream) updateWithAdvisory(config *StreamConfig, sendAdvisory bool, 
 		// the originals first, since if it is in there we can skip, already added.
 		for _, s := range cfg.Subjects {
 			if _, ok := current[s]; !ok {
-				if _, err := mset.subscribeInternal(s, mset.processInboundJetStreamMsg); err != nil {
+				if _, err := mset.subscribeInternal(s, jsRequestHandler(mset.processInboundJetStreamMsg)); err != nil {
 					mset.mu.Unlock()
 					return err
 				}
@@ -2929,6 +2990,7 @@ func (mset *stream) updateWithAdvisory(config *StreamConfig, sendAdvisory bool, 
 			jsa.updateUsage(mset.tier, mset.stype, -int64(reported))
 			jsa.updateUsage(targetTier, mset.stype, int64(reported))
 			mset.tier = targetTier
+			mset.usage.Store(jsa.tierUsage(targetTier))
 		}
 		// else in case the new tier does not exist (say on move), keep the old tier around
 		// a subsequent update to an existing tier will then move from existing past tier to existing new tier
@@ -2960,6 +3022,15 @@ func (mset *stream) updateWithAdvisory(config *StreamConfig, sendAdvisory bool, 
 	mset.ddMu.Lock()
 	mset.ddwin = cfg.Duplicates
 	mset.ddMu.Unlock()
+
+	// Rate limited consumers use the max msg size as their burst.
+	if cfg.MaxMsgSize != ocfg.MaxMsgSize {
+		for _, o := range mset.consumers {
+			o.mu.Lock()
+			o.setRateLimit(o.cfg.RateLimit)
+			o.mu.Unlock()
+		}
+	}
 
 	// If we're changing retention, whip through and update the consumer retention.
 	if ocfg.Retention != cfg.Retention {
@@ -3072,7 +3143,7 @@ func (mset *stream) tryDeleteSourcingConsumer(kind string, source *StreamSource,
 		}
 
 		respCh := make(chan *JSApiConsumerDeleteResponse, 1)
-		reply := s.infoReplySubject(source.External.Domain(), acc.Name, sourceName, consumerName)
+		reply := s.infoReplySubject(acc.Name, sourceName, consumerName)
 		cdSub, err := acc.subscribeInternal(reply, func(sub *subscription, c *client, _ *Account, subject, reply string, rmsg []byte) {
 			_, msg := c.msgParts(rmsg)
 
@@ -3341,12 +3412,9 @@ func (mset *stream) retryDisconnectedSyncConsumers() {
 	clientClosed := func(c *client) bool {
 		return c != nil && (c.flags.isSet(closeConnection) || c.flags.isSet(connMarkedClosed))
 	}
-	// Stale sources need to be reset: if not seen past the health check interval, it's stale.
-	stale := func(si *sourceInfo) bool {
-		return time.Since(time.Unix(0, si.last.Load())) > sourceHealthCheckInterval
-	}
 	shouldRetry := func(si *sourceInfo) bool {
-		if si != nil && !si.sip && (si.sub == nil || clientClosed(si.sub.client) || stale(si)) {
+		// Stalled sources need to be reset as well.
+		if si != nil && !si.sip && (si.sub == nil || clientClosed(si.sub.client) || si.isStalled()) {
 			// Skip if a recreate is already scheduled and we can't cancel it.
 			if t, ok := mset.sourceSetupSchedules[si.iname]; ok {
 				if !t.Stop() {
@@ -3378,9 +3446,18 @@ func (mset *stream) retryDisconnectedSyncConsumers() {
 const (
 	// Our consumer HB interval.
 	sourceHealthHB = 1 * time.Second
+	// Max HB interval of a durable consumer, below retryMaximum so its heartbeats can short-circuit retries.
+	sourceMaxHealthHB = 1 * time.Minute
 	// How often we check and our stalled interval.
 	sourceHealthCheckInterval = 10 * time.Second
+	// Number of missed heartbeats after which a consumer is considered stalled.
+	sourceStalledHeartbeats = 3
 )
+
+// isStalled returns whether we have not received anything from the consumer for too long.
+func (si *sourceInfo) isStalled() bool {
+	return time.Since(time.Unix(0, si.last.Load())) > max(sourceHealthCheckInterval, sourceStalledHeartbeats*si.hb)
+}
 
 // Will run as a Go routine to process mirror consumer messages.
 func (mset *stream) processMirrorMsgs(mirror *sourceInfo, ready *sync.WaitGroup) {
@@ -3438,7 +3515,7 @@ func (mset *stream) processMirrorMsgs(mirror *sourceInfo, ready *sync.WaitGroup)
 			mset.mu.RLock()
 			var stalled bool
 			if mset.mirror != nil {
-				stalled = time.Since(time.Unix(0, mset.mirror.last.Load())) > sourceHealthCheckInterval
+				stalled = mset.mirror.isStalled()
 			}
 			isLeader := mset.isLeader()
 			mset.mu.RUnlock()
@@ -3465,6 +3542,9 @@ func (si *sourceInfo) isCurrentSub(cname string) bool {
 
 // processInboundMirrorMsg handles processing messages bound for a stream.
 func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
+	// Keep the write mode until the message is stored or proposed.
+	mset.writeMu.RLock()
+	defer mset.writeMu.RUnlock()
 	mset.mu.Lock()
 	if mset.mirror == nil {
 		mset.mu.Unlock()
@@ -3498,7 +3578,9 @@ func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
 				needsRetry = true
 			} else if fcReply := sliceHeader(JSConsumerStalled, m.hdr); len(fcReply) > 0 {
 				// Other side thinks we are stalled, so send flow control reply.
-				mset.outq.sendMsg(string(fcReply), nil)
+				mset.processStalledFlowControl(mset.mirror, string(fcReply))
+			} else {
+				mset.clearStalledFlowControl(mset.mirror)
 			}
 		}
 		mset.mu.Unlock()
@@ -3516,33 +3598,38 @@ func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
 	}
 
 	// Mirror info tracking.
-	olag, osseq, odseq := mset.mirror.lag, mset.mirror.sseq, mset.mirror.dseq
+	olag, osseq, odseq, ocseq := mset.mirror.lag, mset.mirror.sseq, mset.mirror.dseq, mset.mirror.cseq
 	if sseq <= mset.mirror.sseq {
 		// Ignore older messages.
 		// If the deliver sequence matches, we only update delivered accounting.
-		if dseq == mset.mirror.dseq+1 {
+		// A stale delivery from before a consumer reset could match too, but it won't be above the last counted.
+		if dseq == mset.mirror.dseq+1 && sseq > mset.mirror.cseq {
 			mset.mirror.dseq++
+			mset.mirror.cseq = sseq
 		}
 		mset.mu.Unlock()
 		return true
 	} else if sseq == mset.mirror.sseq+1 {
 		mset.mirror.dseq = dseq
 		mset.mirror.sseq++
+		mset.mirror.cseq = sseq
 	} else if mset.mirror.cname == _EMPTY_ {
 		mset.mirror.cname = cname
-		mset.mirror.dseq, mset.mirror.sseq = dseq, sseq
+		mset.mirror.dseq, mset.mirror.sseq, mset.mirror.cseq = dseq, sseq, sseq
 	} else {
 		// If the deliver sequence matches then the upstream stream has expired or deleted messages.
 		if dseq == mset.mirror.dseq+1 {
 			if err := mset.skipMsgs(mset.mirror.sseq+1, sseq-1); err != nil {
 				mset.mirror.sseq = osseq
 				mset.mirror.dseq = odseq
+				mset.mirror.cseq = ocseq
 				mset.mu.Unlock()
 				mset.retryMirrorConsumer()
 				return false
 			}
 			mset.mirror.dseq++
 			mset.mirror.sseq = sseq
+			mset.mirror.cseq = sseq
 		} else {
 			mset.mu.Unlock()
 			mset.retryMirrorConsumer()
@@ -3555,6 +3642,8 @@ func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
 	} else {
 		mset.mirror.lag = pending - 1
 	}
+	// Receiving messages means we are not stalled on flow control.
+	mset.clearStalledFlowControl(mset.mirror)
 
 	// Check if we allow mirror direct here. If so check they we have mostly caught up.
 	// The reason we do not require 0 is if the source is active we may always be slightly behind.
@@ -3583,11 +3672,11 @@ func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
 	}
 
 	s, js, stype := mset.srv, mset.js, mset.cfg.Storage
-	node, term := mset.node, mset.term
+	isClustered, node, term := mset.isClustered(), mset.node, mset.term
 	mset.mu.Unlock()
 
 	var err error
-	if node != nil {
+	if isClustered {
 		if stype == FileStorage && isFileStoreMsgTooLarge(fileStoreMsgSize(m.subj, m.hdr, m.msg)) {
 			err = ErrMsgTooLarge
 		} else if js.limitsExceeded(stype) {
@@ -3619,6 +3708,7 @@ func (mset *stream) processInboundMirrorMsg(m *inMsg) bool {
 				mset.mirror.lag = olag
 				mset.mirror.dseq = odseq
 				mset.mirror.sseq = osseq
+				mset.mirror.cseq = ocseq
 				if sseq <= lseq {
 					mset.mirror.sseq = lseq
 				}
@@ -3662,10 +3752,9 @@ func (mset *stream) retryMirrorConsumer() error {
 
 // Lock should be held.
 func (mset *stream) skipMsgs(start, end uint64) error {
-	node, store := mset.node, mset.store
 	// If we are not clustered we can short circuit now with store.SkipMsgs
-	if node == nil {
-		if err := store.SkipMsgs(start, end-start+1); err != nil {
+	if !mset.isClustered() {
+		if err := mset.store.SkipMsgs(start, end-start+1); err != nil {
 			return err
 		}
 		mset.lseq = end
@@ -3675,7 +3764,7 @@ func (mset *stream) skipMsgs(start, end uint64) error {
 	// Must only be enabled once every peer in the cluster supports receiving
 	// deleteRangeOp in the normal apply path; older peers panic on unknown ops.
 	if mset.srv.getOpts().getFeatureFlag(FeatureFlagJsRaftDeleteRange) {
-		return node.Propose(mset.term, encodeDeleteRange(&DeleteRange{First: start, Num: end - start + 1}))
+		return mset.node.Propose(mset.term, encodeDeleteRange(&DeleteRange{First: start, Num: end - start + 1}))
 	}
 
 	var entries []*Entry
@@ -3683,7 +3772,7 @@ func (mset *stream) skipMsgs(start, end uint64) error {
 		entries = append(entries, newEntry(EntryNormal, encodeStreamMsg(_EMPTY_, _EMPTY_, nil, nil, seq-1, 0, false)))
 		// So a single message does not get too big.
 		if len(entries) > 10_000 {
-			if err := node.ProposeMulti(mset.term, entries); err != nil {
+			if err := mset.node.ProposeMulti(mset.term, entries); err != nil {
 				return err
 			}
 			// We need to re-create `entries` because there is a reference
@@ -3693,7 +3782,7 @@ func (mset *stream) skipMsgs(start, end uint64) error {
 	}
 	// Send all at once.
 	if len(entries) > 0 {
-		return node.ProposeMulti(mset.term, entries)
+		return mset.node.ProposeMulti(mset.term, entries)
 	}
 	return nil
 }
@@ -3891,7 +3980,7 @@ func (mset *stream) setupMirrorConsumer() error {
 		if durableDeliverSubject != _EMPTY_ {
 			consumer = mirror.cname
 		}
-		reply := mset.srv.infoReplySubject(ext.Domain(), mset.acc.Name, mset.cfg.Mirror.Name, consumer)
+		reply := mset.srv.infoReplySubject(mset.acc.Name, mset.cfg.Mirror.Name, consumer)
 		crSub, err := mset.subscribeInternal(reply, func(sub *subscription, c *client, _ *Account, subject, reply string, rmsg []byte) {
 			_, msg := c.msgParts(rmsg)
 
@@ -4003,9 +4092,19 @@ func (mset *stream) setupMirrorConsumer() error {
 		mset.mu.Unlock()
 		wg.Wait()
 
+		var writeHeld bool
+		defer func() {
+			if writeHeld {
+				mset.writeMu.RUnlock()
+			}
+		}()
+
 	SELECT:
 		select {
 		case ccr := <-respCh:
+			// Keep the write mode while skipping messages below.
+			mset.writeMu.RLock()
+			writeHeld = true
 			mset.mu.Lock()
 			// Mirror config has been removed.
 			if mset.mirror == nil {
@@ -4038,6 +4137,9 @@ func (mset *stream) setupMirrorConsumer() error {
 					}
 					mset.outq.send(newJSPubMsg(subject, _EMPTY_, reply, nil, b, nil, 0))
 					mset.mu.Unlock()
+					// Don't hold writes while waiting for the response.
+					mset.writeMu.RUnlock()
+					writeHeld = false
 					goto SELECT
 				}
 				mset.unsubscribe(crSub)
@@ -4061,6 +4163,7 @@ func (mset *stream) setupMirrorConsumer() error {
 				mset.mu.Unlock()
 				return
 			}
+			mirror.hb = ccr.ConsumerInfo.Config.Heartbeat
 
 			// We can now unsubscribe.
 			mset.unsubscribe(crSub)
@@ -4124,7 +4227,8 @@ func (mset *stream) setupMirrorConsumer() error {
 
 			// Capture consumer name.
 			mirror.cname = ccr.ConsumerInfo.Name
-			mirror.dseq = 0
+			mirror.dseq, mirror.cseq = 0, ccr.ConsumerInfo.Delivered.Stream
+			mirror.fcid, mirror.fcsc = _EMPTY_, 0
 			mirror.sseq = max(ccr.ConsumerInfo.Delivered.Stream, state.LastSeq)
 			mirror.qch = make(chan struct{})
 			mirror.wg.Add(1)
@@ -4393,7 +4497,7 @@ func (mset *stream) trySetupSourceConsumer(iname string, seq uint64, startTime t
 		if durableDeliverSubject != _EMPTY_ {
 			consumer = si.cname
 		}
-		reply := mset.srv.infoReplySubject(ext.Domain(), mset.acc.Name, si.name, consumer)
+		reply := mset.srv.infoReplySubject(mset.acc.Name, si.name, consumer)
 		crSub, err := mset.subscribeInternal(reply, func(sub *subscription, c *client, _ *Account, subject, reply string, rmsg []byte) {
 			hdr, msg := c.msgParts(rmsg)
 			var ccr JSApiConsumerCreateResponse
@@ -4601,6 +4705,7 @@ func (mset *stream) trySetupSourceConsumer(iname string, seq uint64, startTime t
 					mset.mu.Unlock()
 					return
 				}
+				si.hb = ccr.ConsumerInfo.Config.Heartbeat
 
 				// We can now unsubscribe.
 				mset.unsubscribe(crSub)
@@ -4635,7 +4740,8 @@ func (mset *stream) trySetupSourceConsumer(iname string, seq uint64, startTime t
 				si.cname = ccr.ConsumerInfo.Name
 
 				// Do not set si.sseq to seq here. si.sseq will be set in processInboundSourceMsg
-				si.dseq = 0
+				si.dseq, si.cseq = 0, ccr.ConsumerInfo.Delivered.Stream
+				si.fcid, si.fcsc = _EMPTY_, 0
 				si.qch = make(chan struct{})
 				// Set the last seen as now so that we don't fail at the first check.
 				si.last.Store(time.Now().UnixNano())
@@ -4712,7 +4818,7 @@ func (mset *stream) processAllSourceMsgs() {
 						cleanUp()
 						return
 					}
-					break
+					// The batch holds messages from all sources, so only skip this one.
 				}
 				im.returnToPool()
 			}
@@ -4728,7 +4834,7 @@ func (mset *stream) processAllSourceMsgs() {
 			var stalled []*sourceInfo
 			mset.mu.RLock()
 			for _, si := range mset.sources {
-				if time.Since(time.Unix(0, si.last.Load())) > sourceHealthCheckInterval {
+				if si.isStalled() {
 					stalled = append(stalled, si)
 				}
 			}
@@ -4763,6 +4869,10 @@ func (m *inMsg) isControlMsg() bool {
 // Sends a reply to a flow control request.
 // Lock should be held.
 func (mset *stream) sendFlowControlReply(reply string, hdr []byte) {
+	// The reply could have been replicated by a server without the flow control reply check.
+	if !isFlowControlReply(reply) {
+		return
+	}
 	if mset.isLeader() && mset.outq != nil {
 		dseq := parseInt64(sliceHeader(JSLastConsumerSeq, hdr))
 		sseq := parseInt64(sliceHeader(JSLastStreamSeq, hdr))
@@ -4785,6 +4895,10 @@ func (mset *stream) sendFlowControlReply(reply string, hdr []byte) {
 // handleFlowControl will properly handle flow control messages for both R==1 and R>1.
 // Lock should be held.
 func (mset *stream) handleFlowControl(m *inMsg, dseq, sseq uint64) {
+	// Anyone that can publish to the deliver subject controls the reply.
+	if !isFlowControlReply(m.rply) {
+		return
+	}
 	// If we are clustered we will send the flow control message through the replication stack.
 	if mset.isClustered() {
 		// Append the current delivery and stream sequences, to be sent after replication.
@@ -4798,8 +4912,52 @@ func (mset *stream) handleFlowControl(m *inMsg, dseq, sseq uint64) {
 	}
 }
 
+// Number of consecutive heartbeats reporting the same stalled flow control reply
+// before we consider our replies to not be reaching the consumer.
+const sourceFCStalledThreshold = 3
+
+// processStalledFlowControl sends the flow control reply the consumer reports being stalled on.
+// If it keeps reporting the same one, our replies are not reaching it, so report an error.
+// Lock should be held.
+func (mset *stream) processStalledFlowControl(si *sourceInfo, fcReply string) {
+	// Anyone that can publish to the deliver subject controls the header.
+	if !isFlowControlReply(fcReply) {
+		return
+	}
+	if fcReply != si.fcid {
+		si.fcid, si.fcsc = fcReply, 0
+	}
+	si.fcsc++
+	// Warn exactly once per stall.
+	if si.fcsc == sourceFCStalledThreshold {
+		si.err = NewJSSourceConsumerFlowControlStalledError()
+		kind := "source"
+		if si == mset.mirror {
+			kind = "mirror"
+		}
+		mset.srv.Warnf("JetStream stream '%s > %s' %s '%s' is stalled on flow control, replies are not reaching the consumer",
+			mset.acc.Name, mset.cfg.Name, kind, si.name)
+	}
+	mset.outq.sendMsg(fcReply, nil)
+}
+
+// clearStalledFlowControl resets stalled flow control tracking once the consumer is no longer stalled.
+// Lock should be held.
+func (mset *stream) clearStalledFlowControl(si *sourceInfo) {
+	if si.fcid == _EMPTY_ {
+		return
+	}
+	si.fcid, si.fcsc = _EMPTY_, 0
+	if si.err != nil && si.err.ErrCode == uint16(JSSourceConsumerFlowControlStalledErr) {
+		si.err = nil
+	}
+}
+
 // processInboundSourceMsg handles processing other stream messages bound for this stream.
 func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
+	// Keep the write mode until the message is stored or proposed.
+	mset.writeMu.RLock()
+	defer mset.writeMu.RUnlock()
 	mset.mu.Lock()
 	// If we are no longer the leader cancel this subscriber.
 	if !mset.isLeader() {
@@ -4830,7 +4988,9 @@ func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
 				mset.retrySourceConsumerAtSeq(si.iname, si.sseq+1)
 			} else if fcReply := sliceHeader(JSConsumerStalled, m.hdr); len(fcReply) > 0 {
 				// Other side thinks we are stalled, so send flow control reply.
-				mset.outq.sendMsg(string(fcReply), nil)
+				mset.processStalledFlowControl(si, string(fcReply))
+			} else {
+				mset.clearStalledFlowControl(si)
 			}
 		}
 		mset.mu.Unlock()
@@ -4845,28 +5005,26 @@ func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
 	}
 
 	// Tracking is done here.
-	osseq, odseq := si.sseq, si.dseq
+	osseq, odseq, ocseq := si.sseq, si.dseq, si.cseq
 	if sseq <= si.sseq {
 		// Ignore older messages.
 		// If the deliver sequence matches, we only update delivered accounting.
-		if dseq == si.dseq+1 {
+		// A stale delivery from before a consumer reset could match too, but it won't be above the last counted.
+		if dseq == si.dseq+1 && sseq > si.cseq {
 			si.dseq++
+			si.cseq = sseq
 		}
 		mset.mu.Unlock()
 		return true
 	} else if dseq == si.dseq+1 {
 		si.dseq++
-		si.sseq = sseq
-	} else if dseq > si.dseq {
-		if si.cname == _EMPTY_ {
-			si.cname = cname
-			si.dseq, si.sseq = dseq, sseq
-		} else {
-			mset.retrySourceConsumerAtSeq(si.iname, si.sseq+1)
-			mset.mu.Unlock()
-			return false
-		}
+		si.sseq, si.cseq = sseq, sseq
+	} else if dseq > si.dseq && si.cname == _EMPTY_ {
+		si.cname = cname
+		si.dseq, si.sseq, si.cseq = dseq, sseq, sseq
 	} else {
+		// Either we missed messages, or this newer message was delivered before one we already counted.
+		mset.retrySourceConsumerAtSeq(si.iname, si.sseq+1)
 		mset.mu.Unlock()
 		return false
 	}
@@ -4876,7 +5034,9 @@ func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
 	} else {
 		si.lag = pending - 1
 	}
-	node, ident := mset.node, si.ident
+	// Receiving messages means we are not stalled on flow control.
+	mset.clearStalledFlowControl(si)
+	isClustered, ident := mset.isClustered(), si.ident
 	mset.mu.Unlock()
 
 	hdr, msg := m.hdr, m.msg
@@ -4909,7 +5069,7 @@ func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
 
 	var err error
 	// If we are clustered we need to propose this message to the underlying raft group.
-	if node != nil {
+	if isClustered {
 		err = mset.processClusteredInboundMsg(m.subj, _EMPTY_, hdr, msg, nil, true)
 	} else {
 		err = mset.processJetStreamMsg(m.subj, _EMPTY_, hdr, msg, 0, 0, nil, true, true)
@@ -4945,6 +5105,7 @@ func (mset *stream) processInboundSourceMsg(si *sourceInfo, m *inMsg) bool {
 			mset.mu.Lock()
 			si.dseq = odseq
 			si.sseq = osseq
+			si.cseq = ocseq
 			mset.retrySourceConsumerAtSeq(iName, sseq)
 			mset.mu.Unlock()
 		}
@@ -5167,7 +5328,7 @@ func (mset *stream) subscribeToStream() error {
 		return nil
 	}
 	for _, subject := range mset.cfg.Subjects {
-		if _, err := mset.subscribeInternal(subject, mset.processInboundJetStreamMsg); err != nil {
+		if _, err := mset.subscribeInternal(subject, jsRequestHandler(mset.processInboundJetStreamMsg)); err != nil {
 			return err
 		}
 	}
@@ -5224,7 +5385,7 @@ func (mset *stream) subscribeToDirect() error {
 	// We will make this listen on a queue group by default, which can allow mirrors to participate on opt-in basis.
 	if mset.directSub == nil {
 		dsubj := fmt.Sprintf(JSDirectMsgGetT, mset.cfg.Name)
-		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, mset.processDirectGetRequest); err == nil {
+		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, jsRequestHandler(mset.processDirectGetRequest)); err == nil {
 			mset.directSub = sub
 		} else {
 			return err
@@ -5234,7 +5395,7 @@ func (mset *stream) subscribeToDirect() error {
 	if mset.lastBySub == nil {
 		dsubj := fmt.Sprintf(JSDirectGetLastBySubjectT, mset.cfg.Name, fwcs)
 		// We will make this listen on a queue group by default, which can allow mirrors to participate on opt-in basis.
-		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, mset.processDirectGetLastBySubjectRequest); err == nil {
+		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, jsRequestHandler(mset.processDirectGetLastBySubjectRequest)); err == nil {
 			mset.lastBySub = sub
 		} else {
 			return err
@@ -5267,7 +5428,7 @@ func (mset *stream) subscribeToMirrorDirect() error {
 	if mset.mirrorDirectSub == nil {
 		dsubj := fmt.Sprintf(JSDirectMsgGetT, mirrorName)
 		// We will make this listen on a queue group by default, which can allow mirrors to participate on opt-in basis.
-		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, mset.processDirectGetRequest); err == nil {
+		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, jsRequestHandler(mset.processDirectGetRequest)); err == nil {
 			mset.mirrorDirectSub = sub
 		} else {
 			return err
@@ -5277,7 +5438,7 @@ func (mset *stream) subscribeToMirrorDirect() error {
 	if mset.mirrorLastBySub == nil {
 		dsubj := fmt.Sprintf(JSDirectGetLastBySubjectT, mirrorName, fwcs)
 		// We will make this listen on a queue group by default, which can allow mirrors to participate on opt-in basis.
-		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, mset.processDirectGetLastBySubjectRequest); err == nil {
+		if sub, err := mset.queueSubscribeInternal(dsubj, dgetGroup, jsRequestHandler(mset.processDirectGetLastBySubjectRequest)); err == nil {
 			mset.mirrorLastBySub = sub
 		} else {
 			return err
@@ -5479,6 +5640,9 @@ func (mset *stream) setupStore(fsCfg *FileStoreConfig, recovering bool) error {
 	// This will fire the callback but we do not require the lock since md will be 0 here.
 	mset.store.RegisterStorageUpdates(mset.storeUpdates)
 	mset.store.RegisterStorageRemoveMsg(func(seq uint64) {
+		// Keep the write mode until the message is removed or its removal proposed.
+		mset.writeMu.RLock()
+		defer mset.writeMu.RUnlock()
 		if mset.IsClustered() {
 			mset.mu.RLock()
 			if mset.isLeader() {
@@ -5491,6 +5655,9 @@ func (mset *stream) setupStore(fsCfg *FileStoreConfig, recovering bool) error {
 		}
 	})
 	mset.store.RegisterProcessJetStreamMsg(func(im *inMsg) {
+		// Keep the write mode until the message is stored or proposed.
+		mset.writeMu.RLock()
+		defer mset.writeMu.RUnlock()
 		if mset.IsClustered() {
 			if mset.IsLeader() {
 				mset.processClusteredInboundMsg(im.subj, im.rply, im.hdr, im.msg, im.mt, true)
@@ -5537,7 +5704,7 @@ func (mset *stream) storeUpdates(md, bd int64, seq uint64, subj string) {
 	}
 
 	if mset.jsa != nil {
-		mset.jsa.updateUsage(mset.tier, mset.stype, bd)
+		mset.jsa.updateUsageCounters(mset.usage.Load(), mset.tier, mset.stype, bd)
 	}
 }
 
@@ -5973,7 +6140,34 @@ func (mset *stream) IsClustered() bool {
 
 // Lock should be held.
 func (mset *stream) isClustered() bool {
-	return mset.node != nil
+	return mset.node != nil && !mset.local
+}
+
+// clusteredNode returns the node writes are proposed to, or nil if writes are stored locally.
+// Lock should be held.
+func (mset *stream) clusteredNode() RaftNode {
+	if mset.local {
+		return nil
+	}
+	return mset.node
+}
+
+// setLocalLocked sets whether writes go to the store directly, even though we have a node.
+// Lock should be held.
+func (mset *stream) setLocalLocked(local bool) {
+	mset.local = local
+	mset.syncStoreWriteModeLocked()
+}
+
+// syncStoreWriteModeLocked tells the store whether writes are backed by the Raft log, which it relies on for durability.
+// Lock should be held.
+func (mset *stream) syncStoreWriteModeLocked() {
+	if fs, ok := mset.store.(*fileStore); ok {
+		fs.mu.Lock()
+		// A flush error is kept as the block's write error, and returned on the next write.
+		_ = fs.setLogBackedLocked(mset.isClustered())
+		fs.mu.Unlock()
+	}
 }
 
 // Used if we have to queue things internally to avoid the route/gw path.
@@ -6003,9 +6197,11 @@ func (mset *stream) queueInbound(ib *ipQueue[*inMsg], subj, rply string, hdr, ms
 	im.subj, im.rply, im.hdr, im.msg, im.si, im.mt = subj, rply, hdr, msg, si, mt
 	if _, err := ib.push(im); err != nil {
 		im.returnToPool()
-		streamName := mset.getCfgName()
+		mset.cfgMu.RLock()
+		streamName, noAck := mset.cfg.Name, mset.cfg.NoAck
+		mset.cfgMu.RUnlock()
 		mset.srv.RateLimitWarnf("Dropping messages due to excessive stream ingest rate on '%s' > '%s': %s", mset.acc.Name, streamName, err)
-		if rply != _EMPTY_ {
+		if rply != _EMPTY_ && !noAck {
 			hdr := []byte("NATS/1.0 429 Too Many Requests\r\n\r\n")
 			b, _ := json.Marshal(&JSPubAckResponse{PubAck: &PubAck{Stream: streamName}, Error: NewJSStreamTooManyRequestsError()})
 			mset.outq.send(newJSPubMsg(rply, _EMPTY_, _EMPTY_, hdr, b, nil, 0))
@@ -6151,6 +6347,17 @@ const (
 	eobm = "NATS/1.0 204 EOB\r\nNats-Num-Pending: %d\r\nNats-Last-Sequence: %d\r\nNats-UpTo-Sequence: %d\r\n\r\n"
 )
 
+// genDirectGetHeader generates the direct get headers in format (dg or dgb),
+// adding them to a message's existing header in a single append if it has one.
+func genDirectGetHeader(hdr []byte, format string, args ...any) []byte {
+	if len(hdr) <= LEN_CR_LF {
+		return fmt.Appendf(nil, format, args...)
+	}
+	// Drop the trailing CRLF, and skip the status line of the format.
+	hdr = hdr[:len(hdr)-LEN_CR_LF]
+	return fmt.Appendf(append(make([]byte, 0, len(hdr)+128), hdr...), format[len(hdrLine):], args...)
+}
+
 // Handle a multi request.
 func (mset *stream) getDirectMulti(req *JSApiMsgGetRequest, reply string) {
 	// TODO(dlc) - Make configurable?
@@ -6167,7 +6374,7 @@ func (mset *stream) getDirectMulti(req *JSApiMsgGetRequest, reply string) {
 	mb := req.MaxBytes
 	if mb == 0 && s != nil {
 		// Fill in with the server's MaxPending.
-		mb = int(s.opts.MaxPending)
+		mb = int(s.getOpts().MaxPending)
 	}
 
 	upToSeq := req.UpToSeq
@@ -6197,20 +6404,8 @@ func (mset *stream) getDirectMulti(req *JSApiMsgGetRequest, reply string) {
 	var lseq uint64
 	var sentBytes, sent int
 	total, np, err := store.MultiLastMsgs(req.MultiLastFor, req.Seq, upToSeq, maxAllowedResponses, func(sm *StoreMsg, np uint64) bool {
-		hdr := sm.hdr
 		ts := time.Unix(0, sm.ts).UTC()
-
-		if len(hdr) == 0 {
-			hdr = fmt.Appendf(nil, dgb, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano), np, lseq)
-		} else {
-			hdr = copyBytes(hdr)
-			hdr = genHeader(hdr, JSStream, name)
-			hdr = genHeader(hdr, JSSubject, sm.subj)
-			hdr = genHeader(hdr, JSSequence, strconv.FormatUint(sm.seq, 10))
-			hdr = genHeader(hdr, JSTimeStamp, ts.Format(time.RFC3339Nano))
-			hdr = genHeader(hdr, JSNumPending, strconv.FormatUint(np, 10))
-			hdr = genHeader(hdr, JSLastSequence, strconv.FormatUint(lseq, 10))
-		}
+		hdr := genDirectGetHeader(sm.hdr, dgb, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano), np, lseq)
 		// Track our lseq
 		lseq = sm.seq
 		// Send out our message.
@@ -6296,7 +6491,7 @@ func (mset *stream) getDirectRequest(req *JSApiMsgGetRequest, reply string) {
 	mb := req.MaxBytes
 	if mb == 0 && s != nil {
 		// Fill in with the server's MaxPending.
-		mb = int(s.opts.MaxPending)
+		mb = int(s.getOpts().MaxPending)
 	}
 	// Track what we have sent.
 	var sentBytes int
@@ -6338,33 +6533,14 @@ func (mset *stream) getDirectRequest(req *JSApiMsgGetRequest, reply string) {
 		ts := time.Unix(0, sm.ts).UTC()
 		var hdr []byte
 		if !req.NoHeaders {
-			hdr = sm.hdr
 			if isBatchRequest {
 				// Decrement num pending. This is an optimization, and we do not continue to look it up for these operations.
 				if np > 0 {
 					np--
 				}
-				if len(hdr) == 0 {
-					hdr = fmt.Appendf(nil, dgb, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano), np, lseq)
-				} else {
-					hdr = copyBytes(hdr)
-					hdr = genHeader(hdr, JSStream, name)
-					hdr = genHeader(hdr, JSSubject, sm.subj)
-					hdr = genHeader(hdr, JSSequence, strconv.FormatUint(sm.seq, 10))
-					hdr = genHeader(hdr, JSTimeStamp, ts.Format(time.RFC3339Nano))
-					hdr = genHeader(hdr, JSNumPending, strconv.FormatUint(np, 10))
-					hdr = genHeader(hdr, JSLastSequence, strconv.FormatUint(lseq, 10))
-				}
+				hdr = genDirectGetHeader(sm.hdr, dgb, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano), np, lseq)
 			} else {
-				if len(hdr) == 0 {
-					hdr = fmt.Appendf(nil, dg, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano))
-				} else {
-					hdr = copyBytes(hdr)
-					hdr = genHeader(hdr, JSStream, name)
-					hdr = genHeader(hdr, JSSubject, sm.subj)
-					hdr = genHeader(hdr, JSSequence, strconv.FormatUint(sm.seq, 10))
-					hdr = genHeader(hdr, JSTimeStamp, ts.Format(time.RFC3339Nano))
-				}
+				hdr = genDirectGetHeader(sm.hdr, dg, name, sm.subj, sm.seq, ts.Format(time.RFC3339Nano))
 			}
 		}
 		// Track our lseq
@@ -6421,6 +6597,7 @@ var (
 	errInvalidMsgHandler = errors.New("undefined message handler")
 	errStreamMismatch    = errors.New("expected stream does not match")
 	errMsgTTLDisabled    = errors.New("message TTL disabled")
+	errBatchTraceOnly    = errors.New("batch publish does not support trace-only messages")
 )
 
 // processJetStreamMsg is where we try to actually process the stream msg.
@@ -6491,7 +6668,9 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 	isLeader, isSealed := mset.isLeaderNodeState(), mset.cfg.Sealed
 	isClustered, isMirror := mset.isClustered(), mset.cfg.Mirror != nil
 	canConsistencyCheck := !isClustered || traceOnly
-	canRespond := doAck && len(reply) > 0 && isLeader
+	// Errors for an R1 fast batch are reported by the caller as part of the batch.
+	canAck := doAck && len(reply) > 0 && isLeader
+	canRespond := canAck && fastBatch == nil
 	outq := mset.outq
 
 	var resp = &JSPubAckResponse{}
@@ -6713,13 +6892,7 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 					seqSubj = optSubj
 				}
 
-				// TODO(dlc) - We could make a new store func that does this all in one.
-				var smv StoreMsg
-				var fseq uint64
-				sm, err := store.LoadLastMsg(seqSubj, &smv)
-				if sm != nil {
-					fseq = sm.seq
-				}
+				fseq, err := store.LoadLastSeq(seqSubj)
 				if err == ErrStoreMsgNotFound && seq == 0 {
 					fseq, err = 0, nil
 				}
@@ -7179,7 +7352,7 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 			outq.sendMsg(reply, response)
 		}
 		// Stepdown regardless.
-		if node := mset.node; node != nil {
+		if node := mset.clusteredNode(); node != nil {
 			node.StepDown()
 		}
 		return NewJSInsufficientResourcesError()
@@ -7227,10 +7400,8 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 			// Check full leader state so we only send the client an update once we're caught up.
 			commit := mset.batches.fastBatchRegisterSequences(mset, reply, mset.lseq, mset.isLeader(), fastBatch)
 			mset.batches.mu.Unlock()
-			if !commit {
-				reply = _EMPTY_
-				canRespond = false
-			}
+			// Only respond with the PubAck if the batch commits now, even if errors are reported by the caller.
+			canRespond = commit && canAck
 		}
 		if canRespond {
 			response = append(pubAck, strconv.FormatUint(mset.lseq, 10)...)
@@ -7250,7 +7421,7 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 	var thdrsOnly bool
 	if mset.tr != nil {
 		tsubj, _ = mset.tr.Match(subject)
-		if tsubj != _EMPTY_ && !IsValidPublishSubject(tsubj) {
+		if tsubj != _EMPTY_ && (!IsValidPublishSubject(tsubj) || isReservedDestination(tsubj)) {
 			s.RateLimitWarnf("Stream '%s > %s' suppressing republish with invalid subject %q", accName, name, tsubj)
 			tsubj = _EMPTY_ // ... stops the republish.
 		}
@@ -7262,15 +7433,14 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 
 	// If we are republishing grab last sequence for this exact subject. Aids in gap detection for lightweight clients.
 	if republish {
-		var smv StoreMsg
-		if sm, _ := store.LoadLastMsg(subject, &smv); sm != nil {
-			tlseq = sm.seq
-		}
+		tlseq, _ = store.LoadLastSeq(subject)
 	}
 
 	// If clustered this was already checked and we do not want to check here and possibly introduce skew.
 	// Don't error and log if we're tracing when clustered.
-	if !isClustered {
+	// Batches were already checked. Rejecting an atomic batch message here would partially commit it.
+	// Sourced messages, e.g. scheduled ones, can still carry batch headers but aren't part of a batch.
+	if !isClustered && (batchId == _EMPTY_ || sourced) {
 		if exceeded, err := jsa.wouldExceedLimits(stype, mset.tier, mset.cfg.Replicas, subject, hdr, msg); exceeded {
 			if err == nil {
 				err = NewJSAccountResourcesExceededError()
@@ -7430,10 +7600,8 @@ func (mset *stream) processJetStreamMsgWithBatch(subject, reply string, hdr, msg
 		// Check full leader state so we only send the client an update once we're caught up.
 		commit := mset.batches.fastBatchRegisterSequences(mset, reply, mset.lseq, mset.isLeader(), fastBatch)
 		mset.batches.mu.Unlock()
-		if !commit {
-			reply = _EMPTY_
-			canRespond = false
-		}
+		// Only respond with the PubAck if the batch commits now, even if errors are reported by the caller.
+		canRespond = commit && canAck
 	}
 
 	// Send response here.
@@ -7510,6 +7678,11 @@ func (mset *stream) processJetStreamAtomicBatchMsg(batchId, subject, reply strin
 		}()
 	}
 
+	// Trace-only messages are dropped, so the batch fails on the missing sequence.
+	if mt.traceOnly() {
+		return errBatchTraceOnly
+	}
+
 	// Check that we are the leader. This can be false if we have scaled up from an R1 that had inbound queued messages.
 	if !isLeader {
 		return NewJSClusterNotLeaderError()
@@ -7532,7 +7705,10 @@ func (mset *stream) processJetStreamAtomicBatchMsg(batchId, subject, reply strin
 	if js.limitsExceeded(stype) {
 		s.resourcesExceededError(stype)
 		// Stepdown regardless.
-		if node := mset.raftNode(); node != nil {
+		mset.mu.RLock()
+		node := mset.clusteredNode()
+		mset.mu.RUnlock()
+		if node != nil {
 			node.StepDown()
 		}
 		return respondError(NewJSInsufficientResourcesError())
@@ -7841,7 +8017,7 @@ func (mset *stream) processJetStreamAtomicBatchMsg(batchId, subject, reply strin
 			return errorOnUnsupported(JSExpectedLastMsgId)
 		}
 
-		if bhdr, bmsg, _, apiErr, err = checkMsgHeadersPreClusteredProposal(diff, mset, csubj, bsubj, bhdr, bmsg, false, name, jsa, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules, discard, discardNewPer, maxMsgSize, maxMsgs, maxMsgsPer, maxBytes); err != nil {
+		if bhdr, bmsg, _, apiErr, err = checkMsgHeadersPreClusteredProposal(diff, mset, csubj, bsubj, bhdr, bmsg, false, name, jsa, tierName, r, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules, discard, discardNewPer, maxMsgSize, maxMsgs, maxMsgsPer, maxBytes); err != nil {
 			rollback()
 			b.cleanupLocked(batchId, batches)
 			batches.mu.Unlock()
@@ -7981,7 +8157,7 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 	canRespond := !mset.cfg.NoAck && len(reply) > 0
 	name, stype := mset.cfg.Name, mset.cfg.Storage
 	discard, discardNewPer, maxMsgs, maxMsgsPer, maxBytes := mset.cfg.Discard, mset.cfg.DiscardNewPer, mset.cfg.MaxMsgs, mset.cfg.MaxMsgsPer, mset.cfg.MaxBytes
-	s, js, jsa, st, r, tierName, outq, node, term := mset.srv, mset.js, mset.jsa, mset.cfg.Storage, mset.cfg.Replicas, mset.tier, mset.outq, mset.node, mset.term
+	s, js, jsa, r, tierName, outq, node, term := mset.srv, mset.js, mset.jsa, mset.cfg.Replicas, mset.tier, mset.outq, mset.node, mset.term
 	maxMsgSize, lseq := int(mset.cfg.MaxMsgSize), mset.lseq
 	isLeader, isClustered, isSealed, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules, allowBatchPublish := mset.isLeader(), mset.isClustered(), mset.cfg.Sealed, mset.cfg.AllowRollup, mset.cfg.DenyPurge, mset.cfg.AllowMsgTTL, mset.cfg.AllowMsgCounter, mset.cfg.AllowMsgSchedules, mset.cfg.AllowBatchPublish
 
@@ -8008,6 +8184,11 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 		}()
 	}
 
+	// Trace-only messages are dropped, so the batch detects the missing sequence as a gap.
+	if mt.traceOnly() {
+		return errBatchTraceOnly
+	}
+
 	// Check that we are the leader. This can be false if we have scaled up from an R1 that had inbound queued messages.
 	if !isLeader {
 		return NewJSClusterNotLeaderError()
@@ -8030,19 +8211,13 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 	if js.limitsExceeded(stype) {
 		s.resourcesExceededError(stype)
 		// Stepdown regardless.
-		if node := mset.raftNode(); node != nil {
+		mset.mu.RLock()
+		node := mset.clusteredNode()
+		mset.mu.RUnlock()
+		if node != nil {
 			node.StepDown()
 		}
 		return respondError(NewJSInsufficientResourcesError())
-	}
-
-	// Check here pre-emptively if we have exceeded our account limits.
-	if exceeded, err := jsa.wouldExceedLimits(st, tierName, r, csubject, hdr, msg); exceeded {
-		if err == nil {
-			err = NewJSAccountResourcesExceededError()
-		}
-		s.RateLimitWarnf("JetStream account limits exceeded for '%s': %s", jsa.acc().GetName(), err.Error())
-		return respondError(err)
 	}
 
 	// Check msgSize if we have a limit set there. Again this works if it goes through but better to be pre-emptive.
@@ -8080,7 +8255,8 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 	// Get batch.
 	b, ok := batches.fast[batch.id]
 	if !ok {
-		if batch.seq != 1 {
+		// A new batch can only be started at sequence 1 and not by a ping.
+		if batch.seq != 1 || batch.ping {
 			batches.mu.Unlock()
 			mset.mu.Unlock()
 			return respondError(NewJSBatchPublishUnknownBatchIDError())
@@ -8172,8 +8348,8 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 	// Detect gaps.
 	b.lseq++
 	if b.lseq != batch.seq || cleanup {
-		// If a forward gap is detected, we always report about it.
-		if batch.seq > b.lseq {
+		// If a forward or backward gap is detected, we always report about it.
+		if batch.seq != b.lseq {
 			buf, _ := BatchFlowGap{ExpectedLastSequence: b.lseq, CurrentSequence: batch.seq}.MarshalJSON()
 			outq.sendMsg(reply, buf)
 		}
@@ -8240,7 +8416,7 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 		err    error
 	)
 	diff := &batchStagedDiff{}
-	if hdr, msg, dseq, apiErr, err = checkMsgHeadersPreClusteredProposal(diff, mset, csubject, subject, hdr, msg, false, name, jsa, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules, discard, discardNewPer, maxMsgSize, maxMsgs, maxMsgsPer, maxBytes); err != nil {
+	if hdr, msg, dseq, apiErr, err = checkMsgHeadersPreClusteredProposal(diff, mset, csubject, subject, hdr, msg, false, name, jsa, tierName, r, allowRollup, denyPurge, allowTTL, allowMsgCounter, allowMsgSchedules, discard, discardNewPer, maxMsgSize, maxMsgs, maxMsgsPer, maxBytes); err != nil {
 		mset.clMu.Unlock()
 
 		// If the message is a duplicate, and we have no pending messages, we should check if we need to
@@ -8256,49 +8432,7 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 				return err
 			}
 		}
-
-		// If a batch immediately errors, we send the same response as we would a normal publish.
-		if !batch.gapOk && b.lseq == 1 {
-			var response []byte
-			if err == errMsgIdDuplicate && dseq > 0 {
-				var buf [256]byte
-				response = append(buf[:0], mset.pubAck...)
-				response = append(response, strconv.FormatUint(dseq, 10)...)
-				response = append(response, fmt.Sprintf(",\"duplicate\": true,\"batch\":%q,\"count\":%d}", batch.id, batch.seq)...)
-			} else {
-				response, _ = json.Marshal(&JSPubAckResponse{PubAck: &PubAck{Stream: name}, Error: apiErr})
-			}
-			b.cleanupLocked(batch.id, batches)
-			batches.mu.Unlock()
-			outq.sendMsg(reply, response)
-			return err
-		}
-
-		// We always return the error to the client, unless it's a duplicate.
-		if err != errMsgIdDuplicate {
-			buf, _ := BatchFlowErr{Sequence: batch.seq, Error: apiErr}.MarshalJSON()
-			outq.sendMsg(reply, buf)
-		}
-
-		// If gaps are okay, we just allow them to continue.
-		// Unless this is the commit message, in which case we must still complete it below.
-		if batch.gapOk && !batch.commit {
-			batches.mu.Unlock()
-			return err
-		}
-
-		// Revert the last sequence, we might be able to immediately return the PubAck as part of the commit.
-		// Otherwise, the batch is cleaned up automatically later.
-		if err != errMsgIdDuplicate {
-			b.lseq--
-			// If there is none pending, correct the persisted sequence as we need to commit below.
-			if b.pending == 0 {
-				b.pseq = b.lseq
-			}
-		}
-		if cleanup = batches.fastBatchCommit(b, batch.id, mset, reply); cleanup {
-			b.cleanupLocked(batch.id, batches)
-		}
+		batches.fastBatchMsgFailed(b, batch, mset, reply, name, apiErr, err, dseq)
 		batches.mu.Unlock()
 		return err
 	}
@@ -8306,7 +8440,22 @@ func (mset *stream) processJetStreamFastBatchMsg(batch *FastBatch, subject, repl
 	batches.mu.Unlock()
 	if !isClustered {
 		mset.clMu.Unlock()
-		return mset.processJetStreamMsgWithBatch(subject, reply, hdr, msg, 0, 0, mt, false, true, batch, false)
+		if err = mset.processJetStreamMsgWithBatch(subject, reply, hdr, msg, 0, 0, mt, false, true, batch, false); err != nil {
+			if !errors.As(err, &apiErr) {
+				apiErr = NewJSStreamStoreFailedError(err, Unless(err))
+			}
+			batches.mu.Lock()
+			// The batch could have been cleaned up while storing.
+			if batches.fast[batch.id] == b {
+				// The message counted as pending. The batch must still continue or commit.
+				if b.pending > 0 {
+					b.pending--
+				}
+				batches.fastBatchMsgFailed(b, batch, mset, reply, name, apiErr, err, 0)
+			}
+			batches.mu.Unlock()
+		}
+		return err
 	}
 	err = commitSingleMsg(diff, mset, subject, reply, hdr, msg, name, jsa, mt, node, term, r, lseq)
 	mset.clMu.Unlock()
@@ -8603,9 +8752,10 @@ func (mset *stream) internalLoop() {
 			c.flushClients(0)
 			outq.recycle(&pms)
 		case <-msgs.ch:
-			// This can possibly change now so needs to be checked here.
-			isClustered := mset.IsClustered()
 			ims := msgs.pop()
+			// Keep the write mode until the messages are stored or proposed.
+			mset.writeMu.RLock()
+			isClustered := mset.IsClustered()
 			for _, im := range ims {
 				// If we are clustered we need to propose this message to the underlying raft group.
 				if batch, err := getFastBatch(im.rply, im.hdr); batch != nil || err {
@@ -8620,6 +8770,7 @@ func (mset *stream) internalLoop() {
 				}
 				im.returnToPool()
 			}
+			mset.writeMu.RUnlock()
 			msgs.recycle(&ims)
 		case <-gets.ch:
 			dgs := gets.pop()
@@ -8761,6 +8912,10 @@ func (mset *stream) stop(deleteFlag, advisory bool) error {
 
 	for _, o := range obs {
 		if !o.isClosed() {
+			// Give the consumer monitor the same chance to snapshot before closing its Raft node and store.
+			if isShuttingDown && !deleteFlag {
+				o.stopMonitoring()
+			}
 			// Third flag says do not broadcast a signal.
 			// TODO(dlc) - If we have an err here we don't want to stop
 			// but should we log?
@@ -8809,7 +8964,7 @@ func (mset *stream) stop(deleteFlag, advisory bool) error {
 	sysc := mset.sysc
 	mset.sysc = nil
 
-	if deleteFlag {
+	if deleteFlag || mset.store == nil {
 		// Unregistering ipQueues do not prevent them from push/pop
 		// just will remove them from the central monitoring map
 		mset.msgs.unregister()
@@ -8846,22 +9001,16 @@ func (mset *stream) stop(deleteFlag, advisory bool) error {
 
 	if deleteFlag {
 		// cleanup directories after the stream
-		accDir := filepath.Join(js.config.StoreDir, accName)
 		if store != nil {
 			// Ignore errors.
 			store.Delete(false)
 		} else {
+			accDir := filepath.Join(js.config.StoreDir, accName)
 			streamDir := filepath.Join(accDir, streamsDir)
 			os.RemoveAll(filepath.Join(streamDir, name))
 		}
 		// Release any resources.
 		js.releaseStreamResources(&mset.cfg)
-		// Do cleanup in separate go routine similar to how fs will use purge here..
-		go func() {
-			// no op if not empty
-			os.Remove(filepath.Join(accDir, streamsDir))
-			os.Remove(accDir)
-		}()
 	} else if store != nil {
 		// Ignore errors.
 		store.Stop()
@@ -8970,8 +9119,10 @@ func (mset *stream) checkInterestState() {
 	rp := mset.cfg.Retention
 	mset.cfgMu.RUnlock()
 	// Remove as many messages from the "head" of the stream if there's no interest anymore.
-	if rp == InterestPolicy && asflr != math.MaxUint64 {
-		mset.store.Compact(asflr)
+	// Only compact up to the current stream state, consumers may be ahead while replaying.
+	// A check floor of 0 means a consumer has not completed a check yet, and Compact(0) purges.
+	if rp == InterestPolicy && asflr != math.MaxUint64 && asflr > 0 {
+		mset.store.Compact(min(asflr, ss.LastSeq+1))
 	}
 }
 
@@ -8989,7 +9140,11 @@ func (mset *stream) numConsumers() int {
 }
 
 // Lock should be held.
+// The consumers map is written under both the stream lock and clsMu,
+// so it can be read under either one. See lookupConsumer.
 func (mset *stream) setConsumer(o *consumer) {
+	mset.clsMu.Lock()
+	defer mset.clsMu.Unlock()
 	if _, ok := mset.consumers[o.name]; ok {
 		return
 	}
@@ -8998,7 +9153,6 @@ func (mset *stream) setConsumer(o *consumer) {
 		mset.sourcingConsumers++
 	}
 	// Now update consumers list as well
-	mset.clsMu.Lock()
 	mset.cList = append(mset.cList, o)
 	if mset.csl == nil {
 		mset.csl = gsl.NewSublist[*consumer]()
@@ -9006,11 +9160,14 @@ func (mset *stream) setConsumer(o *consumer) {
 	for _, sub := range o.signalSubs() {
 		mset.csl.Insert(sub, o)
 	}
-	mset.clsMu.Unlock()
 }
 
 // Lock should be held.
+// The consumers map is written under both the stream lock and clsMu,
+// so it can be read under either one. See lookupConsumer.
 func (mset *stream) removeConsumer(o *consumer) {
+	mset.clsMu.Lock()
+	defer mset.clsMu.Unlock()
 	if c, ok := mset.consumers[o.name]; !ok || c != o {
 		return
 	}
@@ -9021,7 +9178,6 @@ func (mset *stream) removeConsumer(o *consumer) {
 	}
 
 	// Now update consumers list as well
-	mset.clsMu.Lock()
 	for i, ol := range mset.cList {
 		if ol == o {
 			mset.cList = append(mset.cList[:i], mset.cList[i+1:]...)
@@ -9034,7 +9190,6 @@ func (mset *stream) removeConsumer(o *consumer) {
 			mset.csl.Remove(sub, o)
 		}
 	}
-	mset.clsMu.Unlock()
 }
 
 // swapSigSubs will update signal Subs for a new subject filter.
@@ -9077,9 +9232,13 @@ func (mset *stream) swapSigSubs(o *consumer, newFilters []string) {
 }
 
 // lookupConsumer will retrieve a consumer by name.
+// Uses clsMu instead of the stream lock, so a lookup does not queue
+// behind a stream writer that holds the stream lock while it waits on
+// the store (for example on disk I/O). Consumer info requests, consumer
+// removal in the meta layer and other API handlers call this.
 func (mset *stream) lookupConsumer(name string) *consumer {
-	mset.mu.RLock()
-	defer mset.mu.RUnlock()
+	mset.clsMu.RLock()
+	defer mset.clsMu.RUnlock()
 	return mset.consumers[name]
 }
 
@@ -9155,18 +9314,6 @@ func (mset *stream) partitionUnique(name string, partitions []string) bool {
 	return true
 }
 
-// Lock should be held.
-func (mset *stream) potentialFilteredConsumers() bool {
-	numSubjects := len(mset.cfg.Subjects)
-	if len(mset.consumers) == 0 || numSubjects == 0 {
-		return false
-	}
-	if numSubjects > 1 || subjectHasWildcard(mset.cfg.Subjects[0]) {
-		return true
-	}
-	return false
-}
-
 // Check if there is no interest in this sequence number across our consumers.
 // The consumer passed is optional if we are processing the ack for that consumer.
 // Write lock should be held.
@@ -9183,23 +9330,8 @@ func (mset *stream) noInterestWithSubject(seq uint64, subj string, obs *consumer
 
 // Write lock should be held here for the stream to avoid race conditions on state.
 func (mset *stream) checkForInterest(seq uint64, obs *consumer) bool {
-	var subj string
-	if mset.potentialFilteredConsumers() {
-		pmsg := getJSPubMsgFromPool()
-		defer pmsg.returnToPool()
-		sm, err := mset.store.LoadMsg(seq, &pmsg.StoreMsg)
-		if err != nil {
-			if err == ErrStoreEOF {
-				// Register this as a preAck.
-				mset.registerPreAck(obs, seq)
-				return true
-			}
-			mset.clearAllPreAcks(seq)
-			return false
-		}
-		subj = sm.subj
-	}
-	return mset.checkForInterestWithSubject(seq, subj, obs)
+	// Filtered consumers look up the subject when needed.
+	return mset.checkForInterestWithSubject(seq, _EMPTY_, obs)
 }
 
 // Checks for interest given a sequence and subject.
@@ -9210,7 +9342,7 @@ func (mset *stream) checkForInterestWithSubject(seq uint64, subj string, obs *co
 			continue
 		}
 		// Check if we need an ack.
-		if o.needAck(seq, subj) {
+		if o.needAck(seq, &subj) {
 			return true
 		}
 	}
@@ -9314,6 +9446,10 @@ func (mset *stream) ackMsg(o *consumer, seq uint64) bool {
 	if seq == 0 {
 		return false
 	}
+
+	// Keep the write mode until the message is removed or its removal proposed.
+	mset.writeMu.RLock()
+	defer mset.writeMu.RUnlock()
 
 	// Don't make this RLock(). We need to have only 1 running at a time to gauge interest across all consumers.
 	mset.mu.Lock()
@@ -9614,7 +9750,7 @@ func (a *Account) RestoreStream(ncfg *StreamConfig, r io.Reader) (*stream, error
 	return mset, nil
 }
 
-// This is to check for dangling messages on interest retention streams. Only called on account enable.
+// This is to check for dangling messages on interest and workqueue retention streams. Only called on account enable.
 // Issue https://github.com/nats-io/nats-server/issues/3612
 func (mset *stream) checkForOrphanMsgs() {
 	mset.mu.RLock()
@@ -9643,12 +9779,12 @@ func (mset *stream) checkForOrphanMsgs() {
 }
 
 // Check on startup to make sure that consumers replication matches us.
-// Interest retention requires replication matches.
+// Interest and workqueue retention require replication matches.
 func (mset *stream) checkConsumerReplication() {
 	mset.mu.RLock()
 	defer mset.mu.RUnlock()
 
-	if mset.cfg.Retention != InterestPolicy {
+	if mset.cfg.Retention == LimitsPolicy {
 		return
 	}
 
@@ -9658,8 +9794,8 @@ func (mset *stream) checkConsumerReplication() {
 		// Consumer replicas 0 can be a legit config for the replicas and we will inherit from the stream
 		// when this is the case.
 		if mset.cfg.Replicas != o.cfg.Replicas && o.cfg.Replicas != 0 {
-			s.Errorf("consumer '%s > %s > %s' MUST match replication (%d vs %d) of stream with interest policy",
-				acc, mset.cfg.Name, o.cfg.Name, mset.cfg.Replicas, o.cfg.Replicas)
+			s.Errorf("consumer '%s > %s > %s' MUST match replication (%d vs %d) of stream with %s policy",
+				acc, mset.cfg.Name, o.cfg.Name, mset.cfg.Replicas, o.cfg.Replicas, strings.ToLower(mset.cfg.Retention.String()))
 		}
 		o.mu.RUnlock()
 	}
@@ -9744,7 +9880,7 @@ func (mset *stream) setWriteErrLocked(err error) {
 	})
 
 	// If stream is replicated, put it in observer mode to make sure another server can pick it up.
-	if node := mset.node; node != nil {
+	if node := mset.clusteredNode(); node != nil {
 		node.StepDown()
 		node.SetObserver(true)
 	}

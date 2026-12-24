@@ -234,6 +234,8 @@ default:
         - OcConfigContext:
         - PublicWebDavContext:
         - SharingNgContext:
+        - SpacesTUSContext:
+        - TUSContext:
 
     apiDownloads:
       paths:
@@ -475,6 +477,7 @@ default:
       contexts:
         - FeatureContext: *common_feature_context_params
         - AuthAppContext:
+        - AuthContext:
         - CliContext:
         - OcConfigContext:
 

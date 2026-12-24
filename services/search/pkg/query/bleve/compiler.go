@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/geo"
 	bleveQuery "github.com/blevesearch/bleve/v2/search/query"
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
@@ -53,8 +54,17 @@ var phraseEscaper = strings.NewReplacer(
 // a value with * or ? is a wildcard and a number also matches a numeric field.
 // A query string can't carry an empty value, and it reads a value wrapped in
 // slashes as a regular expression whether escaped or not; those two get the
-// match or wildcard query the string stands for built directly.
+// match or wildcard query the string stands for built directly. A bare * asks
+// whether the field has a value: a wildcard scores a match by how rare its
+// value is, a boost of zero keeps that out of the ranking.
 func fieldQuery(field, value string) bleveQuery.Query {
+	if value == "*" {
+		q := bleveQuery.NewWildcardQuery(value)
+		q.SetField(field)
+		q.SetBoost(0)
+		return q
+	}
+
 	if value != "" && !(strings.HasPrefix(value, "/") && strings.HasSuffix(value, "/")) {
 		return bleveQuery.NewQueryStringQuery(field + ":" + bleveEscaper.Replace(value))
 	}
@@ -171,7 +181,7 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 
 			switch n.Operator.Value {
 			case ">":
-				q.Start.Time = n.Value
+				q.Start.Time = n.Until
 				q.InclusiveStart = &[]bool{false}[0]
 			case ">=":
 				q.Start.Time = n.Value
@@ -180,16 +190,26 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 				q.End.Time = n.Value
 				q.InclusiveEnd = &[]bool{false}[0]
 			case "<=":
-				q.End.Time = n.Value
+				q.End.Time = n.Until
+				q.InclusiveEnd = &[]bool{true}[0]
+			case ":", "=":
+				q.Start.Time = n.Value
+				q.InclusiveStart = &[]bool{true}[0]
+				q.End.Time = n.Until
 				q.InclusiveEnd = &[]bool{true}[0]
 			default:
 				continue
 			}
 
+			var dq bleveQuery.Query = q
+			if !searchQuery.FieldIsDatetime(n.Key) {
+				dq = bleveQuery.NewMatchNoneQuery()
+			}
+
 			if prev == nil {
-				prev = q
+				prev = dq
 			} else {
-				next = q
+				next = dq
 			}
 		case *ast.NumberNode:
 			var q bleveQuery.Query
@@ -226,6 +246,47 @@ func walk(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 			if prev == nil {
 				prev = q
 				isGroup = true
+			} else {
+				next = q
+			}
+		case *ast.GeoDistanceNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			q := bleveQuery.NewGeoDistanceQuery(n.Lon, n.Lat, strconv.FormatFloat(n.Radius, 'f', -1, 64)+"m")
+			q.SetField(field)
+			if prev == nil {
+				prev = q
+			} else {
+				next = q
+			}
+		case *ast.GeoBoundingBoxNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			// bleve takes the top-left and bottom-right corners.
+			q := bleveQuery.NewGeoBoundingBoxQuery(n.MinLon, n.MaxLat, n.MaxLon, n.MinLat)
+			q.SetField(field)
+			if prev == nil {
+				prev = q
+			} else {
+				next = q
+			}
+		case *ast.GeoPolygonNode:
+			field, err := searchQuery.GeopointField(n.Key)
+			if err != nil {
+				return nil, 0, err
+			}
+			points := make([]geo.Point, 0, len(n.Points))
+			for _, p := range n.Points {
+				points = append(points, geo.Point{Lon: p.Lon, Lat: p.Lat})
+			}
+			q := bleveQuery.NewGeoBoundingPolygonQuery(points)
+			q.SetField(field)
+			if prev == nil {
+				prev = q
 			} else {
 				next = q
 			}
@@ -278,7 +339,7 @@ func nextNode(offset int, nodes []ast.Node) (bleveQuery.Query, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		return gq, offset + 1, nil
+		return gq, offset, nil
 	}
 	if n, ok := nodes[offset].(*ast.OperatorNode); ok {
 		if n.Value == kql.BoolNOT {
@@ -336,31 +397,12 @@ func mapBinary(operator *ast.OperatorNode, ln, rn bleveQuery.Query, leftIsGroup 
 }
 
 // typedFieldQuery answers a text restriction on a field that is not text; nil
-// for every other field. Hidden takes bool words and a numeric field takes a
-// number, which : and = both match as a whole. A date arrives as a date node,
-// so text on a date field is none. Anything else matches nothing, the same
-// answer the OpenSearch backend gives: size:>100 is the value ">100" on a
-// numeric field and not the range size>100.
+// for every other field. A number, a yes or no and a date arrive as a node of
+// their type, so text on such a field matches nothing, the same answer the
+// OpenSearch backend gives: size:>100 is the value ">100" on a numeric field
+// and not the range size>100.
 func typedFieldQuery(n *ast.StringNode) bleveQuery.Query {
-	switch {
-	case n.Key == "Hidden":
-		b, err := strconv.ParseBool(n.Value)
-		if err != nil {
-			return bleveQuery.NewMatchNoneQuery()
-		}
-		q := bleveQuery.NewBoolFieldQuery(b)
-		q.SetField(n.Key)
-		return q
-	case searchQuery.FieldIsNumeric(n.Key):
-		v, ok := searchQuery.ParseNumber(n.Value)
-		if !ok {
-			return bleveQuery.NewMatchNoneQuery()
-		}
-		inclusive := true
-		q := bleveQuery.NewNumericRangeInclusiveQuery(&v, &v, &inclusive, &inclusive)
-		q.SetField(n.Key)
-		return q
-	case searchQuery.FieldIsDatetime(n.Key):
+	if searchQuery.FieldIsNumeric(n.Key) || searchQuery.FieldIsBool(n.Key) || searchQuery.FieldIsDatetime(n.Key) {
 		return bleveQuery.NewMatchNoneQuery()
 	}
 	return nil
@@ -375,6 +417,8 @@ func numberRange(field string, operator *ast.OperatorNode, value float64) bleveQ
 
 	var q *bleveQuery.NumericRangeQuery
 	switch operator.Value {
+	case ":", "=":
+		q = bleveQuery.NewNumericRangeInclusiveQuery(&value, &value, &inclusive, &inclusive)
 	case ">":
 		q = bleveQuery.NewNumericRangeInclusiveQuery(&value, nil, &exclusive, nil)
 	case ">=":

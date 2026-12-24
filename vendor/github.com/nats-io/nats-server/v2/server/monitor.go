@@ -194,9 +194,11 @@ func redactBearerJWT(userJWT string) string {
 	if userJWT == _EMPTY_ {
 		return _EMPTY_
 	}
-	uc, err := jwt.DecodeUserClaims(userJWT)
-	if err == nil && uc != nil && uc.BearerToken {
-		return _EMPTY_
+	ut, err := jwt.ParseUnverified(userJWT)
+	if err == nil && ut.Type() == jwt.UserClaim {
+		if uc, ok := ut.UnverifiedClaims().(*jwt.UserClaims); ok && uc.BearerToken {
+			return _EMPTY_
+		}
 	}
 	return userJWT
 }
@@ -313,7 +315,7 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 	c.ID = s.info.ID
 	// select client by CID
 	if cid > 0 {
-		cidClient = s.clients[cid]
+		cidClient = clist[cid]
 	}
 	s.mu.RUnlock()
 
@@ -373,8 +375,16 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 		// and look for opened connections.
 		if state == ConnOpen || state == ConnAll {
 			if cidClient != nil {
-				openClients = append(openClients, cidClient)
-				closedClients = nil
+				// The account filter was already applied by scoping clist,
+				// but user and MQTT client ID filters still need to be applied.
+				cidClient.mu.RLock()
+				cAuthUser := cidClient.getRawAuthUser()
+				cMQTTID := cidClient.getMQTTClientID()
+				cidClient.mu.RUnlock()
+				if (user == _EMPTY_ || cAuthUser == user) && (mqttCID == _EMPTY_ || cMQTTID == mqttCID) {
+					openClients = append(openClients, cidClient)
+					closedClients = nil
+				}
 			}
 		}
 		// If we did not find, and the user selected for ConnClosed or ConnAll,
@@ -438,6 +448,7 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 
 	// Just return with empty array if nothing here.
 	if len(openClients) == 0 && len(closedClients) == 0 {
+		c.Total = 0
 		c.Conns = ConnInfos{}
 		return c, nil
 	}
@@ -463,7 +474,11 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 			if name := client.acc.GetName(); name != globalAccountName {
 				ci.Account = name
 			}
-			ci.JWT = client.opts.JWT
+			if client.user != nil && client.user.bearerToken {
+				ci.JWT = _EMPTY_
+			} else {
+				ci.JWT = client.opts.JWT
+			}
 			ci.IssuerKey = issuerForClient(client)
 			ci.Tags = client.tags
 			ci.NameTag = client.acc.getNameTag()
@@ -527,6 +542,8 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 		pconns = pconns[:i]
 		totalClients = i
 	}
+	// Total reflects all connections that matched the query, before pagination.
+	c.Total = i
 
 	switch sortOpt {
 	case ByCid, ByStart:
@@ -1086,6 +1103,10 @@ func (s *Server) Subsz(opts *SubszOptions) (*Subsz, error) {
 			sub.client.mu.Unlock()
 			i++
 		}
+		// Sort for a consistent order across paged requests, since subs were collected from maps.
+		slices.SortFunc(details, func(a, b SubDetail) int {
+			return cmp.Or(cmp.Compare(a.Cid, b.Cid), strings.Compare(a.Sid, b.Sid), strings.Compare(a.Subject, b.Subject))
+		})
 		// Make sure these are sane.
 		maxIndex := i
 		minoff := min(max(sz.Offset, 0), maxIndex)
@@ -1248,6 +1269,7 @@ type Varz struct {
 	HTTPSPort             int                    `json:"https_port"`                        // HTTPSPort is the HTTPS host monitoring connections are accepted on`
 	AuthTimeout           float64                `json:"auth_timeout"`                      // AuthTimeout is the amount of seconds connections have to complete authentication
 	MaxControlLine        int32                  `json:"max_control_line"`                  // MaxControlLine is the amount of bytes a signal control message may be
+	MaxConnectLine        int32                  `json:"max_connect_line,omitempty"`        // MaxConnectLine is the maximum bytes allowed for a CONNECT control line
 	MaxPayload            int                    `json:"max_payload"`                       // MaxPayload is the maximum amount of bytes a message may have as payload
 	MaxPending            int64                  `json:"max_pending"`                       // MaxPending is the maximum amount of unprocessed bytes a connection may have
 	Cluster               ClusterOptsVarz        `json:"cluster,omitempty"`                 // Cluster is the Cluster state
@@ -1292,6 +1314,8 @@ type Varz struct {
 	FeatureFlags          map[string]bool        `json:"feature_flags,omitempty"`           // FeatureFlags is the feature flags enabled/disabled in configuration
 	TrustedOperatorsJwt   []string               `json:"trusted_operators_jwt,omitempty"`   // TrustedOperatorsJwt is the JWTs for all trusted operators
 	TrustedOperatorsClaim []*jwt.OperatorClaims  `json:"trusted_operators_claim,omitempty"` // TrustedOperatorsClaim is the decoded claims for each trusted operator
+	AllowedAlgorithms     []string               `json:"allowed_algorithms,omitempty"`      // AllowedAlgorithms is the configured JWT signing algorithms in the jwt library's spelling, with ed25519 expanded to also include ed25519-nkey, unset when not configured
+	KeyAlgorithms         []string               `json:"key_algorithms,omitempty"`          // KeyAlgorithms is the algorithms of the server's key and the trusted operator keys
 	SystemAccount         string                 `json:"system_account,omitempty"`          // SystemAccount is the name of the System account
 	PinnedAccountFail     uint64                 `json:"pinned_account_fails,omitempty"`    // PinnedAccountFail is how often user logon fails due to the issuer account not being pinned.
 	OCSPResponseCache     *OCSPResponseCacheVarz `json:"ocsp_peer_cache,omitempty"`         // OCSPResponseCache is the state of the OCSP cache
@@ -1825,6 +1849,26 @@ func (s *Server) updateVarzConfigReloadableFields(v *Varz) {
 	v.MaxPingsOut = opts.MaxPingsOut
 	v.AuthTimeout = opts.AuthTimeout
 	v.MaxControlLine = opts.MaxControlLine
+	v.MaxConnectLine = opts.MaxConnectLine
+	v.TrustedOperatorsJwt = opts.operatorJWT
+	v.TrustedOperatorsClaim = opts.TrustedOperators
+	v.AllowedAlgorithms = nil
+	// Shown as accepted, with "ed25519" expanded to also include "ed25519-nkey".
+	var expandedAlgs []string
+	if p := s.allowedPolicy.Load(); p != nil {
+		expandedAlgs = p.algs
+	}
+	for _, alg := range expandedAlgs {
+		// Ed25519 names are accepted in any case, but shown as the jwt library spells them, like key_algorithms.
+		if sa, ok := lookupSupportedAlgorithm(alg); ok {
+			alg = sa.jwtAlg
+		}
+		// The same Ed25519 name configured in two cases is listed once.
+		if !slices.Contains(v.AllowedAlgorithms, alg) {
+			v.AllowedAlgorithms = append(v.AllowedAlgorithms, alg)
+		}
+	}
+	v.KeyAlgorithms = s.keyAlgorithmsLocked()
 	v.MaxPayload = int(opts.MaxPayload)
 	v.MaxPending = opts.MaxPending
 	v.TLSTimeout = opts.TLSTimeout
@@ -2451,6 +2495,7 @@ type LeafInfo struct {
 	NumSubs     uint32     `json:"subscriptions"`
 	Subs        []string   `json:"subscriptions_list,omitempty"`
 	Compression string     `json:"compression,omitempty"`
+	Websocket   bool       `json:"websocket,omitempty"`
 	Proxy       *ProxyInfo `json:"proxy,omitempty"`
 }
 
@@ -2495,6 +2540,7 @@ func (s *Server) Leafz(opts *LeafzOptions) (*Leafz, error) {
 				OutBytes:    ln.outBytes,
 				NumSubs:     uint32(len(ln.subs)),
 				Compression: ln.leaf.compression,
+				Websocket:   ln.isWebsocket(),
 				Proxy:       createProxyInfo(ln),
 			}
 			if opts != nil && opts.Subscriptions {
@@ -2858,7 +2904,12 @@ func (s *Server) accountInfo(accName string) (*AccountInfo, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	var vrIssues []ExtVrIssues
-	claim, _ := jwt.DecodeAccountClaims(a.claimJWT) // ignore error
+	var claim *jwt.AccountClaims
+	if a.claimJWT != _EMPTY_ {
+		if ut, err := jwt.ParseUnverified(a.claimJWT); err == nil {
+			claim, _ = ut.UnverifiedClaims().(*jwt.AccountClaims)
+		}
+	}
 	if claim != nil {
 		vr := jwt.ValidationResults{}
 		claim.Validate(&vr)
@@ -3007,14 +3058,16 @@ type JSzOptions struct {
 // HealthzOptions are options passed to Healthz
 type HealthzOptions struct {
 	// Deprecated: Use JSEnabledOnly instead
-	JSEnabled     bool   `json:"js-enabled,omitempty"`
-	JSEnabledOnly bool   `json:"js-enabled-only,omitempty"`
-	JSServerOnly  bool   `json:"js-server-only,omitempty"`
-	JSMetaOnly    bool   `json:"js-meta-only,omitempty"`
-	Account       string `json:"account,omitempty"`
-	Stream        string `json:"stream,omitempty"`
-	Consumer      string `json:"consumer,omitempty"`
-	Details       bool   `json:"details,omitempty"`
+	JSEnabled            bool   `json:"js-enabled,omitempty"`
+	JSEnabledOnly        bool   `json:"js-enabled-only,omitempty"`
+	JSServerOnly         bool   `json:"js-server-only,omitempty"`
+	JSMetaOnly           bool   `json:"js-meta-only,omitempty"`
+	LeafRemotesConnected bool   `json:"leaf-remotes-connected,omitempty"`
+	OperatorsValid       bool   `json:"operators-valid,omitempty"`
+	Account              string `json:"account,omitempty"`
+	Stream               string `json:"stream,omitempty"`
+	Consumer             string `json:"consumer,omitempty"`
+	Details              bool   `json:"details,omitempty"`
 }
 
 // ProfilezOptions are options passed to Profilez
@@ -3588,6 +3641,14 @@ func (s *Server) HandleHealthz(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	leafRemotesConnected, err := decodeBool(w, r, "leaf-remotes-connected")
+	if err != nil {
+		return
+	}
+	operatorsValid, err := decodeBool(w, r, "operators-valid")
+	if err != nil {
+		return
+	}
 
 	includeDetails, err := decodeBool(w, r, "details")
 	if err != nil {
@@ -3595,14 +3656,16 @@ func (s *Server) HandleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hs := s.healthz(&HealthzOptions{
-		JSEnabled:     jsEnabled,
-		JSEnabledOnly: jsEnabledOnly,
-		JSServerOnly:  jsServerOnly,
-		JSMetaOnly:    jsMetaOnly,
-		Account:       r.URL.Query().Get("account"),
-		Stream:        r.URL.Query().Get("stream"),
-		Consumer:      r.URL.Query().Get("consumer"),
-		Details:       includeDetails,
+		JSEnabled:            jsEnabled,
+		JSEnabledOnly:        jsEnabledOnly,
+		JSServerOnly:         jsServerOnly,
+		JSMetaOnly:           jsMetaOnly,
+		LeafRemotesConnected: leafRemotesConnected,
+		OperatorsValid:       operatorsValid,
+		Account:              r.URL.Query().Get("account"),
+		Stream:               r.URL.Query().Get("stream"),
+		Consumer:             r.URL.Query().Get("consumer"),
+		Details:              includeDetails,
 	})
 
 	code := hs.StatusCode
@@ -3625,6 +3688,7 @@ func (s *Server) HandleHealthz(w http.ResponseWriter, r *http.Request) {
 // Generate health status.
 func (s *Server) healthz(opts *HealthzOptions) *HealthStatus {
 	var health = &HealthStatus{Status: "ok"}
+	const na = "unavailable"
 
 	// set option defaults
 	if opts == nil {
@@ -3692,6 +3756,36 @@ func (s *Server) healthz(opts *HealthzOptions) *HealthStatus {
 		return health
 	}
 
+	// If requested, make sure every enabled solicited leafnode remote is connected.
+	if opts.LeafRemotesConnected {
+		if errs := s.disconnectedLeafRemotes(); len(errs) > 0 {
+			health.StatusCode = http.StatusServiceUnavailable
+			health.Status = na
+			if !details {
+				health.Error = errs[0]
+				return health
+			}
+			for _, e := range errs {
+				health.Errors = append(health.Errors, HealthzError{Type: HealthzErrorConn, Error: e})
+			}
+			return health
+		}
+	}
+
+	// If requested, make sure a trusted operator is still valid, opt-in since a restart can't recover from it.
+	if opts.OperatorsValid {
+		if err := s.expiredTrustedOperatorsError(); err != nil {
+			health.StatusCode = http.StatusServiceUnavailable
+			health.Status = na
+			if !details {
+				health.Error = err.Error()
+			} else {
+				health.Errors = append(health.Errors, HealthzError{Type: HealthzErrorConn, Error: err.Error()})
+			}
+			return health
+		}
+	}
+
 	// If JSServerOnly is true, then do not check further accounts, streams and consumers.
 	if opts.JSServerOnly {
 		return health
@@ -3706,7 +3800,6 @@ func (s *Server) healthz(opts *HealthzOptions) *HealthStatus {
 
 	// Access the Jetstream state to perform additional checks.
 	js := s.getJetStream()
-	const na = "unavailable"
 	if !js.isEnabled() {
 		health.StatusCode = http.StatusServiceUnavailable
 		health.Status = na
@@ -4380,4 +4473,39 @@ func (s *Server) Raftz(opts *RaftzOptions) *RaftzStatus {
 	}
 
 	return &infos
+}
+
+// disconnectedLeafRemotes returns a description of each enabled solicited
+// leafnode remote that does not currently have an established connection.
+func (s *Server) disconnectedLeafRemotes() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.leafRemoteCfgs) == 0 {
+		return nil
+	}
+	connected := make(map[*leafNodeCfg]struct{}, len(s.leafs))
+	for _, c := range s.leafs {
+		c.mu.Lock()
+		if c.leaf != nil && c.leaf.remote != nil {
+			connected[c.leaf.remote] = struct{}{}
+		}
+		c.mu.Unlock()
+	}
+	var errs []string
+	for cfg := range s.leafRemoteCfgs {
+		if !cfg.stillValid() {
+			continue
+		}
+		if _, ok := connected[cfg]; !ok {
+			// Only report the account and redacted URLs. The remote name also includes
+			// the credentials file path, which should not be exposed on this endpoint.
+			acc := cfg.LocalAccount
+			if acc == _EMPTY_ {
+				acc = globalAccountName
+			}
+			errs = append(errs, fmt.Sprintf("leafnode remote for account %q (urls=%q) is not connected", acc, redactURLList(cfg.URLs)))
+		}
+	}
+	sort.Strings(errs)
+	return errs
 }

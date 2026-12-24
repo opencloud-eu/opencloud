@@ -245,41 +245,6 @@ class SettingsHelper {
 	 * @param string $password
 	 * @param string $xRequestId
 	 *
-	 * @return bool
-	 *
-	 * @throws GuzzleException
-	 * @throws Exception
-	 */
-	public static function getAutoAcceptSharesSettingValue(
-		string $baseUrl,
-		string $user,
-		string $password,
-		string $xRequestId
-	): bool {
-		$response = self::getValuesList($baseUrl, $user, $password, $xRequestId);
-		Assert::assertEquals(201, $response->getStatusCode(), "Failed to get values list");
-
-		$valuesList = HttpRequestHelper::getJsonDecodedResponseBodyContent($response);
-
-		if (empty($valuesList)) {
-			return true;
-		}
-
-		foreach ($valuesList->values as $value) {
-			if ($value->identifier->setting === "auto-accept-shares") {
-				return $value->value->boolValue;
-			}
-		}
-
-		return true;
-	}
-
-	/**
-	 * @param string $baseUrl
-	 * @param string $user
-	 * @param string $password
-	 * @param string $xRequestId
-	 *
 	 * @return string
 	 *
 	 * @throws GuzzleException

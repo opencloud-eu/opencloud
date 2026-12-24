@@ -40,7 +40,6 @@ use TestHelpers\OcHelper;
 use TestHelpers\StorageDriver;
 use TestHelpers\GraphHelper;
 use TestHelpers\WebDavHelper;
-use TestHelpers\SettingsHelper;
 use TestHelpers\OcConfigHelper;
 use TestHelpers\BehatHelper;
 use TestHelpers\UploadHelper;
@@ -176,7 +175,9 @@ class FeatureContext extends BehatVariablesContext {
 	private array $lastOCSStatusCodesArray = [];
 
 	/**
-	 * Store for auto-sync settings for users
+	 * Users who have turned auto-sync (auto-accept) of shares off in the scenario,
+	 * by their lowercased actual username. Auto-sync is on by default, and the
+	 * steps that turn it off remember it here.
 	 */
 	private array $autoSyncSettings = [];
 
@@ -186,18 +187,7 @@ class FeatureContext extends BehatVariablesContext {
 	 * @return bool
 	 */
 	public function getUserAutoSyncSetting(string $user): bool {
-		if (\array_key_exists($user, $this->autoSyncSettings)) {
-			return $this->autoSyncSettings[$user];
-		}
-		$autoSyncSetting = SettingsHelper::getAutoAcceptSharesSettingValue(
-			$this->baseUrl,
-			$user,
-			$this->getPasswordForUser($user),
-			$this->getStepLineRef()
-		);
-		$this->autoSyncSettings[$user] = $autoSyncSetting;
-
-		return $autoSyncSetting;
+		return $this->autoSyncSettings[\strtolower($this->getActualUsername($user))] ?? true;
 	}
 
 	/**
@@ -207,7 +197,7 @@ class FeatureContext extends BehatVariablesContext {
 	 * @return void
 	 */
 	public function rememberUserAutoSyncSetting(string $user, bool $value): void {
-		$this->autoSyncSettings[$user] = $value;
+		$this->autoSyncSettings[\strtolower($this->getActualUsername($user))] = $value;
 	}
 
 	private bool $useSharingNG = false;

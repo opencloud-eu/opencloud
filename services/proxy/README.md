@@ -13,6 +13,23 @@ The following request authentication schemes are implemented:
 -   Signed URL
 -   Public Share Token
 
+### OIDC profile pictures
+
+When the proxy sees a new OIDC session, it asks Graph to sync the user's photo
+from the `picture` claim. Set `PROXY_OIDC_PICTURE_CLAIM` to use a different claim,
+or set it to an empty string to disable syncing. Account auto-provisioning is
+independent of this setting.
+
+Graph accepts photo URLs from the OIDC issuer's origin by default. Set
+`GRAPH_PROFILE_PICTURE_URL_ALLOWLIST` if your provider serves photos from a
+different origin, for example `https://cdn.example.org/avatars/*`. Graph only
+accepts HTTP(S) URLs and does not follow redirects.
+
+Graph normally queues at most one download per user every five minutes per
+instance, even when an access token refresh triggers another request. If the
+queue is full, a later session can retry. A successful sync replaces the stored
+photo, including a photo the user uploaded through OpenCloud.
+
 ### OIDC Access Token Audiences
 
 For production deployments, **enable audience validation** so that OpenCloud only
@@ -194,6 +211,9 @@ somewhat costly operation, especially if the user is a member of a large number 
 groups. If the group memberships of a user are changed in the IDP after the
 first login, it can take up to 5 minutes until the changes are reflected in OpenCloud.
 
+When `PROXY_AUTOPROVISION_CLAIM_GROUPS` is set to an empty string, group
+memberships are not synced at all.
+
 ### Claim Updates
 
 OpenID Connect (OIDC) scopes are used by an application during authentication to authorize access to a user's detail, like name, email or picture information. A scope can also contain among other things groups, roles, and permissions data. Each scope returns a set of attributes, which are called claims. The scopes an application requests, depends on which  attributes the application needs. Once the user authorizes the requested scopes, the claims are returned in a token.
@@ -302,6 +322,8 @@ Enabling this check is strongly recommended for production deployments.
 
 Check `PROXY_TRUSTED_PROXIES` as described in [Trusted Reverse Proxies](#trusted-reverse-proxies) if your reverse proxy is not in a private network.
 
+If a reverse proxy terminates HTTPS in front of OpenCloud, make sure that the `Strict-Transport-Security` header is sent, see [Strict Transport Security](#strict-transport-security).
+
 ### Trusted Reverse Proxies
 
 Behind a reverse proxy, the proxy service sees the address of the reverse proxy, the address of the client comes in the `X-Forwarded-For` header. Any client can send this header, so the proxy service only uses it when the request comes from a trusted reverse proxy. The client address is used in the access log and in the audit log.
@@ -320,6 +342,23 @@ Change the setting in these cases:
 The proxy service passes the client address on to the other services in `X-Forwarded-For` and, if set, in the header from `PROXY_CLIENT_IP_HEADER`.
 
 `OC_TRUSTED_PROXIES` and `OC_CLIENT_IP_HEADER` set both values for the proxy and the collaboration service.
+
+### Strict Transport Security
+
+The [`Strict-Transport-Security` (HSTS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) header tells browsers to use only HTTPS for OpenCloud and its subdomains from then on, also when a user types a plain `http://` address or follows such a link. The proxy service sends it as `max-age=315360000; includeSubDomains; preload`. By default, it only sends it on responses to HTTPS requests: the standard, [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797), says that servers must not send it over plain HTTP ([section 7.2](https://www.rfc-editor.org/rfc/rfc6797#section-7.2)), and that browsers must ignore it there ([section 8.1](https://www.rfc-editor.org/rfc/rfc6797#section-8.1)).
+
+Behind a reverse proxy that terminates HTTPS, with `PROXY_TLS=false`, the proxy service only receives plain HTTP requests from the reverse proxy and therefore never sends the header. There are two ways to send it anyway:
+
+-   Set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY=true`: the proxy service then sends the header on every response, and the reverse proxy passes it on to the browser over HTTPS. A client that reaches the proxy service directly over plain HTTP gets the header too, which does no harm: browsers ignore it there.
+-   Let the reverse proxy add the header itself, e.g. with `add_header Strict-Transport-Security "max-age=315360000; includeSubDomains; preload" always;` in nginx. Use this if you need other values than the ones above: the proxy service always sends these.
+
+Use one of them, not both, so that the response doesn't carry the header twice. Some reverse proxies and ingress controllers already send it by default: check yours before you set `PROXY_FORCE_STRICT_TRANSPORT_SECURITY`.
+
+The values of the header have long-lasting effects:
+
+-   `max-age=315360000`: browsers that received the header keep using only HTTPS for ten years, even if you remove the header later.
+-   `includeSubDomains`: this applies to all subdomains of the OpenCloud domain too. Make sure that every service on them is reachable over HTTPS.
+-   `preload`: the domain agrees to be added to the [HSTS preload list](https://hstspreload.org/) that browsers ship with, so that they use only HTTPS for it even on the first visit. Only a main domain (e.g. `example.com`) can be added, when someone submits it, and only if it sends the header itself: this matters if OpenCloud runs on the main domain rather than on a subdomain like `cloud.example.com`. The list then covers all subdomains of the main domain, including internal ones, and removing a domain from it again is slow.
 
 ### Content Security Policy
 

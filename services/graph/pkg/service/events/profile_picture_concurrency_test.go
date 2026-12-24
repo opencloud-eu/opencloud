@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"time"
 
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -11,16 +12,16 @@ import (
 	. "github.com/onsi/gomega"
 	ocevents "github.com/opencloud-eu/opencloud/pkg/events"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/metrics"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"github.com/prometheus/client_golang/prometheus"
 	microevents "go-micro.dev/v4/events"
 )
 
 var _ = Describe("profile picture concurrency", func() {
 	It("bounds active downloads and processes queued requests without delaying sign-in events", func() {
-		const requests = 9
+		const requests = maxConcurrentProfilePictureSyncs + profilePictureSyncQueueSize
 		ctx, cancel := context.WithCancel(context.Background())
 		DeferCleanup(cancel)
 		input := make(chan microevents.Event, requests+1)
@@ -52,19 +53,32 @@ var _ = Describe("profile picture concurrency", func() {
 			input <- microevents.Event{Payload: payload, Metadata: map[string]string{events.MetadatakeyEventType: reflect.TypeOf(event).String()}}
 		}
 		id := &user.UserId{OpaqueId: "user123"}
-		for range requests {
-			send(ocevents.UserProfilePictureSyncRequested{Executant: id, PictureURL: "https://example.com/photo.png"})
+		send(ocevents.UserProfilePictureSyncRequested{Executant: id, PictureURL: "https://example.com/photo.png"})
+		Eventually(started, 5*time.Second).Should(Receive(Equal(id.OpaqueId)))
+		for i := 1; i < maxConcurrentProfilePictureSyncs; i++ {
+			send(ocevents.UserProfilePictureSyncRequested{Executant: &user.UserId{OpaqueId: strconv.Itoa(i)}, PictureURL: "https://example.com/photo.png"})
+			Eventually(started, 5*time.Second).Should(Receive())
+		}
+		send(ocevents.UserProfilePictureSyncRequested{Executant: id, PictureURL: "https://example.com/photo.png"})
+		for i := maxConcurrentProfilePictureSyncs; i <= requests; i++ {
+			send(ocevents.UserProfilePictureSyncRequested{Executant: &user.UserId{OpaqueId: strconv.Itoa(i)}, PictureURL: "https://example.com/photo.png"})
 		}
 		send(events.UserSignedIn{Executant: id, Timestamp: utils.TimeToTS(time.Now())})
-		for range maxConcurrentProfilePictureSyncs {
-			Eventually(started, 5*time.Second).Should(Receive(Equal(id.OpaqueId)))
-		}
 		Eventually(signedIn, 5*time.Second).Should(Receive(Equal(id.OpaqueId)))
 		Consistently(started, 100*time.Millisecond).ShouldNot(Receive(), "queued downloads must wait for a worker")
 		close(release)
+		var completed []string
 		for range requests {
-			Eventually(finished, 5*time.Second).Should(Receive(Equal(id.OpaqueId)))
+			var userID string
+			Eventually(finished, 5*time.Second).Should(Receive(&userID))
+			completed = append(completed, userID)
 		}
+		expected := []string{id.OpaqueId}
+		for i := 1; i < requests; i++ {
+			expected = append(expected, strconv.Itoa(i))
+		}
+		Expect(completed).To(ConsistOf(expected))
+		Consistently(finished, 100*time.Millisecond).ShouldNot(Receive())
 		Expect(service.Close()).To(Succeed())
 		Eventually(stopped, 5*time.Second).Should(Receive(Succeed()))
 	})

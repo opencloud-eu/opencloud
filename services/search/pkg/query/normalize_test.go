@@ -6,27 +6,18 @@ import (
 
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/query"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 // This is the single place the shared KQL lowering pass is tested (field
-// resolution, media-type expansion, group-key defaulting, pointer conversion).
+// resolution, media-type expansion, group-key defaulting, operator rank,
+// pointer conversion).
 // The backend query compilers consume its canonical output and must not re-test
 // it.
 
 func norm(nodes ...ast.Node) []ast.Node {
-	return query.Normalize(&ast.Ast{Nodes: nodes}, query.ResolveField).Nodes
+	return query.Normalize(&ast.Ast{Nodes: nodes}, search.ResolveField).Nodes
 }
-
-var _ = Describe("ResolveField", func() {
-	It("resolves keys to canonical field names", func() {
-		Expect(query.ResolveField("")).To(Equal("Name"))                             // empty -> free-text default
-		Expect(query.ResolveField("NAME")).To(Equal("Name"))                         // canonical, case-insensitive key match
-		Expect(query.ResolveField("tag")).To(Equal("Tags"))                          // singular alias
-		Expect(query.ResolveField("mimetype")).To(Equal("MimeType"))                 // real field
-		Expect(query.ResolveField("photo.CAMERAMAKE")).To(Equal("photo.cameraMake")) // facet, case-insensitive key match
-		Expect(query.ResolveField("unknown.field")).To(Equal("unknown.field"))       // unknown key: unchanged, becomes a dead query
-	})
-})
 
 var _ = Describe("FieldIsCaseInsensitive", func() {
 	It("reports the CaseInsensitive override fields", func() {
@@ -66,22 +57,6 @@ var _ = Describe("FieldIsNumeric and FieldIsDatetime", func() {
 		}
 	})
 })
-
-var _ = DescribeTable("ParseNumber",
-	func(value string, want float64, wantOK bool) {
-		got, ok := query.ParseNumber(value)
-		Expect(ok).To(Equal(wantOK))
-		Expect(got).To(Equal(want))
-	},
-	Entry("an integer", "50", 50.0, true),
-	Entry("a decimal", "1.5", 1.5, true),
-	Entry("a comparison", ">100", 0.0, false),
-	Entry("a range", "50..500", 0.0, false),
-	Entry("a wildcard", "5*", 0.0, false),
-	Entry("a word", "long", 0.0, false),
-	Entry("not a finite number", "NaN", 0.0, false),
-	Entry("nothing", "", 0.0, false),
-)
 
 var _ = Describe("Normalize", func() {
 	It("resolves fields and expands mediatype", func() {
@@ -191,3 +166,63 @@ var _ = Describe("Normalize", func() {
 		}))
 	})
 })
+
+func tagged(value string) ast.Node {
+	return &ast.StringNode{Key: "Tags", Value: value, CaseInsensitive: true}
+}
+
+func and() ast.Node { return &ast.OperatorNode{Value: "AND"} }
+func or() ast.Node  { return &ast.OperatorNode{Value: "OR"} }
+func not() ast.Node { return &ast.OperatorNode{Value: "NOT"} }
+
+func grouped(nodes ...ast.Node) ast.Node { return &ast.GroupNode{Nodes: nodes} }
+
+var _ = DescribeTable("Normalize ranks the operators",
+	func(given, want []ast.Node) {
+		got := norm(given...)
+		Expect(got).To(Equal(want))
+		Expect(norm(got...)).To(Equal(want))
+	},
+	Entry("a AND b OR c",
+		[]ast.Node{tagged("a"), and(), tagged("b"), or(), tagged("c")},
+		[]ast.Node{grouped(tagged("a"), and(), tagged("b")), or(), tagged("c")}),
+	Entry("a OR b AND c",
+		[]ast.Node{tagged("a"), or(), tagged("b"), and(), tagged("c")},
+		[]ast.Node{tagged("a"), or(), grouped(tagged("b"), and(), tagged("c"))}),
+	Entry("a AND b OR c AND d",
+		[]ast.Node{tagged("a"), and(), tagged("b"), or(), tagged("c"), and(), tagged("d")},
+		[]ast.Node{grouped(tagged("a"), and(), tagged("b")), or(), grouped(tagged("c"), and(), tagged("d"))}),
+	Entry("a OR NOT b",
+		[]ast.Node{tagged("a"), or(), not(), tagged("b")},
+		[]ast.Node{tagged("a"), or(), grouped(not(), tagged("b"))}),
+	Entry("NOT a OR b",
+		[]ast.Node{not(), tagged("a"), or(), tagged("b")},
+		[]ast.Node{grouped(not(), tagged("a")), or(), tagged("b")}),
+	Entry("a OR (b OR c) AND d",
+		[]ast.Node{tagged("a"), or(), grouped(tagged("b"), or(), tagged("c")), and(), tagged("d")},
+		[]ast.Node{tagged("a"), or(), grouped(grouped(tagged("b"), or(), tagged("c")), and(), tagged("d"))}),
+	Entry("a AND (b OR c AND d)",
+		[]ast.Node{tagged("a"), and(), grouped(tagged("b"), or(), tagged("c"), and(), tagged("d"))},
+		[]ast.Node{tagged("a"), and(), grouped(tagged("b"), or(), grouped(tagged("c"), and(), tagged("d")))}),
+	Entry("NOT NOT a",
+		[]ast.Node{not(), not(), tagged("a")},
+		[]ast.Node{tagged("a")}),
+	Entry("NOT NOT NOT a",
+		[]ast.Node{not(), not(), not(), tagged("a")},
+		[]ast.Node{not(), tagged("a")}),
+	Entry("a OR NOT NOT b",
+		[]ast.Node{tagged("a"), or(), not(), not(), tagged("b")},
+		[]ast.Node{tagged("a"), or(), tagged("b")}),
+	Entry("a AND b AND c",
+		[]ast.Node{tagged("a"), and(), tagged("b"), and(), tagged("c")},
+		[]ast.Node{tagged("a"), and(), tagged("b"), and(), tagged("c")}),
+	Entry("a OR b OR c",
+		[]ast.Node{tagged("a"), or(), tagged("b"), or(), tagged("c")},
+		[]ast.Node{tagged("a"), or(), tagged("b"), or(), tagged("c")}),
+	Entry("NOT a AND b",
+		[]ast.Node{not(), tagged("a"), and(), tagged("b")},
+		[]ast.Node{not(), tagged("a"), and(), tagged("b")}),
+	Entry("(a OR b) AND c",
+		[]ast.Node{grouped(tagged("a"), or(), tagged("b")), and(), tagged("c")},
+		[]ast.Node{grouped(tagged("a"), or(), tagged("b")), and(), tagged("c")}),
+)

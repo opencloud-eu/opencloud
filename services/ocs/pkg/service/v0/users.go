@@ -7,10 +7,10 @@ import (
 	"net/http"
 
 	cs3user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/ocs/pkg/service/v0/data"
 	"github.com/opencloud-eu/opencloud/services/ocs/pkg/service/v0/response"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"go-micro.dev/v4/store"
 )
 

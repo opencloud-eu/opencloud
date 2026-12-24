@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
+	"github.com/opencloud-eu/opencloud/reva/pkg/upload"
 	"github.com/test-go/testify/require"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
@@ -85,6 +86,8 @@ func TestRevisionsCleanupReachesAllDrivers(t *testing.T) {
 			o, err := options.New(driver)
 			require.NoError(t, err, name)
 			require.Equal(t, "disabled", o.RevisionsCleanupStrategy, name)
+			require.Empty(t, o.RevisionsCleanupStrategyPersonal, name)
+			require.Empty(t, o.RevisionsCleanupStrategyProject, name)
 			require.True(t, o.RevisionsCleanupAsync, name)
 			require.Equal(t, 0, o.RevisionsCleanupAsyncWorkers, name)
 			require.Equal(t, 0, o.RevisionsCleanupAsyncQueueSize, name)
@@ -95,6 +98,8 @@ func TestRevisionsCleanupReachesAllDrivers(t *testing.T) {
 
 	t.Run("environment variables", func(t *testing.T) {
 		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY", "7d, auto, 90d")
+		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PERSONAL", "5, 30d")
+		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_STRATEGY_PROJECT", "disabled")
 		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_ASYNC", "false")
 		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_ASYNC_WORKERS", "3")
 		t.Setenv("STORAGE_USERS_REVISIONS_CLEANUP_ASYNC_QUEUE_SIZE", "42")
@@ -105,11 +110,49 @@ func TestRevisionsCleanupReachesAllDrivers(t *testing.T) {
 			o, err := options.New(driver)
 			require.NoError(t, err, name)
 			require.Equal(t, "7d, auto, 90d", o.RevisionsCleanupStrategy, name)
+			require.Equal(t, "5, 30d", o.RevisionsCleanupStrategyPersonal, name)
+			require.Equal(t, "disabled", o.RevisionsCleanupStrategyProject, name)
 			require.False(t, o.RevisionsCleanupAsync, name)
 			require.Equal(t, 3, o.RevisionsCleanupAsyncWorkers, name)
 			require.Equal(t, 42, o.RevisionsCleanupAsyncQueueSize, name)
 			require.Equal(t, "block", o.RevisionsCleanupAsyncQueueFull, name)
 			require.Equal(t, time.Minute, o.RevisionsCleanupAsyncQueueFullTimeout, name)
+		}
+	})
+}
+
+func TestCommitRetriesReachAllDrivers(t *testing.T) {
+	drivers := func(t *testing.T) map[string]map[string]any {
+		cfg := defaults.FullDefaultConfig()
+		cfg.Commons = &shared.Commons{GRPCClientTLS: &shared.GRPCClientTLS{}}
+		if err := envdecode.Decode(cfg); !errors.Is(err, envdecode.ErrNoTargetFieldsAreSet) {
+			require.NoError(t, err)
+		}
+		// only the drivers with events run the postprocessing that commits the uploads
+		return map[string]map[string]any{
+			"posix":        Posix(cfg, false, false),
+			"decomposed":   Decomposed(cfg),
+			"decomposeds3": DecomposedS3(cfg),
+		}
+	}
+
+	t.Run("defaults are the ones of reva", func(t *testing.T) {
+		reva := upload.AsyncConfFromDriverConf(map[string]any{})
+		for name, driver := range drivers(t) {
+			ac := upload.AsyncConfFromDriverConf(driver)
+			require.Equal(t, reva.CommitMaxRetries, ac.CommitMaxRetries, name)
+			require.Equal(t, reva.CommitRetryBackoff, ac.CommitRetryBackoff, name)
+		}
+	})
+
+	t.Run("environment variables", func(t *testing.T) {
+		t.Setenv("STORAGE_USERS_EVENTS_COMMIT_MAX_RETRIES", "720")
+		t.Setenv("STORAGE_USERS_EVENTS_COMMIT_RETRY_BACKOFF", "10s")
+		for name, driver := range drivers(t) {
+			// decoded by reva, so that a key it does not know would show up as its default
+			ac := upload.AsyncConfFromDriverConf(driver)
+			require.Equal(t, 720, ac.CommitMaxRetries, name)
+			require.Equal(t, 10*time.Second, ac.CommitRetryBackoff, name)
 		}
 	})
 }

@@ -12,14 +12,13 @@ import (
 	"github.com/blevesearch/bleve/v2/index/scorch"
 	"github.com/blevesearch/bleve/v2/search/query"
 	storageProvider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
-	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -33,7 +32,9 @@ const defaultBatchSize = 50
 var _ search.Engine = (*Backend)(nil) // ensure Backend implements Engine
 
 type Backend struct {
+	mu         sync.RWMutex
 	index      *serialIndex
+	closed     bool
 	log        log.Logger
 	optimizeMu sync.Mutex
 }
@@ -64,9 +65,59 @@ func (i *serialIndex) Batch(b *bleve.Batch) error {
 	return i.bleveIndex.Batch(b)
 }
 
+// Reload reopens the index from disk, recovering an in-memory index that is
+// broken. If the old index can't be closed or opened, Reload fails and can be retried.
+// Batches created before a reload and searches that already took the old handle
+// fail with an index closed error.
+func (b *Backend) Reload() (err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	name := b.index.Name()
+
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("bleve: panic while reloading the index: %v", r)
+		}
+	}()
+
+	if !b.closed {
+		// set before closing, bleve is closed even if Close fails and can't be closed twice
+		b.closed = true
+
+		err = b.index.Close()
+		if err != nil {
+			return fmt.Errorf("bleve: could not close the index: %w", err)
+		}
+	}
+
+	index, err := bleve.OpenUsing(name, openRuntimeConfig)
+	if err != nil {
+		return fmt.Errorf("bleve: could not reopen the index: %w", err)
+	}
+
+	b.index = &serialIndex{bleveIndex: index}
+	b.closed = false
+
+	return nil
+}
+
+// Close closes the current index, it is safe to call after a failed Reload.
+func (b *Backend) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.closed {
+		return nil
+	}
+	b.closed = true
+
+	return b.index.Close()
+}
+
 // Search executes a search request operation within the index.
 func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.IndexResult, error) {
-	createdQuery, err := bleveQuery.Compiler{}.Compile(searchQuery.Normalize(sir.Query, searchQuery.ResolveField))
+	createdQuery, err := bleveQuery.Compiler{}.Compile(searchQuery.Normalize(sir.Query, search.ResolveField))
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +161,19 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 
 	bleveReq := bleve.NewSearchRequest(q)
 	bleveReq.Highlight = bleve.NewHighlight()
-	// ties by id, like the cross-space merge
-	bleveReq.SortBy([]string{"-_score", "_id"})
+	// order_by first, then like the cross-space merge: score, ties by id
+	sortOrder := make([]string, 0, len(sir.OrderBy)+2)
+	for _, sp := range sir.OrderBy {
+		field, ok := search.SortIndexField(sp.GetName())
+		if !ok {
+			return nil, errtypes.BadRequest(fmt.Sprintf("field %q is not sortable", sp.GetName()))
+		}
+		if sp.GetIsDescending() {
+			field = "-" + field
+		}
+		sortOrder = append(sortOrder, field)
+	}
+	bleveReq.SortBy(append(sortOrder, "-_score", "_id"))
 	bleveReq.Size = search.EnginePageSize(sir.PageSize, math.MaxInt)
 
 	collector, err := newAggCollector(sir.Aggregations)
@@ -123,7 +185,7 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 	}
 
 	bleveReq.Fields = []string{"*"}
-	res, err := b.index.SearchInContext(ctx, bleveReq)
+	res, err := b.currentIndex().SearchInContext(ctx, bleveReq)
 	if errors.Is(err, aggregation.ErrTooManyBuckets) {
 		return nil, errtypes.BadRequest(err.Error())
 	}
@@ -195,37 +257,38 @@ func (b *Backend) Search(ctx context.Context, sir *search.IndexQuery) (*search.I
 }
 
 func (b *Backend) Get(_ context.Context, id string) (*search.Resource, error) {
-	return searchResourceByID(id, b.index)
+	return searchResourceByID(id, b.currentIndex())
 }
 
 // Update holds the batch lock from the read to the write, so a batch pushed in
 // between is not overwritten; a batch built before the update and pushed after
 // it still writes the tags it read
 func (b *Backend) Update(_ context.Context, id string, u search.MetadataUpdate) error {
-	b.index.batchMu.Lock()
-	defer b.index.batchMu.Unlock()
+	idx := b.currentIndex()
+	idx.batchMu.Lock()
+	defer idx.batchMu.Unlock()
 
-	r, err := searchResourceByID(id, b.index)
+	r, err := searchResourceByID(id, idx)
 	if err != nil {
 		return err
 	}
 	r.Tags = u.Tags
 	r.Favorites = u.Favorites
 
-	doc, err := mapping.PrepareForIndex(r, r.SearchFieldOverrides())
+	doc, err := prepareDocument(*r)
 	if err != nil {
 		return err
 	}
-	batch := b.index.NewBatch()
+	batch := idx.NewBatch()
 	err = batch.Index(id, doc)
 	if err != nil {
 		return err
 	}
-	return b.index.bleveIndex.Batch(batch)
+	return idx.bleveIndex.Batch(batch)
 }
 
 func (b *Backend) DocCount() (uint64, error) {
-	return b.index.DocCount()
+	return b.currentIndex().DocCount()
 }
 
 // Optimize merges all segments into one while the index stays in use
@@ -236,7 +299,7 @@ func (b *Backend) Optimize(ctx context.Context) error {
 	}
 	defer b.optimizeMu.Unlock()
 
-	advanced, err := b.index.Advanced()
+	advanced, err := b.currentIndex().Advanced()
 	if err != nil {
 		return err
 	}
@@ -320,11 +383,12 @@ func (b *Backend) Purge(id string, onlyDeleted bool) error {
 }
 
 func (b *Backend) PurgeSpace(rootID string) error {
+	index := b.currentIndex()
 	for {
 		req := bleve.NewSearchRequest(&query.TermQuery{FieldVal: "RootID", Term: rootID})
 		req.Size = defaultBatchSize
 
-		res, err := b.index.Search(req)
+		res, err := index.Search(req)
 		if err != nil {
 			return err
 		}
@@ -333,17 +397,24 @@ func (b *Backend) PurgeSpace(rootID string) error {
 			return nil
 		}
 
-		batch := b.index.NewBatch()
+		batch := index.NewBatch()
 		for _, hit := range res.Hits {
 			batch.Delete(hit.ID)
 		}
 
-		if err := b.index.Batch(batch); err != nil {
+		if err := index.Batch(batch); err != nil {
 			return err
 		}
 	}
 }
 
 func (b *Backend) NewBatch(size int) (search.BatchOperator, error) {
-	return NewBatch(b.index, size)
+	return NewBatch(b.currentIndex(), size)
+}
+
+func (b *Backend) currentIndex() *serialIndex {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	return b.index
 }

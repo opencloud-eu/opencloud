@@ -41,6 +41,7 @@ const (
 	defaultOCSPStoreDir      = "ocsp"
 	defaultOCSPCheckInterval = 24 * time.Hour
 	minOCSPCheckInterval     = 2 * time.Minute
+	maxOCSPAllowedClockSkew  = 5 * time.Minute
 )
 
 type OCSPMode uint8
@@ -103,7 +104,7 @@ func (oc *OCSPMonitor) getStatus() ([]byte, *ocsp.Response, error) {
 	raw, resp := oc.getCacheStatus()
 	if len(raw) > 0 && resp != nil {
 		// Check if the OCSP is still valid.
-		if err := validOCSPResponse(resp); err == nil {
+		if err := validOCSPResponse(resp, oc.srv.ocspAllowedClockSkew()); err == nil {
 			return raw, resp, nil
 		}
 	}
@@ -140,12 +141,9 @@ func (oc *OCSPMonitor) getLocalStatus() ([]byte, *ocsp.Response, error) {
 		return nil, nil, err
 	}
 
-	resp, err := ocsp.ParseResponse(raw, oc.Issuer)
+	resp, err := oc.parseStatus(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get local status: %w", err)
-	}
-	if err := validOCSPResponse(resp); err != nil {
-		return nil, nil, err
 	}
 
 	// Cache the response.
@@ -155,6 +153,23 @@ func (oc *OCSPMonitor) getLocalStatus() ([]byte, *ocsp.Response, error) {
 	oc.mu.Unlock()
 
 	return raw, resp, nil
+}
+
+// parseStatus parses the OCSP response for the monitored certificate, checks if OCSP Response
+// delegation present and if so is valid, and checks the response's time validity.
+func (oc *OCSPMonitor) parseStatus(raw []byte) (*ocsp.Response, error) {
+	resp, err := ocsp.ParseResponseForCert(raw, oc.Leaf, oc.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	// Check if OCSP Response delegation present and if so is valid
+	if !certidp.ValidDelegationCheck(oc.Issuer, resp) {
+		return nil, errors.New("OCSP response signer missing authorization by CA to act as OCSP signer")
+	}
+	if err := validOCSPResponse(resp, oc.srv.ocspAllowedClockSkew()); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 func (oc *OCSPMonitor) getRemoteStatus() ([]byte, *ocsp.Response, error) {
@@ -223,35 +238,32 @@ func (oc *OCSPMonitor) getRemoteStatus() ([]byte, *ocsp.Response, error) {
 	hc := oc.hc
 	oc.mu.Unlock()
 
-	var raw []byte
+	var (
+		raw  []byte
+		resp *ocsp.Response
+	)
 	for _, u := range responders {
 		var postErr, getErr error
 		u = strings.TrimSuffix(u, "/")
 		// Prefer to make POST requests first.
 		raw, postErr = postRequestBytes(u, reqDER, hc)
-		if postErr == nil {
-			err = nil
-			break
-		} else {
+		if postErr != nil {
 			// Fallback to use a GET request.
 			raw, getErr = getRequestBytes(u, reqDER, hc)
-			if getErr == nil {
-				err = nil
-				break
-			} else {
+			if getErr != nil {
 				err = errors.Join(postErr, getErr)
+				continue
 			}
 		}
+		// An invalid response must not prevent trying the next responder.
+		if resp, err = oc.parseStatus(raw); err != nil {
+			err = fmt.Errorf("failed to get remote status from %s: %w", u, err)
+			continue
+		}
+		break
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("exhausted ocsp servers: %w", err)
-	}
-	resp, err := ocsp.ParseResponse(raw, oc.Issuer)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get remote status: %w", err)
-	}
-	if err := validOCSPResponse(resp); err != nil {
-		return nil, nil, err
 	}
 
 	if storeDir := opts.StoreDir; storeDir != _EMPTY_ {
@@ -508,21 +520,12 @@ func (srv *Server) NewOCSPMonitor(config *tlsConfigKind) (*tls.Config, *OCSPMoni
 				}
 
 				// If signer was issuer delegate double-check issuer delegate authorization
-				if resp.Certificate != nil {
-					ok := false
-					for _, eku := range resp.Certificate.ExtKeyUsage {
-						if eku == x509.ExtKeyUsageOCSPSigning {
-							ok = true
-							break
-						}
-					}
-					if !ok {
-						return fmt.Errorf("OCSP staple's signer missing authorization by CA to act as OCSP signer")
-					}
+				if !certidp.ValidDelegationCheck(peerIssuer, resp) {
+					return fmt.Errorf("OCSP staple's signer missing authorization by CA to act as OCSP signer")
 				}
 
-				// Check that the OCSP response is effective, take defaults for clockskew and default validity
-				peerOpts := certidp.OCSPPeerConfig{ClockSkew: -1, TTLUnsetNextUpdate: -1}
+				// Check that the OCSP response is effective, take our clockskew and the default validity
+				peerOpts := certidp.OCSPPeerConfig{ClockSkew: srv.ocspAllowedClockSkew().Seconds(), TTLUnsetNextUpdate: -1}
 				sLog := certidp.Log{Debugf: srv.Debugf}
 				if !certidp.OCSPResponseCurrent(resp, &peerOpts, &sLog) {
 					return fmt.Errorf("OCSP staple from %s peer not current", kind)
@@ -613,7 +616,7 @@ func (s *Server) configureOCSP() []*tlsConfigKind {
 		configs = append(configs, o)
 	}
 	if config := sopts.MQTT.TLSConfig; config != nil {
-		opts := sopts.tlsConfigOpts
+		opts := sopts.MQTT.tlsConfigOpts
 		o := &tlsConfigKind{
 			kind:      kindStringMap[CLIENT],
 			tlsConfig: config,
@@ -743,6 +746,7 @@ func (s *Server) reloadOCSP() error {
 
 	s.mu.Lock()
 	ocsps := s.ocsps
+	s.ocsps = nil
 	s.mu.Unlock()
 
 	// Stop all OCSP Stapling monitors in case there were any running.
@@ -981,17 +985,28 @@ func ocspStatusString(n int) string {
 	}
 }
 
-func validOCSPResponse(r *ocsp.Response) error {
+func validOCSPResponse(r *ocsp.Response, skew time.Duration) error {
 	// Time validation not handled by ParseResponse.
 	// https://tools.ietf.org/html/rfc6960#section-4.2.2.1
-	if !r.NextUpdate.IsZero() && r.NextUpdate.Before(time.Now()) {
+	now := time.Now()
+	if !r.NextUpdate.IsZero() && r.NextUpdate.Before(now) {
 		t := r.NextUpdate.Format(time.RFC3339Nano)
-		return fmt.Errorf("invalid ocsp NextUpdate, is past time: %s", t)
+		return fmt.Errorf("invalid ocsp NextUpdate, is past time: %s (now %s)", t, now.UTC().Format(time.RFC3339Nano))
 	}
-	if r.ThisUpdate.After(time.Now()) {
+	// Allow for the OCSP responder's clock being ahead of ours.
+	if r.ThisUpdate.After(now.Add(skew)) {
 		t := r.ThisUpdate.Format(time.RFC3339Nano)
-		return fmt.Errorf("invalid ocsp ThisUpdate, is future time: %s", t)
+		return fmt.Errorf("invalid ocsp ThisUpdate, is future time: %s (now %s, allowed clock skew %v)", t, now.UTC().Format(time.RFC3339Nano), skew)
 	}
 
 	return nil
+}
+
+// ocspAllowedClockSkew returns the clock difference allowed when checking
+// OCSP responses, from the ocsp config or the default.
+func (s *Server) ocspAllowedClockSkew() time.Duration {
+	if oc := s.getOpts().OCSPConfig; oc != nil && oc.AllowedClockSkew != nil {
+		return *oc.AllowedClockSkew
+	}
+	return certidp.DefaultAllowedClockSkew
 }

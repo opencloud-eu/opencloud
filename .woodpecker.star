@@ -10,9 +10,14 @@ docker_repo_slug = "opencloudeu/opencloud"
 ALPINE_GIT = "alpine/git:latest"
 APACHE_TIKA = "apache/tika:4.2.1-SNAPSHOT"
 AXLLENT_MAILPIT = "axllent/mailpit:v1.32.0"
+CEPH_DAEMON = "ceph/daemon:latest"
 CHKO_DOCKER_PUSHRM = "chko/docker-pushrm:1"
 CODACY_COVERAGE_REPORTER = "codacy/codacy-coverage-reporter:14.1.3"
 COLLABORA_CODE = "collabora/code:24.04.5.1.1"
+
+# The tests of reva run with the race detector, which Go doesn't support with the musl
+# libc of the Alpine-based OC_CI_GOLANG.
+DOCKER_GOLANG = "docker.io/golang:1.27"
 OPEN_SEARCH = "opensearchproject/opensearch:2"
 
 # imagor for the thumbnail parity suite, keep equal to imagortest.Variants
@@ -23,7 +28,7 @@ OC_CI_ALPINE = "owncloudci/alpine:latest"
 OC_CI_BAZEL_BUILDIFIER = "quay.io/opencloudeu/bazel-buildifier-ci:latest"
 OC_CI_CLAMAVD = "quay.io/opencloudeu/clamav-ci:latest"
 OC_CI_DRONE_ANSIBLE = "owncloudci/drone-ansible:latest"
-OC_CI_GOLANG = "quay.io/opencloudeu/golang-ci:1.26"
+OC_CI_GOLANG = "quay.io/opencloudeu/golang-ci:1.27"
 OC_CI_NODEJS = "quay.io/opencloudeu/nodejs-ci:24"
 OC_CI_NODEJS_ALPINE = "quay.io/opencloudeu/nodejs-alpine-ci:24"
 OC_CI_PHP = "quay.io/opencloudeu/php-alpine-ci:%s"
@@ -42,10 +47,73 @@ PLUGINS_SLACK = "plugins/slack:1"
 REDIS = "redis:6-alpine"
 READY_RELEASE_GO = "woodpeckerci/plugin-ready-release-go:latest"
 OPENLDAP = "bitnamilegacy/openldap:2.6"
-
 DEFAULT_PHP_VERSION = "8.4"
-
 CACHE_S3_SERVER = "https://s3.ci.opencloud.eu"
+CACHE_S3_CONSOLE = "https://console.s3.ci.opencloud.eu"
+
+# Settings that depend on the visibility of the repository, see profile
+PROFILES = {
+    "public": {
+        # docker and binary releases, release PRs (ready-release-go), license tarball of a release
+        "releases": True,
+        # PRs to the docs repository, server-testing-docs on GitHub Pages
+        "docs": True,
+        # nightly tests, translation-sync, purge-cache
+        "crons": True,
+        # coverage on the public Codacy project
+        "codacy": True,
+        # the result of a pipeline in the Matrix notification channel
+        "notifications": True,
+        # the bucket for pipeline info and playwright reports
+        "artifactsBucket": "public",
+        # a token for the API of Woodpecker
+        "woodpeckerToken": "no-auth-needed-on-this-repo",
+    },
+    "private": {
+        "releases": False,
+        "docs": False,
+        "crons": False,
+        "codacy": False,
+        "notifications": False,
+        "artifactsBucket": {
+            "from_secret": "cache_s3_bucket",
+        },
+        "woodpeckerToken": {
+            "from_secret": "openclouders_woodpecker_token",
+        },
+        # the daily image for private
+        "privateDailyImage": {
+            # privateDailyImage adds the tag: registry.example.com/project/opencloud:daily
+            "repo": {
+                "from_secret": "harbor_opencloudintern_repo",
+            },
+            "logins": [
+                {
+                    "registry": "https://registry.heinlein.group",
+                    "username": {
+                        "from_secret": "harbor_opencloudintern_user",
+                    },
+                    "password": {
+                        "from_secret": "harbor_opencloudintern_password",
+                    },
+                },
+            ],
+        },
+    },
+}
+
+def profile(ctx):
+    """profile returns the PROFILES entry of the repository
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the profile
+    """
+    if getattr(ctx.repo, "private", True):
+        return PROFILES["private"]
+    return PROFILES["public"]
 
 dirs = {
     "base": "/woodpecker/src/github.com/%s" % repo_slug,
@@ -66,10 +134,20 @@ dirs = {
     "opencloudBinPath": "opencloud/bin",
     "opencloudBin": "opencloud/bin/opencloud",
     "opencloudBinArtifact": "opencloud-binary-amd64",
+    "phpDepsTar": "php-deps.tar.gz",
 }
+
+# the PHP dependencies of the acceptance tests, see cachePhpDeps
+PHP_DEPS_LOCK_FILES = ["composer.lock", "vendor-bin/behat/composer.lock"]
+PHP_DEPS_DIRS = ["vendor-php", "vendor-bin/behat/vendor"]
 
 # OpenCloud URLs
 OC_SERVER_NAME = "opencloud-server"
+
+# the regular user that runs the opencloud server in the test pipelines and its home
+# directory, see opencloudServer()
+OC_SERVER_USER = "tester"
+OC_SERVER_HOME = "/home/%s" % OC_SERVER_USER
 OC_URL = "https://%s:9200" % OC_SERVER_NAME
 OC_DOMAIN = "%s:9200" % OC_SERVER_NAME
 FED_OC_SERVER_NAME = "federation-opencloud-server"
@@ -122,6 +200,13 @@ API_TEST_NIGHTLY_CI_MATRIX = {
         },
         {
             "withRemotePhp": True,
+            "enableWatchFs": False,
+        },
+    ],
+    # only the core API tests run on decomposeds3, see coreApiTestPipeline
+    "decomposeds3": [
+        {
+            "withRemotePhp": False,
             "enableWatchFs": False,
         },
     ],
@@ -517,8 +602,27 @@ MINIO_MC_ENV = {
     "AWS_SECRET_ACCESS_KEY": {
         "from_secret": "cache_s3_secret_key",
     },
-    "PUBLIC_BUCKET": "public",
 }
+
+CODACY_ENV = {
+    "CODACY_API_TOKEN": {
+        "from_secret": "codacy_api_token",
+    },
+    "CODACY_ORGANIZATION_PROVIDER": "gh",
+    "CODACY_USERNAME": "opencloud-eu",
+    "CODACY_PROJECT_NAME": "opencloud",
+}
+
+def artifactsEnv(ctx):
+    """artifactsEnv returns MINIO_MC_ENV with the bucket for pipeline info and playwright reports
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the environment
+    """
+    return dict(MINIO_MC_ENV, ARTIFACTS_BUCKET = profile(ctx)["artifactsBucket"])
 
 CI_HTTP_PROXY_ENV = {
     "HTTP_PROXY": {
@@ -530,7 +634,7 @@ CI_HTTP_PROXY_ENV = {
 }
 
 def prefixStepCommands(pipeline, commands = [], skip_steps = []):
-    default_skip_steps = ["evaluate-previous-run"]
+    default_skip_steps = ["fetch-previous-run", "evaluate-previous-run"]
     skip_steps = default_skip_steps + skip_steps
     for step in pipeline["steps"]:
         if "commands" in step.keys() and step["name"] not in skip_steps:
@@ -565,6 +669,11 @@ def main(ctx):
       none
     """
 
+    settings = profile(ctx)
+
+    if ctx.build.event == "cron" and not settings["crons"]:
+        return []
+
     if ctx.build.event == "cron" and ctx.build.cron == "translation-sync":
         return translation_sync(ctx)
 
@@ -577,8 +686,7 @@ def main(ctx):
                licenseCheck(ctx) + \
                notifyMatrixCheckSteps(ctx, getPipelineNames(licenseCheck(ctx) + checkVersionPlaceholder()))
 
-    build_release_helpers = \
-        readyReleaseGo()
+    build_release_helpers = readyReleaseGo() if settings["releases"] else []
 
     build_release_helpers.append(
         pipelineDependsOn(
@@ -594,44 +702,71 @@ def main(ctx):
         buildWebCache(ctx) + \
         cacheBrowsers(ctx) + \
         getGoBinForTesting(ctx) + \
+        cachePhpDeps(ctx) + \
         buildOpencloudBinaryForTesting(ctx) + \
         checkStarlark(ctx) + \
         build_release_helpers + \
         testOpencloudAndUploadResults(ctx) + \
+        lintReva(ctx) + \
+        revaTestPipelines(ctx) + \
+        codacyCoverage(ctx) + \
         testPipelines(ctx)
 
-    build_release_pipelines = \
-        dockerReleases(ctx) + \
-        binaryReleases(ctx)
+    pipelines = test_pipelines
 
-    pipelines = test_pipelines + build_release_pipelines + genDocsPr(ctx) + serverTestingDocs(ctx) + notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx), optional = True))
+    if settings["releases"]:
+        pipelines += dockerReleases(ctx) + binaryReleases(ctx)
+
+    if settings.get("privateDailyImage"):
+        pipelines += privateDailyImage(ctx)
+
+    if settings["docs"]:
+        pipelines += genDocsPr(ctx) + serverTestingDocs(ctx)
+
+    pipelines += notifyMatrixCheckSteps(ctx, getPipelineNames(testPipelines(ctx) + revaTestPipelines(ctx), optional = True))
 
     pipelineSanityChecks(pipelines)
     return pipelines
 
 def savePipelineInfoStep(ctx):
-    base_url = "https://raw.githubusercontent.com/%s" % repo_slug
-    script_link = "%s/%s/tests/config/woodpecker/upload_pipeline_info.sh" % (base_url, ctx.build.commit)
+    settings = profile(ctx)
     return [
         {
             "name": "save-pipeline-info",
             "image": MINIO_MC,
-            "environment": MINIO_MC_ENV,
+            "environment": dict(
+                artifactsEnv(ctx),
+                CI_WOODPECKER_TOKEN = settings["woodpeckerToken"],
+            ),
             "commands": [
-                "curl -s -o upload_pipeline_info.sh %s" % script_link,
-                "bash -x upload_pipeline_info.sh",
+                "bash -x tests/config/woodpecker/upload_pipeline_info.sh",
             ],
         },
     ]
 
-def evaluateWorkflowStep():
-    return [{
-        "name": "evaluate-previous-run",
-        "image": OC_CI_NODEJS_ALPINE,
-        "commands": [
-            "node tests/config/woodpecker/evaluate_pipeline.js",
-        ],
-    }]
+def evaluateWorkflowStep(ctx):
+    # the pipeline info that savePipelineInfoStep uploaded for the previous run of this commit;
+    # with mc, because the bucket of a private repository can't be read anonymously
+    return [
+        {
+            "name": "fetch-previous-run",
+            "image": MINIO_MC,
+            "environment": artifactsEnv(ctx),
+            "commands": [
+                "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                "mc cp s3/$ARTIFACTS_BUCKET/$CI_REPO_NAME/pipelines/$CI_COMMIT_SHA-$CI_PIPELINE_EVENT/pipeline_info.json previous_pipeline_info.json || true",
+            ],
+            # without the pipeline info, all workflows run
+            "failure": "ignore",
+        },
+        {
+            "name": "evaluate-previous-run",
+            "image": OC_CI_NODEJS_ALPINE,
+            "commands": [
+                "node tests/config/woodpecker/evaluate_pipeline.js",
+            ],
+        },
+    ]
 
 def cachePipeline(ctx, name, steps):
     pipeline = {
@@ -719,6 +854,30 @@ def getGoBinForTesting(ctx):
     }
     return [pipeline]
 
+def unitTestTrigger(ctx):
+    """unitTestTrigger returns the "when" of the pipelines that lint and unit test the Go code
+
+    The pipeline that sends the final coverage report depends on the test pipelines, and
+    Woodpecker drops a pipeline whose dependency was filtered out, so they all must run
+    under the same conditions.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the "when" list
+    """
+    return [
+        event["base"],
+        event["cron"],
+        {
+            "event": "pull_request",
+            "path": {
+                "exclude": skipIfUnchanged(ctx, "unit-tests"),
+            },
+        },
+    ]
+
 def checkGoBinCache():
     return [{
         "name": "check-go-bin-cache",
@@ -774,7 +933,8 @@ def restoreGoBinCache():
             "image": MINIO_MC,
             "environment": MINIO_MC_ENV,
             "commands": [
-                "BINGO_HASH=$(cat %s/.bingo/* | sha256sum | cut -d ' ' -f 1)" % dirs["baseGo"],
+                # Match check_go_bin_cache.sh so a Go upgrade rebuilds the tools.
+                "BINGO_HASH=$({ grep '^go ' %s/go.mod; cat %s/.bingo/*; } | sha256sum | cut -d ' ' -f 1)" % (dirs["baseGo"], dirs["baseGo"]),
                 "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
                 "mc cp -r -a s3/$CACHE_BUCKET/opencloud/go-bin/$BINGO_HASH/%s %s" % (dirs["gobinTar"], dirs["baseGo"]),
             ],
@@ -788,8 +948,116 @@ def restoreGoBinCache():
         },
     ]
 
+def apiTestTrigger(ctx):
+    """apiTestTrigger returns the "when" of the API test pipelines and of cachePhpDeps
+
+    The API test pipelines depend on cachePhpDeps, and Woodpecker drops a pipeline whose
+    dependency was filtered out, so both must run under the same conditions.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the "when" list
+    """
+    return [
+        event["base"],
+        event["cron"],
+        {
+            "event": "pull_request",
+            "path": {
+                "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
+            },
+        },
+    ]
+
+def phpDepsHashCommand():
+    # the lock files pin every package; the PHP version of the image is part of the key too
+    return "PHP_DEPS_HASH=$(cat %s | sha256sum | cut -d ' ' -f 1)-php%s" % (" ".join(PHP_DEPS_LOCK_FILES), DEFAULT_PHP_VERSION)
+
+def cachePhpDeps(ctx):
+    """cachePhpDeps installs the PHP dependencies of the acceptance tests once and caches them in S3
+
+    The API test workflows restore them from there instead of each downloading them from GitHub,
+    which answers that many downloads with HTTP 429 now and then.
+    Every step may fail: the test workflows then install the dependencies themselves, as before.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline
+    """
+    cache_path = "s3/$CACHE_BUCKET/opencloud/php-deps/$PHP_DEPS_HASH"
+    return [{
+        "name": "cache-php-deps",
+        "steps": [
+            {
+                "name": "check-php-deps-cache",
+                "image": MINIO_MC,
+                "environment": MINIO_MC_ENV,
+                "commands": [
+                    phpDepsHashCommand(),
+                    "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                    "if mc stat %s/%s; then echo PHP_DEPS_CACHE_FOUND=true >> .env; else echo PHP_DEPS_CACHE_FOUND=false >> .env; fi" % (cache_path, dirs["phpDepsTar"]),
+                ],
+                "failure": "ignore",
+            },
+            {
+                "name": "install-php-deps",
+                "image": OC_CI_PHP % DEFAULT_PHP_VERSION,
+                "commands": [
+                    ". ./.env",
+                    "if $PHP_DEPS_CACHE_FOUND; then exit 0; fi",
+                    # if composer is slow (e.g. throttled by GitHub), give up: the test workflows wait for this pipeline
+                    "timeout 300 make vendor-bin/behat/vendor",
+                    "tar -czf %s %s" % (dirs["phpDepsTar"], " ".join(PHP_DEPS_DIRS)),
+                ],
+                "failure": "ignore",
+            },
+            {
+                "name": "upload-php-deps-cache",
+                "image": MINIO_MC,
+                "environment": MINIO_MC_ENV,
+                "commands": [
+                    ". ./.env",
+                    "if $PHP_DEPS_CACHE_FOUND; then exit 0; fi",
+                    phpDepsHashCommand(),
+                    "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+                    "mc cp %s %s/" % (dirs["phpDepsTar"], cache_path),
+                ],
+                "failure": "ignore",
+            },
+        ],
+        "when": apiTestTrigger(ctx),
+    }]
+
+def restorePhpDepsCache():
+    """restorePhpDepsCache restores the PHP dependencies that cachePhpDeps cached
+
+    'make test-acceptance-api' still runs composer, which then finds everything installed
+    and downloads nothing. Without a cache, composer installs the dependencies as before.
+
+    Returns:
+      the steps
+    """
+    restore_dirs = " ".join(PHP_DEPS_DIRS)
+    return [{
+        "name": "restore-php-deps-cache",
+        "image": MINIO_MC,
+        "environment": MINIO_MC_ENV,
+        "commands": [
+            phpDepsHashCommand(),
+            "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
+            "if mc cp s3/$CACHE_BUCKET/opencloud/php-deps/$PHP_DEPS_HASH/%s . && tar -xzf %s; then echo '[INFO] restored the PHP dependencies'; else echo '[WARN] no cached PHP dependencies, composer installs them'; rm -rf %s; fi" % (dirs["phpDepsTar"], dirs["phpDepsTar"], restore_dirs),
+            "rm -f %s" % dirs["phpDepsTar"],
+        ],
+        # without the cache, composer installs the dependencies as before
+        "failure": "ignore",
+    }]
+
 def testOpencloud(ctx):
-    steps = evaluateWorkflowStep() + restoreGoBinCache() + makeGoGenerate("") + [
+    steps = evaluateWorkflowStep(ctx) + restoreGoBinCache() + makeGoGenerate("") + [
         {
             "name": "golangci-lint",
             "image": OC_CI_GOLANG,
@@ -810,41 +1078,23 @@ def testOpencloud(ctx):
                 "THUMBNAILS_PARITY_IMAGOR_MAGICK_URL": "http://imagor-magick:8000",
             },
             "commands": [
-                "make test",
+                # Run the tests as a regular user, as OpenCloud runs in production (uid 1000
+                # in its container image): root bypasses file permissions, so tests that
+                # depend on them can pass as root and fail for everyone else, and some
+                # tests skip themselves as root.
+                "adduser -D -u 1000 tester",
+                "chown -R tester:tester /go",
+                "su tester -c 'HOME=/home/tester make test'",
                 "mv coverage.out unit.coverage.out",
             ],
         },
-        {
-            "name": "codacy-coverage",
-            "image": CODACY_COVERAGE_REPORTER,
-            "environment": {
-                "CODACY_API_TOKEN": {
-                    "from_secret": "codacy_api_token",
-                },
-                "CODACY_ORGANIZATION_PROVIDER": "gh",
-                "CODACY_USERNAME": "opencloud-eu",
-                "CODACY_PROJECT_NAME": "opencloud",
-            },
-            "commands": [
-                "/app/codacy-coverage-reporter report --force-coverage-parser go -r unit.coverage.out",
-            ],
-        },
-    ]
+    ] + codacyCoverageStep(ctx, "unit.coverage.out")
 
     pipeline = {
         "name": "test-lint-unit",
         "steps": steps,
         "services": openSearchService() + imagorServices(),
-        "when": [
-            event["base"],
-            event["cron"],
-            {
-                "event": "pull_request",
-                "path": {
-                    "exclude": skipIfUnchanged(ctx, "unit-tests"),
-                },
-            },
-        ],
+        "when": unitTestTrigger(ctx),
         "depends_on": getPipelineNames(getGoBinForTesting(ctx)),
         "workspace": workspace,
     }
@@ -855,6 +1105,182 @@ def testOpencloud(ctx):
         '[ "$SKIP_WORKFLOW" = "true" ] && exit 0',
     ])
     return [pipeline]
+
+def codacyCoverageStep(ctx, report):
+    if not profile(ctx)["codacy"]:
+        return []
+    return [{
+        "name": "codacy-coverage",
+        "image": CODACY_COVERAGE_REPORTER,
+        "environment": CODACY_ENV,
+        "commands": [
+            # partial: codacyCoverage sends the final report
+            "/app/codacy-coverage-reporter report --partial --force-coverage-parser go -r %s" % report,
+        ],
+    }]
+
+def codacyCoverage(ctx):
+    """codacyCoverage tells Codacy that it has the whole coverage of a commit
+
+    The unit tests of opencloud and the unit and integration tests of reva each send
+    their coverage as a partial report, and Codacy combines them when it gets the final
+    one. That is only sent when all of them passed: with a part missing, the coverage
+    would seem to have dropped.
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline, or none without Codacy
+    """
+    if not profile(ctx)["codacy"]:
+        return []
+    pipeline = {
+        "name": "codacy-coverage",
+        "steps": evaluateWorkflowStep(ctx) + [
+            {
+                "name": "codacy-coverage-final",
+                "image": CODACY_COVERAGE_REPORTER,
+                "environment": CODACY_ENV,
+                "commands": [
+                    "/app/codacy-coverage-reporter final",
+                ],
+            },
+        ],
+        "depends_on": getPipelineNames(testOpencloud(ctx) + testRevaUnit(ctx) + testRevaIntegration(ctx)),
+        "when": unitTestTrigger(ctx),
+    }
+    prefixStepCommands(pipeline, [
+        ". ./.woodpecker.env",
+        '[ "$SKIP_WORKFLOW" = "true" ] && exit 0',
+    ])
+    return [pipeline]
+
+# The tests of reva run as a regular user, as OpenCloud runs in production (uid 1000 in
+# its container image): root bypasses file permissions, so tests that depend on them can
+# pass as root and fail for everyone else, and some tests skip themselves as root.
+REVA_TESTER_COMMANDS = [
+    "useradd --create-home --uid 1000 tester",
+    "chown -R tester:tester /go",
+]
+REVA_AS_TESTER = "setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester"
+
+# mocks and generated code are not part of the coverage
+REVA_COVERAGE_FILTER = "grep -v -E '/mocks/|/cs3mocks/|\\.pb\\.go:'"
+
+def revaPipeline(ctx, name, steps, depends_on = []):
+    """revaPipeline returns a pipeline that lints or tests reva
+
+    Like the other test pipelines, it does nothing when it passed in an earlier run of
+    the same commit.
+
+    Args:
+      ctx: woodpecker context
+      name: name of the pipeline
+      steps: steps of the pipeline
+      depends_on: pipelines that must have finished before
+
+    Returns:
+      the pipeline
+    """
+    pipeline = {
+        "name": name,
+        "steps": evaluateWorkflowStep(ctx) + steps,
+        "depends_on": getPipelineNames(depends_on),
+        "when": unitTestTrigger(ctx),
+        "workspace": workspace,
+    }
+    prefixStepCommands(pipeline, [
+        ". ./.woodpecker.env",
+        '[ "$SKIP_WORKFLOW" = "true" ] && exit 0',
+    ])
+    return [pipeline]
+
+def lintReva(ctx):
+    steps = restoreGoBinCache() + [
+        {
+            "name": "generate",
+            "image": OC_CI_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                "make -C reva go-generate",
+                # the mocks in the repository are the generated ones
+                "git diff --exit-code -- reva",
+            ],
+        },
+        {
+            "name": "golangci-lint",
+            "image": OC_CI_GOLANG,
+            "environment": dict(
+                CI_HTTP_PROXY_ENV,
+                # The 450s default of `make lint` is too short on busy agents.
+                GOLANGCI_LINT_TIMEOUT = "15m",
+            ),
+            "commands": [
+                "make -C reva lint",
+            ],
+        },
+    ]
+    return revaPipeline(ctx, "lint-reva", steps, getGoBinForTesting(ctx))
+
+def revaTestPipelines(ctx):
+    return testRevaUnit(ctx) + testRevaIntegration(ctx) + testRevaBenchmark(ctx)
+
+def testRevaUnit(ctx):
+    steps = [
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                # for the posix storage driver
+                "apt-get update -qq && apt-get install -y inotify-tools",
+            ] + REVA_TESTER_COMMANDS + [
+                "%s make -C reva test" % REVA_AS_TESTER,
+                "%s reva/coverage.out > reva-unit.coverage.out" % REVA_COVERAGE_FILTER,
+            ],
+        },
+    ] + codacyCoverageStep(ctx, "reva-unit.coverage.out")
+    return revaPipeline(ctx, "test-reva-unit", steps)
+
+def testRevaIntegration(ctx):
+    steps = [
+        {
+            "name": "build-revad",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                # a coverage build, revad writes what the tests cover into GOCOVERDIR when it stops
+                "cd reva && go build -cover -coverpkg=github.com/opencloud-eu/opencloud/reva/... -o ./cmd/revad/revad ./cmd/revad",
+            ],
+        },
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": [
+                "export GOCOVERDIR=$CI_WORKSPACE/covdata && mkdir -p $GOCOVERDIR",
+            ] + REVA_TESTER_COMMANDS + [
+                "cd reva/tests/integration && %s go test -race ./... -timeout 15m" % REVA_AS_TESTER,
+                "cd $CI_WORKSPACE && go tool covdata textfmt -i=covdata -o integration.coverage.out",
+                "%s integration.coverage.out > reva-integration.coverage.out" % REVA_COVERAGE_FILTER,
+            ],
+        },
+    ] + codacyCoverageStep(ctx, "reva-integration.coverage.out")
+    return revaPipeline(ctx, "test-reva-integration", steps)
+
+def testRevaBenchmark(ctx):
+    steps = [
+        {
+            "name": "test",
+            "image": DOCKER_GOLANG,
+            "environment": CI_HTTP_PROXY_ENV,
+            "commands": REVA_TESTER_COMMANDS + [
+                "%s make -C reva test-benchmark" % REVA_AS_TESTER,
+            ],
+        },
+    ]
+    return revaPipeline(ctx, "test-reva-benchmark", steps)
 
 def scanOpencloud(ctx):
     steps = restoreGoBinCache() + makeGoGenerate("") + [
@@ -1025,7 +1451,7 @@ def codestyle(ctx):
 def cs3ApiTests(ctx, storage):
     pipeline = {
         "name": "test-cs3-API-%s" % storage,
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  opencloudServer(storage, deploy_type = "cs3api_validator") +
                  [
@@ -1133,7 +1559,7 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
     pipeline = {
         "name": "test-wopi-validator-%s-%s" % (wopiServerType, storage),
         "services": fakeOffice(),
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  waitForServices("fake-office", ["fakeoffice:8080"]) +
                  opencloudServer(storage, deploy_type = "wopi_validator", extra_server_environment = extra_server_environment) +
@@ -1312,7 +1738,7 @@ def localApiTestPipeline(ctx):
 
                         pipeline = {
                             "name": pipeline_name,
-                            "steps": evaluateWorkflowStep() + restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                            "steps": evaluateWorkflowStep(ctx) + restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                                      (tikaService() if params["tikaNeeded"] else []) +
                                      (waitForOpenSearch() if run_with_open_search else []) +
                                      (waitForWebOffices(["https://collabora:9980", "https://onlyoffice", "http://fakeoffice:8080"]) if params["collaborationServiceNeeded"] else []) +
@@ -1330,23 +1756,15 @@ def localApiTestPipeline(ctx):
                                      (opencloudServer(storage, deploy_type = "federation", extra_server_environment = params["extraServerEnvironment"], watch_fs_enabled = run_with_watch_fs) if params["federationServer"] else []) +
                                      ((wopiCollaborationService("fakeoffice") + wopiCollaborationService("collabora") + wopiCollaborationService("onlyoffice")) if params["collaborationServiceNeeded"] else []) +
                                      (openCloudHealthCheck("wopi", ["wopi-collabora:9304", "wopi-onlyoffice:9304", "wopi-fakeoffice:9304"]) if params["collaborationServiceNeeded"] else []) +
+                                     restorePhpDepsCache() +
                                      localApiTest(params["suites"], storage, params["extraTestEnvironment"], run_with_remote_php) +
                                      logRequests(),
                             "services": (emailService() if params["emailNeeded"] else []) +
                                         (clamavService() if params["antivirusNeeded"] else []) +
                                         (openSearchService() if run_with_open_search else []) +
                                         ((fakeOffice() + collaboraService() + onlyofficeService()) if params["collaborationServiceNeeded"] else []),
-                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
-                            "when": [
-                                event["base"],
-                                event["cron"],
-                                {
-                                    "event": "pull_request",
-                                    "path": {
-                                        "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
-                                    },
-                                },
-                            ],
+                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
+                            "when": apiTestTrigger(ctx),
                         }
                         prefixStepCommands(pipeline, [
                             ". ./.woodpecker.env",
@@ -1371,7 +1789,10 @@ def localApiTest(suites, storage = "decomposed", extra_environment = {}, with_re
         "OC_WRAPPER_URL": "http://%s:5200" % OC_SERVER_NAME,
         "WITH_REMOTE_PHP": with_remote_php,
         "COLLABORATION_SERVICE_URL": "http://wopi-fakeoffice:9300",
-        "OC_STORAGE_PATH": "$HOME/.opencloud/storage/users",
+        # the tests change the storage through the ocwrapper, in the server's container,
+        # so they need the server's paths, not those of their own home directory
+        "OC_BASE_DATA_PATH": "%s/.opencloud" % OC_SERVER_HOME,
+        "OC_STORAGE_PATH": "%s/.opencloud/storage/users" % OC_SERVER_HOME,
         "USE_BEARER_TOKEN": True,
     }
 
@@ -1415,11 +1836,14 @@ def coreApiTestPipeline(ctx):
             params[item] = matrix[item] if item in matrix else defaults[item]
 
         if ctx.build.event == "cron":
-            params["storages"] = OPENCLOUD_STORAGES
+            # the nightly run is the only one that tests the decomposeds3 driver
+            params["storages"] = OPENCLOUD_STORAGES + ["decomposeds3"]
 
-        # use decomposed storage if specified in the PR title
+        # use decomposed or decomposeds3 storage if specified in the PR title
         if "[decomposed]" in ctx.build.title.lower():
             params["storages"] = ["decomposed"]
+        if "[decomposeds3]" in ctx.build.title.lower():
+            params["storages"] = ["decomposeds3"]
 
         debugParts = params["skipExceptParts"]
         debugPartsEnabled = (len(debugParts) != 0)
@@ -1440,13 +1864,15 @@ def coreApiTestPipeline(ctx):
 
                         pipeline = {
                             "name": pipeline_name,
-                            "steps": evaluateWorkflowStep() +
+                            "steps": evaluateWorkflowStep(ctx) +
                                      restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                                     (waitForServices("ceph", ["ceph:8080"]) if storage == "decomposeds3" else []) +
                                      opencloudServer(
                                          storage,
                                          with_wrapper = True,
                                          watch_fs_enabled = run_with_watch_fs,
                                      ) +
+                                     restorePhpDepsCache() +
                                      coreApiTest(
                                          runPart,
                                          params["numberOfParts"],
@@ -1454,18 +1880,9 @@ def coreApiTestPipeline(ctx):
                                          storage,
                                      ) +
                                      logRequests(),
-                            "services": redisForOCStorage(storage),
-                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
-                            "when": [
-                                event["base"],
-                                event["cron"],
-                                {
-                                    "event": "pull_request",
-                                    "path": {
-                                        "exclude": skipIfUnchanged(ctx, "acceptance-tests"),
-                                    },
-                                },
-                            ],
+                            "services": cephService() if storage == "decomposeds3" else redisForOCStorage(storage),
+                            "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
+                            "when": apiTestTrigger(ctx),
                         }
                         prefixStepCommands(pipeline, [
                             ". ./.woodpecker.env",
@@ -1475,9 +1892,12 @@ def coreApiTestPipeline(ctx):
     return pipelines
 
 def coreApiTest(part_number = 1, number_of_parts = 1, with_remote_php = False, storage = "posix"):
-    filter_tags = "~@skipOnOpencloud-%s-Storage" % storage
+    # decomposeds3 is decomposed with the blobs in S3: the same scenarios are skipped
+    # and expected to fail
+    scenarios_storage = "decomposed" if storage == "decomposeds3" else storage
+    filter_tags = "~@skipOnOpencloud-%s-Storage" % scenarios_storage
     test_dir = "%s/tests/acceptance" % dirs["base"]
-    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, storage)
+    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, scenarios_storage)
 
     return [{
         "name": "api-tests",
@@ -1584,7 +2004,7 @@ def e2eTestPipeline(ctx):
                     server_environment["SEARCH_ENGINE_OPEN_SEARCH_CLIENT_ADDRESSES"] = "http://open-search:9200"
 
                 steps = \
-                    evaluateWorkflowStep() + \
+                    evaluateWorkflowStep(ctx) + \
                     restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBin"]) + \
                     restoreWebCache() + \
                     restoreWebPnpmCache() + \
@@ -1614,7 +2034,7 @@ def e2eTestPipeline(ctx):
                             "pnpm playwright test %s --project=chromium" % e2e_args,
                         ],
                     }] + \
-                    uploadTestArtifacts(pipeline_name)
+                    uploadTestArtifacts(ctx, pipeline_name)
 
                 pipeline = {
                     "name": pipeline_name,
@@ -1740,7 +2160,7 @@ def multiServiceE2ePipeline(ctx):
                     extra_server_environment["STORAGE_USERS_POSIX_WATCH_FS"] = True
 
                 steps = \
-                    evaluateWorkflowStep() + \
+                    evaluateWorkflowStep(ctx) + \
                     restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBin"]) + \
                     restoreWebCache() + \
                     restoreWebPnpmCache() + \
@@ -1762,7 +2182,7 @@ def multiServiceE2ePipeline(ctx):
                             "pnpm playwright test %s --project=chromium" % e2e_args,
                         ],
                     }] + \
-                    uploadTestArtifacts(pipeline_name)
+                    uploadTestArtifacts(ctx, pipeline_name)
 
                 pipeline = {
                     "name": pipeline_name,
@@ -1777,17 +2197,28 @@ def multiServiceE2ePipeline(ctx):
                 pipelines.append(pipeline)
     return pipelines
 
-def uploadTestArtifacts(pipeline_name):
+def uploadTestArtifacts(ctx, pipeline_name):
+    report = "$ARTIFACTS_BUCKET/web/artifacts/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/%s/playwright-report.zip" % pipeline_name
+    if profile(ctx)["artifactsBucket"] == "public":
+        show_report = [
+            'echo "curl -O $MC_HOST/%s && npx playwright show-report playwright-report.zip"' % report,
+        ]
+    else:
+        # the bucket can't be read anonymously, and a presigned link would show up masked in the log
+        show_report = [
+            'echo "%s/browser/$ARTIFACTS_BUCKET/web%%2Fartifacts%%2F$CI_REPO_NAME%%2F$CI_PIPELINE_NUMBER%%2F%s%%2F"' % (CACHE_S3_CONSOLE, pipeline_name),
+            'echo "download playwright-report.zip, then: npx playwright show-report playwright-report.zip"',
+        ]
     return [{
         "name": "upload-test-artifacts",
         "image": MINIO_MC,
-        "environment": MINIO_MC_ENV,
+        "environment": artifactsEnv(ctx),
         "commands": [
             "mc alias set s3 $MC_HOST $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY",
             "cd %s/tests/e2e/playwright-report && zip -r /tmp/playwright-report.zip ." % dirs["web"],
-            "mc cp /tmp/playwright-report.zip s3/$PUBLIC_BUCKET/web/artifacts/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/%s/playwright-report.zip" % pipeline_name,
-            'printf "=== HTML Report ===\ncurl -O $MC_HOST/$PUBLIC_BUCKET/web/artifacts/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/%s/playwright-report.zip && npx playwright show-report playwright-report.zip\n"' % pipeline_name,
-        ],
+            "mc cp /tmp/playwright-report.zip s3/%s" % report,
+            'echo "=== HTML Report ==="',
+        ] + show_report,
         "when": {
             "status": ["failure", "success"],
         },
@@ -1843,6 +2274,65 @@ def dockerReleases(ctx):
         pipelines.extend(repo_pipelines)
 
     return pipelines
+
+def privateDailyImage(ctx):
+    """privateDailyImage builds the daily image of a private repository and pushes it on a push to main
+
+    Args:
+      ctx: woodpecker context
+
+    Returns:
+      the pipeline
+    """
+    image = profile(ctx)["privateDailyImage"]
+    build = {
+        "context": ".",
+        "dockerfile": "opencloud/docker/Dockerfile.multiarch",
+        "build_args": {
+            "REVISION": ctx.build.commit,
+            "VERSION": "daily",
+            "EDITION": "rolling",
+            "STRING": ctx.build.commit[:8],
+        },
+        "auto_tag": False,
+        "tag": "daily",
+        "pull_image": False,
+        "http_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+        "https_proxy": {
+            "from_secret": "ci_http_proxy",
+        },
+    }
+    return [{
+        "name": "container-build-daily",
+        "steps": makeNodeGenerate("") +
+                 makeGoGenerate("") + [
+            {
+                "name": "dryrun",
+                "image": PLUGINS_DOCKER_BUILDX,
+                # without secrets, a pull request has none
+                "settings": dict(build, dry_run = True, platforms = "linux/amd64", repo = "opencloud"),
+                "when": [event["pull_request"]],
+            },
+            {
+                "name": "build-and-push",
+                "image": PLUGINS_DOCKER_BUILDX,
+                "settings": dict(build, platforms = "linux/amd64,linux/arm64", repo = image["repo"], logins = image["logins"]),
+                "when": [event["base"]],
+            },
+        ],
+        "depends_on": getPipelineNames(getGoBinForTesting(ctx)),
+        "when": [
+            event["base"],
+            {
+                "event": "pull_request",
+                "path": {
+                    "exclude": skipIfUnchanged(ctx, "build-docker"),
+                },
+            },
+        ],
+    }]
 
 def checkVersionPlaceholder():
     return [{
@@ -2153,24 +2643,23 @@ def licenseCheck(ctx):
                     "cd third-party-licenses && tar -czf ../third-party-licenses.tar.gz *",
                 ],
             },
-            {
-                "name": "release",
-                "image": PLUGINS_GITHUB_RELEASE,
-                "settings": {
-                    "api_key": {
-                        "from_secret": "github_token",
-                    },
-                    "files": [
-                        "third-party-licenses.tar.gz",
-                    ],
-                    "title": ctx.build.ref.replace("refs/tags/v", ""),
-                    "prerelease": len(ctx.build.ref.split("-")) > 1,
+        ] + ([{
+            "name": "release",
+            "image": PLUGINS_GITHUB_RELEASE,
+            "settings": {
+                "api_key": {
+                    "from_secret": "github_token",
                 },
-                "when": [
-                    event["tag"],
+                "files": [
+                    "third-party-licenses.tar.gz",
                 ],
+                "title": ctx.build.ref.replace("refs/tags/v", ""),
+                "prerelease": len(ctx.build.ref.split("-")) > 1,
             },
-        ],
+            "when": [
+                event["tag"],
+            ],
+        }] if profile(ctx)["releases"] else []),
         "when": [
             event["base"],
             event["pull_request"],
@@ -2378,6 +2867,8 @@ def serverTestingDocs(ctx):
     }]
 
 def notifyMatrixCheckSteps(ctx, depends_on):
+    if not profile(ctx)["notifications"]:
+        return []
     result = [{
         "name": "all-checks-finished",
         "skip_clone": True,
@@ -2408,10 +2899,11 @@ def notifyMatrixCheckSteps(ctx, depends_on):
                     "CI_WOODPECKER_URL": {
                         "from_secret": "oc_ci_url",
                     },
-                    "CI_REPO_ID": "3",
-                    "CI_WOODPECKER_TOKEN": "no-auth-needed-on-this-repo",
+                    "CI_WOODPECKER_TOKEN": profile(ctx)["woodpeckerToken"],
                 },
                 "commands": [
+                    # the ID of the repository in Woodpecker, from e.g. https://ci.example.com/repos/3/pipeline/1234
+                    "export CI_REPO_ID=$(printf '%s' \"$CI_PIPELINE_URL\" | sed 's|.*/repos/\\([0-9]*\\)/.*|\\1|')",
                     "git clone --single-branch --branch $QA_REPO_BRANCH $QA_REPO /tmp/qa",
                     "cd /tmp/qa/scripts/matrix-notification/",
                     "go run matrix-notification.go",
@@ -2428,11 +2920,11 @@ def notifyMatrixCheckSteps(ctx, depends_on):
     return result
 
 def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", extra_server_environment = {}, with_wrapper = False, tika_enabled = False, watch_fs_enabled = False):
-    user = "0:0"
     container_name = OC_SERVER_NAME
     environment = {
         "OC_URL": OC_URL,
-        "OC_CONFIG_DIR": "/root/.opencloud/config",  # needed for checking config later
+        "OC_BASE_DATA_PATH": "%s/.opencloud" % OC_SERVER_HOME,  # the api tests get the same path
+        "OC_CONFIG_DIR": "%s/.opencloud/config" % OC_SERVER_HOME,  # needed for checking config later
         "STORAGE_USERS_DRIVER": "%s" % storage,
         "PROXY_ENABLE_BASIC_AUTH": True,
         "WEB_UI_CONFIG_FILE": "%s/%s" % (dirs["base"], dirs["opencloudConfig"]),
@@ -2496,6 +2988,14 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     if storage == "posix":
         environment["STORAGE_USERS_ID_CACHE_STORE"] = "nats-js-kv"
 
+    if storage == "decomposeds3":
+        # the user and the bucket of cephService()
+        environment["STORAGE_USERS_DECOMPOSEDS3_ENDPOINT"] = "http://ceph:8080"
+        environment["STORAGE_USERS_DECOMPOSEDS3_REGION"] = "default"
+        environment["STORAGE_USERS_DECOMPOSEDS3_ACCESS_KEY"] = "test"
+        environment["STORAGE_USERS_DECOMPOSEDS3_SECRET_KEY"] = "test"
+        environment["STORAGE_USERS_DECOMPOSEDS3_BUCKET"] = "test"
+
     if deploy_type == "":
         environment["FRONTEND_OCS_ENABLE_DENIALS"] = True
 
@@ -2538,14 +3038,26 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
     for item in extra_server_environment:
         environment[item] = extra_server_environment[item]
 
+    # Run the server as a regular user, as OpenCloud runs in production (uid 1000 in its
+    # container image): root bypasses file permissions, so the tests can't catch code
+    # that depends on them. The ocwrapper runs as that user too, so the files that the
+    # tests create in the storage through it belong to the server's user.
+    root_commands = [
+        "adduser -D -u 1000 -h %s %s" % (OC_SERVER_HOME, OC_SERVER_USER),
+    ]
     server_commands = [
+        "%s init --insecure true" % dirs["opencloudBin"],
+        "cat $OC_CONFIG_DIR/opencloud.yaml",
+        "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
         "env | sort",
     ]
     if with_wrapper:
-        server_commands += [
+        root_commands.append(
             "make -C %s build" % dirs["ocWrapper"],
+        )
+        server_commands.append(
             "%s/bin/ocwrapper serve --bin %s --url %s --admin-username admin --admin-password admin" % (dirs["ocWrapper"], dirs["opencloudBin"], environment["OC_URL"]),
-        ]
+        )
     else:
         server_commands.append(
             "%s server" % dirs["opencloudBin"],
@@ -2567,16 +3079,9 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         "image": OC_CI_GOLANG,
         "detach": True,
         "environment": environment,
-        "backend_options": {
-            "docker": {
-                "user": user,
-            },
-        },
-        "commands": [
-            "%s init --insecure true" % dirs["opencloudBin"],
-            "cat $OC_CONFIG_DIR/opencloud.yaml",
-            "cp tests/config/woodpecker/app-registry.yaml $OC_CONFIG_DIR/app-registry.yaml",
-        ] + server_commands,
+        "commands": root_commands + [
+            "su %s -c %s" % (OC_SERVER_USER, shell_quote(" && ".join(server_commands))),
+        ],
     }
 
     steps = [
@@ -2590,6 +3095,18 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         steps[1]["depends_on"] = depends_on
 
     return steps
+
+def shell_quote(s):
+    """
+    Quotes a string as one word for the POSIX shell.
+
+    Args:
+        s (str): The string to quote.
+
+    Returns:
+        str: The string in single quotes, each single quote in it as '"'"'.
+    """
+    return "'%s'" % s.replace("'", "'\"'\"'")
 
 def startOpenCloudService(service = None, name = None, environment = {}):
     """
@@ -2634,6 +3151,26 @@ def redisForOCStorage(storage = "decomposed"):
         return redis()
     else:
         return
+
+def cephService():
+    # a Ceph with an S3 endpoint (the RADOS gateway) on port 8080, for the decomposeds3
+    # storage driver
+    return [{
+        "name": "ceph",
+        "image": CEPH_DAEMON,
+        "environment": {
+            "CEPH_DAEMON": "demo",
+            "NETWORK_AUTO_DETECT": "4",
+            "MON_IP": "0.0.0.0",
+            "CEPH_PUBLIC_NETWORK": "0.0.0.0/0",
+            "RGW_CIVETWEB_PORT": "4000",
+            "RGW_NAME": "ceph",
+            "CEPH_DEMO_UID": "test-user",
+            "CEPH_DEMO_ACCESS_KEY": "test",
+            "CEPH_DEMO_SECRET_KEY": "test",
+            "CEPH_DEMO_BUCKET": "test",
+        },
+    }]
 
 def build():
     return [
@@ -2925,7 +3462,7 @@ def litmus(ctx, storage):
 
     pipeline = {
         "name": "test-litmus",
-        "steps": evaluateWorkflowStep() +
+        "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  # litmus does a GET right after a PUT, which fails with 425 Too Early while postprocessing is still running
                  opencloudServer(storage, extra_server_environment = {"OC_ASYNC_UPLOADS": False}) +
@@ -3395,6 +3932,10 @@ def tikaService():
         # tika 4 discovers its plugins relative to the image working directory,
         # the workspace default would leave the pipes fetchers empty
         "directory": "/opt/tika-server",
+        "environment": {
+            # the thumbnail preset ships inert, this activates it
+            "TIKA_PRESETS": "thumbnail",
+        },
         "detach": True,
     }, {
         "name": "wait-for-tika-service",
