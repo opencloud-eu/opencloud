@@ -578,6 +578,7 @@ func (s *svc) prepareCopy(ctx context.Context, w http.ResponseWriter, r *http.Re
 			log.Error().Err(err).Msg("error while trying to detect recursive copy operation")
 			w.WriteHeader(http.StatusInternalServerError)
 		}
+		return nil
 	}
 	if isChild {
 		w.WriteHeader(http.StatusConflict)
