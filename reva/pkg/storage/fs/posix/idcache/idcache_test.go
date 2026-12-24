@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
@@ -130,6 +132,25 @@ var _ = Describe("IDCache", func() {
 				ctx := appctx.WithLogger(context.TODO(), &logger)
 				Expect(c.DeleteByPath(ctx, "path")).To(Succeed())
 				Expect(c.DeleteByPath(ctx, "path")).To(Succeed())
+				Expect(logs.String()).To(BeEmpty())
+			})
+
+			It("does not log an error when the same path is deleted concurrently", func() {
+				for i := range 50 {
+					Expect(c.Set(context.TODO(), "spaceID", fmt.Sprintf("child%d", i), fmt.Sprintf("path/child%d", i))).To(Succeed())
+				}
+
+				var logs bytes.Buffer
+				logger := zerolog.New(zerolog.SyncWriter(&logs)).Level(zerolog.InfoLevel)
+				ctx := appctx.WithLogger(context.TODO(), &logger)
+				var wg sync.WaitGroup
+				for range 4 {
+					wg.Go(func() {
+						defer GinkgoRecover()
+						Expect(c.DeleteByPath(ctx, "path")).To(Succeed())
+					})
+				}
+				wg.Wait()
 				Expect(logs.String()).To(BeEmpty())
 			})
 

@@ -101,6 +101,10 @@ func (c *IDCache) DeleteByPath(ctx context.Context, path string) error {
 		}
 		key := update.Key()
 		spaceID, nodeID, err := c.getByReverseCacheKey(ctx, key)
+		if _, ok := err.(errtypes.NotFound); ok {
+			// Another deletion removed the entry after the watcher had listed it.
+			continue
+		}
 		if err != nil {
 			appctx.GetLogger(ctx).Error().Err(err).Str("record", key).Msg("could not get spaceID and nodeID from cache")
 			continue
