@@ -500,6 +500,9 @@ func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node)
 		// but we only have a not supported error
 		return errtypes.NotSupported("cannot move across spaces")
 	}
+	if t.Ignorer.IsIgnored(filepath.Join(newNode.ParentPath(), newNode.Name)) {
+		return errtypes.PermissionDenied(newNode.Name)
+	}
 	// if target exists delete it without trashing it
 	if newNode.Exists {
 		// TODO make sure all children are deleted
