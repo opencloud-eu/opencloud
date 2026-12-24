@@ -190,7 +190,8 @@ func (c *Cache) Remove(ctx context.Context, id utils.FilenameEncoder, shareID st
 			UserShares: map[string]*SpaceShareIDs{},
 		})
 
-		if loaded {
+		// the cache has no entry for the space if the share was never added to it
+		if loaded && us.UserShares[ssid] != nil {
 			// remove share id
 			delete(us.UserShares[ssid].IDs, shareID)
 		}
