@@ -803,15 +803,19 @@ func (h *Handler) updateShare(w http.ResponseWriter, r *http.Request, share *col
 		return
 	}
 
-	role, _, ocsErr := h.extractPermissions(r.FormValue("role"), r.FormValue("permissions"), info, conversions.NewManagerRole())
-	if ocsErr != nil {
-		response.WriteOCSError(w, r, ocsErr.Code, ocsErr.Message, ocsErr.Error)
-		return
+	var fieldMaskPaths []string
+
+	// a request that only changes the expiration keeps the current permissions
+	if r.FormValue("role") != "" || r.FormValue("permissions") != "" {
+		role, _, ocsErr := h.extractPermissions(r.FormValue("role"), r.FormValue("permissions"), info, conversions.NewManagerRole())
+		if ocsErr != nil {
+			response.WriteOCSError(w, r, ocsErr.Code, ocsErr.Message, ocsErr.Error)
+			return
+		}
+
+		share.Permissions = &collaboration.SharePermissions{Permissions: role.CS3ResourcePermissions()}
+		fieldMaskPaths = append(fieldMaskPaths, "permissions")
 	}
-
-	share.Permissions = &collaboration.SharePermissions{Permissions: role.CS3ResourcePermissions()}
-
-	var fieldMaskPaths = []string{"permissions"}
 
 	expireDate := r.PostFormValue("expireDate")
 	var expirationTs *types.Timestamp
