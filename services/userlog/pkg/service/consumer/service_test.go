@@ -110,6 +110,7 @@ var _ = Describe("Userlog consumer", func() {
 			consumersvc.RegisteredEvents([]events.Unmarshaller{
 				events.SpaceDisabled{},
 				events.OCMCoreShareUpdated{},
+				events.OCMContactRemoved{},
 			}),
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -139,14 +140,15 @@ var _ = Describe("Userlog consumer", func() {
 		Expect(exists).To(BeTrue())
 	})
 
-	It("stores a permission change of a federated share for its grantee", func() {
+	It("stores a permission change and a removed contact for the local user", func() {
 		go func() {
 			Expect(cs.Run()).To(Succeed())
 		}()
 		DeferCleanup(cs.Close)
 
 		bus.Push(events.OCMCoreShareUpdated{Executant: &user.UserId{OpaqueId: "marie"}, Grantee: &user.UserId{OpaqueId: "einstein"}})
-		Eventually(func() ([]string, error) { return sto.List() }).Should(ConsistOf("einstein"))
+		bus.Push(events.OCMContactRemoved{Executant: &user.UserId{OpaqueId: "marie"}, Recipient: &user.UserId{OpaqueId: "pierre"}})
+		Eventually(func() ([]string, error) { return sto.List() }).Should(ConsistOf("einstein", "pierre"))
 	})
 
 	AfterEach(func() {

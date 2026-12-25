@@ -42,6 +42,7 @@ import (
 const (
 	SHARE_UNSHARED          = "SHARE_UNSHARED"
 	SHARE_CHANGE_PERMISSION = "SHARE_CHANGE_PERMISSION"
+	CONTACT_REMOVED         = "CONTACT_REMOVED"
 )
 
 // var validate = validator.New()

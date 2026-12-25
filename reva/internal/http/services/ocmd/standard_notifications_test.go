@@ -19,6 +19,7 @@ import (
 const (
 	unshared = `{"notificationType": "SHARE_UNSHARED", "senderDomain": "HOST", "resourceType": "file", "notification": {"file": {"providerId": "42"}}}`
 	changed  = `{"notificationType": "SHARE_CHANGE_PERMISSION", "senderDomain": "HOST", "resourceType": "folder", "shareType": "user", "notification": {"file": {"providerId": "42", "permissions": ["read", "write"]}}}`
+	contact  = `{"notificationType": "CONTACT_REMOVED", "senderDomain": "HOST", "shareType": "user", "notification": {"user": {"userId": "marie@https://HOST@HOST", "targetUserId": "einstein@Receiver.example"}}}`
 )
 
 func TestStandardNotifications(t *testing.T) {
@@ -52,18 +53,31 @@ func TestStandardNotifications(t *testing.T) {
 		"no type":                  {body: without(unshared, `"notificationType": "SHARE_UNSHARED", `), key: from.key, want: 400},
 		"no resource type":         {body: without(changed, `"resourceType": "folder", `), key: from.key, want: 400},
 		"no share id":              {body: without(unshared, `"providerId": "42"`), key: from.key, want: 400},
+		"contact removed":          {body: contact, key: from.key, want: 201, applied: 1},
+		"contact, unsigned":        {body: contact, want: 401},
+		"contact, no user":         {body: strings.Replace(contact, "marie@https://HOST@HOST", "@HOST", 1), key: from.key, want: 400},
+		"contact, no target":       {body: strings.Replace(contact, "einstein@", "@", 1), key: from.key, want: 400},
+		"contact of other server":  {body: strings.Replace(contact, "@HOST\"", "@other.example\"", 1), key: from.key, want: 400},
+		"contact, other target":    {body: strings.Replace(contact, "@Receiver.example", "@other.example", 1), key: from.key, want: 400},
+		"contact of a group":       {body: strings.Replace(contact, `"user", "n`, `"group", "n`, 1), key: from.key, want: 400},
 		"sender with a scheme":     {body: strings.Replace(unshared, "HOST", "https://HOST", 1), key: from.key, want: 400},
 	} {
 		for _, mode := range []string{"permissive", "strict"} {
 			t.Run(mode+"/"+name, func(t *testing.T) {
 				g := &ocmGateway{denied: tc.denied, answer: tc.answer}
-				h := newService(t, g, map[string]any{"http_sig_mode": mode, "service_account_id": "service", "service_account_secret": "secret"}, from)
-				require.Equal(t, tc.want, send(t, h, "notifications", strings.Replace(tc.body, "HOST", from.host, 1), tc.key))
+				h := newService(t, g, map[string]any{"endpoint": receiver + "/", "http_sig_mode": mode, "service_account_id": "service", "service_account_secret": "secret"}, from)
+				require.Equal(t, tc.want, send(t, h, "notifications", strings.ReplaceAll(tc.body, "HOST", from.host), tc.key))
 				require.Equal(t, tc.applied, g.applied)
 				if tc.applied == 0 {
 					return
 				}
 				require.Equal(t, []string{"token of service"}, g.token)
+				if tc.body == contact {
+					require.Equal(t, from.host, g.contact.GetIdp())
+					require.Equal(t, "marie@https://"+from.host, g.contact.GetOpaqueId())
+					require.Equal(t, "einstein", utils.ReadPlainFromOpaque(g.opaque, "target"))
+					return
+				}
 				require.Equal(t, "42", g.shareID)
 				require.Equal(t, from.host, utils.ReadPlainFromOpaque(g.opaque, "sender"))
 				if tc.body == changed {

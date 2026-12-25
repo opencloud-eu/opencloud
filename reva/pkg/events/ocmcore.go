@@ -83,3 +83,17 @@ func (OCMCoreShareDelete) Unmarshal(v []byte) (interface{}, error) {
 	err := json.Unmarshal(v, &e)
 	return e, err
 }
+
+// OCMContactRemoved is emitted when a remote user removed the contact to a local one
+type OCMContactRemoved struct {
+	Executant *user.UserId
+	Recipient *user.UserId
+	Timestamp *types.Timestamp
+}
+
+// Unmarshal to fulfill umarshaller interface
+func (OCMContactRemoved) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMContactRemoved{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}

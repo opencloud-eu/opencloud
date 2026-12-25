@@ -115,6 +115,22 @@ var _ = Describe("Converter", func() {
 			Expect(n.ResourceID).To(Equal("shareid"))
 		})
 
+		It("tells the user who removed the contact", func() {
+			for provider, message := range map[string]string{
+				"remote.example.org": "Someone at remote.example.org removed you from their contacts",
+				"<b>remote</b>":      "Someone removed you from their contacts",
+			} {
+				n, err := converter.ConvertEvent("eventid", events.OCMContactRemoved{
+					Executant: &user.UserId{OpaqueId: "marie", Idp: provider}, Recipient: grantee, Timestamp: ctime,
+				})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(n.Subject).To(Equal("Contact removed"))
+				Expect(n.Message).To(Equal(message))
+				Expect(n.MessageRaw).To(Equal(message))
+				Expect(n.ResourceType).To(Equal("contact"))
+			}
+		})
+
 		It("names the creator of the share, not the owner, when the share is removed", func() {
 			// e.g. a share from a project space, which is owned by the space owner
 			owner := &user.UserId{

@@ -57,6 +57,8 @@ When the rights of a share change or it is removed, OpenCloud tells the server t
 
 A change always takes effect here, also if the other server cannot be reached. Notifications are not repeated.
 
+If a user on another server removes the contact to one of your users, OpenCloud removes it as well and tells the user. When one of your users removes a contact, OpenCloud tells the other server, if it announces `notifications`. The shares between them stay open. This needs signing.
+
 ## Trust Between Instances
 
 The `ocm` services implements an invitation workflow which needs to be followed before creating federated shares. Invitations are limited to trusted instances, however.

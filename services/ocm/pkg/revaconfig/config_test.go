@@ -73,6 +73,7 @@ func TestHTTPSigConfig(t *testing.T) {
 			for _, s := range []any{wellknown, grpc["ocminvitemanager"], grpc["ocmshareprovider"]} {
 				require.Equal(t, tc.key, s.(map[string]any)["signing_key"])
 			}
+			require.NotEmpty(t, grpc["ocminvitemanager"].(map[string]any)["events"].(map[string]any)["address"])
 		})
 	}
 

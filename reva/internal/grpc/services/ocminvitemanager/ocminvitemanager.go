@@ -20,6 +20,7 @@ package ocminvitemanager
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -27,8 +28,11 @@ import (
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/client"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/invite"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/invite/repository/registry"
@@ -57,6 +61,7 @@ type config struct {
 	SigningKey        string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC        string                            `mapstructure:"gatewaysvc"       validate:"required"`
 	ProviderDomain    string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
+	Events            stream.NatsConfig                 `mapstructure:"events"`
 
 	tokenExpiration time.Duration
 }
@@ -65,7 +70,9 @@ type service struct {
 	conf            *config
 	repo            invite.Repository
 	ocmClient       *client.OCMClient
+	discovery       *ocmd.NotificationDiscovery
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	eventStream     events.Stream
 }
 
 func (c *config) ApplyDefaults() {
@@ -74,6 +81,9 @@ func (c *config) ApplyDefaults() {
 	}
 	if c.TokenExpiration == "" {
 		c.TokenExpiration = "24h"
+	}
+	if c.OCMClientTimeout == 0 {
+		c.OCMClientTimeout = 10
 	}
 
 	c.GatewaySVC = sharedconf.GetGatewaySVC(c.GatewaySVC)
@@ -123,10 +133,21 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 	}
 
 	service := &service{
-		conf:            &c,
-		repo:            repo,
-		ocmClient:       ocmClient,
+		conf:      &c,
+		repo:      repo,
+		ocmClient: ocmClient,
+		discovery: &ocmd.NotificationDiscovery{
+			Client:          ocmd.NewClient(time.Duration(c.OCMClientTimeout)*time.Second, c.OCMClientInsecure),
+			GatewaySelector: gatewaySelector,
+			Signs:           c.SigningKey != "",
+		},
 		gatewaySelector: gatewaySelector,
+	}
+	if c.Events.Endpoint != "" {
+		service.eventStream, err = stream.NatsFromConfig("ocminvitemanager-handler", false, c.Events)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return service, nil
 }
@@ -383,14 +404,86 @@ func (s *service) FindAcceptedUsers(ctx context.Context, req *invitepb.FindAccep
 }
 
 func (s *service) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAcceptedUserRequest) (*invitepb.DeleteAcceptedUserResponse, error) {
-	user := ctxpkg.ContextMustGetUser(ctx)
-	if err := s.repo.DeleteRemoteUser(ctx, user.Id, req.RemoteUserId); err != nil {
+	owner := ctxpkg.ContextMustGetUser(ctx).GetId()
+	target := utils.ReadPlainFromOpaque(req.GetOpaque(), "target")
+	if target != "" {
+		// the remote user removed the contact, only the service account that verified the notification may say so
+		if owner.GetType() != userpb.UserType_USER_TYPE_SERVICE {
+			return &invitepb.DeleteAcceptedUserResponse{
+				Status: status.NewPermissionDenied(ctx, nil, "only for the service account"),
+			}, nil
+		}
+		// other servers know our users as <id>@<idp>, the contacts are stored by the id alone
+		id, _, _ := strings.Cut(target, "@https://")
+		owner = &userpb.UserId{OpaqueId: id, Type: userpb.UserType_USER_TYPE_PRIMARY}
+	}
+	removed, err := s.removeContact(ctx, owner, req.GetRemoteUserId())
+	if err != nil {
 		return &invitepb.DeleteAcceptedUserResponse{
 			Status: status.NewInternal(ctx, "error deleting remote users: "+err.Error()),
 		}, nil
+	}
+	if removed != nil && target == "" && s.conf.SigningKey != "" {
+		// the user doesn't have to wait for the other server
+		go s.notifyRemoval(context.WithoutCancel(ctx), owner, removed)
+	}
+	if removed != nil && target != "" && s.eventStream != nil {
+		if err := events.Publish(ctx, s.eventStream, events.OCMContactRemoved{Executant: removed, Recipient: owner, Timestamp: utils.TSNow()}); err != nil {
+			appctx.GetLogger(ctx).Error().Err(err).Msg("failed to publish the ocm contact removed event")
+		}
 	}
 
 	return &invitepb.DeleteAcceptedUserResponse{
 		Status: status.NewOK(ctx),
 	}, nil
+}
+
+// removeContact removes the contact in all its spellings. It returns the id of the contact, or nil if there was none.
+func (s *service) removeContact(ctx context.Context, owner, remote *userpb.UserId) (*userpb.UserId, error) {
+	contacts, err := s.repo.FindRemoteUsers(ctx, owner, "")
+	if err != nil {
+		return nil, err
+	}
+	var removed *userpb.UserId
+	for _, c := range contacts {
+		// without a provider it is the first contact with this id
+		if !sameContact(c.GetId(), remote) && (remote.GetIdp() != "" || c.GetId().GetOpaqueId() != remote.GetOpaqueId()) {
+			continue
+		}
+		if err := s.repo.DeleteRemoteUser(ctx, owner, c.GetId()); err != nil {
+			return nil, err
+		}
+		removed, remote = c.GetId(), c.GetId()
+	}
+	return removed, nil
+}
+
+// notifyRemoval tells the server of remote that owner removed the contact.
+func (s *service) notifyRemoval(ctx context.Context, owner, remote *userpb.UserId) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.conf.OCMClientTimeout)*time.Second)
+	defer cancel()
+	ocmEndpoint, standard, err := s.discovery.Endpoint(ctx, remote.GetIdp())
+	if err == nil && standard {
+		err = s.ocmClient.NotifyRemote(ctx, ocmEndpoint, &client.NotificationRequest{
+			NotificationType: ocmd.CONTACT_REMOVED,
+			SenderDomain:     s.conf.ProviderDomain,
+			ShareType:        "user",
+			Notification: &client.Notification{User: &client.NotificationUser{
+				UserID:       ocmuser.FormatOCMUser(ocmuser.LocalUserFederatedID(owner, s.conf.ProviderDomain)), // as in the shares
+				TargetUserID: ocmuser.FormatOCMUser(remote),
+			}},
+		})
+	}
+	if err != nil {
+		appctx.GetLogger(ctx).Info().Err(err).Str("server", remote.GetIdp()).Msg("error notifying the server of a removed contact")
+	}
+}
+
+// sameContact tells whether both ids are the same user at the same server. A user of another OpenCloud
+// can be stored as <id>@https://<server> or as <id>.
+func sameContact(a, b *userpb.UserId) bool {
+	short := func(id *userpb.UserId) string {
+		return strings.TrimSuffix(id.GetOpaqueId(), "@https://"+strings.ToLower(id.GetIdp()))
+	}
+	return strings.EqualFold(a.GetIdp(), b.GetIdp()) && short(a) == short(b)
 }

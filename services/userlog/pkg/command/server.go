@@ -54,6 +54,7 @@ var _registeredEvents = []events.Unmarshaller{
 	events.OCMCoreShareCreated{},
 	events.OCMCoreShareUpdated{},
 	events.OCMCoreShareDelete{},
+	events.OCMContactRemoved{},
 
 	// misc
 	ocEvents.ResourceMention{},

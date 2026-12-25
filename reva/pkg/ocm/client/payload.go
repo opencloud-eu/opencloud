@@ -63,7 +63,8 @@ func (r *NewShareRequest) toJSON() (io.Reader, error) {
 type NotificationRequest struct {
 	NotificationType string `json:"notificationType" validate:"required"`
 	SenderDomain     string `json:"senderDomain,omitempty"`
-	ResourceType     string `json:"resourceType" validate:"required"`
+	ResourceType     string `json:"resourceType,omitempty"`
+	ShareType        string `json:"shareType,omitempty"` // instead of the resource type if it isn't about a share
 	// Identifier to identify the shared resource at the provider side. This is unique per provider such that if the same resource is shared twice, this providerId will not be repeated.
 	// The OCM specification has it in the file of the notification instead.
 	ProviderId string `json:"providerId,omitempty"`
@@ -77,10 +78,17 @@ type NotificationFile struct {
 	Permissions []string `json:"permissions,omitzero"` // empty takes all of them away, nil says nothing about them
 }
 
+// NotificationUser holds the OCM addresses of the two users of a removed contact.
+type NotificationUser struct {
+	UserID       string `json:"userId"`       // who removed it
+	TargetUserID string `json:"targetUserId"` // who was removed
+}
+
 // Notification is the payload for the notification field in the NotificationRequest.
-// It has either the file, or the other fields for servers that only know the old format.
+// It has either the file, the user, or the other fields for servers that only know the old format.
 type Notification struct {
 	File *NotificationFile `json:"file,omitempty"`
+	User *NotificationUser `json:"user,omitempty"`
 	// Owner        string `json:"owner,omitempty"`
 	Grantee      string         `json:"grantee,omitempty"`
 	SharedSecret string         `json:"sharedSecret,omitempty"`

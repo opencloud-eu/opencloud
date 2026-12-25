@@ -161,6 +161,15 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"ocm_timeout":      int(math.Round(cfg.OCMInviteManager.Timeout.Seconds())),
 					"ocm_insecure":     cfg.OCMInviteManager.Insecure,
 					"signing_key":      signingKey,
+					"events": map[string]any{
+						"address":          cfg.Events.Endpoint,
+						"clusterID":        cfg.Events.Cluster,
+						"enable-tls":       cfg.Events.EnableTLS,
+						"tls-insecure":     cfg.Events.TLSInsecure,
+						"tls-root-ca-cert": cfg.Events.TLSRootCACertificate,
+						"username":         cfg.Events.AuthUsername,
+						"password":         cfg.Events.AuthPassword,
+					},
 				},
 				"ocmproviderauthorizer": map[string]any{
 					"driver": cfg.OCMProviderAuthorizerDriver,

@@ -7,13 +7,17 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
+	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
+	ocmuser "github.com/opencloud-eu/opencloud/reva/pkg/ocm/user"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
@@ -30,6 +34,10 @@ type standardNotification struct {
 			ProviderID  string   `json:"providerId"`
 			Permissions []string `json:"permissions"`
 		} `json:"file"`
+		User struct {
+			UserID       string `json:"userId"`       // who removed the contact
+			TargetUserID string `json:"targetUserId"` // who was removed
+		} `json:"user"`
 	} `json:"notification"`
 }
 
@@ -37,6 +45,8 @@ type standardNotification struct {
 func (h *notifHandler) handleStandard(ctx context.Context, r *http.Request, body []byte, n *standardNotification) (*rpc.Status, error) {
 	file := n.Notification.File
 	aboutShare := n.Type == SHARE_UNSHARED || n.Type == SHARE_CHANGE_PERMISSION
+	remote := ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: n.Notification.User.UserID})
+	target := ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: n.Notification.User.TargetUserID})
 	host, err := peer.Host(n.SenderDomain)
 	switch {
 	case err != nil:
@@ -45,6 +55,10 @@ func (h *notifHandler) handleStandard(ctx context.Context, r *http.Request, body
 		return status.NewInvalidArg(ctx, "notificationType or resourceType is missing"), nil
 	case aboutShare && (n.ResourceType == "" || file.ProviderID == ""):
 		return status.NewInvalidArg(ctx, "resourceType or file.providerId is missing"), nil
+	case n.Type == CONTACT_REMOVED && (n.ShareType != "user" || remote.OpaqueId == "" || !strings.EqualFold(remote.Idp, host)):
+		return status.NewInvalidArg(ctx, "shareType is not user, or user.userId is not a user of the sender"), nil
+	case n.Type == CONTACT_REMOVED && (target.OpaqueId == "" || !strings.EqualFold("https://"+target.Idp, strings.TrimSuffix(h.signatures.endpoint, "/"))):
+		return status.NewInvalidArg(ctx, "user.targetUserId is not a user of this server"), nil
 	}
 
 	gatewayClient, err := h.gatewaySelector.Next()
@@ -90,7 +104,13 @@ func (h *notifHandler) handleStandard(ctx context.Context, r *http.Request, body
 		utils.AppendJSONToOpaque(o, "permissions", file.Permissions)
 		res, err := gatewayClient.UpdateOCMCoreShare(ctx, &ocmcore.UpdateOCMCoreShareRequest{OcmShareId: file.ProviderID, Opaque: o})
 		return res.GetStatus(), err
-	case "SHARE_ACCEPTED", "SHARE_DECLINED", "REQUEST_RESHARE", "REQUEST_SHARE", "CONTACT_REMOVED":
+	case CONTACT_REMOVED:
+		res, err := gatewayClient.DeleteAcceptedUser(ctx, &invitepb.DeleteAcceptedUserRequest{
+			RemoteUserId: &userpb.UserId{Idp: host, OpaqueId: remote.OpaqueId, Type: userpb.UserType_USER_TYPE_FEDERATED},
+			Opaque:       utils.AppendPlainToOpaque(nil, "target", target.OpaqueId),
+		})
+		return res.GetStatus(), err
+	case "SHARE_ACCEPTED", "SHARE_DECLINED", "REQUEST_RESHARE", "REQUEST_SHARE":
 		return status.NewUnimplemented(ctx, nil, n.Type+" is not supported"), nil
 	}
 	// the specification forbids to refuse a type only because it is unknown

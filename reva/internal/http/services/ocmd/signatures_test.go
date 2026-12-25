@@ -48,6 +48,7 @@ type ocmGateway struct {
 	token   []string
 	shareID string
 	opaque  *types.Opaque
+	contact *userpb.UserId
 }
 
 func (g *ocmGateway) IsProviderAllowed(ctx context.Context, _ *ocmprovider.IsProviderAllowedRequest, _ ...grpc.CallOption) (*ocmprovider.IsProviderAllowedResponse, error) {
@@ -90,6 +91,11 @@ func (g *ocmGateway) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceiv
 		return &ocm.GetReceivedOCMShareResponse{Status: status.NewNotFound(ctx, "")}, nil
 	}
 	return &ocm.GetReceivedOCMShareResponse{Status: status.NewOK(ctx), Share: g.received}, nil
+}
+
+func (g *ocmGateway) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAcceptedUserRequest, _ ...grpc.CallOption) (*invitepb.DeleteAcceptedUserResponse, error) {
+	g.contact, g.opaque = req.GetRemoteUserId(), req.GetOpaque()
+	return &invitepb.DeleteAcceptedUserResponse{Status: g.apply(ctx)}, nil
 }
 
 func (g *ocmGateway) apply(ctx context.Context) *rpc.Status {
