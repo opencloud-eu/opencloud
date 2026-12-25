@@ -1,18 +1,23 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"strings"
 
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"go-micro.dev/v4"
 
 	"github.com/opencloud-eu/opencloud/pkg/cors"
+	"github.com/opencloud-eu/opencloud/pkg/generators"
+	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	natspkg "github.com/opencloud-eu/opencloud/pkg/nats"
 	"github.com/opencloud-eu/opencloud/pkg/registry"
@@ -20,6 +25,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/announcement"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/apps"
+	"github.com/opencloud-eu/opencloud/services/web/pkg/clientreload"
 	svc "github.com/opencloud-eu/opencloud/services/web/pkg/service/v0"
 )
 
@@ -98,6 +104,67 @@ func Server(opts ...Option) (http.Service, error) {
 		}
 	}
 	announcementStore := announcement.NewStore(kv)
+	// config.json is requested often, keep the announcement in memory instead of reading it each time
+	if err := announcementStore.Watch(options.Context); err != nil {
+		options.Logger.Warn().Err(err).Msg("could not watch the announcement, config.json reads it from the store for every request")
+	}
+
+	// the event bus carries the client-reload events to the sse service, which passes them on
+	// to the web clients. Connecting retries for up to 15 minutes, so it runs in the background:
+	// the web service serves the web client meanwhile, and the clients pick up changes with their
+	// own checks or the next page load.
+	publisher := &clientreload.LazyPublisher{}
+
+	spreadPolicy, closeSpreadPolicy, err := clientreload.NewSpreadPolicy(options.Config, options.Logger)
+	if err != nil {
+		// the fixed spread still works
+		options.Logger.Warn().Err(err).Msg("could not connect to nats to count the sse connections, using the fixed spread")
+	}
+	go func() {
+		<-options.Context.Done()
+		closeSpreadPolicy()
+	}()
+
+	// the fingerprint goes with every config.json, so that a web client knows which state it
+	// loaded, and into the events of the startup check
+	coreIndex, err := fs.ReadFile(coreFS.IOFS(), "index.html")
+	if err != nil {
+		// without the index the fingerprint misses new web builds, but config changes still count
+		options.Logger.Warn().Err(err).Msg("could not read the index.html of the web core assets")
+	}
+	fingerprint, err := clientreload.NewFingerprint(options.Config, version.GetString(), coreIndex)
+	if err != nil {
+		return http.Service{}, fmt.Errorf("could not compute the fingerprint of the web configuration: %w", err)
+	}
+
+	var coordinator *clientreload.Coordinator
+	if options.Config.ClientReload.OnChange {
+		coordinator = clientreload.NewCoordinator(clientreload.CoordinatorOptions{
+			KV:          kv,
+			Publisher:   publisher,
+			Logger:      options.Logger,
+			Fingerprint: fingerprint,
+			Delay:       options.Config.ClientReload.Delay,
+			Spread:      spreadPolicy,
+			PurgeKey:    newKeyPurger(options.Context, js, options.Config.Store.Database, options.Logger),
+		})
+	}
+
+	go func() {
+		eventStream, err := stream.NatsFromConfig(
+			generators.GenerateConnectionName(options.Config.Service.Name, generators.NTypeBus),
+			false,
+			stream.NatsConfig(options.Config.Events),
+		)
+		if err != nil {
+			options.Logger.Error().Err(err).Msg("could not connect to the event bus, the web clients won't be told about changes")
+			return
+		}
+		publisher.Set(clientreload.NewStreamPublisher(eventStream))
+		if coordinator != nil {
+			coordinator.Run(options.Context)
+		}
+	}()
 
 	handle, err := svc.NewService(
 		svc.Logger(options.Logger),
@@ -105,6 +172,9 @@ func Server(opts ...Option) (http.Service, error) {
 		svc.AppFS(appsFS.IOFS()),
 		svc.ThemeFS(themeFS),
 		svc.AnnouncementStore(announcementStore),
+		svc.Publisher(publisher),
+		svc.SpreadPolicy(spreadPolicy),
+		svc.Fingerprint(fingerprint.Page),
 		svc.AppsHTTPEndpoint(_customAppsEndpoint),
 		svc.Config(options.Config),
 		svc.GatewaySelector(gatewaySelector),
@@ -144,4 +214,18 @@ func Server(opts ...Option) (http.Service, error) {
 	}
 
 	return service, nil
+}
+
+// newKeyPurger returns a function that removes a key of the bucket completely, delete markers
+// included. The key-value API can only do that for the whole bucket at once. Without access to
+// the stream of the bucket, it returns nil and no markers are removed.
+func newKeyPurger(ctx context.Context, js jetstream.JetStream, bucket string, logger log.Logger) func(context.Context, string) error {
+	kvStream, err := js.Stream(ctx, "KV_"+bucket)
+	if err != nil {
+		logger.Debug().Err(err).Str("bucket", bucket).Msg("could not open the stream of the bucket, old delete markers stay")
+		return nil
+	}
+	return func(ctx context.Context, key string) error {
+		return kvStream.Purge(ctx, jetstream.WithPurgeSubject("$KV."+bucket+"."+key))
+	}
 }

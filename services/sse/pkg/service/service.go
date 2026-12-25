@@ -21,6 +21,7 @@ type SSE struct {
 	m         *chi.Mux
 	sse       *sse.Server
 	evChannel <-chan events.Event
+	conns     *connections
 }
 
 // NewSSE returns a service implementation for Service.
@@ -36,6 +37,7 @@ func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux
 		m:         mux,
 		sse:       server,
 		evChannel: ch,
+		conns:     newConnections(),
 	}
 	mux.Route("/ocs/v2.php/apps/notifications/api/v1/notifications", func(r chi.Router) {
 		r.Get("/sse", s.HandleSSE)
@@ -46,6 +48,11 @@ func NewSSE(c *config.Config, l log.Logger, ch <-chan events.Event, mux *chi.Mux
 	return s, nil
 }
 
+// ConnectionCount returns the number of open sse connections of this replica.
+func (s SSE) ConnectionCount() int {
+	return s.conns.total()
+}
+
 // ServeHTTP fulfills Handler interface
 func (s SSE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.m.ServeHTTP(w, r)
@@ -54,19 +61,42 @@ func (s SSE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // ListenForEvents listens for events
 func (s SSE) ListenForEvents() {
 	for e := range s.evChannel {
-		go func() {
-			switch ev := e.Event.(type) {
-			default:
-				s.l.Error().Interface("event", ev).Msg("unhandled event")
-			case events.SendSSE:
-				for _, uid := range ev.UserIDs {
-					s.sse.Publish(uid, &sse.Event{
-						Event: []byte(ev.Type),
-						Data:  ev.Message,
-					})
-				}
-			}
-		}()
+		switch ev := e.Event.(type) {
+		case events.BroadcastSSE:
+			// in the order of the event bus, so that e.g. two quick changes of the announcement
+			// can't arrive swapped. TryPublish doesn't block, so this doesn't hold up the loop.
+			s.broadcast(ev)
+		default:
+			go s.handle(e)
+		}
+	}
+}
+
+// broadcast sends the event to every user with an open connection. It uses TryPublish: a
+// connection that doesn't read anymore must not stop the event for all other users. A client that
+// misses a broadcast catches up on its own.
+func (s SSE) broadcast(ev events.BroadcastSSE) {
+	event := &sse.Event{Event: []byte(ev.Type), Data: ev.Message}
+	dropped := broadcast(s.conns.userIDs(), func(uid string) bool {
+		return s.sse.TryPublish(uid, event)
+	})
+	if dropped > 0 {
+		s.l.Debug().Str("type", ev.Type).Int("dropped", dropped).Msg("broadcast not delivered to some users, their streams are full or gone")
+	}
+}
+
+// handle handles the events that may block, each in its own goroutine.
+func (s SSE) handle(e events.Event) {
+	switch ev := e.Event.(type) {
+	default:
+		s.l.Error().Interface("event", ev).Msg("unhandled event")
+	case events.SendSSE:
+		for _, uid := range ev.UserIDs {
+			s.sse.Publish(uid, &sse.Event{
+				Event: []byte(ev.Type),
+				Data:  ev.Message,
+			})
+		}
 	}
 }
 
@@ -85,6 +115,9 @@ func (s SSE) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+
+	s.conns.add(uid)
+	defer s.conns.remove(uid)
 
 	s.sse.CreateStream(uid)
 

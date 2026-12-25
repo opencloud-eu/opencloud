@@ -3,6 +3,7 @@ package announcement_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +24,28 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/web/mocks"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/announcement"
+	"github.com/opencloud-eu/opencloud/services/web/pkg/clientreload"
 )
+
+// fakePublisher records the events sent to the web clients.
+type fakePublisher struct {
+	events []clientreload.Event
+}
+
+func (f *fakePublisher) Publish(_ context.Context, ev clientreload.Event) error {
+	f.events = append(f.events, ev)
+	return nil
+}
+
+func newServiceWithPublisher(store *announcement.Store, pub clientreload.Publisher) announcement.Service {
+	svc, err := announcement.NewService(announcement.ServiceOptions{}.
+		WithLogger(log.NopLogger()).
+		WithStore(store).
+		WithGatewaySelector(newGatewaySelector(true)).
+		WithPublisher(pub))
+	Expect(err).ToNot(HaveOccurred())
+	return svc
+}
 
 func newGatewaySelector(allowed bool) pool.Selectable[gateway.GatewayAPIClient] {
 	code := cs3rpc.Code_CODE_OK
@@ -202,6 +224,61 @@ var _ = Describe("Service", func() {
 			newService(announcement.NewStore(kv), true).Set(resp, req)
 
 			Expect(resp.Code).To(Equal(http.StatusNoContent))
+		})
+	})
+
+	Describe("Set tells the web clients", func() {
+		put := func(svc announcement.Service, body string) int {
+			req := withUser(httptest.NewRequest(http.MethodPut, "/announcement", strings.NewReader(body)))
+			resp := httptest.NewRecorder()
+			svc.Set(resp, req)
+			return resp.Code
+		}
+
+		It("sends a live announcement", func() {
+			kv := mocks.NewKeyValue(GinkgoT())
+			kv.EXPECT().Put(mock.Anything, "announcement", mock.Anything).Return(uint64(1), nil)
+			pub := &fakePublisher{}
+
+			Expect(put(newServiceWithPublisher(announcement.NewStore(kv), pub), `{"enabled":true,"bannerText":"hello","infoText":"world"}`)).To(Equal(http.StatusNoContent))
+
+			Expect(pub.events).To(HaveLen(1))
+			Expect(pub.events[0].Mode).To(Equal(clientreload.ModeAnnouncement))
+			Expect(pub.events[0].Announcement).ToNot(BeNil())
+			Expect(pub.events[0].Announcement.BannerText).To(Equal("hello"))
+			Expect(pub.events[0].Announcement.InfoText).To(Equal("world"))
+		})
+
+		It("removes the banner when the announcement is disabled", func() {
+			kv := mocks.NewKeyValue(GinkgoT())
+			kv.EXPECT().Put(mock.Anything, "announcement", mock.Anything).Return(uint64(1), nil)
+			pub := &fakePublisher{}
+
+			Expect(put(newServiceWithPublisher(announcement.NewStore(kv), pub), `{"enabled":false,"bannerText":"hello"}`)).To(Equal(http.StatusNoContent))
+
+			Expect(pub.events).To(HaveLen(1))
+			Expect(pub.events[0].Announcement).To(BeNil())
+		})
+
+		It("removes the banner when the announcement is deleted", func() {
+			kv := mocks.NewKeyValue(GinkgoT())
+			kv.EXPECT().Delete(mock.Anything, "announcement").Return(nil)
+			pub := &fakePublisher{}
+
+			Expect(put(newServiceWithPublisher(announcement.NewStore(kv), pub), `{"bannerText":""}`)).To(Equal(http.StatusNoContent))
+
+			Expect(pub.events).To(HaveLen(1))
+			Expect(pub.events[0].Announcement).To(BeNil())
+		})
+
+		It("sends nothing when saving fails", func() {
+			kv := mocks.NewKeyValue(GinkgoT())
+			kv.EXPECT().Put(mock.Anything, "announcement", mock.Anything).Return(uint64(0), errors.New("nats is down"))
+			pub := &fakePublisher{}
+
+			Expect(put(newServiceWithPublisher(announcement.NewStore(kv), pub), `{"enabled":true,"bannerText":"hello"}`)).To(Equal(http.StatusInternalServerError))
+
+			Expect(pub.events).To(BeEmpty())
 		})
 	})
 })
