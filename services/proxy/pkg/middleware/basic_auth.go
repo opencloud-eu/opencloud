@@ -18,10 +18,11 @@ type BasicAuthenticator struct {
 
 // Authenticate implements the authenticator interface to authenticate requests via basic auth.
 func (m BasicAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
-	if isPublicPath(r.URL.Path) && isPublicWithShareToken(r) {
+	if isOCMDAVPath(r.URL.Path) || isPublicPath(r.URL.Path) && isPublicWithShareToken(r) {
 		// The authentication of public path requests is handled by another authenticator.
 		// Since we can't guarantee the order of execution of the authenticators, we better
 		// implement an early return here for paths we can't authenticate in this authenticator.
+		// For OCM the user name can be the secret of a share, which Reva checks.
 		return NotApplicable()
 	}
 
