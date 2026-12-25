@@ -186,7 +186,7 @@ func metadataCmd(cfg *config.Config) *cobra.Command {
 	// persistent, so that the subcommands dump, get and set, which read them, have them
 	metaCmd.PersistentFlags().StringP("root", "r", "", "Path to the root directory of the decomposedfs")
 	_ = metaCmd.MarkPersistentFlagRequired("root")
-	metaCmd.PersistentFlags().StringP("node", "n", "", "Path to or ID of the node to inspect")
+	metaCmd.PersistentFlags().StringP("node", "n", "", "ID of the node to inspect: <storageid>$<spaceid>!<nodeid>, <spaceid>!<nodeid>, or <spaceid> for the root of a space")
 	_ = metaCmd.MarkPersistentFlagRequired("node")
 	return metaCmd
 }
