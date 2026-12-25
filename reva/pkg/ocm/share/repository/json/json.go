@@ -60,8 +60,10 @@ func New(m map[string]interface{}) (share.Repository, error) {
 		return nil, err
 	}
 
+	lock, _ := fileLocks.LoadOrStore(c.File, &sync.Mutex{})
 	mgr := &mgr{
 		c:     &c,
+		Mutex: lock.(*sync.Mutex),
 		model: model,
 	}
 
@@ -179,10 +181,14 @@ func (c *config) ApplyDefaults() {
 	}
 }
 
+// fileLocks has a *sync.Mutex for each file: ocmcore and ocmshareprovider
+// have a manager each for the same one.
+var fileLocks sync.Map
+
 type mgr struct {
-	c          *config
-	sync.Mutex // concurrent access to the file
-	model      *shareModel
+	c           *config
+	*sync.Mutex // concurrent access to the file
+	model       *shareModel
 }
 
 func (m *mgr) save() error {
