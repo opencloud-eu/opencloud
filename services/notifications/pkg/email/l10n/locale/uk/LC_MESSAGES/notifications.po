@@ -1,0 +1,328 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+# 
+# Translators:
+# LinkinWires <darkinsonic13@gmail.com>, 2026
+# Andrii Zaitsev, 2026
+# Hug Syou, 2026
+# 
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"Report-Msgid-Bugs-To: EMAIL\n"
+"POT-Creation-Date: 2026-12-25 23:15+0000\n"
+"PO-Revision-Date: 2025-01-27 10:17+0000\n"
+"Last-Translator: Hug Syou, 2026\n"
+"Language-Team: Ukrainian (https://app.transifex.com/opencloud-eu/teams/204053/uk/)\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: uk\n"
+"Plural-Forms: nplurals=4; plural=(n % 1 == 0 && n % 10 == 1 && n % 100 != 11 ? 0 : n % 1 == 0 && n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 1 : n % 1 == 0 && (n % 10 ==0 || (n % 10 >=5 && n % 10 <=9) || (n % 100 >=11 && n % 100 <=14 )) ? 2: 3);\n"
+
+#. GuestLinkShareRenewedWithoutPin email template, resolves via {{
+#. .MessageBody }}
+#: pkg/email/templates.go:117
+msgid ""
+"A new link to \"{ShareFolder}\", shared with you by {ShareSharer}, has been requested.\n"
+"\n"
+"The link below is personal and can only be used once. Please do not forward it.\n"
+"\n"
+"The link is only valid for 30 minutes."
+msgstr ""
+"Надійшов запит на нове посилання на «{ShareFolder}», доступ до якого вам надає {ShareSharer}.\n"
+"\n"
+"Посилання нижче є особистим, і скористатися ним можна лише один раз. Не пересилайте його.\n"
+"\n"
+"Посилання дійсне лише 30 хвилин."
+
+#. GuestLinkShareRenewed email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:94
+msgid ""
+"A new link to \"{ShareFolder}\", shared with you by {ShareSharer}, has been requested.\n"
+"\n"
+"Your PIN: {SharePin}\n"
+"\n"
+"Open the link below or enter the PIN on the page where you requested the new link. The link and the PIN are personal and can only be used once. Please do not forward them.\n"
+"\n"
+"The link and the PIN are only valid for 30 minutes."
+msgstr ""
+"Надійшов запит на нове посилання на «{ShareFolder}», доступ до якого вам надає {ShareSharer}.\n"
+"\n"
+"Ваш PIN-код: {SharePin}\n"
+"\n"
+"Відкрийте посилання нижче або введіть PIN-код на сторінці, де ви запросили нове посилання. Посилання та PIN-код є особистими, і скористатися ними можна лише один раз. Не пересилайте їх.\n"
+"\n"
+"Посилання та PIN-код дійсні лише 30 хвилин."
+
+#. UnsharedSpace email template, label of the button in the html email
+#: pkg/email/templates.go:162
+msgid "Check access"
+msgstr "Перевірити доступ"
+
+#. UnsharedSpace email template, resolves via {{ .CallToAction }}
+#: pkg/email/templates.go:160
+msgid "Click here to check it: {ShareLink}"
+msgstr "Натисніть тут, щоб дізнатися більше: {ShareLink}"
+
+#. ShareCreated email template, resolves via {{ .CallToAction }}
+#. GuestLinkShareCreated email template, resolves via {{ .CallToAction }}
+#. GuestLinkShareRenewed email template, resolves via {{ .CallToAction }}
+#. GuestLinkShareRenewedWithoutPin email template, resolves via {{
+#. .CallToAction }}
+#. SharedSpace email template, resolves via {{ .CallToAction }}
+#: pkg/email/templates.go:29 pkg/email/templates.go:79
+#: pkg/email/templates.go:102 pkg/email/templates.go:123
+#: pkg/email/templates.go:141
+msgid "Click here to view it: {ShareLink}"
+msgstr "Натисність тут, щоб перегляути: {ShareLink}"
+
+#: pkg/email/templates.go:240
+msgid "Hello {RecipientName},"
+msgstr "Вітаємо, {RecipientName},"
+
+#. ShareCreated email template, resolves via {{ .Greeting }}
+#: pkg/email/templates.go:25
+msgid "Hello {ShareGrantee}"
+msgstr "Вітаємо, {ShareGrantee}"
+
+#. ShareRemoved email template, resolves via {{ .Greeting }}
+#. ShareExpired email template, resolves via {{ .Greeting }}
+#: pkg/email/templates.go:42 pkg/email/templates.go:56
+msgid "Hello {ShareGrantee},"
+msgstr "Вітаємо, {ShareGrantee},"
+
+#. SharedSpace email template, resolves via {{ .Greeting }}
+#. UnsharedSpace email template, resolves via {{ .Greeting }}
+#. MembershipExpired email template, resolves via {{ .Greeting }}
+#: pkg/email/templates.go:137 pkg/email/templates.go:154
+#: pkg/email/templates.go:174
+msgid "Hello {SpaceGrantee},"
+msgstr "Вітаємо, {SpaceGrantee},"
+
+#. GuestLinkShareCreated email template, resolves via {{ .Greeting }}
+#. GuestLinkShareRenewed email template, resolves via {{ .Greeting }}
+#. GuestLinkShareRenewedWithoutPin email template, resolves via {{ .Greeting
+#. }}
+#: pkg/email/templates.go:71 pkg/email/templates.go:92
+#: pkg/email/templates.go:115
+msgid "Hello,"
+msgstr "Вітаємо!"
+
+#. GroupedDaily email template, resolves via {{ .Greeting }}
+#. GroupedWeekly email template, resolves via {{ .Greeting }}
+#: pkg/email/templates.go:219 pkg/email/templates.go:229
+msgid "Hi {DisplayName},"
+msgstr "Вітаємо, {DisplayName},"
+
+#. ScienceMeshInviteTokenGenerated email template, resolves via {{ .Greeting
+#. }}
+#. ScienceMeshInviteTokenGeneratedWithoutShareLink email template, resolves
+#. via {{ .Greeting }}
+#: pkg/email/templates.go:188 pkg/email/templates.go:205
+msgid "Hi,"
+msgstr "Вітаємо,"
+
+#. MembershipExpired email template, Subject field (resolves directly)
+#: pkg/email/templates.go:172
+msgid "Membership of '{SpaceName}' expired at {ExpiredAt}"
+msgstr "Термін участі у просторі «{SpaceName}» сплив {ExpiredAt}"
+
+#. GuestLinkShareCreated email template, label of the button in the html email
+#. GuestLinkShareRenewed email template, label of the button in the html email
+#. GuestLinkShareRenewedWithoutPin email template, label of the button in the
+#. html email
+#: pkg/email/templates.go:81 pkg/email/templates.go:104
+#: pkg/email/templates.go:125
+msgid "Open link"
+msgstr "Відкрити посилання"
+
+#. SharedSpace email template, label of the button in the html email
+#: pkg/email/templates.go:143
+msgid "Open space"
+msgstr "Відкрити простір"
+
+#. fallbackLinkLabel introduces the plain link below the button of the html
+#. email
+#: pkg/email/templates.go:234
+msgid "Or open this link:"
+msgstr "Або відкрийте це посилання:"
+
+#. ScienceMeshInviteTokenGenerated email template, Subject field (resolves
+#. directly)
+#. ScienceMeshInviteTokenGeneratedWithoutShareLink email template, Subject
+#. field (resolves directly)
+#: pkg/email/templates.go:186 pkg/email/templates.go:203
+msgid "ScienceMesh: {InitiatorName} wants to collaborate with you"
+msgstr "ScienceMesh: {InitiatorName} запрошує вас працювати разом"
+
+#. ShareExpired email template, Subject field (resolves directly)
+#: pkg/email/templates.go:54
+msgid "Share to '{ShareFolder}' expired at {ExpiredAt}"
+msgstr "Термін доступу до «{ShareFolder}» сплив {ExpiredAt}"
+
+#. Mention email template, label of the button in the html email
+#: pkg/email/templates.go:244
+msgid "View mention"
+msgstr "Переглянути згадку"
+
+#. ShareCreated email template, label of the button in the html email
+#: pkg/email/templates.go:31
+msgid "View shares"
+msgstr "Переглянути спільне"
+
+#: pkg/email/templates.go:242
+msgid "You can view the mention here: {ResourceLink}"
+msgstr "Переглянути згадку можна тут: {ResourceLink}"
+
+#: pkg/email/templates.go:239
+msgid "You were mentioned in '{ResourceName}'"
+msgstr "Вас згадали в «{ResourceName}»"
+
+#. GroupedDaily email template, Subject field (resolves directly)
+#: pkg/email/templates.go:217
+msgid "Your daily notifications"
+msgstr "Ваші щоденні сповіщення"
+
+#. MembershipExpired email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:176
+msgid ""
+"Your membership of space {SpaceName} has expired at {ExpiredAt}\n"
+"\n"
+"Even though this membership has expired you still might have access through other shares and/or space memberships"
+msgstr ""
+"Термін вашої участі у просторі {SpaceName} сплив {ExpiredAt}\n"
+"\n"
+"Хоча термін участі сплив, ви все ще можете мати доступ завдяки іншим наданим дозволам або участі в інших просторах"
+
+#. GuestLinkShareRenewed email template, Subject field (resolves directly)
+#. GuestLinkShareRenewedWithoutPin email template, Subject field (resolves
+#. directly)
+#: pkg/email/templates.go:90 pkg/email/templates.go:113
+msgid "Your new link to '{ShareFolder}'"
+msgstr "Ваше нове посилання на «{ShareFolder}»"
+
+#. ShareExpired email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:58
+msgid ""
+"Your share to {ShareFolder} has expired at {ExpiredAt}\n"
+"\n"
+"Even though this share has been revoked you still might have access through other shares and/or space memberships."
+msgstr ""
+"Термін вашого доступу до {ShareFolder} сплив {ExpiredAt}\n"
+"\n"
+"Хоча цей доступ скасовано, ви все ще можете мати доступ завдяки іншим наданим дозволам або участі в просторах."
+
+#. GroupedWeekly email template, Subject field (resolves directly)
+#: pkg/email/templates.go:227
+msgid "Your weekly notifications"
+msgstr "Ваші щотижневі сповіщення"
+
+#: pkg/email/templates.go:241
+msgid "{AuthorName} mentioned you in \"{ResourceName}\"."
+msgstr "{AuthorName} згадав (-ла) вас у «{ResourceName}»."
+
+#. ScienceMeshInviteTokenGeneratedWithoutShareLink email template, resolves
+#. via {{ .MessageBody }}
+#: pkg/email/templates.go:207
+msgid ""
+"{ShareSharer} ({ShareSharerMail}) wants to start sharing collaboration resources with you.\n"
+"Please visit your federation settings and use the following details:\n"
+"  Token: {Token}\n"
+"  ProviderDomain: {ProviderDomain}"
+msgstr ""
+"{ShareSharer} ({ShareSharerMail}) хоче розпочати з вами спільну роботу над ресурсами.\n"
+"Відкрийте налаштування федерації та введіть такі дані:\n"
+"  Токен: {Token}\n"
+"  Домен провайдера: {ProviderDomain}"
+
+#. ScienceMeshInviteTokenGenerated email template, resolves via {{
+#. .MessageBody }}
+#: pkg/email/templates.go:190
+msgid ""
+"{ShareSharer} ({ShareSharerMail}) wants to start sharing collaboration resources with you.\n"
+"To accept the invite, please visit the following URL:\n"
+"{ShareLink}\n"
+"\n"
+"Alternatively, you can visit your federation settings and use the following details:\n"
+"  Token: {Token}\n"
+"  ProviderDomain: {ProviderDomain}"
+msgstr ""
+"{ShareSharer} ({ShareSharerMail}) хоче розпочати з вами спільну роботу над ресурсами.\n"
+"Щоб прийняти запрошення, перейдіть за адресою:\n"
+"{ShareLink}\n"
+"\n"
+"Або відкрийте налаштування федерації та введіть такі дані:\n"
+"  Токен: {Token}\n"
+"  Домен провайдера: {ProviderDomain}"
+
+#. ShareCreated email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:27
+msgid "{ShareSharer} has shared \"{ShareFolder}\" with you."
+msgstr "{ShareSharer} поділився (-лася) з вами «{ShareFolder}»."
+
+#. GuestLinkShareCreated email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:73
+msgid ""
+"{ShareSharer} has shared \"{ShareFolder}\" with you.\n"
+"\n"
+"The link below is personal and can only be used once. Please do not forward it.\n"
+"\n"
+"The link is only valid for 30 minutes."
+msgstr ""
+"{ShareSharer} поділився (-лася) з вами «{ShareFolder}».\n"
+"\n"
+"Посилання нижче є особистим, і скористатися ним можна лише один раз. Не пересилайте його.\n"
+"\n"
+"Посилання дійсне лише 30 хвилин."
+
+#. ShareRemoved email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:44
+msgid ""
+"{ShareSharer} has unshared '{ShareFolder}' with you.\n"
+"\n"
+"Even though this share has been revoked you still might have access through other shares and/or space memberships."
+msgstr ""
+"{ShareSharer} скасував (-ла) ваш доступ до «{ShareFolder}».\n"
+"\n"
+"Хоча цей доступ скасовано, ви все ще можете мати доступ завдяки іншим наданим дозволам або участі в просторах."
+
+#. ShareCreated email template, Subject field (resolves directly)
+#. GuestLinkShareCreated email template, Subject field (resolves directly)
+#: pkg/email/templates.go:23 pkg/email/templates.go:69
+msgid "{ShareSharer} shared '{ShareFolder}' with you"
+msgstr "{ShareSharer} поділився (-лася) з вами '{ShareFolder}'"
+
+#. ShareRemoved email template, Subject field (resolves directly)
+#: pkg/email/templates.go:40
+msgid "{ShareSharer} unshared '{ShareFolder}' with you"
+msgstr "{ShareSharer} скасував (-ла) ваш доступ до «{ShareFolder}»"
+
+#. SharedSpace email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:139
+msgid "{SpaceSharer} has invited you to join \"{SpaceName}\"."
+msgstr "{SpaceSharer} запросив (-ла) доєднатися вас до простору \"{SpaceName}\"."
+
+#. UnsharedSpace email template, resolves via {{ .MessageBody }}
+#: pkg/email/templates.go:156
+msgid ""
+"{SpaceSharer} has removed you from \"{SpaceName}\".\n"
+"\n"
+"You might still have access through your other groups or direct membership."
+msgstr ""
+"{SpaceSharer} видалив (-ла) вас із простору «{SpaceName}».\n"
+"\n"
+"Ви все ще можете мати доступ через інші свої групи або пряму участь."
+
+#. SharedSpace email template, Subject field (resolves directly)
+#: pkg/email/templates.go:135
+msgid "{SpaceSharer} invited you to join {SpaceName}"
+msgstr "{SpaceSharer} запросив (-ла) вас до простору {SpaceName}"
+
+#. UnsharedSpace email template, Subject field (resolves directly)
+#: pkg/email/templates.go:152
+msgid "{SpaceSharer} removed you from {SpaceName}"
+msgstr "{SpaceSharer} видалив (-ла) вас з простору {SpaceName}"
