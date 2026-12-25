@@ -105,6 +105,10 @@ func (s *svc) routerInit() error {
 	s.router.Post("/shares", sharesHandler.CreateShare)
 	s.router.Post("/invite-accepted", invitesHandler.AcceptInvite)
 	s.router.Post("/notifications", notifHandler.Notifications)
+	if signatures != nil {
+		// a token request is always signed
+		s.router.Post("/token", (&tokenHandler{gatewaySelector: sharesHandler.gatewaySelector, signatures: signatures}).Token)
+	}
 	return nil
 }
 
@@ -118,7 +122,7 @@ func (s *svc) Prefix() string {
 }
 
 func (s *svc) Unprotected() []string {
-	return []string{"/invite-accepted", "/shares", "/notifications"}
+	return []string{"/invite-accepted", "/shares", "/notifications", "/token"}
 }
 
 func (s *svc) Handler() http.Handler {

@@ -53,6 +53,7 @@ type OcmDiscoveryData struct {
 	ResourceTypes      []resourceTypes `json:"resourceTypes"      xml:"resourceTypes"`
 	Capabilities       []string        `json:"capabilities"       xml:"capabilities"`
 	InviteAcceptDialog string          `json:"inviteAcceptDialog" xml:"inviteAcceptDialog"`
+	TokenEndPoint      string          `json:"tokenEndPoint,omitempty" xml:"tokenEndPoint,omitempty"`
 	JWKSURI            string          `json:"jwksUri,omitempty"  xml:"jwksUri,omitempty"`
 	Criteria           []string        `json:"criteria,omitempty" xml:"criteria,omitempty"`
 	PublicKey          any             `json:"publicKey,omitempty" xml:"-"` // of other servers, for the signatures before RFC 9421
@@ -152,7 +153,11 @@ func (h *wkocmHandler) publishKey(c *OcmProviderConfig) error {
 	if h.data.JWKSURI, err = url.JoinPath(c.Endpoint, jwksPath); err != nil {
 		return err
 	}
-	h.data.Capabilities = append(h.data.Capabilities, "http-sig")
+	// the ocmd service serves the token endpoint, for signed requests only
+	if h.data.TokenEndPoint, err = url.JoinPath(c.Endpoint, c.OCMPrefix, "token"); err != nil {
+		return err
+	}
+	h.data.Capabilities = append(h.data.Capabilities, "http-sig", "exchange-token")
 	if c.HTTPSigMode == "strict" {
 		h.data.Criteria = []string{"must-use-http-sig"}
 	}

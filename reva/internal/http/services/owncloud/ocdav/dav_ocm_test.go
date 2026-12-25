@@ -22,7 +22,9 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/config"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/net"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/accesstoken"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/sharedconf"
 	"github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
@@ -30,6 +32,11 @@ import (
 // in and which paths were asked for.
 func TestOCMLoginWithSecret(t *testing.T) {
 	const secret, src = "the-shared-secret", "/ocm/share-1/a.txt"
+	require.NoError(t, sharedconf.Decode(map[string]any{"jwt_secret": "x"}))
+	token, err := accesstoken.New("share-1", secret)
+	require.NoError(t, err)
+	oldToken, err := accesstoken.New("share-1", "wrong")
+	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		method, path, destination string
 		user, bearer              string
@@ -43,6 +50,12 @@ func TestOCMLoginWithSecret(t *testing.T) {
 		"rename":             {"MOVE", "/ocm/a.txt", "https://host/dav/ocm/sub/a%20b.txt", secret, "", 404, []string{src, "/ocm/share-1/sub/a b.txt"}},
 		"rename with bearer": {"MOVE", src, "https://host/dav/ocm/share-1/b.txt", "", secret, 404, []string{src, "/ocm/share-1/b.txt"}},
 		"dot dot after hash": {"MOVE", "/ocm/a.txt", "/dav/ocm/x#/../../share-2/b.txt", secret, "", 404, []string{src, "/ocm/share-1/share-2/b.txt"}},
+
+		"token":                       {"MOVE", src, "https://host/dav/ocm/share-1/b.txt", "", token, 404, []string{src, "/ocm/share-1/b.txt"}},
+		"token, no share id":          {"MOVE", "/ocm/a.txt", "https://host/dav/ocm/b.txt", "", token, 404, []string{src, "/ocm/share-1/b.txt"}},
+		"token, id of another share":  {path: "/ocm/share-2/a.txt", bearer: token, want: 404, lookups: []string{"/ocm/share-1/share-2/a.txt"}},
+		"token, secret not valid now": {path: src, bearer: oldToken, want: 401},
+		"token, changed":              {path: src, bearer: token[:20] + "AAAA" + token[24:], want: 401},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := &mocks.GatewayAPIClient{}
@@ -93,6 +106,9 @@ func TestOCMLoginWithSecret(t *testing.T) {
 			require.Equal(t, tc.lookups, lookups)
 			require.Contains(t, logs.String(), `"message":"http"`)
 			require.NotContains(t, logs.String(), secret)
+			if tc.bearer != "" {
+				require.NotContains(t, logs.String(), tc.bearer)
+			}
 		})
 	}
 }

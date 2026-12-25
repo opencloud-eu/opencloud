@@ -34,7 +34,7 @@ func TestDiscoveryAnnouncesSigning(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			log := zerolog.Nop()
 			s, err := New(map[string]any{"ocmprovider": map[string]any{
-				"endpoint": "https://cloud.example", "signing_key": tc.key, "http_sig_mode": tc.mode,
+				"endpoint": "https://cloud.example", "ocm_prefix": "mesh", "signing_key": tc.key, "http_sig_mode": tc.mode,
 			}}, &log)
 			require.NoError(t, err)
 			get := func(path string) *httptest.ResponseRecorder {
@@ -49,10 +49,14 @@ func TestDiscoveryAnnouncesSigning(t *testing.T) {
 			if tc.key == "" {
 				require.NotContains(t, d.Capabilities, "http-sig")
 				require.Empty(t, d.JWKSURI)
+				require.NotContains(t, d.Capabilities, "exchange-token")
+				require.Empty(t, d.TokenEndPoint)
 				require.Equal(t, http.StatusNotFound, w.Code)
 				return
 			}
 			require.Contains(t, d.Capabilities, "http-sig")
+			require.Contains(t, d.Capabilities, "exchange-token")
+			require.Equal(t, "https://cloud.example/mesh/token", d.TokenEndPoint)
 			require.Equal(t, "https://cloud.example/.well-known/jwks.json", d.JWKSURI)
 			require.JSONEq(t, string(jwks), w.Body.String())
 		})

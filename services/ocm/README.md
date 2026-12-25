@@ -35,11 +35,12 @@ OpenCloud then signs what it sends, except to servers that only know the older s
 *   `OCM_HTTP_SIG_MODE=permissive` is the default. Invites and shares without a signature are only accepted from servers that do not announce signing.
 *   `OCM_HTTP_SIG_MODE=strict` refuses every invite and share without a valid signature. It also refuses all notifications about changed or removed shares, because these do not name their sender. Changes made on the other server then only take effect there.
 
-Three things to know about Nextcloud 35:
+Four things to know about Nextcloud 35:
 
 *   It remembers for a day what other servers support. If it knows your server already, shares in both directions can be refused for up to a day after you turned signing on.
 *   While signing is on, your users can't accept invites from it. It refuses the signed answer.
 *   While signing is on, its users can't accept invites from your server until the Contacts app signs that request, see [nextcloud/contacts#5957](https://github.com/nextcloud/contacts/pull/5957).
+*   While signing is on, a new share from your server disappears there after about an hour, because it can't renew the access token. The files stay on your server, but a new share is gone after an hour too.
 
 The discovery document and the public key of another server are only fetched from public addresses, and its certificate has to be valid. `OC_INSECURE` does not change that. OpenCloud connects to them directly, `HTTPS_PROXY` is not used. A trusted server on a private address has to be listed in `ocm.yaml`, even if it does not sign:
 

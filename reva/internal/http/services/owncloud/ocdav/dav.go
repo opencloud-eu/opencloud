@@ -38,6 +38,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/accesstoken"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/router"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/grants"
@@ -207,6 +208,7 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 
 			var ocmshare, sharedSecret string
 			username, _, ok := r.BasicAuth()
+			addShareID := ok
 			if ok {
 				// OC10 and Nextcloud (OCM 1.0) send the shared secret as the user name
 				// and no share id. The secret must not be logged, the id can be.
@@ -222,15 +224,29 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 					return
 				}
 				ocmshare = res.GetShare().GetId().GetOpaqueId()
+			} else {
+				ocmshare, _ = router.ShiftPath(r.URL.Path)
+				sharedSecret = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if accesstoken.Is(sharedSecret) {
+					// The login below uses the secret, so that a request gets the rights
+					// the share has now and not the ones from when the token was made.
+					share, err := accesstoken.Open(sharedSecret)
+					if err != nil {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					// Nextcloud sends no share id with a token either
+					addShareID = ocmshare != share.ID
+					ocmshare, sharedSecret = share.ID, share.Secret
+				}
+			}
+			if addShareID {
 				r.URL.Path = filepath.Join("/", ocmshare, r.URL.Path)
 				// the destination of a MOVE or COPY has no share id either
 				if dst, err := net.ParseDestination(base, r.Header.Get(net.HeaderDestination)); err == nil {
 					u := url.URL{Path: path.Join(base, ocmshare, path.Join("/", dst))} // the inner Join keeps ".." in the share
 					r.Header.Set(net.HeaderDestination, u.String())
 				}
-			} else {
-				ocmshare, _ = router.ShiftPath(r.URL.Path)
-				sharedSecret = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			}
 			ocmlog := log.With().Str("ocmshare", ocmshare).Logger()
 

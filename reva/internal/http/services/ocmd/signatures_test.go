@@ -36,6 +36,7 @@ type ocmGateway struct {
 	providerChecks, applied int
 	created                 *ocmcore.CreateOCMCoreShareRequest
 	denied                  bool
+	grantee                 string // the server that got the share with the secret s3cret
 }
 
 func (g *ocmGateway) IsProviderAllowed(ctx context.Context, _ *ocmprovider.IsProviderAllowedRequest, _ ...grpc.CallOption) (*ocmprovider.IsProviderAllowedResponse, error) {
