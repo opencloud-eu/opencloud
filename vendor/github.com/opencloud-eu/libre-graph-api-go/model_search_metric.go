@@ -12,17 +12,20 @@ package libregraph
 
 import (
 	"encoding/json"
+	"time"
 )
 
 // checks if the SearchMetric type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &SearchMetric{}
 
-// SearchMetric The result of a metric aggregation, the counterpart of `buckets` for aggregations requested with a `@libre.graph.metricDefinition`. Absent for terms, range and geohash aggregations. Libregraph extension not present in MS Graph. 
+// SearchMetric The result of a metric aggregation, the counterpart of `buckets` for aggregations requested with a `@libre.graph.metricDefinition`. Absent for terms, range and geohash aggregations. Carries neither `value` nor `valueDateTime` when no match has a value. Libregraph extension not present in MS Graph. 
 type SearchMetric struct {
 	// Echoes the `kind` of the corresponding `metricDefinition`, allowing consumers (and the search service's cross-space merge layer) to pick the right reducer when combining results. 
 	Kind *string `json:"kind,omitempty"`
-	// The scalar result of the metric.
+	// The scalar result of the metric. Absent for a date field, see `valueDateTime`. 
 	Value *float64 `json:"value,omitempty"`
+	// The result of the metric on a date field, truncated to milliseconds. 
+	ValueDateTime *time.Time `json:"valueDateTime,omitempty"`
 }
 
 // NewSearchMetric instantiates a new SearchMetric object
@@ -106,6 +109,38 @@ func (o *SearchMetric) SetValue(v float64) {
 	o.Value = &v
 }
 
+// GetValueDateTime returns the ValueDateTime field value if set, zero value otherwise.
+func (o *SearchMetric) GetValueDateTime() time.Time {
+	if o == nil || IsNil(o.ValueDateTime) {
+		var ret time.Time
+		return ret
+	}
+	return *o.ValueDateTime
+}
+
+// GetValueDateTimeOk returns a tuple with the ValueDateTime field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *SearchMetric) GetValueDateTimeOk() (*time.Time, bool) {
+	if o == nil || IsNil(o.ValueDateTime) {
+		return nil, false
+	}
+	return o.ValueDateTime, true
+}
+
+// HasValueDateTime returns a boolean if a field has been set.
+func (o *SearchMetric) HasValueDateTime() bool {
+	if o != nil && !IsNil(o.ValueDateTime) {
+		return true
+	}
+
+	return false
+}
+
+// SetValueDateTime gets a reference to the given time.Time and assigns it to the ValueDateTime field.
+func (o *SearchMetric) SetValueDateTime(v time.Time) {
+	o.ValueDateTime = &v
+}
+
 func (o SearchMetric) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -121,6 +156,9 @@ func (o SearchMetric) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Value) {
 		toSerialize["value"] = o.Value
+	}
+	if !IsNil(o.ValueDateTime) {
+		toSerialize["valueDateTime"] = o.ValueDateTime
 	}
 	return toSerialize, nil
 }

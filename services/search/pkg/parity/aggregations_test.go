@@ -49,6 +49,7 @@ func aggregationGroups() []aggGroup {
 	return []aggGroup{
 		{name: "aggregations", fixtures: aggregationFixtures(), cases: aggregationCases()},
 		{name: "cardinality", fixtures: cardinalityFixtures(), cases: cardinalityCases()},
+		{name: "albums", fixtures: albumListFixtures(), cases: albumListCases()},
 		{name: "geohash", fixtures: geohashFixtures(), cases: geohashCases()},
 	}
 }
@@ -93,7 +94,7 @@ func aggregationFixtures() []search.Resource {
 		photo("a.jpg", "2018-08-11T09:15:00Z"),
 		photo("b.jpg", "2018-08-11T19:42:00Z"),
 		photo("c.jpg", "2018-09-01T12:00:00Z"),
-		photo("d.jpg", "2021-08-11T08:00:00Z"),
+		photo("d.jpg", "2021-08-11T08:00:00.987654Z"),
 		// no audio mime type: stays out of the mediatype:audio cases
 		fixtureDoc("live.txt", withAudio(&libregraph.Audio{Artist: libregraph.PtrString(`Wh*t? "Live"`)}), withTags("Apple", "apple", "Banana")),
 	}
@@ -267,6 +268,12 @@ func aggregationCases() []aggCase {
 				metric("audio.year", searchService.MetricKind_METRIC_KIND_AVG),
 			},
 			want: []string{"audio.year sum none", "audio.year min none", "audio.year avg none"}},
+		{id: 59, query: "mediatype:image", reads: "first and last photo.takenDateTime in milliseconds",
+			aggs: []*searchService.AggregationOption{
+				metric("photo.takenDateTime", searchService.MetricKind_METRIC_KIND_MIN),
+				metric("photo.takenDateTime", searchService.MetricKind_METRIC_KIND_MAX),
+			},
+			want: []string{"photo.takenDateTime min=1533978900000", "photo.takenDateTime max=1628668800987"}},
 		{id: 22, query: "mediatype:audio", reads: "filtered to the Saxon bucket, as many matches as the bucket counted",
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "Saxon")},
 			aggs:    []*searchService.AggregationOption{{Field: "audio.artist"}},
@@ -375,7 +382,7 @@ func renderAggregation(prefix string, a *searchService.AggregationResult) []stri
 		case m.GetKind() == searchService.MetricKind_METRIC_KIND_AVG:
 			return []string{prefix + fmt.Sprintf("%s avg sum=%v count=%d", a.Field, m.GetSum(), m.GetCount())}
 		}
-		return []string{prefix + fmt.Sprintf("%s %s=%v", a.Field, kind, value)}
+		return []string{prefix + fmt.Sprintf("%s %s=%s", a.Field, kind, aggregation.NumberKey(value))}
 	}
 
 	out := []string{}
@@ -388,6 +395,48 @@ func renderAggregation(prefix string, a *searchService.AggregationResult) []stri
 	}
 
 	return out
+}
+
+func albumListFixtures() []search.Resource {
+	track := func(name, artist, album string, seconds int64, mtime string) search.Resource {
+		r := song(name, artist, album, 1980, withMtime(mtime))
+		r.Audio.Duration = libregraph.PtrInt64(seconds * 1000)
+		return r
+	}
+	return []search.Resource{
+		track("a.mp3", "Saxon", "Wheels of Steel", 350, "2024-01-01T10:00:00Z"),
+		track("b.mp3", "Saxon", "Wheels of Steel", 250, "2024-05-01T10:00:00.5Z"),
+		track("c.mp3", "Saxon", "Denim and Leather", 200, "2024-03-01T10:00:00Z"),
+		track("d.mp3", "Motörhead", "Bomber", 180, "2024-04-01T10:00:00Z"),
+		track("e.mp3", "Motörhead", "Best of", 170, "2024-02-01T10:00:00Z"),
+		track("f.mp3", "Saxon", "Best of", 160, "2024-02-02T10:00:00Z"),
+		untaggedSong("g.mp3", 2005),
+		fixtureDoc("cover.jpg", withMime("image/jpeg")),
+	}
+}
+
+// albumListCases is what a music player asks for: every album with its playing
+// time and the date of its newest song.
+func albumListCases() []aggCase {
+	byKey := &searchService.BucketDefinition{SortBy: searchService.BucketSortBy_BUCKET_SORT_BY_KEY_AS_STRING, MinimumCount: 1}
+	return []aggCase{
+		{id: 60, query: "mediatype:audio", reads: "playing time and last change per album per artist",
+			aggs: []*searchService.AggregationOption{{Field: "audio.artist", BucketDefinition: byKey, SubAggregations: []*searchService.AggregationOption{
+				{Field: "audio.album", BucketDefinition: byKey, SubAggregations: []*searchService.AggregationOption{
+					{Field: "audio.duration", MetricDefinition: &searchService.MetricDefinition{Kind: searchService.MetricKind_METRIC_KIND_SUM}},
+					{Field: "Mtime", MetricDefinition: &searchService.MetricDefinition{Kind: searchService.MetricKind_METRIC_KIND_MAX}},
+				}},
+			}}},
+			want: []string{
+				"audio.artist Motörhead=2",
+				"audio.artist Motörhead=2 / audio.album Best of=1", "audio.artist Motörhead=2 / audio.album Best of=1 / audio.duration sum=170000", "audio.artist Motörhead=2 / audio.album Best of=1 / Mtime max=1706781600000",
+				"audio.artist Motörhead=2 / audio.album Bomber=1", "audio.artist Motörhead=2 / audio.album Bomber=1 / audio.duration sum=180000", "audio.artist Motörhead=2 / audio.album Bomber=1 / Mtime max=1711965600000",
+				"audio.artist Saxon=4",
+				"audio.artist Saxon=4 / audio.album Best of=1", "audio.artist Saxon=4 / audio.album Best of=1 / audio.duration sum=160000", "audio.artist Saxon=4 / audio.album Best of=1 / Mtime max=1706868000000",
+				"audio.artist Saxon=4 / audio.album Denim and Leather=1", "audio.artist Saxon=4 / audio.album Denim and Leather=1 / audio.duration sum=200000", "audio.artist Saxon=4 / audio.album Denim and Leather=1 / Mtime max=1709287200000",
+				"audio.artist Saxon=4 / audio.album Wheels of Steel=2", "audio.artist Saxon=4 / audio.album Wheels of Steel=2 / audio.duration sum=600000", "audio.artist Saxon=4 / audio.album Wheels of Steel=2 / Mtime max=1714557600500",
+			}},
+	}
 }
 
 // cardinalityFixtures exceed the composite page size and what OpenSearch

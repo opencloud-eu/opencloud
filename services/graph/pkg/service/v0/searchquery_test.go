@@ -93,8 +93,9 @@ func oneMatch(entity *searchmsg.Entity) *searchsvc.SearchResponse {
 type searchAggregationJSON struct {
 	Field  string `json:"field"`
 	Metric *struct {
-		Kind  string   `json:"kind"`
-		Value *float64 `json:"value"`
+		Kind          string   `json:"kind"`
+		Value         *float64 `json:"value"`
+		ValueDateTime *string  `json:"valueDateTime"`
 	} `json:"@libre.graph.metric"`
 	Buckets []struct {
 		Key             string                  `json:"key"`
@@ -438,6 +439,26 @@ var _ = ginkgo.Describe("SearchQuery", func() {
 		Expect(aggs[0].Metric.Value).To(HaveValue(Equal(1986.5)))
 		Expect(aggs[1].Metric.Kind).To(Equal("min"))
 		Expect(aggs[1].Metric.Value).To(BeNil(), "no value, not zero")
+	})
+
+	ginkgo.It("answers a metric of a date field with a date", func() {
+		value := 1704359200123.0
+		g, _ := graphWithAggregations(
+			&searchsvc.AggregationResult{Field: "Mtime", Metric: &searchsvc.Metric{Kind: searchsvc.MetricKind_METRIC_KIND_MAX, Value: &value}},
+			&searchsvc.AggregationResult{Field: "photo.takenDateTime", Metric: &searchsvc.Metric{Kind: searchsvc.MetricKind_METRIC_KIND_MIN}},
+		)
+		rr := postSearchQuery(g, searchQueryBody(`"aggregations": [
+			{"field": "lastModifiedDateTime", "@libre.graph.metricDefinition": {"kind": "max"}},
+			{"field": "photo.takenDateTime", "@libre.graph.metricDefinition": {"kind": "min"}}
+		]`))
+		Expect(rr.Code).To(Equal(http.StatusOK), rr.Body.String())
+
+		aggs := hitsContainer(rr).Aggregations
+		Expect(aggs).To(HaveLen(2))
+		Expect(aggs[0].Metric.ValueDateTime).To(HaveValue(Equal("2024-01-04T09:06:40.123Z")))
+		Expect(aggs[0].Metric.Value).To(BeNil())
+		Expect(aggs[1].Metric.ValueDateTime).To(BeNil(), "no value, not 1970")
+		Expect(aggs[1].Metric.Value).To(BeNil())
 	})
 
 	ginkgo.It("rejects more than 5 requests with 400", func() {
