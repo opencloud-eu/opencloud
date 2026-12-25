@@ -50,9 +50,9 @@ type OcmDiscoveryData struct {
 }
 
 type resourceTypes struct {
-	Name       string            `json:"name"`
-	ShareTypes []string          `json:"shareTypes"`
-	Protocols  map[string]string `json:"protocols"`
+	Name       string         `json:"name"`
+	ShareTypes []string       `json:"shareTypes"`
+	Protocols  map[string]any `json:"protocols"` // a string or an object each
 }
 
 type wkocmHandler struct {
@@ -95,7 +95,7 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 	d.ResourceTypes = []resourceTypes{{
 		Name:       "file",
 		ShareTypes: []string{},
-		Protocols:  map[string]string{},
+		Protocols:  map[string]any{},
 	}}
 	d.Capabilities = []string{}
 
@@ -113,17 +113,17 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 	// now prepare the enabled one
 	d.Enabled = true
 	d.Endpoint, _ = url.JoinPath(c.Endpoint, c.OCMPrefix)
-	rtProtos := map[string]string{}
+	rtProtos := map[string]any{}
 	// webdav is always enabled
 	rtProtos["webdav"] = filepath.Join(endpointURL.Path, c.WebdavRoot)
 	if c.EnableWebapp {
 		rtProtos["webapp"] = filepath.Join(endpointURL.Path, c.WebappRoot)
 	}
-	d.ResourceTypes = []resourceTypes{{
-		Name:       "file",           // so far we only support `file`
-		ShareTypes: []string{"user"}, // so far we only support `user`
-		Protocols:  rtProtos,         // expose the protocols as per configuration
-	}}
+	// so far we only support `user`, the protocols are exposed as per configuration
+	d.ResourceTypes = []resourceTypes{
+		{Name: "file", ShareTypes: []string{"user"}, Protocols: rtProtos},
+		{Name: "folder", ShareTypes: []string{"user"}, Protocols: rtProtos},
+	}
 	// for now, we hardcoded the capabilities, as this is currently only advisory
 	d.Capabilities = []string{"invites", "webdav-uri", "protocol-object", "invite-wayf"}
 	d.InviteAcceptDialog, _ = url.JoinPath(c.Endpoint, c.InviteAcceptDialog)
@@ -136,14 +136,13 @@ func (h *wkocmHandler) Ocm(w http.ResponseWriter, r *http.Request) {
 	log := appctx.GetLogger(r.Context())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	data := *h.data // concurrent requests share h.data
 	if r.UserAgent() == "Nextcloud Server Crawler" {
 		// Nextcloud decided to only support OCM 1.0 and 1.1, not any 1.x as per SemVer. See
 		// https://github.com/nextcloud/server/pull/39574#issuecomment-1679191188
-		h.data.APIVersion = "1.1"
-	} else {
-		h.data.APIVersion = OCMAPIVersion
+		data.APIVersion = "1.1"
 	}
-	indented, _ := json.MarshalIndent(h.data, "", "   ")
+	indented, _ := json.MarshalIndent(data, "", "   ")
 	if _, err := w.Write(indented); err != nil {
 		log.Err(err).Msg("Error writing to ResponseWriter")
 	}

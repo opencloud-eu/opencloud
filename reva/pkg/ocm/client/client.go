@@ -142,7 +142,8 @@ func (c *OCMClient) NewShare(ctx context.Context, endpoint string, r *NewShareRe
 	}
 
 	log := appctx.GetLogger(ctx)
-	log.Debug().Msgf("Sending OCM /shares POST to %s: %s", url, body)
+	log.Debug().Str("shareWith", r.ShareWith).Str("providerId", r.ProviderID).Str("resourceType", r.ResourceType).
+		Msgf("Sending OCM /shares POST to %s", url)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating request")

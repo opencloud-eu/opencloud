@@ -93,6 +93,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"prefix":                        cfg.OCMD.Prefix,
 					"gatewaysvc":                    cfg.Reva.Address,
 					"expose_recipient_display_name": cfg.OCMD.ExposeRecipientDisplayName,
+					"webdav_insecure":               cfg.OCMStorageProvider.Insecure,
 				},
 				"dataprovider": map[string]any{
 					"prefix":           "data",
@@ -191,8 +192,10 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"upload_directory": filepath.Join(cfg.OCMStorageProvider.StorageRoot, "uploads"),
 					"drivers": map[string]any{
 						"ocmreceived": map[string]any{
-							"insecure":     cfg.OCMStorageProvider.Insecure,
-							"storage_root": cfg.OCMStorageProvider.StorageRoot,
+							"insecure":               cfg.OCMStorageProvider.Insecure,
+							"storage_root":           cfg.OCMStorageProvider.StorageRoot,
+							"service_account_id":     cfg.ServiceAccount.ID,
+							"service_account_secret": cfg.ServiceAccount.Secret,
 						},
 					},
 					"data_server_url":    cfg.OCMStorageProvider.DataServerURL,

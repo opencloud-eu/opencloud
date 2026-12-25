@@ -19,12 +19,15 @@
 package ocmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -39,6 +42,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"github.com/studio-b12/gowebdav"
 )
 
 var validate = validator.New()
@@ -46,6 +50,7 @@ var validate = validator.New()
 type sharesHandler struct {
 	gatewaySelector            *pool.Selector[gateway.GatewayAPIClient]
 	exposeRecipientDisplayName bool
+	webdavTransport            http.RoundTripper
 }
 
 func (h *sharesHandler) init(c *config) error {
@@ -58,6 +63,7 @@ func (h *sharesHandler) init(c *config) error {
 	h.gatewaySelector = gatewaySelector
 
 	h.exposeRecipientDisplayName = c.ExposeRecipientDisplayName
+	h.webdavTransport = newOCMTransport(c.WebDAVInsecure)
 	return nil
 }
 
@@ -154,6 +160,10 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.ResourceType == "file" && h.isFolder(ctx, meshProvider, req.Protocols) {
+		req.ResourceType = "folder"
+	}
+
 	o := &types.Opaque{}
 	utils.AppendPlainToOpaque(o, "resourceType", req.ResourceType)
 
@@ -193,8 +203,9 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		response["recipientDisplayName"] = userRes.User.DisplayName
 	}
 
-	_ = json.NewEncoder(w).Encode(response)
+	// before the body, which would send a 200
 	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func getLocalUserID(user string) (id, provider string, err error) {
@@ -238,6 +249,37 @@ func getIDAndMeshProvider(user string) (id, provider string, err error) {
 		return "", "", errors.New("empty provider")
 	}
 	return user[:last], user[last+1:], nil
+}
+
+// isFolder asks Nextcloud whether a share it offers as "file" is a folder, it says "file" for both.
+// It takes the secret only as the user name of Basic. CERNBox would refuse the question, there the
+// share exists only after our answer.
+func (h *sharesHandler) isFolder(ctx context.Context, sender string, protocols Protocols) bool {
+	for _, p := range protocols {
+		dav, ok := p.(*WebDAV)
+		if !ok {
+			continue
+		}
+		// anyone can offer a share, so only the sender's server is asked
+		u, err := url.Parse(dav.URI)
+		if err != nil || !strings.EqualFold(u.Host, sender) || !strings.HasSuffix(u.Path, "/public.php/webdav/") {
+			return false
+		}
+		c := gowebdav.NewAuthClient("https://"+u.Host+u.Path, gowebdav.NewPreemptiveAuth(&gowebdav.BasicAuth{}))
+		c.SetInterceptor(func(_ string, rq *http.Request) {
+			rq.SetBasicAuth(dav.SharedSecret, "") // gowebdav has no way to fill in its BasicAuth
+			rq.Header.Set(gowebdav.XInhibitRedirect, "1")
+		})
+		c.SetTransport(h.webdavTransport)
+		c.SetTimeout(3 * time.Second) // Nextcloud waits 5 seconds for our answer
+		info, err := c.Stat("")
+		if err != nil {
+			appctx.GetLogger(ctx).Debug().Err(err).Str("host", u.Host).Msg("could not ask for the type of a new share, taking it as a file")
+			return false
+		}
+		return info.IsDir()
+	}
+	return false
 }
 
 func getCreateShareRequest(r *http.Request) (*createShareRequest, error) {
