@@ -20,7 +20,6 @@ package ocmcore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	providerpb "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
@@ -198,130 +198,115 @@ func (s *service) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCM
 	}, nil
 }
 
-func (s *service) UpdateOCMCoreShare(ctx context.Context, req *ocmcore.UpdateOCMCoreShareRequest) (*ocmcore.UpdateOCMCoreShareResponse, error) {
-	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
+// notifiedShare returns the share that a notification is about. With a sender it has to be a share of that
+// server, and the caller has to be the service that verified the sender. Notifications in the old format
+// don't say who sent them, they name the grantee instead.
+func (s *service) notifiedShare(ctx context.Context, o *typespb.Opaque, id string) (*ocm.ReceivedShare, error) {
+	if sender := utils.ReadPlainFromOpaque(o, "sender"); sender != "" {
+		if u, ok := ctxpkg.ContextGetUser(ctx); !ok || u.GetId().GetType() != userpb.UserType_USER_TYPE_SERVICE {
+			return nil, errtypes.PermissionDenied("only for the service account")
+		}
+		return s.repo.GetReceivedShareBySender(ctx, sender, id)
+	}
+	grantee := utils.ReadPlainFromOpaque(o, "grantee")
 	if grantee == "" {
 		return nil, errtypes.UserRequired("missing remote user id in a metadata")
 	}
-	if req == nil || len(req.Protocols) == 0 {
-		return nil, errtypes.PreconditionFailed("missing protocols in a request")
-	}
-	fileMask := &fieldmaskpb.FieldMask{Paths: []string{"protocols"}}
-
 	user := &userpb.User{Id: ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee})}
-	protocols, err := s.mergeWebDAVPermissions(ctx, user, req.GetOcmShareId(), req.Protocols)
-	if err == nil {
-		_, err = s.repo.UpdateReceivedShare(ctx, user, &ocm.ReceivedShare{
-			Id: &ocm.ShareId{
-				OpaqueId: req.GetOcmShareId(),
-			},
-			Protocols: protocols,
-		}, fileMask)
-	}
-	res := &ocmcore.UpdateOCMCoreShareResponse{}
-	if err == nil {
-		res.Status = status.NewOK(ctx)
-	} else {
-		var notFound errtypes.NotFound
-		if errors.As(err, &notFound) {
-			res.Status = status.NewNotFound(ctx, "remote ocm share not found")
-		} else {
-			res.Status = status.NewInternal(ctx, "error deleting remote ocm share")
-		}
-	}
-	return res, nil
+	return s.repo.GetReceivedShare(ctx, user, &ocm.ShareReference{Spec: &ocm.ShareReference_Id{Id: &ocm.ShareId{OpaqueId: id}}})
 }
 
-// mergeWebDAVPermissions takes only the webdav permissions from a permission change notification,
-// so a notification cannot replace the uri, the shared secret or other protocols of the stored share
-func (s *service) mergeWebDAVPermissions(ctx context.Context, user *userpb.User, shareID string, notified []*ocm.Protocol) ([]*ocm.Protocol, error) {
-	rs, err := s.repo.GetReceivedShare(ctx, user, &ocm.ShareReference{
-		Spec: &ocm.ShareReference_Id{
-			Id: &ocm.ShareId{
-				OpaqueId: shareID,
-			},
-		},
-	})
+func (s *service) UpdateOCMCoreShare(ctx context.Context, req *ocmcore.UpdateOCMCoreShareRequest) (*ocmcore.UpdateOCMCoreShareResponse, error) {
+	received, err := s.notifiedShare(ctx, req.GetOpaque(), req.GetOcmShareId())
 	if err != nil {
-		return nil, err
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewStatusFromErrType(ctx, "error getting remote ocm share", err)}, nil
 	}
+	permissions, err := notifiedPermissions(req, received.GetResourceType() == providerpb.ResourceType_RESOURCE_TYPE_CONTAINER)
+	if err != nil {
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewStatusFromErrType(ctx, "error updating remote ocm share", err)}, nil
+	}
+	protocols, changed := mergePermissions(received.GetProtocols(), permissions)
+	if !changed {
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
+	}
+	_, err = s.repo.UpdateReceivedShare(ctx, &userpb.User{Id: received.GetGrantee().GetUserId()}, &ocm.ReceivedShare{
+		Id: received.GetId(), Protocols: protocols,
+	}, &fieldmaskpb.FieldMask{Paths: []string{"protocols"}})
+	if err != nil {
+		return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewStatusFromErrType(ctx, "error updating remote ocm share", err)}, nil
+	}
+	s.publish(ctx, events.OCMCoreShareUpdated{
+		ShareID:      received.GetId().GetOpaqueId(),
+		Executant:    received.GetCreator(),
+		Sharer:       received.GetOwner(),
+		Grantee:      received.GetGrantee().GetUserId(),
+		ResourceName: received.GetName(),
+		Permissions:  permissions.GetPermissions(),
+		CTime:        utils.TSNow(),
+	})
+	return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
+}
 
-	var permissions *ocm.SharePermissions
-	for _, p := range notified {
+// notifiedPermissions returns the webdav permissions in a notification, or nil if there are none. The stored
+// share says if it is a folder, since other servers call a folder a file as well.
+func notifiedPermissions(req *ocmcore.UpdateOCMCoreShareRequest, folder bool) (*ocm.SharePermissions, error) {
+	var names []string
+	if utils.ReadJSONFromOpaque(req.GetOpaque(), "permissions", &names) == nil {
+		return share.WebDAVPermissions(names, folder)
+	}
+	// the old format
+	for _, p := range req.GetProtocols() {
 		if wd := p.GetWebdavOptions(); wd != nil {
-			permissions = wd.GetPermissions()
-			break
+			if rights := wd.GetPermissions().GetPermissions(); folder && rights.GetInitiateFileUpload() && !rights.GetCreateContainer() {
+				rights.CreateContainer, rights.Move, rights.Delete = true, true, true
+			}
+			return wd.GetPermissions(), nil
 		}
 	}
+	return nil, nil
+}
 
-	protocols := make([]*ocm.Protocol, 0, len(rs.GetProtocols()))
-	for _, p := range rs.GetProtocols() {
-		if p.GetWebdavOptions() != nil && permissions != nil {
-			p = proto.Clone(p).(*ocm.Protocol)
+// mergePermissions replaces only the webdav permissions, so a notification cannot replace the uri, the
+// shared secret or other protocols of the stored share. It also tells if anything changed.
+func mergePermissions(stored []*ocm.Protocol, permissions *ocm.SharePermissions) (protocols []*ocm.Protocol, changed bool) {
+	for _, p := range stored {
+		if wd := p.GetWebdavOptions(); wd != nil && permissions != nil && !proto.Equal(wd.GetPermissions(), permissions) {
+			p = proto.CloneOf(p)
 			p.GetWebdavOptions().Permissions = permissions
+			changed = true
 		}
 		protocols = append(protocols, p)
 	}
-	return protocols, nil
+	return protocols, changed
 }
 
 func (s *service) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCMCoreShareRequest) (*ocmcore.DeleteOCMCoreShareResponse, error) {
-	grantee := utils.ReadPlainFromOpaque(req.GetOpaque(), "grantee")
-	if grantee == "" {
-		return nil, errtypes.UserRequired("missing remote user id in a metadata")
+	received, err := s.notifiedShare(ctx, req.GetOpaque(), req.GetId())
+	if err != nil {
+		return &ocmcore.DeleteOCMCoreShareResponse{Status: status.NewStatusFromErrType(ctx, "error getting remote ocm share", err)}, nil
 	}
-
-	share, err := s.repo.GetReceivedShare(ctx, &userpb.User{Id: ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee})}, &ocm.ShareReference{
-		Spec: &ocm.ShareReference_Id{
-			Id: &ocm.ShareId{
-				OpaqueId: req.GetId(),
-			},
-		},
+	err = s.repo.DeleteReceivedShare(ctx, &userpb.User{Id: received.GetGrantee().GetUserId()}, &ocm.ShareReference{
+		Spec: &ocm.ShareReference_Id{Id: received.GetId()},
 	})
 	if err != nil {
-		var notFound errtypes.NotFound
-		if errors.As(err, &notFound) {
-			return &ocmcore.DeleteOCMCoreShareResponse{
-				Status: status.NewNotFound(ctx, "remote ocm share not found"),
-			}, nil
-		}
-		return nil, errtypes.InternalError("unable to get share details")
+		return &ocmcore.DeleteOCMCoreShareResponse{Status: status.NewStatusFromErrType(ctx, "error deleting remote ocm share", err)}, nil
 	}
-
-	granteeUser := &userpb.User{Id: ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee})}
-	err = s.repo.DeleteReceivedShare(ctx, granteeUser, &ocm.ShareReference{
-		Spec: &ocm.ShareReference_Id{
-			Id: &ocm.ShareId{
-				OpaqueId: req.GetId(),
-			},
-		},
+	s.publish(ctx, events.OCMCoreShareDelete{
+		ShareID:      received.GetId().GetOpaqueId(),
+		Executant:    received.GetCreator(),
+		Sharer:       received.GetOwner(),
+		Grantee:      received.GetGrantee().GetUserId(),
+		ResourceName: received.GetName(),
+		CTime:        utils.TSNow(),
 	})
+	return &ocmcore.DeleteOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
+}
 
-	res := &ocmcore.DeleteOCMCoreShareResponse{}
-	if err == nil {
-		res.Status = status.NewOK(ctx)
-
-		if s.eventStream != nil {
-			if err := events.Publish(ctx, s.eventStream, events.OCMCoreShareDelete{
-				ShareID:      share.Id.OpaqueId,
-				Executant:    share.GetCreator(),
-				Sharer:       share.GetOwner(),
-				Grantee:      ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: grantee}),
-				ResourceName: share.Name,
-				CTime:        &typespb.Timestamp{Seconds: uint64(time.Now().Unix())},
-			}); err != nil {
-				s.log.Error().Err(err).
-					Msg("failed to publish the ocmcore share deleted event")
-			}
-		}
-
-	} else {
-		var notFound errtypes.NotFound
-		if errors.As(err, &notFound) {
-			res.Status = status.NewNotFound(ctx, "remote ocm share not found")
-		} else {
-			res.Status = status.NewInternal(ctx, "error deleting remote ocm share")
-		}
+func (s *service) publish(ctx context.Context, ev any) {
+	if s.eventStream == nil {
+		return
 	}
-	return res, nil
+	if err := events.Publish(ctx, s.eventStream, ev); err != nil {
+		s.log.Error().Err(err).Type("event", ev).Msg("failed to publish the ocmcore event")
+	}
 }

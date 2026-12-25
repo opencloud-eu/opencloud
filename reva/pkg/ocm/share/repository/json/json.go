@@ -36,6 +36,7 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -585,6 +586,25 @@ func (m *mgr) GetReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.
 		}
 	}
 	return nil, errtypes.NotFound(ref.String())
+}
+
+func (m *mgr) GetReceivedShareBySender(_ context.Context, host, remoteShareID string) (*ocm.ReceivedShare, error) {
+	m.Lock()
+	defer m.Unlock()
+
+	if err := m.load(); err != nil {
+		return nil, err
+	}
+
+	for _, s := range m.model.ReceivedShares {
+		if s.GetRemoteShareId() != remoteShareID {
+			continue
+		}
+		if sender, err := peer.Host(s.GetCreator().GetIdp()); err == nil && sender == host {
+			return s, nil
+		}
+	}
+	return nil, share.ErrShareNotFound
 }
 
 func (m *mgr) DeleteReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) error {

@@ -44,6 +44,9 @@ type config struct {
 	HTTPSigPrivatePeers map[string][]string `mapstructure:"http_sig_private_peers" docs:";Private <ip>:<port> addresses that the keys of a server may be fetched from, by the host of the server."`
 	Endpoint            string              `mapstructure:"endpoint"               docs:";The public URL of this server, which the signatures cover."`
 	Insecure            bool                `mapstructure:"insecure"               docs:"false;Skip the TLS certificate check when fetching the keys of other servers."`
+
+	ServiceAccountID     string `mapstructure:"service_account_id"     docs:";The service account that applies the notifications of other servers."`
+	ServiceAccountSecret string `mapstructure:"service_account_secret" docs:";"`
 }
 
 func (c *config) ApplyDefaults() {
@@ -100,7 +103,7 @@ func (s *svc) routerInit() error {
 
 	sharesHandler.signatures = signatures
 	invitesHandler.signatures = signatures
-	notifHandler.strictSignatures = signatures != nil && signatures.strict
+	notifHandler.signatures = signatures
 
 	s.router.Post("/shares", sharesHandler.CreateShare)
 	s.router.Post("/invite-accepted", invitesHandler.AcceptInvite)

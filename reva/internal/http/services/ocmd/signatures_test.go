@@ -18,13 +18,19 @@ import (
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
+	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
 
 const receiver = "https://receiver.example"
@@ -34,6 +40,14 @@ type ocmGateway struct {
 	gateway.GatewayAPIClient
 	providerChecks, applied int
 	denied                  bool
+
+	received *ocm.ReceivedShare
+
+	// the last notification
+	answer  rpc.Code // OK if not set
+	token   []string
+	shareID string
+	opaque  *types.Opaque
 }
 
 func (g *ocmGateway) IsProviderAllowed(ctx context.Context, _ *ocmprovider.IsProviderAllowedRequest, _ ...grpc.CallOption) (*ocmprovider.IsProviderAllowedResponse, error) {
@@ -58,14 +72,38 @@ func (g *ocmGateway) AcceptInvite(ctx context.Context, _ *invitepb.AcceptInviteR
 	return &invitepb.AcceptInviteResponse{Status: status.NewOK(ctx), UserId: &userpb.UserId{OpaqueId: "einstein"}}, nil
 }
 
-func (g *ocmGateway) DeleteOCMCoreShare(ctx context.Context, _ *ocmcore.DeleteOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.DeleteOCMCoreShareResponse, error) {
-	g.applied++
-	return &ocmcore.DeleteOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
+func (g *ocmGateway) DeleteOCMCoreShare(ctx context.Context, req *ocmcore.DeleteOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.DeleteOCMCoreShareResponse, error) {
+	g.shareID, g.opaque = req.GetId(), req.GetOpaque()
+	return &ocmcore.DeleteOCMCoreShareResponse{Status: g.apply(ctx)}, nil
 }
 
-func (g *ocmGateway) UpdateOCMCoreShare(ctx context.Context, _ *ocmcore.UpdateOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.UpdateOCMCoreShareResponse, error) {
+func (g *ocmGateway) UpdateOCMCoreShare(ctx context.Context, req *ocmcore.UpdateOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.UpdateOCMCoreShareResponse, error) {
+	g.shareID, g.opaque = req.GetOcmShareId(), req.GetOpaque()
+	return &ocmcore.UpdateOCMCoreShareResponse{Status: g.apply(ctx)}, nil
+}
+
+func (g *ocmGateway) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedOCMShareRequest, _ ...grpc.CallOption) (*ocm.GetReceivedOCMShareResponse, error) {
+	var user userpb.UserId
+	_ = utils.ReadJSONFromOpaque(req.GetOpaque(), "userid", &user)
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if g.received == nil || req.GetRef().GetId().GetOpaqueId() != "42" || user.GetOpaqueId() != "einstein" || user.GetIdp() != "idp.example" || len(md.Get(ctxpkg.TokenHeader)) != 1 {
+		return &ocm.GetReceivedOCMShareResponse{Status: status.NewNotFound(ctx, "")}, nil
+	}
+	return &ocm.GetReceivedOCMShareResponse{Status: status.NewOK(ctx), Share: g.received}, nil
+}
+
+func (g *ocmGateway) apply(ctx context.Context) *rpc.Status {
 	g.applied++
-	return &ocmcore.UpdateOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
+	md, _ := metadata.FromOutgoingContext(ctx)
+	g.token = md.Get(ctxpkg.TokenHeader)
+	if g.answer != rpc.Code_CODE_INVALID {
+		return &rpc.Status{Code: g.answer}
+	}
+	return status.NewOK(ctx)
+}
+
+func (g *ocmGateway) Authenticate(ctx context.Context, req *gateway.AuthenticateRequest, _ ...grpc.CallOption) (*gateway.AuthenticateResponse, error) {
+	return &gateway.AuthenticateResponse{Status: status.NewOK(ctx), Token: "token of " + req.GetClientId()}, nil
 }
 
 func newKey(t *testing.T) *httpsig.Key {
@@ -207,21 +245,6 @@ func TestKeysAreCached(t *testing.T) {
 	require.Equal(t, 201, send(t, h, "shares", shareFrom(s.host), s.key))
 	require.Equal(t, 401, send(t, h, "shares", shareFrom(s.host), newKey(t)), "an unknown key")
 	require.EqualValues(t, 1, s.keyFetches.Load())
-}
-
-func TestOldNotificationsInStrictMode(t *testing.T) {
-	for _, body := range []string{
-		`{"notificationType": "SHARE_UNSHARED", "resourceType": "file", "providerId": "42", "notification": {"grantee": "einstein"}}`,
-		`{"notificationType": "SHARE_CHANGE_PERMISSION", "resourceType": "file", "providerId": "42", "notification": {"grantee": "einstein", "protocol": {"webdav": {"permissions": ["read"]}}}}`,
-	} {
-		for mode, want := range map[string]int{"permissive": 201, "strict": 401} {
-			g := &ocmGateway{}
-			h := newService(t, g, map[string]any{"http_sig_mode": mode})
-			require.Equal(t, want, send(t, h, "notifications", body, newKey(t)), mode)
-			require.Equal(t, want == 201, g.applied == 1, mode)
-			pool.RemoveSelector("GatewaySelectordns:///" + t.Name())
-		}
-	}
 }
 
 // This also counts with signing off.

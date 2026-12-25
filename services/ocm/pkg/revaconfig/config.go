@@ -105,6 +105,8 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"http_sig":                      cfg.HTTPSigEnabled,
 					"http_sig_mode":                 cfg.HTTPSigMode,
 					"http_sig_private_peers":        cfg.HTTPSigPrivatePeers,
+					"service_account_id":            cfg.ServiceAccount.ID,
+					"service_account_secret":        cfg.ServiceAccount.Secret,
 				},
 				"dataprovider": map[string]any{
 					"prefix":           "data",
