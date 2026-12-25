@@ -24,6 +24,11 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 		providerDomain = u.Host
 	}
 
+	signingKey := ""
+	if cfg.HTTPSigEnabled {
+		signingKey = cfg.HTTPSigKeyFile
+	}
+
 	return map[string]any{
 		"shared": map[string]any{
 			"jwt_secret":           cfg.TokenManager.JWTSecret,
@@ -69,6 +74,8 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 						"invite_accept_dialog": cfg.ScienceMesh.InviteAcceptDialog,
 						"enable_webapp":        false,
 						"enable_datatx":        false,
+						"signing_key":          signingKey,
+						"http_sig_mode":        cfg.HTTPSigMode,
 					},
 				},
 				"sciencemesh": map[string]any{
@@ -94,6 +101,10 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"gatewaysvc":                    cfg.Reva.Address,
 					"expose_recipient_display_name": cfg.OCMD.ExposeRecipientDisplayName,
 					"webdav_insecure":               cfg.OCMStorageProvider.Insecure,
+					"endpoint":                      cfg.Commons.OpenCloudURL,
+					"http_sig":                      cfg.HTTPSigEnabled,
+					"http_sig_mode":                 cfg.HTTPSigMode,
+					"http_sig_private_peers":        cfg.HTTPSigPrivatePeers,
 				},
 				"dataprovider": map[string]any{
 					"prefix":           "data",
@@ -147,6 +158,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"token_expiration": cfg.OCMInviteManager.TokenExpiration.String(),
 					"ocm_timeout":      int(math.Round(cfg.OCMInviteManager.Timeout.Seconds())),
 					"ocm_insecure":     cfg.OCMInviteManager.Insecure,
+					"signing_key":      signingKey,
 				},
 				"ocmproviderauthorizer": map[string]any{
 					"driver": cfg.OCMProviderAuthorizerDriver,
@@ -169,6 +181,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"webapp_template":         cfg.OCMShareProvider.WebappTemplate,
 					"client_insecure":         cfg.OCMShareProvider.Insecure,
 					"disable_new_user_shares": cfg.OCMShareProvider.DisableNewUserShares,
+					"signing_key":             signingKey,
 				},
 				"ocmcore": map[string]any{
 					"driver": cfg.OCMCore.Driver,
