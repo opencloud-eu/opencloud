@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -61,6 +62,7 @@ func init() {
 type driver struct {
 	c       *config
 	gateway *pool.Selector[gateway.GatewayAPIClient]
+	basic   sync.Map // addresses that take the secret of a share only as Basic
 }
 
 type config struct {
@@ -98,6 +100,51 @@ func (b BearerAuthenticator) Clone() gowebdav.Authenticator {
 
 // Close is not implemented for the BearerAuthenticator. It always returns nil.
 func (BearerAuthenticator) Close() error {
+	return nil
+}
+
+// secretAuthenticator logs in with the secret of a share, as a Bearer token first. Nextcloud
+// takes it only as the user name of Basic, so a refused request is sent once more that way.
+type secretAuthenticator struct {
+	secret    string
+	basic     bool
+	tookBasic func() // called when the server took the secret as Basic
+}
+
+// Authorize adds the secret to the Authorization header of the provided HTTP request.
+func (a *secretAuthenticator) Authorize(_ *http.Client, r *http.Request, _ string) error {
+	if r.Body == nil {
+		// gowebdav calls it to send the request again, also without a body
+		r.GetBody = func() (io.ReadCloser, error) { return http.NoBody, nil }
+	}
+	if a.basic {
+		r.SetBasicAuth(a.secret, "")
+	} else {
+		r.Header.Set("Authorization", "Bearer "+a.secret)
+	}
+	return nil
+}
+
+// Verify asks gowebdav to send a refused Bearer request again as Basic.
+func (a *secretAuthenticator) Verify(_ *http.Client, rs *http.Response, _ string) (bool, error) {
+	if a.basic {
+		if rs.StatusCode < http.StatusMultipleChoices {
+			a.tookBasic()
+		}
+		return false, nil
+	}
+	a.basic = rs.StatusCode == http.StatusUnauthorized
+	return a.basic, nil
+}
+
+// Clone creates a copy for one request, Verify changes it.
+func (a *secretAuthenticator) Clone() gowebdav.Authenticator {
+	c := *a
+	return &c
+}
+
+// Close is not implemented for the secretAuthenticator. It always returns nil.
+func (*secretAuthenticator) Close() error {
 	return nil
 }
 
@@ -142,6 +189,18 @@ func shareInfoFromReference(ref *provider.Reference) (*ocmpb.ShareId, string) {
 	}
 	return &ocmpb.ShareId{OpaqueId: ref.ResourceId.SpaceId}, filepath.Join(string(decodedBytes), ref.Path)
 
+}
+
+// pathInShare returns rel as a path below the address of the share. The address of a file share is
+// the file itself, so only its root and its name exist there.
+func pathInShare(share *ocmpb.ReceivedShare, rel string) (string, error) {
+	if share.ResourceType != provider.ResourceType_RESOURCE_TYPE_FILE { //nolint:staticcheck // we will update our ocm implementation later
+		return rel, nil
+	}
+	if p := filepath.Join("/", rel); p != "/" && p != filepath.Join("/", share.Name) {
+		return "", errtypes.NotFound(rel)
+	}
+	return "/", nil
 }
 
 func (d *driver) getWebDAVFromShare(ctx context.Context, forUser *userpb.UserId, shareID *ocmpb.ShareId) (*ocmpb.ReceivedShare, string, string, error) {
@@ -197,14 +256,22 @@ func (d *driver) webdavClient(ctx context.Context, forUser *userpb.UserId, ref *
 		return nil, nil, "", err
 	}
 
+	rel, err = pathInShare(share, rel)
+	if err != nil {
+		return nil, nil, "", err
+	}
+
 	endpoint, err = url.PathUnescape(endpoint)
 	if err != nil {
 		return nil, nil, "", err
 	}
 
-	// FIXME: it's still not clear from the OCM APIs how to use the shared secret
-	// will use as a token in the bearer authentication as this is the reva implementation
-	c := gowebdav.NewAuthClient(endpoint, gowebdav.NewPreemptiveAuth(BearerAuthenticator{Token: secret}))
+	_, basic := d.basic.Load(endpoint)
+	c := gowebdav.NewAuthClient(endpoint, gowebdav.NewPreemptiveAuth(&secretAuthenticator{
+		secret:    secret,
+		basic:     basic,
+		tookBasic: func() { d.basic.Store(endpoint, true) },
+	}))
 	if d.c.Insecure {
 		c.SetTransport(&http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -263,11 +330,15 @@ func (d *driver) TouchFile(ctx context.Context, ref *provider.Reference, markpro
 }
 
 func (d *driver) Move(ctx context.Context, oldRef, newRef *provider.Reference) (*storage.MoveResult, error) {
-	client, _, relOld, err := d.webdavClient(ctx, nil, oldRef)
+	client, share, relOld, err := d.webdavClient(ctx, nil, oldRef)
 	if err != nil {
 		return nil, err
 	}
 	_, relNew := shareInfoFromReference(newRef)
+	relNew, err = pathInShare(share, relNew)
+	if err != nil {
+		return nil, err
+	}
 
 	return nil, ownerRefusal(client.Rename(relOld, relNew, false))
 }
@@ -278,7 +349,11 @@ func getPathFromShareIDAndRelPath(shareID *ocmpb.ShareId, relPath string) string
 
 // resourceID returns the id of the resource at path p, relative to the root of the received
 // share. Ids are of the format <ocmstorageproviderid>$<shareid>!<base64 of the relative path>.
+// A file share is opened at its root, its id keeps its name.
 func resourceID(share *ocmpb.ReceivedShare, p string) *provider.ResourceId {
+	if share.ResourceType == provider.ResourceType_RESOURCE_TYPE_FILE { //nolint:staticcheck // we will update our ocm implementation later
+		p = share.Name
+	}
 	return &provider.ResourceId{
 		StorageId: utils.OCMStorageProviderID,
 		SpaceId:   share.GetId().GetOpaqueId(),
@@ -317,7 +392,7 @@ func convertStatToResourceInfo(f fs.FileInfo, share *ocmpb.ReceivedShare, p stri
 	ri := provider.ResourceInfo{
 		Type:     t,
 		Id:       id,
-		MimeType: mime.Detect(f.IsDir(), f.Name()),
+		MimeType: mime.Detect(f.IsDir(), name),
 		Path:     name,
 		Name:     name,
 		Size:     uint64(f.Size()),
