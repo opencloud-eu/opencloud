@@ -63,6 +63,7 @@ type config struct {
 	Drivers              map[string]map[string]interface{} `mapstructure:"drivers"`
 	ClientTimeout        int                               `mapstructure:"client_timeout"`
 	ClientInsecure       bool                              `mapstructure:"client_insecure"`
+	SigningKey           string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC           string                            `mapstructure:"gatewaysvc"      validate:"required"`
 	ProviderDomain       string                            `mapstructure:"provider_domain" validate:"required" docs:"The same domain registered in the provider authorizer"`
 	WebDAVEndpoint       string                            `mapstructure:"webdav_endpoint" validate:"required"`
@@ -116,10 +117,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
-	client := client.New(&client.Config{
-		Timeout:  time.Duration(c.ClientTimeout) * time.Second,
-		Insecure: c.ClientInsecure,
+	client, err := client.New(&client.Config{
+		Timeout:    time.Duration(c.ClientTimeout) * time.Second,
+		Insecure:   c.ClientInsecure,
+		SigningKey: c.SigningKey,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {
@@ -485,18 +490,8 @@ func (s *service) UpdateOCMShare(ctx context.Context, req *ocm.UpdateOCMShareReq
 
 	err = s.notify(ctx, client.SHARE_CHANGE_PERMISSION, uShare)
 	if err != nil {
-		// Disallow update if the remoter provider could not be notified to avoid inconsistencies
-		// between the local and remote shares. User still can delete the share.
-		err = fmt.Errorf("error notifying ocm remote provider: %w", err)
-		appctx.GetLogger(ctx).Err(err).Send()
-
-		// Revert the share changes.
-		if _, err := s.repo.StoreShare(ctx, getShareRes.GetShare()); err != nil {
-			appctx.GetLogger(ctx).Err(err).Msg("error reverting ocm share changes")
-		}
-		return &ocm.UpdateOCMShareResponse{
-			Status: status.NewInternal(ctx, err.Error()),
-		}, nil
+		// Continue even if the notification fails. The new rights apply here in any case.
+		appctx.GetLogger(ctx).Err(err).Msg("error notifying ocm remote provider")
 	}
 
 	return &ocm.UpdateOCMShareResponse{
@@ -558,7 +553,7 @@ func (s *service) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedO
 			}, nil
 		}
 		return &ocm.GetReceivedOCMShareResponse{
-			Status: status.NewInternal(ctx, "error getting received share: "+err.Error()),
+			Status: status.NewStatusFromErrType(ctx, "error getting received share", err),
 		}, nil
 	}
 
