@@ -1343,7 +1343,7 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 		}
 
 		if k := md.GetArbitraryMetadata().GetMetadata(); k != nil {
-			propstatOK.Prop = append(propstatOK.Prop, prop.Raw("oc:tags", k["tags"]))
+			propstatOK.Prop = append(propstatOK.Prop, prop.Escaped("oc:tags", k["tags"]))
 			appendMetadataProp(k, "oc", "audio", "libre.graph.audio", audioKeys)
 			appendMetadataProp(k, "oc", "location", "libre.graph.location", locationKeys)
 			appendMetadataProp(k, "oc", "image", "libre.graph.image", imageKeys)
@@ -1626,7 +1626,7 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 					}
 				case "tags":
 					if k := md.GetArbitraryMetadata().GetMetadata(); k != nil {
-						propstatOK.Prop = append(propstatOK.Prop, prop.Raw("oc:tags", k["tags"]))
+						propstatOK.Prop = append(propstatOK.Prop, prop.Escaped("oc:tags", k["tags"]))
 					}
 				case "audio":
 					if k := md.GetArbitraryMetadata().GetMetadata(); k != nil {
