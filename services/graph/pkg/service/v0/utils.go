@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,6 +122,11 @@ func federatedIdToIdentity(ctx context.Context, cache cache.IdentityCache, cs3Us
 	if err == nil {
 		lgIdentity.SetDisplayName(user.GetDisplayName())
 		lgIdentity.SetLibreGraphUserType(user.GetUserType())
+	}
+	if errors.Is(err, identity.ErrNotFound) {
+		// the contact can be gone while the share stays
+		lgIdentity.SetDisplayName(userID)
+		return lgIdentity, nil
 	}
 	return lgIdentity, err
 }
