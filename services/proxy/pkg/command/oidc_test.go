@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -31,6 +33,30 @@ import (
 	"go-micro.dev/v4/store"
 	"golang.org/x/crypto/sha3"
 )
+
+func TestIssuerClientAuthenticatesDiscoveryKeysAndUserInfo(t *testing.T) {
+	cert, key, clientRoots := issuerTestPair(t)
+	idp := newAudienceTestIDP(t, "opencloud")
+	secured := httptest.NewUnstartedServer(idp.server.Config.Handler)
+	secured.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientRoots}
+	secured.StartTLS()
+	t.Cleanup(secured.Close)
+	idp.server = secured
+	cfg := audienceTestConfig(idp, []string{"opencloud"}, false)
+	client, err := newIssuerHTTPClient(cfg.OIDC.Issuer, false, cert, key)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(secured.Certificate())
+	client.Transport.(*issuerTransport).authenticated.TLSClientConfig.RootCAs = roots
+	auth, err := newOIDCAuthenticator(log.NopLogger(), cfg, newAudienceTestCache(), nil, client, audit.Discard{})
+	require.NoError(t, err)
+	response := audienceRequest(auth, idp.accessToken(t, jwt.MapClaims{"aud": "opencloud"}))
+	require.Equal(t, http.StatusOK, response.status)
+	require.Equal(t, "alice", response.claims["sub"])
+	require.Positive(t, idp.discoveryRequests.Load())
+	require.Positive(t, idp.jwksRequests.Load())
+	require.Positive(t, idp.userinfoRequests.Load())
+}
 
 func TestOIDCAudienceAuthentication(t *testing.T) {
 	for _, skipUserInfo := range []bool{false, true} {
