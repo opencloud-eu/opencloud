@@ -68,8 +68,16 @@ func TestHTTPSigConfig(t *testing.T) {
 			require.Equal(t, map[string][]string{"peer.example": {"10.0.0.1:443"}}, ocmd["http_sig_private_peers"])
 			wellknown := http["wellknown"].(map[string]any)["ocmprovider"].(map[string]any)
 			require.Equal(t, tc.mode, wellknown["http_sig_mode"])
-			for _, s := range []any{wellknown, grpc["ocminvitemanager"], grpc["ocmshareprovider"]} {
+			received := func(service any) map[string]any {
+				return service.(map[string]any)["drivers"].(map[string]any)["ocmreceived"].(map[string]any)
+			}
+			storage, data := received(grpc["storageprovider"]), received(http["dataprovider"])
+			for _, s := range []any{wellknown, grpc["ocminvitemanager"], grpc["ocmshareprovider"], storage, data} {
 				require.Equal(t, tc.key, s.(map[string]any)["signing_key"])
+			}
+			for _, s := range []map[string]any{storage, data} {
+				require.Equal(t, "cloud.example", s["provider_domain"])
+				require.Equal(t, ocmd["http_sig_private_peers"], s["http_sig_private_peers"])
 			}
 		})
 	}

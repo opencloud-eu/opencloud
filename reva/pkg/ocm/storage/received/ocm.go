@@ -63,6 +63,7 @@ type driver struct {
 	c       *config
 	gateway *pool.Selector[gateway.GatewayAPIClient]
 	basic   sync.Map // addresses that take the secret of a share only as Basic
+	tokens  *exchanger
 }
 
 type config struct {
@@ -71,6 +72,10 @@ type config struct {
 	StorageRoot          string `mapstructure:"storage_root"`
 	ServiceAccountID     string `mapstructure:"service_account_id"`
 	ServiceAccountSecret string `mapstructure:"service_account_secret"`
+
+	SigningKey          string              `mapstructure:"signing_key"            docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs token requests. Empty turns the token exchange off."`
+	ProviderDomain      string              `mapstructure:"provider_domain"        docs:";The same domain registered in the provider authorizer. Token requests name it."`
+	HTTPSigPrivatePeers map[string][]string `mapstructure:"http_sig_private_peers" docs:";Private <ip>:<port> addresses that a server may be asked for tokens at, by the host of the server."`
 }
 
 func (c *config) ApplyDefaults() {
@@ -79,7 +84,8 @@ func (c *config) ApplyDefaults() {
 
 // BearerAuthenticator represents an authenticator that adds a Bearer token to the Authorization header of HTTP requests.
 type BearerAuthenticator struct {
-	Token string
+	Token   string
+	refused func()
 }
 
 // Authorize adds the Bearer token to the Authorization header of the provided HTTP request.
@@ -88,14 +94,17 @@ func (b BearerAuthenticator) Authorize(_ *http.Client, r *http.Request, _ string
 	return nil
 }
 
-// Verify is not implemented for the BearerAuthenticator. It always returns false and nil error.
-func (BearerAuthenticator) Verify(*http.Client, *http.Response, string) (bool, error) {
+// Verify never asks to send the request again. It only reports a refused token.
+func (b BearerAuthenticator) Verify(_ *http.Client, r *http.Response, _ string) (bool, error) {
+	if r.StatusCode == http.StatusUnauthorized && b.refused != nil {
+		b.refused()
+	}
 	return false, nil
 }
 
 // Clone creates a new instance of the BearerAuthenticator.
 func (b BearerAuthenticator) Clone() gowebdav.Authenticator {
-	return BearerAuthenticator{Token: b.Token}
+	return b
 }
 
 // Close is not implemented for the BearerAuthenticator. It always returns nil.
@@ -160,9 +169,15 @@ func New(m map[string]interface{}, _ events.Stream, _ *zerolog.Logger) (storage.
 		return nil, err
 	}
 
+	tokens, err := newExchanger(&c)
+	if err != nil {
+		return nil, err
+	}
+
 	d := &driver{
 		c:       &c,
 		gateway: gateway,
+		tokens:  tokens,
 	}
 
 	return d, nil
@@ -203,7 +218,7 @@ func pathInShare(share *ocmpb.ReceivedShare, rel string) (string, error) {
 	return "/", nil
 }
 
-func (d *driver) getWebDAVFromShare(ctx context.Context, forUser *userpb.UserId, shareID *ocmpb.ShareId) (*ocmpb.ReceivedShare, string, string, error) {
+func (d *driver) getWebDAVFromShare(ctx context.Context, forUser *userpb.UserId, shareID *ocmpb.ShareId) (*ocmpb.ReceivedShare, *ocmpb.WebDAVProtocol, error) {
 	// TODO: we may want to cache the share
 	req := &ocmpb.GetReceivedOCMShareRequest{
 		Ref: &ocmpb.ShareReference{
@@ -217,26 +232,26 @@ func (d *driver) getWebDAVFromShare(ctx context.Context, forUser *userpb.UserId,
 	}
 	gwc, err := d.gateway.Next()
 	if err != nil {
-		return nil, "", "", err
+		return nil, nil, err
 	}
 	res, err := gwc.GetReceivedOCMShare(ctx, req)
 	if err != nil {
-		return nil, "", "", err
+		return nil, nil, err
 	}
 
 	if res.Status.Code != rpc.Code_CODE_OK {
 		if res.Status.Code == rpc.Code_CODE_NOT_FOUND {
-			return nil, "", "", errtypes.NotFound("share not found")
+			return nil, nil, errtypes.NotFound("share not found")
 		}
-		return nil, "", "", errtypes.InternalError(res.Status.Message)
+		return nil, nil, errtypes.InternalError(res.Status.Message)
 	}
 
 	dav, ok := getWebDAVProtocol(res.Share.Protocols)
 	if !ok {
-		return nil, "", "", errtypes.NotFound("share does not contain a WebDAV endpoint")
+		return nil, nil, errtypes.NotFound("share does not contain a WebDAV endpoint")
 	}
 
-	return res.Share, dav.Uri, dav.SharedSecret, nil
+	return res.Share, dav, nil
 }
 
 func getWebDAVProtocol(protocols []*ocmpb.Protocol) (*ocmpb.WebDAVProtocol, bool) {
@@ -251,7 +266,7 @@ func getWebDAVProtocol(protocols []*ocmpb.Protocol) (*ocmpb.WebDAVProtocol, bool
 func (d *driver) webdavClient(ctx context.Context, forUser *userpb.UserId, ref *provider.Reference) (*gowebdav.Client, *ocmpb.ReceivedShare, string, error) {
 	id, rel := shareInfoFromReference(ref)
 
-	share, endpoint, secret, err := d.getWebDAVFromShare(ctx, forUser, id)
+	share, dav, err := d.getWebDAVFromShare(ctx, forUser, id)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -261,17 +276,21 @@ func (d *driver) webdavClient(ctx context.Context, forUser *userpb.UserId, ref *
 		return nil, nil, "", err
 	}
 
-	endpoint, err = url.PathUnescape(endpoint)
+	endpoint, err := url.PathUnescape(dav.GetUri())
 	if err != nil {
 		return nil, nil, "", err
 	}
 
 	_, basic := d.basic.Load(endpoint)
-	c := gowebdav.NewAuthClient(endpoint, gowebdav.NewPreemptiveAuth(&secretAuthenticator{
-		secret:    secret,
+	auth, err := d.tokens.authenticator(ctx, share.GetCreator().GetIdp(), dav, &secretAuthenticator{
+		secret:    dav.GetSharedSecret(),
 		basic:     basic,
 		tookBasic: func() { d.basic.Store(endpoint, true) },
-	}))
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	c := gowebdav.NewAuthClient(endpoint, gowebdav.NewPreemptiveAuth(auth))
 	if d.c.Insecure {
 		c.SetTransport(&http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},

@@ -99,6 +99,20 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, p := range req.Protocols {
+		dav, ok := p.(*WebDAV)
+		if !ok {
+			continue
+		}
+		for _, requirement := range dav.Requirements {
+			// the token exchange needs signing
+			if requirement != peer.MustExchangeToken || h.signatures == nil {
+				reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "the share has a requirement that this server can't meet", nil)
+				return
+			}
+		}
+	}
+
 	// all three addresses have to be fine before anything is looked up
 	sender, err := getUserIDFromOCMUser(req.Sender)
 	if err != nil {
@@ -269,6 +283,9 @@ func (h *sharesHandler) isFolder(ctx context.Context, sender string, protocols P
 		dav, ok := p.(*WebDAV)
 		if !ok {
 			continue
+		}
+		if len(dav.Requirements) > 0 {
+			return false // the secret alone doesn't open the share
 		}
 		// anyone can offer a share, so only the sender's server is asked
 		u, err := url.Parse(dav.URI)

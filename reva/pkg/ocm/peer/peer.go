@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
 )
 
@@ -41,12 +42,13 @@ func Host(raw string) (string, error) {
 	return strings.ToLower(raw), nil
 }
 
-// Discovery holds the parts of a discovery document that signing needs.
+// Discovery holds the parts of a discovery document that signing and the token exchange need.
 type Discovery struct {
-	host         string
-	Enabled      bool     `json:"enabled"`
-	Capabilities []string `json:"capabilities"`
-	JWKSURI      string   `json:"jwksUri"`
+	host          string
+	Enabled       bool     `json:"enabled"`
+	Capabilities  []string `json:"capabilities"`
+	JWKSURI       string   `json:"jwksUri"`
+	TokenEndPoint string   `json:"tokenEndPoint"`
 }
 
 // Client fetches the metadata of peers. It connects to public addresses only,
@@ -160,6 +162,11 @@ func (c *Client) fetch(ctx context.Context, host, target string) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
+	return c.do(req, host)
+}
+
+// do sends req to the peer at host and returns the body of its answer.
+func (c *Client) do(req *http.Request, host string) ([]byte, error) {
 	// One transport per request, so that no peer gets a connection that was allowed for another one.
 	client := &http.Client{
 		Timeout: c.timeout,
@@ -178,14 +185,19 @@ func (c *Client) fetch(ctx context.Context, host, target string) ([]byte, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered with HTTP %d", target, resp.StatusCode)
+		err := fmt.Errorf("%s answered with HTTP %d", req.URL, resp.StatusCode)
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+			// no token, for example because the share is gone
+			return nil, errtypes.PermissionDenied(err.Error())
+		}
+		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxResponseBytes {
-		return nil, fmt.Errorf("the answer of %s is too large", target)
+		return nil, fmt.Errorf("the answer of %s is too large", req.URL)
 	}
 	return data, nil
 }

@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 )
@@ -33,6 +34,7 @@ const receiver = "https://receiver.example"
 type ocmGateway struct {
 	gateway.GatewayAPIClient
 	providerChecks, applied int
+	created                 *ocmcore.CreateOCMCoreShareRequest
 	denied                  bool
 }
 
@@ -48,8 +50,9 @@ func (g *ocmGateway) GetUser(ctx context.Context, _ *userpb.GetUserRequest, _ ..
 	return &userpb.GetUserResponse{Status: status.NewOK(ctx), User: &userpb.User{Id: &userpb.UserId{OpaqueId: "einstein"}}}, nil
 }
 
-func (g *ocmGateway) CreateOCMCoreShare(ctx context.Context, _ *ocmcore.CreateOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.CreateOCMCoreShareResponse, error) {
+func (g *ocmGateway) CreateOCMCoreShare(ctx context.Context, req *ocmcore.CreateOCMCoreShareRequest, _ ...grpc.CallOption) (*ocmcore.CreateOCMCoreShareResponse, error) {
 	g.applied++
+	g.created = req
 	return &ocmcore.CreateOCMCoreShareResponse{Status: status.NewOK(ctx)}, nil
 }
 
@@ -261,5 +264,27 @@ func TestInviteProvider(t *testing.T) {
 		h := newService(t, &ocmGateway{}, map[string]any{"http_sig": tc.signing})
 		require.Equal(t, tc.want, send(t, h, "invite-accepted", inviteFrom(tc.provider), nil), tc)
 		pool.RemoveSelector("GatewaySelectordns:///" + t.Name())
+	}
+}
+
+func TestShareRequirements(t *testing.T) {
+	s := newSender(t, true)
+	for name, tc := range map[string]struct {
+		signing      bool
+		requirements string
+		want         int
+	}{
+		"exchange":              {true, `["must-exchange-token"]`, 201},
+		"exchange, signing off": {false, `["must-exchange-token"]`, 400},
+		"one we do not know":    {true, `["must-exchange-token", "must-use-mfa"]`, 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &ocmGateway{}
+			body := strings.Replace(shareFrom(s.host), `"webdav": {`, `"webdav": {"requirements": `+tc.requirements+`, `, 1)
+			require.Equal(t, tc.want, send(t, newService(t, g, map[string]any{"http_sig": tc.signing}, s), "shares", body, s.key))
+			if tc.want == 201 {
+				require.Equal(t, []string{peer.MustExchangeToken}, g.created.GetProtocols()[0].GetWebdavOptions().GetRequirements())
+			}
+		})
 	}
 }

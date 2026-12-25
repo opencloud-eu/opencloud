@@ -51,6 +51,12 @@ http_sig_private_peers:
 
 The name has no `https://` and no `:443`, other ports belong to it. The address always needs its port.
 
+### Token Exchange
+
+With signing turned on, OpenCloud asks a server that announces the token exchange for an access token, with a signed request, and opens the share with that token instead of its secret. Shares from other servers work as before.
+
+Once a token was asked for, the secret is not used for that share any more, also not after a restart or with signing turned off again. If the other server hands out no token, the share is not available until it does. For this, the storage provider keeps an empty file for each such share in `exchanged` below its storage root. A share that demands the token exchange is refused while signing is off.
+
 ## Trust Between Instances
 
 The `ocm` services implements an invitation workflow which needs to be followed before creating federated shares. Invitations are limited to trusted instances, however.
