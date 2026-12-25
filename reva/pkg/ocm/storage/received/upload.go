@@ -20,7 +20,9 @@ package ocm
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"os"
 
 	"github.com/studio-b12/gowebdav"
 
@@ -56,12 +58,14 @@ func (d *driver) CommitUpload(ctx context.Context, ref *provider.Reference, sess
 		// breaks the quota checks in ocdav.
 		if method == "PUT" {
 			rq.ContentLength = source.Length
+			// to send it again when the first login is refused
+			rq.GetBody = func() (io.ReadCloser, error) { return os.Open(source.Path) }
 		}
 	})
 
 	// the coordinator owns source.Body and closes it after this returns
 	lockToken, _ := ctxpkg.ContextGetLockID(ctx)
-	return client.WriteStream(rel, source.Body, 0, lockToken)
+	return ownerRefusal(client.WriteStream(rel, source.Body, 0, lockToken))
 }
 
 // serviceWebdavClient builds a webdav client without needing a request auth token:

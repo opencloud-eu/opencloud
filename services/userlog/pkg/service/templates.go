@@ -75,6 +75,37 @@ var (
 		Message: l10n.Template("Someone unshared {resource} with you"),
 	}
 
+	// ShareUpdated is used when the permissions of a federated share change.
+	ShareUpdated = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("{user} changed your permissions for {resource}"),
+	}
+
+	// ShareUpdatedByProvider is used when the sharer cannot be resolved.
+	ShareUpdatedByProvider = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("Someone at {provider} changed your permissions for {resource}"),
+	}
+
+	// ShareUpdatedBySomeone is used when neither the sharer nor its provider can be named.
+	ShareUpdatedBySomeone = NotificationTemplate{
+		Subject: l10n.Template("Share permissions changed"),
+		Message: l10n.Template("Someone changed your permissions for {resource}"),
+	}
+
+	// ContactRemovedByProvider is used when a federated user removed the contact. The contact is gone
+	// here as well, so only its provider can be named.
+	ContactRemovedByProvider = NotificationTemplate{
+		Subject: l10n.Template("Contact removed"),
+		Message: l10n.Template("Someone at {provider} removed you from their contacts"),
+	}
+
+	// ContactRemovedBySomeone is used when the provider can't be named either.
+	ContactRemovedBySomeone = NotificationTemplate{
+		Subject: l10n.Template("Contact removed"),
+		Message: l10n.Template("Someone removed you from their contacts"),
+	}
+
 	Mention = NotificationTemplate{
 		Subject: l10n.Template("You have been mentioned"),
 		Message: l10n.Template("{user} mentioned you in {resource}"),
@@ -101,6 +132,7 @@ type ocmTemplates struct {
 
 var (
 	ocmShareCreatedTemplates = ocmTemplates{user: ShareCreated, provider: ShareCreatedByProvider, unknown: ShareCreatedBySomeone}
+	ocmShareUpdatedTemplates = ocmTemplates{user: ShareUpdated, provider: ShareUpdatedByProvider, unknown: ShareUpdatedBySomeone}
 	ocmShareRemovedTemplates = ocmTemplates{user: ShareRemoved, provider: ShareRemovedByProvider, unknown: ShareRemovedBySomeone}
 )
 

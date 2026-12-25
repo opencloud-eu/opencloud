@@ -36,6 +36,7 @@ import (
 	"google.golang.org/genproto/protobuf/field_mask"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -60,8 +61,10 @@ func New(m map[string]interface{}) (share.Repository, error) {
 		return nil, err
 	}
 
+	lock, _ := fileLocks.LoadOrStore(c.File, &sync.Mutex{})
 	mgr := &mgr{
 		c:     &c,
+		Mutex: lock.(*sync.Mutex),
 		model: model,
 	}
 
@@ -179,10 +182,14 @@ func (c *config) ApplyDefaults() {
 	}
 }
 
+// fileLocks has a *sync.Mutex for each file: ocmcore and ocmshareprovider
+// have a manager each for the same one.
+var fileLocks sync.Map
+
 type mgr struct {
-	c          *config
-	sync.Mutex // concurrent access to the file
-	model      *shareModel
+	c           *config
+	*sync.Mutex // concurrent access to the file
+	model       *shareModel
 }
 
 func (m *mgr) save() error {
@@ -316,11 +323,11 @@ func (m *mgr) GetShare(ctx context.Context, user *userpb.User, ref *ocm.ShareRef
 
 func (m *mgr) getByToken(ctx context.Context, token string) (*ocm.Share, error) {
 	for _, share := range m.model.Shares {
-		if share.Token == token {
+		if share.Token == token && (share.Expiration == nil || time.Now().Before(utils.TSToTime(share.Expiration))) {
 			return share, nil
 		}
 	}
-	return nil, errtypes.NotFound("share with the given token not found")
+	return nil, share.ErrShareNotFound
 }
 
 func (m *mgr) getByID(ctx context.Context, id *ocm.ShareId) (*ocm.Share, error) {
@@ -400,8 +407,11 @@ func (m *mgr) UpdateShare(ctx context.Context, user *userpb.User, ref *ocm.Share
 			if utils.UserEqual(user.Id, s.Owner) || utils.UserEqual(user.Id, s.Creator) {
 
 				for _, f := range fields {
-					if exp := f.GetExpiration(); exp != nil {
-						s.Expiration = exp
+					if exp, ok := f.GetField().(*ocm.UpdateOCMShareRequest_UpdateField_Expiration); ok {
+						s.Expiration = exp.Expiration
+						if exp.Expiration.GetSeconds() == 0 { // a removed date arrives empty over gRPC
+							s.Expiration = nil
+						}
 					}
 					if am := f.GetAccessMethods(); am != nil {
 						var (
@@ -576,6 +586,25 @@ func (m *mgr) GetReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.
 		}
 	}
 	return nil, errtypes.NotFound(ref.String())
+}
+
+func (m *mgr) GetReceivedShareBySender(_ context.Context, host, remoteShareID string) (*ocm.ReceivedShare, error) {
+	m.Lock()
+	defer m.Unlock()
+
+	if err := m.load(); err != nil {
+		return nil, err
+	}
+
+	for _, s := range m.model.ReceivedShares {
+		if s.GetRemoteShareId() != remoteShareID {
+			continue
+		}
+		if sender, err := peer.Host(s.GetCreator().GetIdp()); err == nil && sender == host {
+			return s, nil
+		}
+	}
+	return nil, share.ErrShareNotFound
 }
 
 func (m *mgr) DeleteReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) error {

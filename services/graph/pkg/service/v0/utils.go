@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,6 +122,11 @@ func federatedIdToIdentity(ctx context.Context, cache cache.IdentityCache, cs3Us
 	if err == nil {
 		lgIdentity.SetDisplayName(user.GetDisplayName())
 		lgIdentity.SetLibreGraphUserType(user.GetUserType())
+	}
+	if errors.Is(err, identity.ErrNotFound) {
+		// the contact can be gone while the share stays
+		lgIdentity.SetDisplayName(userID)
+		return lgIdentity, nil
 	}
 	return lgIdentity, err
 }
@@ -652,7 +658,7 @@ func cs3ReceivedOCMSharesToDriveItems(ctx context.Context,
 
 	receivedSharesByResourceID := make(map[string][]*ocm.ReceivedShare, len(receivedShares))
 	for _, receivedShare := range receivedShares {
-		rIDStr := receivedShare.GetRemoteShareId()
+		rIDStr := receivedShare.GetId().GetOpaqueId()
 		receivedSharesByResourceID[rIDStr] = append(receivedSharesByResourceID[rIDStr], receivedShare)
 	}
 
@@ -899,7 +905,7 @@ func fillDriveItemPropertiesFromReceivedOCMShare(ctx context.Context, logger *lo
 		driveItem.SetId(storagespace.FormatResourceID(&storageprovider.ResourceId{
 			StorageId: utils.OCMStorageProviderID,
 			SpaceId:   utils.OCMStorageSpaceID,
-			OpaqueId:  oldestReceivedShare.GetRemoteShareId(),
+			OpaqueId:  oldestReceivedShare.GetId().GetOpaqueId(),
 		}))
 
 	}

@@ -270,8 +270,7 @@ func (m *manager) DeleteRemoteUser(ctx context.Context, initiator *userpb.UserId
 		if (user.Id.GetOpaqueId() == remoteUser.OpaqueId) && (remoteUser.Idp == "" || user.Id.GetIdp() == remoteUser.Idp) {
 			acceptedUsers = list.Remove(acceptedUsers, i)
 			m.model.AcceptedUsers[initiator.GetOpaqueId()] = acceptedUsers
-			_ = m.model.save()
-			return nil
+			return errors.Wrap(m.model.save(), "json: error saving model")
 		}
 	}
 	return nil

@@ -23,10 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
-	providerv1beta1 "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	ocmshare "github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	utils "github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -83,30 +83,14 @@ func (w *WebDAV) UnmarshalJSON(data []byte) error {
 
 // ToOCMProtocol convert the protocol to a ocm Protocol struct.
 func (w *WebDAV) ToOCMProtocol(o *typesv1beta1.Opaque) *ocm.Protocol {
-	resourceType := utils.ReadPlainFromOpaque(o, "resourceType")
-	perms := &ocm.SharePermissions{
-		Permissions: &providerv1beta1.ResourcePermissions{},
+	folder := utils.ReadPlainFromOpaque(o, "resourceType") == "folder"
+	perms, err := ocmshare.WebDAVPermissions(w.Permissions, folder)
+	if err != nil {
+		// Other names never stopped a share. Nextcloud 35 sends a placeholder instead of the permissions.
+		perms, _ = ocmshare.WebDAVPermissions(slices.DeleteFunc(slices.Clone(w.Permissions), func(name string) bool {
+			return name != "read" && name != "write"
+		}), folder)
 	}
-	for _, p := range w.Permissions {
-		switch p {
-		case "read":
-			perms.Permissions.GetPath = true
-			perms.Permissions.GetQuota = true
-			perms.Permissions.InitiateFileDownload = true
-			perms.Permissions.ListContainer = true
-			perms.Permissions.ListRecycle = true
-			perms.Permissions.Stat = true
-		case "write":
-			perms.Permissions.InitiateFileUpload = true
-			perms.Permissions.RestoreRecycleItem = true
-			if resourceType == "folder" {
-				perms.Permissions.Move = true
-				perms.Permissions.CreateContainer = true
-				perms.Permissions.Delete = true
-			}
-		}
-	}
-
 	return ocmshare.NewWebDAVProtocol(w.URI, w.SharedSecret, perms)
 }
 

@@ -36,6 +36,7 @@ var (
 	_resourceTypeResource = "resource"
 	_resourceTypeSpace    = "storagespace"
 	_resourceTypeShare    = "share"
+	_resourceTypeContact  = "contact"
 	_resourceTypeGlobal   = "global"
 
 	_domain = "userlog"
@@ -135,8 +136,12 @@ func (c *Converter) ConvertEvent(eventid string, event any) (OC10Notification, e
 	// ocm share related
 	case events.OCMCoreShareCreated:
 		return c.ocmShareMessage(eventid, ocmShareCreatedTemplates, ev.Executant, ev.GranteeUserID, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMCoreShareUpdated:
+		return c.ocmShareMessage(eventid, ocmShareUpdatedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
 	case events.OCMCoreShareDelete:
 		return c.ocmShareMessage(eventid, ocmShareRemovedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMContactRemoved:
+		return c.ocmContactRemovedMessage(eventid, ev.Executant.GetIdp(), utils.TSToTime(ev.Timestamp))
 
 	// misc
 	case ocEvents.ResourceMention:
@@ -376,6 +381,30 @@ func (c *Converter) ocmShareMessage(eventid string, nts ocmTemplates, sharer *us
 		Message:        msg,
 		MessageRaw:     msgraw,
 		MessageDetails: details,
+	}, nil
+}
+
+// ocmContactRemovedMessage names the provider only if it is a plain hostname, see ocmShareMessage.
+func (c *Converter) ocmContactRemovedMessage(eventid string, provider string, ts time.Time) (OC10Notification, error) {
+	nt := ContactRemovedByProvider
+	if !_hostname.MatchString(provider) {
+		nt = ContactRemovedBySomeone
+		provider = ""
+	}
+	subj, subjraw, msg, msgraw, err := composeMessage(nt, c.locale, c.defaultLanguage, c.translationPath, map[string]any{"provider": provider})
+	if err != nil {
+		return OC10Notification{}, err
+	}
+	return OC10Notification{
+		EventID:        eventid,
+		Service:        c.serviceName,
+		Timestamp:      ts.Format(time.RFC3339Nano),
+		ResourceType:   _resourceTypeContact,
+		Subject:        subj,
+		SubjectRaw:     subjraw,
+		Message:        msg,
+		MessageRaw:     strings.ReplaceAll(msgraw, "{provider}", provider),
+		MessageDetails: map[string]any{},
 	}, nil
 }
 

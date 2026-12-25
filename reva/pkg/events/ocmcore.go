@@ -45,6 +45,25 @@ func (OCMCoreShareCreated) Unmarshal(v []byte) (interface{}, error) {
 	return e, err
 }
 
+// OCMCoreShareUpdated is emitted when the permissions of a received ocm share change
+type OCMCoreShareUpdated struct {
+	ShareID string
+	// Executant is the remote user who created the share, see OCMCoreShareDelete.
+	Executant    *user.UserId
+	Sharer       *user.UserId
+	Grantee      *user.UserId
+	ResourceName string
+	Permissions  *provider.ResourcePermissions
+	CTime        *types.Timestamp
+}
+
+// Unmarshal to fulfill umarshaller interface
+func (OCMCoreShareUpdated) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMCoreShareUpdated{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}
+
 // OCMCoreShareDelete is emitted when an ocm share is requested for delete
 type OCMCoreShareDelete struct {
 	ShareID string
@@ -61,6 +80,20 @@ type OCMCoreShareDelete struct {
 // Unmarshal to fulfill umarshaller interface
 func (OCMCoreShareDelete) Unmarshal(v []byte) (interface{}, error) {
 	e := OCMCoreShareDelete{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}
+
+// OCMContactRemoved is emitted when a remote user removed the contact to a local one
+type OCMContactRemoved struct {
+	Executant *user.UserId
+	Recipient *user.UserId
+	Timestamp *types.Timestamp
+}
+
+// Unmarshal to fulfill umarshaller interface
+func (OCMContactRemoved) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMContactRemoved{}
 	err := json.Unmarshal(v, &e)
 	return e, err
 }

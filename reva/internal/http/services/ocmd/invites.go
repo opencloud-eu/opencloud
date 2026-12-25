@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"strings"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -32,6 +33,7 @@ import (
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/reqres"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	ocmuser "github.com/opencloud-eu/opencloud/reva/pkg/ocm/user"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -39,6 +41,7 @@ import (
 
 type invitesHandler struct {
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	signatures      *signatures
 }
 
 func (h *invitesHandler) init(c *config) error {
@@ -66,6 +69,10 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
 
+	body, ok := h.signatures.readBody(w, r)
+	if !ok {
+		return
+	}
 	req, err := getAcceptInviteRequest(r)
 	if err != nil {
 		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "missing parameters in request", err)
@@ -74,6 +81,15 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 
 	if req.Token == "" || req.UserID == "" || req.RecipientProvider == "" {
 		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "token, userID and recipientProvider must not be null", nil)
+		return
+	}
+	host := req.RecipientProvider
+	if h.signatures == nil {
+		// oCIS before 7.0 sends its URL here
+		host = strings.TrimPrefix(host, "https://")
+	}
+	if _, err := peer.Host(host); err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "recipientProvider is not in the form <host> or <host>:<port>", err)
 		return
 	}
 
@@ -105,6 +121,11 @@ func (h *invitesHandler) AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	if providerAllowedResp.Status.Code != rpc.Code_CODE_OK {
 		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "provider not trusted", errors.New(providerAllowedResp.Status.Message))
+		return
+	}
+
+	if err := h.signatures.verify(ctx, r, body, req.RecipientProvider); err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUntrustedService, "invalid HTTP signature", err)
 		return
 	}
 

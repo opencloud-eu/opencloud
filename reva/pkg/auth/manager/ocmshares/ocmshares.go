@@ -84,12 +84,7 @@ func (m *manager) Configure(ml map[string]interface{}) error {
 }
 
 func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret string) (*userpb.User, map[string]*authpb.Scope, error) {
-	log := appctx.GetLogger(ctx).With().Logger()
-	// With OCM 1.0, the share id is the shared secret too (ocdav passes the
-	// user name of the basic auth as both), so it must not be logged then.
-	if ocmshare != sharedSecret {
-		log = log.With().Str("ocmshare", ocmshare).Logger()
-	}
+	log := appctx.GetLogger(ctx).With().Str("ocmshare", ocmshare).Logger()
 	gwc, err := m.gw.Next()
 	if err != nil {
 		return nil, nil, err
@@ -148,7 +143,8 @@ func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret strin
 	case err != nil:
 		return nil, nil, err
 	case userRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
-		return nil, nil, errtypes.NotFound(shareRes.Status.Message)
+		// the contact can be gone while the share stays
+		userRes.RemoteUser = &userpb.User{Id: u, DisplayName: u.GetOpaqueId()}
 	case userRes.Status.Code != rpc.Code_CODE_OK:
 		return nil, nil, errtypes.InternalError(userRes.Status.Message)
 	}

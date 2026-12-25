@@ -109,6 +109,8 @@ var _ = Describe("Userlog consumer", func() {
 			consumersvc.ValueClient(&vc),
 			consumersvc.RegisteredEvents([]events.Unmarshaller{
 				events.SpaceDisabled{},
+				events.OCMCoreShareUpdated{},
+				events.OCMContactRemoved{},
 			}),
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -136,6 +138,17 @@ var _ = Describe("Userlog consumer", func() {
 		Expect(len(storedIDs)).To(Equal(1))
 		_, exists := ids[storedIDs[0]]
 		Expect(exists).To(BeTrue())
+	})
+
+	It("stores a permission change and a removed contact for the local user", func() {
+		go func() {
+			Expect(cs.Run()).To(Succeed())
+		}()
+		DeferCleanup(cs.Close)
+
+		bus.Push(events.OCMCoreShareUpdated{Executant: &user.UserId{OpaqueId: "marie"}, Grantee: &user.UserId{OpaqueId: "einstein"}})
+		bus.Push(events.OCMContactRemoved{Executant: &user.UserId{OpaqueId: "marie"}, Recipient: &user.UserId{OpaqueId: "pierre"}})
+		Eventually(func() ([]string, error) { return sto.List() }).Should(ConsistOf("einstein", "pierre"))
 	})
 
 	AfterEach(func() {

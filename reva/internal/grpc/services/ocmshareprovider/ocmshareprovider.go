@@ -20,7 +20,6 @@ package ocmshareprovider
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -29,7 +28,6 @@ import (
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	providerpb "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -63,6 +61,7 @@ type config struct {
 	Drivers              map[string]map[string]interface{} `mapstructure:"drivers"`
 	ClientTimeout        int                               `mapstructure:"client_timeout"`
 	ClientInsecure       bool                              `mapstructure:"client_insecure"`
+	SigningKey           string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC           string                            `mapstructure:"gatewaysvc"      validate:"required"`
 	ProviderDomain       string                            `mapstructure:"provider_domain" validate:"required" docs:"The same domain registered in the provider authorizer"`
 	WebDAVEndpoint       string                            `mapstructure:"webdav_endpoint" validate:"required"`
@@ -74,6 +73,7 @@ type service struct {
 	conf            *config
 	repo            share.Repository
 	client          *client.OCMClient
+	discovery       *ocmd.NotificationDiscovery
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
 	webappTmpl      *template.Template
 	walker          walker.Walker
@@ -116,10 +116,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
-	client := client.New(&client.Config{
-		Timeout:  time.Duration(c.ClientTimeout) * time.Second,
-		Insecure: c.ClientInsecure,
+	client, err := client.New(&client.Config{
+		Timeout:    time.Duration(c.ClientTimeout) * time.Second,
+		Insecure:   c.ClientInsecure,
+		SigningKey: c.SigningKey,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {
@@ -133,9 +137,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 	walker := walker.NewWalker(gatewaySelector)
 
 	service := &service{
-		conf:            &c,
-		repo:            repo,
-		client:          client,
+		conf:   &c,
+		repo:   repo,
+		client: client,
+		discovery: &ocmd.NotificationDiscovery{
+			Client:          ocmd.NewClient(time.Duration(c.ClientTimeout)*time.Second, c.ClientInsecure),
+			GatewaySelector: gatewaySelector,
+			Signs:           c.SigningKey != "",
+		},
 		gatewaySelector: gatewaySelector,
 		webappTmpl:      tpl,
 		walker:          walker,
@@ -150,15 +159,6 @@ func (s *service) Close() error {
 
 func (s *service) UnprotectedEndpoints() []string {
 	return []string{"/cs3.sharing.ocm.v1beta1.OcmAPI/GetOCMShareByToken"}
-}
-
-func getOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
-	for _, s := range originProvider.Services {
-		if s.Endpoint.Type.Name == "OCM" {
-			return s.Endpoint.Path, nil
-		}
-	}
-	return "", errors.New("ocm endpoint not specified for mesh provider")
 }
 
 func getResourceType(info *providerpb.ResourceInfo) string {
@@ -289,7 +289,7 @@ func (s *service) CreateOCMShare(ctx context.Context, req *ocm.CreateOCMShareReq
 
 	// 2. create the share on the remote provider
 	// 2.a get the ocm endpoint of the remote provider
-	ocmEndpoint, err := getOCMEndpoint(req.RecipientMeshProvider)
+	ocmEndpoint, err := ocmd.GetOCMEndpoint(req.RecipientMeshProvider)
 	if err != nil {
 		return &ocm.CreateOCMShareResponse{
 			Status: status.NewInvalidArg(ctx, "the selected provider does not have an OCM endpoint"),
@@ -377,7 +377,7 @@ func (s *service) RemoveOCMShare(ctx context.Context, req *ocm.RemoveOCMShareReq
 		}, nil
 	}
 
-	err = s.notify(ctx, client.SHARE_UNSHARED, getShareRes.GetShare())
+	err = s.notify(ctx, ocmd.SHARE_UNSHARED, getShareRes.GetShare())
 	if err != nil {
 		// Continue even if the notification fails. The share has been removed locally.
 		appctx.GetLogger(ctx).Err(err).Msg("error notifying ocm remote provider")
@@ -483,20 +483,10 @@ func (s *service) UpdateOCMShare(ctx context.Context, req *ocm.UpdateOCMShareReq
 		}, nil
 	}
 
-	err = s.notify(ctx, client.SHARE_CHANGE_PERMISSION, uShare)
+	err = s.notify(ctx, ocmd.SHARE_CHANGE_PERMISSION, uShare)
 	if err != nil {
-		// Disallow update if the remoter provider could not be notified to avoid inconsistencies
-		// between the local and remote shares. User still can delete the share.
-		err = fmt.Errorf("error notifying ocm remote provider: %w", err)
-		appctx.GetLogger(ctx).Err(err).Send()
-
-		// Revert the share changes.
-		if _, err := s.repo.StoreShare(ctx, getShareRes.GetShare()); err != nil {
-			appctx.GetLogger(ctx).Err(err).Msg("error reverting ocm share changes")
-		}
-		return &ocm.UpdateOCMShareResponse{
-			Status: status.NewInternal(ctx, err.Error()),
-		}, nil
+		// Continue even if the notification fails. The new rights apply here in any case.
+		appctx.GetLogger(ctx).Err(err).Msg("error notifying ocm remote provider")
 	}
 
 	return &ocm.UpdateOCMShareResponse{
@@ -558,7 +548,7 @@ func (s *service) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedO
 			}, nil
 		}
 		return &ocm.GetReceivedOCMShareResponse{
-			Status: status.NewInternal(ctx, "error getting received share: "+err.Error()),
+			Status: status.NewStatusFromErrType(ctx, "error getting received share", err),
 		}, nil
 	}
 
@@ -569,47 +559,43 @@ func (s *service) GetReceivedOCMShare(ctx context.Context, req *ocm.GetReceivedO
 	return res, nil
 }
 
+// notify tells the server of the recipient that a share was changed or removed.
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post
 func (s *service) notify(ctx context.Context, notificationType string, share *ocm.Share) error {
+	// the caller waits for all of this
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.conf.ClientTimeout)*time.Second)
+	defer cancel()
+	ocmEndpoint, standard, err := s.discovery.Endpoint(ctx, share.GetGrantee().GetUserId().GetIdp())
+	if err != nil {
+		return err
+	}
+	var protocols ocmd.Protocols
+	if notificationType == ocmd.SHARE_CHANGE_PERMISSION {
+		protocols = s.getProtocols(ctx, share)
+	}
+	req := &client.NotificationRequest{NotificationType: notificationType, ResourceType: "file"}
+	if !standard {
+		// OpenCloud 9.3 doesn't announce notifications and only knows this format, with type "file" for folders too
+		req.ProviderId = share.GetId().GetOpaqueId()
+		req.Notification = &client.Notification{Grantee: share.GetGrantee().GetUserId().GetOpaqueId(), Protocols: protocols}
+		return s.client.NotifyRemote(ctx, ocmEndpoint, req)
+	}
+	file := &client.NotificationFile{ProviderID: share.GetId().GetOpaqueId()}
+	for _, p := range protocols {
+		if webdav, ok := p.(*ocmd.WebDAV); ok {
+			file.Permissions = append([]string{}, webdav.Permissions...)
+		}
+	}
 	gatewayClient, err := s.gatewaySelector.Next()
 	if err != nil {
 		return err
 	}
-	providerInfoResp, err := gatewayClient.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
-		Domain: share.GetGrantee().GetUserId().GetIdp(),
-	})
-	if err != nil {
-		return err
+	// The share doesn't tell whether it is a file or a folder. If the resource is gone it stays "file".
+	stat, err := gatewayClient.Stat(ctx, &providerpb.StatRequest{Ref: &providerpb.Reference{ResourceId: share.GetResourceId()}})
+	if err == nil && stat.GetStatus().GetCode() == rpc.Code_CODE_OK {
+		req.ResourceType = getResourceType(stat.GetInfo())
 	}
-	if providerInfoResp.Status.Code != rpc.Code_CODE_OK {
-		return fmt.Errorf("error getting provider info: %s", providerInfoResp.Status.Message)
-	}
-	ocmEndpoint, err := getOCMEndpoint(providerInfoResp.GetProviderInfo())
-	if err != nil {
-		return err
-	}
-
-	notification := &client.Notification{}
-	switch notificationType {
-	case client.SHARE_UNSHARED:
-		notification.Grantee = share.GetGrantee().GetUserId().GetOpaqueId()
-	case client.SHARE_CHANGE_PERMISSION:
-		notification.Grantee = share.GetGrantee().GetUserId().GetOpaqueId()
-		notification.Protocols = s.getProtocols(ctx, share)
-	default:
-		return fmt.Errorf("unknown notification type: %s", notificationType)
-	}
-
-	newShareReq := &client.NotificationRequest{
-		NotificationType: notificationType,
-		ResourceType:     "file", // use type "file" for shared files or folders
-		ProviderId:       share.GetId().GetOpaqueId(),
-		Notification:     notification,
-	}
-	err = s.client.NotifyRemote(ctx, ocmEndpoint, newShareReq)
-	if err != nil {
-		appctx.GetLogger(ctx).Err(err).Msg("error notifying ocm remote provider")
-		return err
-	}
-	return nil
+	req.SenderDomain = s.conf.ProviderDomain
+	req.Notification = &client.Notification{File: file}
+	return s.client.NotifyRemote(ctx, ocmEndpoint, req)
 }
