@@ -214,13 +214,22 @@ func (d *driver) webdavClient(ctx context.Context, forUser *userpb.UserId, ref *
 	return c, share, rel, nil
 }
 
+// ownerRefusal keeps a refusal of the owner's instance, the raw WebDAV error would
+// become an internal error. CERNBox answers 401 when it doesn't take the secret any more.
+func ownerRefusal(err error) error {
+	if gowebdav.IsErrCode(err, http.StatusForbidden) || gowebdav.IsErrCode(err, http.StatusUnauthorized) {
+		return errtypes.PermissionDenied(err.Error())
+	}
+	return err
+}
+
 func (d *driver) CreateDir(ctx context.Context, ref *provider.Reference) (*storage.CreateDirResult, error) {
 	client, _, rel, err := d.webdavClient(ctx, nil, ref)
 	if err != nil {
 		return nil, err
 	}
 	if err := client.MkdirAll(rel, 0); err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 	return &storage.CreateDirResult{}, nil
 }
@@ -231,7 +240,7 @@ func (d *driver) Delete(ctx context.Context, ref *provider.Reference) (*storage.
 		return nil, err
 	}
 	if err := client.RemoveAll(rel); err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 	return &storage.DeleteResult{}, nil
 }
@@ -242,7 +251,7 @@ func (d *driver) TouchFile(ctx context.Context, ref *provider.Reference, markpro
 		return nil, err
 	}
 	if err := client.Write(rel, []byte{}, 0); err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 	// report the node like a stat would, so the upload coordinator does not have to stat
 	// the new file on the remote instance
@@ -260,7 +269,7 @@ func (d *driver) Move(ctx context.Context, oldRef, newRef *provider.Reference) (
 	}
 	_, relNew := shareInfoFromReference(newRef)
 
-	return nil, client.Rename(relOld, relNew, false)
+	return nil, ownerRefusal(client.Rename(relOld, relNew, false))
 }
 
 func getPathFromShareIDAndRelPath(shareID *ocmpb.ShareId, relPath string) string {
@@ -376,7 +385,7 @@ func (d *driver) GetMD(ctx context.Context, ref *provider.Reference, _ []string,
 		if gowebdav.IsErrNotFound(err) {
 			return nil, errtypes.NotFound(ref.GetPath())
 		}
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 
 	return convertStatToResourceInfo(info, share, rel)
@@ -390,7 +399,7 @@ func (d *driver) ListFolder(ctx context.Context, ref *provider.Reference, _ []st
 
 	list, err := client.ReadDirWithProps(rel, []string{}) // request all properties by giving an empty list
 	if err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 
 	res := make([]*provider.ResourceInfo, 0, len(list))
@@ -415,7 +424,7 @@ func (d *driver) Download(ctx context.Context, ref *provider.Reference, openRead
 		if gowebdav.IsErrNotFound(err) {
 			return nil, nil, errtypes.NotFound(ref.GetPath())
 		}
-		return nil, nil, err
+		return nil, nil, ownerRefusal(err)
 	}
 	md, err := convertStatToResourceInfo(info, share, rel)
 	if err != nil {
@@ -427,7 +436,7 @@ func (d *driver) Download(ctx context.Context, ref *provider.Reference, openRead
 	}
 
 	reader, err := client.ReadStream(rel)
-	return md, reader, err
+	return md, reader, ownerRefusal(err)
 }
 
 func (d *driver) GetPathByID(ctx context.Context, id *provider.ResourceId) (string, error) {
@@ -521,7 +530,7 @@ func (d *driver) SetLock(ctx context.Context, ref *provider.Reference, lock *pro
 	}
 
 	if err := client.Lock(rel, lock.GetLockId()); err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 	return &storage.SetLockResult{}, nil
 }
@@ -538,7 +547,7 @@ func (d *driver) GetLock(ctx context.Context, ref *provider.Reference) (*provide
 	// stat when the 200 propstat is missing.
 	info, err := client.StatWithProps(rel, []string{"lockdiscovery", "getetag"})
 	if err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 
 	props, ok := info.Sys().(gowebdav.Props)
@@ -592,7 +601,7 @@ func (d *driver) RefreshLock(ctx context.Context, ref *provider.Reference, lock 
 		return err
 	}
 
-	return client.RefreshLock(rel, lock.GetLockId())
+	return ownerRefusal(client.RefreshLock(rel, lock.GetLockId()))
 }
 
 // Unlock removes a lock from a file
@@ -603,7 +612,7 @@ func (d *driver) Unlock(ctx context.Context, ref *provider.Reference, lock *prov
 	}
 
 	if err := client.Unlock(rel, lock.GetLockId()); err != nil {
-		return nil, err
+		return nil, ownerRefusal(err)
 	}
 	return &storage.UnlockResult{}, nil
 }

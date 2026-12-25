@@ -6,20 +6,28 @@ package ocm_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	ocmpb "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	memr "github.com/go-micro/plugins/v4/registry/memory"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	mreg "go-micro.dev/v4/registry"
 	"google.golang.org/grpc"
 
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	ocm "github.com/opencloud-eu/opencloud/reva/pkg/ocm/storage/received"
 	"github.com/opencloud-eu/opencloud/reva/pkg/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
@@ -65,4 +73,64 @@ func TestListStorageSpacesFollowsGatewayToNewAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, spaces)
 	newGateway.AssertExpectations(t)
+}
+
+// mountShare returns a driver whose only received share is served by owner, and the context of its user.
+func mountShare(t *testing.T, kind provider.ResourceType, owner http.HandlerFunc) (storage.FS, context.Context) {
+	t.Helper()
+	srv := httptest.NewServer(owner)
+	t.Cleanup(srv.Close)
+	gw := &cs3mocks.GatewayAPIClient{}
+	gw.On("Authenticate", mock.Anything, mock.Anything).Return(&gateway.AuthenticateResponse{Status: status.NewOK(t.Context())}, nil)
+	gw.On("GetReceivedOCMShare", mock.Anything, mock.Anything).Return(&ocmpb.GetReceivedOCMShareResponse{
+		Status: status.NewOK(t.Context()),
+		Share: &ocmpb.ReceivedShare{Id: &ocmpb.ShareId{OpaqueId: "share-1"}, Name: "docs.pdf", ResourceType: kind, Protocols: []*ocmpb.Protocol{{
+			Term: &ocmpb.Protocol_WebdavOptions{WebdavOptions: &ocmpb.WebDAVProtocol{
+				Uri: srv.URL, SharedSecret: "secret", Permissions: &ocmpb.SharePermissions{Permissions: &provider.ResourcePermissions{}},
+			}},
+		}}},
+	}, nil)
+	const gatewaySVC = "dns:///ocmreceived-mount-share-test"
+	pool.RemoveSelector("GatewaySelector" + gatewaySVC)
+	pool.GetSelector("GatewaySelector", gatewaySVC, func(grpc.ClientConnInterface) gateway.GatewayAPIClient { return gw })
+	fs, err := ocm.New(map[string]any{"gatewaysvc": gatewaySVC}, nil, nil)
+	require.NoError(t, err)
+	ctx := ctxpkg.ContextSetUser(t.Context(), &userpb.User{Id: &userpb.UserId{OpaqueId: "marie"}})
+	return fs, ctxpkg.ContextSetToken(ctx, "token")
+}
+
+func TestOwnerRefusal(t *testing.T) {
+	ref := &provider.Reference{Path: "/share-1/file.txt"}
+	del := func(ctx context.Context, fs storage.FS) error { _, err := fs.Delete(ctx, ref); return err }
+	stat := func(ctx context.Context, fs storage.FS) error { _, err := fs.GetMD(ctx, ref, nil, nil); return err }
+	download := func(ctx context.Context, fs storage.FS) error {
+		_, _, err := fs.Download(ctx, ref, func(*provider.ResourceInfo) bool { return true })
+		return err
+	}
+	lock := func(ctx context.Context, fs storage.FS) error {
+		_, err := fs.SetLock(ctx, ref, &provider.Lock{LockId: "lock"})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		op      func(context.Context, storage.FS) error
+		answers map[string]int
+	}{
+		"delete refused":   {del, map[string]int{"DELETE": 403}},
+		"secret refused":   {stat, map[string]int{"PROPFIND": 401}},
+		"download refused": {download, map[string]int{"PROPFIND": 207, "GET": 403}},
+		"lock refused":     {lock, map[string]int{"LOCK": 403}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, ctx := mountShare(t, provider.ResourceType_RESOURCE_TYPE_CONTAINER, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.answers[r.Method])
+				if r.Method == "PROPFIND" {
+					_, _ = io.WriteString(w, propfindResponse("d", ""))
+				}
+			})
+
+			err := tc.op(ctx, fs)
+
+			require.Equal(t, rpc.Code_CODE_PERMISSION_DENIED, status.NewStatusFromErrType(ctx, "", err).GetCode(), "%v", err)
+		})
+	}
 }

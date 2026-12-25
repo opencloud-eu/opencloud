@@ -61,7 +61,7 @@ func (d *driver) CommitUpload(ctx context.Context, ref *provider.Reference, sess
 
 	// the coordinator owns source.Body and closes it after this returns
 	lockToken, _ := ctxpkg.ContextGetLockID(ctx)
-	return client.WriteStream(rel, source.Body, 0, lockToken)
+	return ownerRefusal(client.WriteStream(rel, source.Body, 0, lockToken))
 }
 
 // serviceWebdavClient builds a webdav client without needing a request auth token:
