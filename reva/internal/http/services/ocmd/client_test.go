@@ -27,6 +27,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 )
 
 var proxyEnvKeys = []string{
@@ -163,8 +165,8 @@ func TestIsPublicIP(t *testing.T) {
 			if ip == nil {
 				t.Fatalf("could not parse %q", tt.ip)
 			}
-			if got := isPublicIP(ip); got != tt.want {
-				t.Errorf("isPublicIP(%s) = %v, want %v", tt.ip, got, tt.want)
+			if got := peer.IsPublicIP(ip); got != tt.want {
+				t.Errorf("IsPublicIP(%s) = %v, want %v", tt.ip, got, tt.want)
 			}
 		})
 	}
