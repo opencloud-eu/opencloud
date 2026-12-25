@@ -87,7 +87,7 @@ Shares, space members and public links carry what was granted in `change.after`,
 
 An update only lists what it changed, e.g. only `role`. `display_name`, `description`, `notify_uploads` and `notify_uploads_extra_recipients` are link updates; the latter only says whether there are extra recipients, not their addresses.
 
-`space.update` lists what changed in `change.after`: `name`, `description`, `alias`, and `image` and `readme` with the ID of the file. An empty value means the attribute was removed.
+`space.update` lists what changed in `change.after`: `name`, `description`, `alias`, `content_type`, e.g. `application/vnd.opencloud.vault` for an end-to-end encrypted space, and `image` and `readme` with the ID of the file. An empty value means the attribute was removed. `space.create` lists the `content_type` of a space that is created with one, and `space.enable` the attributes that were changed along with the restore.
 
 The catalog is defined in reva's `pkg/audit`. Some of its events are not emitted yet: app and guest tokens, previews, open in app, copies, deleted versions, the malware finding, OCM, settings, configuration and CLI commands, app role and sharing role definitions, and `access.denied`.
 
