@@ -143,7 +143,8 @@ func (m *manager) Authenticate(ctx context.Context, ocmshare, sharedSecret strin
 	case err != nil:
 		return nil, nil, err
 	case userRes.Status.Code == rpc.Code_CODE_NOT_FOUND:
-		return nil, nil, errtypes.NotFound(shareRes.Status.Message)
+		// the contact can be gone while the share stays
+		userRes.RemoteUser = &userpb.User{Id: u, DisplayName: u.GetOpaqueId()}
 	case userRes.Status.Code != rpc.Code_CODE_OK:
 		return nil, nil, errtypes.InternalError(userRes.Status.Message)
 	}
