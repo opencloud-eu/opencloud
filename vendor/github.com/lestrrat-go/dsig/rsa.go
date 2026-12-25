@@ -3,19 +3,15 @@ package dsig
 import (
 	"crypto"
 	"crypto/rsa"
-	"fmt"
 	"io"
 )
 
-func rsaGetSignerCryptoSignerKey(key any) (crypto.Signer, bool, error) {
-	if !isValidRSAKey(key) {
-		return nil, false, fmt.Errorf(`invalid key type %T for RSA algorithm`, key)
+func rsaSignerOptions(meta RSAFamilyMeta) crypto.SignerOpts {
+	if meta.PSS {
+		opts := rsaPSSOptions(meta.Hash)
+		return &opts
 	}
-	cs, isCryptoSigner := key.(crypto.Signer)
-	if isCryptoSigner {
-		return cs, true, nil
-	}
-	return nil, false, nil
+	return meta.Hash
 }
 
 // rsaPSSOptions returns the PSS options for RSA-PSS signatures with the specified hash.
@@ -34,9 +30,6 @@ func rsaPSSOptions(h crypto.Hash) rsa.PSSOptions {
 // The rr parameter is an optional io.Reader that can be used to provide randomness for signing.
 // If rr is nil, it defaults to rand.Reader.
 func SignRSA(key *rsa.PrivateKey, payload []byte, h crypto.Hash, pss bool, rr io.Reader) ([]byte, error) {
-	if !isValidRSAKey(key) {
-		return nil, fmt.Errorf(`invalid key type %T for RSA algorithm`, key)
-	}
 	var opts crypto.SignerOpts = h
 	if pss {
 		rsaopts := rsaPSSOptions(h)
@@ -50,9 +43,6 @@ func SignRSA(key *rsa.PrivateKey, payload []byte, h crypto.Hash, pss bool, rr io
 // then verifies the signature using the specified public key and hash algorithm.
 // If pss is true, RSA-PSS verification is used; otherwise, PKCS#1 v1.5 verification is used.
 func VerifyRSA(key *rsa.PublicKey, payload, signature []byte, h crypto.Hash, pss bool) error {
-	if !isValidRSAKey(key) {
-		return fmt.Errorf(`invalid key type %T for RSA algorithm`, key)
-	}
 	hasher := h.New()
 	hasher.Write(payload)
 	digest := hasher.Sum(nil)
@@ -65,11 +55,6 @@ func VerifyRSA(key *rsa.PublicKey, payload, signature []byte, h crypto.Hash, pss
 // VerifyRSADigest verifies an RSA signature given a pre-computed digest.
 // If pss is true, RSA-PSS verification is used; otherwise, PKCS#1 v1.5 is used.
 func VerifyRSADigest(key *rsa.PublicKey, digest, signature []byte, h crypto.Hash, pss bool) error {
-	// isValidRSAKey only rejects non-RSA private key types, so this check is
-	// a no-op for *rsa.PublicKey. Kept for consistency with VerifyRSA.
-	if !isValidRSAKey(key) {
-		return fmt.Errorf(`invalid key type %T for RSA algorithm`, key)
-	}
 	if pss {
 		return rsa.VerifyPSS(key, h, digest, signature, &rsa.PSSOptions{Hash: h, SaltLength: rsa.PSSSaltLengthEqualsHash})
 	}
