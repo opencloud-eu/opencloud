@@ -145,6 +145,11 @@ func DefaultPolicies() []config.Policy {
 					Unprotected: true,
 				},
 				{
+					Endpoint:    "/.well-known/jwks.json",
+					Service:     "eu.opencloud.web.ocm",
+					Unprotected: true,
+				},
+				{
 					Endpoint:    "/.well-known/webfinger",
 					Service:     "eu.opencloud.web.webfinger",
 					Unprotected: true,

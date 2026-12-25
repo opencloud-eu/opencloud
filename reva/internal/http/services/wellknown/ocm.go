@@ -20,14 +20,18 @@ package wellknown
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
 )
 
 const OCMAPIVersion = "1.2.0"
+
+const jwksPath = "/.well-known/jwks.json"
 
 type OcmProviderConfig struct {
 	OCMPrefix          string `docs:"ocm;The prefix URL where the OCM API is served."                                            mapstructure:"ocm_prefix"`
@@ -37,6 +41,8 @@ type OcmProviderConfig struct {
 	WebappRoot         string `docs:"/external/sciencemesh;The root URL to serve Web apps via OCM."                              mapstructure:"webapp_root"`
 	InviteAcceptDialog string `docs:"/open-cloud-mesh/accept-invite;The frontend URL where to land when receiving an invitation" mapstructure:"invite_accept_dialog"`
 	EnableWebapp       bool   `docs:"false;Whether web apps are enabled in OCM shares."                                          mapstructure:"enable_webapp"`
+	SigningKey         string `docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."   mapstructure:"signing_key"`
+	HTTPSigMode        string `docs:"permissive;permissive or strict, as in the ocmd service. Strict is announced to other servers."    mapstructure:"http_sig_mode"`
 }
 
 type OcmDiscoveryData struct {
@@ -47,6 +53,9 @@ type OcmDiscoveryData struct {
 	ResourceTypes      []resourceTypes `json:"resourceTypes"      xml:"resourceTypes"`
 	Capabilities       []string        `json:"capabilities"       xml:"capabilities"`
 	InviteAcceptDialog string          `json:"inviteAcceptDialog" xml:"inviteAcceptDialog"`
+	JWKSURI            string          `json:"jwksUri,omitempty"  xml:"jwksUri,omitempty"`
+	Criteria           []string        `json:"criteria,omitempty" xml:"criteria,omitempty"`
+	PublicKey          any             `json:"publicKey,omitempty" xml:"-"` // of other servers, for the signatures before RFC 9421
 }
 
 type resourceTypes struct {
@@ -57,6 +66,7 @@ type resourceTypes struct {
 
 type wkocmHandler struct {
 	data *OcmDiscoveryData
+	jwks []byte
 }
 
 func (c *OcmProviderConfig) ApplyDefaults() {
@@ -128,6 +138,33 @@ func (h *wkocmHandler) init(c *OcmProviderConfig) {
 	d.Capabilities = []string{"invites", "webdav-uri", "protocol-object", "invite-wayf"}
 	d.InviteAcceptDialog, _ = url.JoinPath(c.Endpoint, c.InviteAcceptDialog)
 	h.data = d
+}
+
+// publishKey announces that this server signs its requests, and where to get the key.
+func (h *wkocmHandler) publishKey(c *OcmProviderConfig) error {
+	key, err := httpsig.LoadKey(c.SigningKey)
+	if err != nil {
+		return fmt.Errorf("wellknown: signing_key: %w", err)
+	}
+	if h.jwks, err = key.JWKS(); err != nil {
+		return err
+	}
+	if h.data.JWKSURI, err = url.JoinPath(c.Endpoint, jwksPath); err != nil {
+		return err
+	}
+	h.data.Capabilities = append(h.data.Capabilities, "http-sig")
+	if c.HTTPSigMode == "strict" {
+		h.data.Criteria = []string{"must-use-http-sig"}
+	}
+	return nil
+}
+
+// JWKS serves the public key that verifies the requests of this server.
+func (h *wkocmHandler) JWKS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/jwk-set+json")
+	if _, err := w.Write(h.jwks); err != nil {
+		appctx.GetLogger(r.Context()).Err(err).Msg("Error writing to ResponseWriter")
+	}
 }
 
 // Ocm handles the OCM discovery endpoint specified in

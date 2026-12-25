@@ -40,6 +40,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/reqres"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/studio-b12/gowebdav"
@@ -51,6 +52,7 @@ type sharesHandler struct {
 	gatewaySelector            *pool.Selector[gateway.GatewayAPIClient]
 	exposeRecipientDisplayName bool
 	webdavTransport            http.RoundTripper
+	signatures                 *signatures
 }
 
 func (h *sharesHandler) init(c *config) error {
@@ -87,18 +89,39 @@ type createShareRequest struct {
 func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
+	body, ok := h.signatures.readBody(w, r)
+	if !ok {
+		return
+	}
 	req, err := getCreateShareRequest(r)
 	if err != nil {
 		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
 		return
 	}
 
-	_, meshProvider, err := getIDAndMeshProvider(req.Sender)
-	log.Debug().Msgf("Determined Mesh Provider '%s' from req.Sender '%s'", meshProvider, req.Sender)
+	// all three addresses have to be fine before anything is looked up
+	sender, err := getUserIDFromOCMUser(req.Sender)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with sender: "+err.Error(), nil)
 		return
 	}
+	owner, err := getUserIDFromOCMUser(req.Owner)
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with owner: "+err.Error(), nil)
+		return
+	}
+	shareWith, recipientHost, err := getLocalUserID(req.ShareWith)
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with shareWith: "+err.Error(), nil)
+		return
+	}
+	for _, host := range []string{sender.Idp, owner.Idp, recipientHost} {
+		if _, err := peer.Host(host); err != nil {
+			reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "an address is not in the form <id>@<host> or <id>@<host>:<port>", err)
+			return
+		}
+	}
+	log.Debug().Msgf("Determined Mesh Provider '%s' from req.Sender '%s'", sender.Idp, req.Sender)
 
 	clientIP, err := utils.GetClientIP(r)
 	if err != nil {
@@ -106,7 +129,7 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	providerInfo := ocmprovider.ProviderInfo{
-		Domain: meshProvider,
+		Domain: sender.Idp,
 		Services: []*ocmprovider.Service{
 			{
 				Host: clientIP,
@@ -130,9 +153,8 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shareWith, _, err := getLocalUserID(req.ShareWith)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+	if err := h.signatures.verify(ctx, r, body, sender.Idp); err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "invalid HTTP signature", err)
 		return
 	}
 
@@ -148,19 +170,7 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owner, err := getUserIDFromOCMUser(req.Owner)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
-		return
-	}
-
-	sender, err := getUserIDFromOCMUser(req.Sender)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
-		return
-	}
-
-	if req.ResourceType == "file" && h.isFolder(ctx, meshProvider, req.Protocols) {
+	if req.ResourceType == "file" && h.isFolder(ctx, sender.Idp, req.Protocols) {
 		req.ResourceType = "folder"
 	}
 

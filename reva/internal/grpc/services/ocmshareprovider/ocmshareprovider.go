@@ -63,6 +63,7 @@ type config struct {
 	Drivers              map[string]map[string]interface{} `mapstructure:"drivers"`
 	ClientTimeout        int                               `mapstructure:"client_timeout"`
 	ClientInsecure       bool                              `mapstructure:"client_insecure"`
+	SigningKey           string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC           string                            `mapstructure:"gatewaysvc"      validate:"required"`
 	ProviderDomain       string                            `mapstructure:"provider_domain" validate:"required" docs:"The same domain registered in the provider authorizer"`
 	WebDAVEndpoint       string                            `mapstructure:"webdav_endpoint" validate:"required"`
@@ -116,10 +117,14 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
-	client := client.New(&client.Config{
-		Timeout:  time.Duration(c.ClientTimeout) * time.Second,
-		Insecure: c.ClientInsecure,
+	client, err := client.New(&client.Config{
+		Timeout:    time.Duration(c.ClientTimeout) * time.Second,
+		Insecure:   c.ClientInsecure,
+		SigningKey: c.SigningKey,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {

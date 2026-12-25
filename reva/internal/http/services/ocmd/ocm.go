@@ -38,6 +38,12 @@ type config struct {
 	GatewaySvc                 string `mapstructure:"gatewaysvc"                    validate:"required"`
 	ExposeRecipientDisplayName bool   `mapstructure:"expose_recipient_display_name"`
 	WebDAVInsecure             bool   `mapstructure:"webdav_insecure"`
+
+	HTTPSig             bool                `mapstructure:"http_sig"               docs:"false;Verify the HTTP signatures of incoming OCM requests."`
+	HTTPSigMode         string              `mapstructure:"http_sig_mode"          docs:"permissive;permissive or strict. Permissive takes unsigned requests from servers that don't announce signing." validate:"omitempty,oneof=permissive strict"`
+	HTTPSigPrivatePeers map[string][]string `mapstructure:"http_sig_private_peers" docs:";Private <ip>:<port> addresses that the keys of a server may be fetched from, by the host of the server."`
+	Endpoint            string              `mapstructure:"endpoint"               docs:";The public URL of this server, which the signatures cover."`
+	Insecure            bool                `mapstructure:"insecure"               docs:"false;Skip the TLS certificate check when fetching the keys of other servers."`
 }
 
 func (c *config) ApplyDefaults() {
@@ -74,6 +80,10 @@ func New(m map[string]interface{}, log *zerolog.Logger) (global.Service, error) 
 }
 
 func (s *svc) routerInit() error {
+	signatures, err := newSignatures(s.Conf)
+	if err != nil {
+		return err
+	}
 	sharesHandler := new(sharesHandler)
 	invitesHandler := new(invitesHandler)
 	notifHandler := new(notifHandler)
@@ -87,6 +97,10 @@ func (s *svc) routerInit() error {
 	if err := notifHandler.init(s.Conf); err != nil {
 		return err
 	}
+
+	sharesHandler.signatures = signatures
+	invitesHandler.signatures = signatures
+	notifHandler.strictSignatures = signatures != nil && signatures.strict
 
 	s.router.Post("/shares", sharesHandler.CreateShare)
 	s.router.Post("/invite-accepted", invitesHandler.AcceptInvite)
