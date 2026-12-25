@@ -92,6 +92,8 @@ type Service struct {
 	batchSize int
 
 	queryTemplate *QueryTemplate
+
+	walks runningWalks
 }
 
 var errSkipSpace error
@@ -813,9 +815,28 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 	if err != nil {
 		return err
 	}
+	space := storagespace.FormatStorageID(rootID.GetStorageId(), rootID.GetSpaceId())
+	walk := s.walks.start(space)
 	defer func() {
 		if err := batch.Push(); err != nil {
 			s.logger.Error().Err(err).Msg("failed to end batch")
+		}
+		changes := s.walks.end(space, walk)
+		// the push may have indexed items as live that were trashed during the walk
+		for _, id := range changes.trashed {
+			// not found: the push did not index it either, e.g. a file uploaded and trashed during the walk
+			if err := s.engine.Delete(id); err != nil && !errors.Is(err, ErrResourceNotFound) {
+				s.logger.Info().Err(err).Str("id", id).Msg("failed to remove item trashed during the space walk from index")
+			}
+		}
+		// and written the tags and favorites it read before they changed
+		for _, id := range changes.metadataChanged {
+			rid, err := storagespace.ParseID(id)
+			if err != nil {
+				s.logger.Error().Err(err).Str("id", id).Msg("invalid id of an item changed during the space walk")
+				continue
+			}
+			s.UpdateMetadata(&provider.Reference{ResourceId: &rid})
 		}
 		logDocCount(s.engine, s.logger)
 	}()
@@ -873,7 +894,15 @@ func (s *Service) IndexSpace(spaceID *provider.StorageSpaceId, forceRescan bool)
 
 // TrashItem marks the item as deleted.
 func (s *Service) TrashItem(resourceID *provider.ResourceId) {
-	if err := s.engine.Delete(storagespace.FormatResourceID(resourceID)); err != nil {
+	id := storagespace.FormatResourceID(resourceID)
+	// a running walk of the space trashes the item again after its push
+	walking := s.walks.trashed(storagespace.FormatStorageID(resourceID.GetStorageId(), resourceID.GetSpaceId()), id)
+	err := s.engine.Delete(id)
+	switch {
+	case err == nil:
+	case walking && errors.Is(err, ErrResourceNotFound):
+		s.logger.Debug().Interface("Id", resourceID).Msg("item not indexed yet, removing it once the running space walk is done")
+	default:
 		s.logger.Info().Err(err).Interface("Id", resourceID).Msg("failed to remove item from index")
 	}
 }
@@ -969,7 +998,12 @@ func (s *Service) UpdateMetadata(ref *provider.Reference) {
 		return
 	}
 
-	err = s.engine.Update(ctx, storagespace.FormatResourceID(stat.GetInfo().GetId()), MetadataUpdate{
+	// recorded before the write: a walk of the space that pushes its older copy
+	// after the write applies the metadata again after its push
+	id := stat.GetInfo().GetId()
+	s.walks.changedMetadata(storagespace.FormatStorageID(id.GetStorageId(), id.GetSpaceId()), storagespace.FormatResourceID(id))
+
+	err = s.engine.Update(ctx, storagespace.FormatResourceID(id), MetadataUpdate{
 		Tags:      doc.Tags,
 		Favorites: doc.Favorites,
 	})
@@ -1068,7 +1102,9 @@ func (s *Service) RestoreItem(ref *provider.Reference) {
 		return
 	}
 
-	if err := s.engine.Restore(storagespace.FormatResourceID(stat.Info.Id)); err != nil {
+	id := stat.GetInfo().GetId()
+	s.walks.restored(storagespace.FormatStorageID(id.GetStorageId(), id.GetSpaceId()), storagespace.FormatResourceID(id))
+	if err := s.engine.Restore(storagespace.FormatResourceID(id)); err != nil {
 		s.logger.Error().Err(err).Msg("failed to restore the changed resource in the index")
 	}
 }
