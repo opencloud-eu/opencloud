@@ -369,6 +369,14 @@ var _ = Describe("Non-watching tree", func() {
 			return n
 		}
 
+		It("rejects names that are reserved for internal files", func() {
+			Expect(non_watching_env.Tree.TouchFile(non_watching_env.Ctx, lookupNode("/file"), false, "")).To(Succeed())
+
+			err := non_watching_env.Tree.Move(non_watching_env.Ctx, lookupNode("/file"), lookupNode("/file.flock"))
+			Expect(err).To(MatchError(errtypes.PermissionDenied("file.flock")))
+			Expect(filepath.Join(root, "file")).To(BeAnExistingFile())
+		})
+
 		It("renames only while it holds the metadata lock of the node", func() {
 			Expect(non_watching_env.Tree.TouchFile(non_watching_env.Ctx, lookupNode("/file"), false, "")).To(Succeed())
 			oldNode, newNode := lookupNode("/file"), lookupNode("/renamed")
