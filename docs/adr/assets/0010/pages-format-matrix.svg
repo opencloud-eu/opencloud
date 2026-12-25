@@ -1,0 +1,870 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2100 2402" width="2100" height="2402" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif">
+<defs><linearGradient id="axis" gradientUnits="userSpaceOnUse" x1="710" x2="2066" y1="0" y2="0"><stop offset="0" stop-color="#0f766e"/><stop offset="1" stop-color="#6d28d9"/></linearGradient></defs>
+<rect width="2100" height="2402" fill="#fff"/>
+<text x="1050.0" y="46" text-anchor="middle" font-size="24" font-weight="700" fill="#0f172a">Pages storage format: features and portability by option</text>
+<text x="1050.0" y="72" text-anchor="middle" font-size="15" fill="#64748b">Columns sorted by overall score, lowest first. Colours show each format’s place on the spectrum (teal = portable, violet = rich).</text>
+<line x1="710" y1="112" x2="2066" y2="112" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/>
+<text x="710" y="96" font-size="11" font-weight="600" fill="#334155">◀ lower overall score</text>
+<text x="2066" y="96" text-anchor="end" font-size="11" font-weight="600" fill="#334155">higher overall score ▶</text>
+<circle cx="768.8" cy="112" r="5" fill="#fff" stroke="#6d28d9" stroke-width="2.5"/>
+<text x="768.8" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#6d28d9">Tiptap JSON</text>
+<text x="768.8" y="159" text-anchor="middle" font-size="11" fill="#64748b">(ProseMirror)</text>
+<text x="768.8" y="180" text-anchor="middle" font-size="10.5" fill="#334155">ProseMirror</text>
+<text x="768.8" y="193" text-anchor="middle" font-size="10.5" fill="#334155">document as JSON</text>
+<text x="768.8" y="206" text-anchor="middle" font-size="10.5" fill="#334155">(.ocnote in Pages);</text>
+<text x="768.8" y="219" text-anchor="middle" font-size="10.5" fill="#334155">rated on Tiptap</text>
+<text x="768.8" y="232" text-anchor="middle" font-size="10.5" fill="#334155">extensions</text>
+<circle cx="906.4" cy="112" r="5" fill="#fff" stroke="#4e42b5" stroke-width="2.5"/>
+<text x="906.4" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#4e42b5">PMD</text>
+<text x="906.4" y="159" text-anchor="middle" font-size="11" fill="#64748b">(fixed layout)</text>
+<text x="906.4" y="180" text-anchor="middle" font-size="10.5" fill="#334155">Draft one-file</text>
+<text x="906.4" y="193" text-anchor="middle" font-size="10.5" fill="#334155">format: Markdown</text>
+<text x="906.4" y="206" text-anchor="middle" font-size="10.5" fill="#334155">plus styles,</text>
+<text x="906.4" y="219" text-anchor="middle" font-size="10.5" fill="#334155">assets, comments</text>
+<circle cx="1044.0" cy="112" r="5" fill="#fff" stroke="#0f766e" stroke-width="2.5"/>
+<text x="1044.0" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#0f766e">Basic</text>
+<text x="1044.0" y="159" text-anchor="middle" font-size="11" fill="#64748b">Markdown</text>
+<text x="1044.0" y="180" text-anchor="middle" font-size="10.5" fill="#334155">Gruber's original</text>
+<text x="1044.0" y="193" text-anchor="middle" font-size="10.5" fill="#334155">Markdown from 2004;</text>
+<text x="1044.0" y="206" text-anchor="middle" font-size="10.5" fill="#334155">no formal spec</text>
+<circle cx="1181.6" cy="112" r="5" fill="#fff" stroke="#2e5c92" stroke-width="2.5"/>
+<text x="1181.6" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#2e5c92">Obsidian</text>
+<text x="1181.6" y="159" text-anchor="middle" font-size="11" fill="#64748b">Flavored MD</text>
+<text x="1181.6" y="180" text-anchor="middle" font-size="10.5" fill="#334155">Markdown of the</text>
+<text x="1181.6" y="193" text-anchor="middle" font-size="10.5" fill="#334155">Obsidian notes app,</text>
+<text x="1181.6" y="206" text-anchor="middle" font-size="10.5" fill="#334155">with own extensions</text>
+<circle cx="1319.2" cy="112" r="5" fill="#fff" stroke="#434ba9" stroke-width="2.5"/>
+<text x="1319.2" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#434ba9">Nextcloud</text>
+<text x="1319.2" y="159" text-anchor="middle" font-size="11" fill="#64748b">Text dialect</text>
+<text x="1319.2" y="180" text-anchor="middle" font-size="10.5" fill="#334155">What Nextcloud Text</text>
+<text x="1319.2" y="193" text-anchor="middle" font-size="10.5" fill="#334155">and Collectives</text>
+<text x="1319.2" y="206" text-anchor="middle" font-size="10.5" fill="#334155">save as .md</text>
+<circle cx="1456.8" cy="112" r="5" fill="#fff" stroke="#39539e" stroke-width="2.5"/>
+<text x="1456.8" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#39539e">Python-Markdown</text>
+<text x="1456.8" y="159" text-anchor="middle" font-size="11" fill="#64748b">+ PyMdown</text>
+<text x="1456.8" y="180" text-anchor="middle" font-size="10.5" fill="#334155">MkDocs dialect as</text>
+<text x="1456.8" y="193" text-anchor="middle" font-size="10.5" fill="#334155">configured by</text>
+<text x="1456.8" y="206" text-anchor="middle" font-size="10.5" fill="#334155">Material for MkDocs</text>
+<circle cx="1594.4" cy="112" r="5" fill="#fff" stroke="#196d7a" stroke-width="2.5"/>
+<text x="1594.4" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#196d7a">CommonMark</text>
+<text x="1594.4" y="180" text-anchor="middle" font-size="10.5" fill="#334155">Exact Markdown spec</text>
+<text x="1594.4" y="193" text-anchor="middle" font-size="10.5" fill="#334155">with tests; the</text>
+<text x="1594.4" y="206" text-anchor="middle" font-size="10.5" fill="#334155">shared baseline</text>
+<circle cx="1732.0" cy="112" r="5" fill="#fff" stroke="#246586" stroke-width="2.5"/>
+<text x="1732.0" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#246586">GFM</text>
+<text x="1732.0" y="180" text-anchor="middle" font-size="10.5" fill="#334155">GitHub's Markdown:</text>
+<text x="1732.0" y="193" text-anchor="middle" font-size="10.5" fill="#334155">CommonMark plus</text>
+<text x="1732.0" y="206" text-anchor="middle" font-size="10.5" fill="#334155">tables, tasks,</text>
+<text x="1732.0" y="219" text-anchor="middle" font-size="10.5" fill="#334155">strike</text>
+<circle cx="1869.6" cy="112" r="5" fill="#fff" stroke="#6331cd" stroke-width="2.5"/>
+<text x="1869.6" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#6331cd">HTML</text>
+<text x="1869.6" y="159" text-anchor="middle" font-size="11" fill="#64748b">(Confluence-like)</text>
+<text x="1869.6" y="180" text-anchor="middle" font-size="10.5" fill="#334155">Web page markup;</text>
+<text x="1869.6" y="193" text-anchor="middle" font-size="10.5" fill="#334155">Confluence stores</text>
+<text x="1869.6" y="206" text-anchor="middle" font-size="10.5" fill="#334155">pages as XHTML</text>
+<circle cx="2007.2" cy="112" r="5" fill="#fff" stroke="#5839c1" stroke-width="2.5"/>
+<text x="2007.2" y="142" text-anchor="middle" font-size="13" font-weight="700" fill="#5839c1">Markdown</text>
+<text x="2007.2" y="159" text-anchor="middle" font-size="11" fill="#64748b">+ HTML</text>
+<text x="2007.2" y="180" text-anchor="middle" font-size="10.5" fill="#334155">GFM text, raw HTML</text>
+<text x="2007.2" y="193" text-anchor="middle" font-size="10.5" fill="#334155">where Markdown has</text>
+<text x="2007.2" y="206" text-anchor="middle" font-size="10.5" fill="#334155">no syntax</text>
+<text x="24" y="226" font-size="12" font-weight="700" fill="#475569">Feature</text>
+<text x="342" y="226" font-size="12" font-weight="700" fill="#475569">What is meant</text>
+<text x="24" y="258" font-size="12" font-weight="700" letter-spacing="1.2" fill="#475569">PRIORITY 1 · BASICS, USED DAILY (weight 4)</text>
+<line x1="24" y1="266" x2="2076" y2="266" stroke="#e2e8f0"/>
+<rect x="16" y="270" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="295.0" font-size="13.5" fill="#1e293b">Headings H1–H3</text>
+<text x="342" y="294.0" font-size="11.5" fill="#64748b">Section titles in three levels that structure a page.</text>
+<circle cx="768.8" cy="290" r="9" fill="#16a34a"/><path d="M764.6,290.2 L767.6,293.2 L773.2,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="290" r="9" fill="#16a34a"/><path d="M902.2,290.2 L905.2,293.2 L910.8,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1044.0" cy="290" r="9" fill="#16a34a"/><path d="M1039.8,290.2 L1042.8,293.2 L1048.4,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="290" r="9" fill="#16a34a"/><path d="M1177.4,290.2 L1180.4,293.2 L1186.0,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="290" r="9" fill="#16a34a"/><path d="M1315.0,290.2 L1318.0,293.2 L1323.6,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="290" r="9" fill="#16a34a"/><path d="M1452.6,290.2 L1455.6,293.2 L1461.2,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="290" r="9" fill="#16a34a"/><path d="M1590.2,290.2 L1593.2,293.2 L1598.8,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="290" r="9" fill="#16a34a"/><path d="M1727.8,290.2 L1730.8,293.2 L1736.4,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="290" r="9" fill="#16a34a"/><path d="M1865.4,290.2 L1868.4,293.2 L1874.0,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="290" r="9" fill="#16a34a"/><path d="M2003.0,290.2 L2006.0,293.2 L2011.6,286.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="24" y="335.0" font-size="13.5" fill="#1e293b">Bold, italic</text>
+<text x="342" y="334.0" font-size="11.5" fill="#64748b">Basic emphasis inside running text.</text>
+<circle cx="768.8" cy="330" r="9" fill="#16a34a"/><path d="M764.6,330.2 L767.6,333.2 L773.2,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="330" r="9" fill="#16a34a"/><path d="M902.2,330.2 L905.2,333.2 L910.8,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1044.0" cy="330" r="9" fill="#16a34a"/><path d="M1039.8,330.2 L1042.8,333.2 L1048.4,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="330" r="9" fill="#16a34a"/><path d="M1177.4,330.2 L1180.4,333.2 L1186.0,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="330" r="9" fill="#16a34a"/><path d="M1315.0,330.2 L1318.0,333.2 L1323.6,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="330" r="9" fill="#16a34a"/><path d="M1452.6,330.2 L1455.6,333.2 L1461.2,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="330" r="9" fill="#16a34a"/><path d="M1590.2,330.2 L1593.2,333.2 L1598.8,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="330" r="9" fill="#16a34a"/><path d="M1727.8,330.2 L1730.8,333.2 L1736.4,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="330" r="9" fill="#16a34a"/><path d="M1865.4,330.2 L1868.4,333.2 L1874.0,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="330" r="9" fill="#16a34a"/><path d="M2003.0,330.2 L2006.0,333.2 L2011.6,326.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="350" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="375.0" font-size="13.5" fill="#1e293b">Bulleted and numbered lists, nested</text>
+<text x="342" y="367.0" font-size="11.5" fill="#64748b">Bullet and numbered lists, with sub-items indented below</text>
+<text x="342" y="381.0" font-size="11.5" fill="#64748b">items.</text>
+<circle cx="768.8" cy="370" r="9" fill="#16a34a"/><path d="M764.6,370.2 L767.6,373.2 L773.2,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="370" r="9" fill="#16a34a"/><path d="M902.2,370.2 L905.2,373.2 L910.8,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1044.0" cy="370" r="9" fill="#16a34a"/><path d="M1039.8,370.2 L1042.8,373.2 L1048.4,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="370" r="9" fill="#16a34a"/><path d="M1177.4,370.2 L1180.4,373.2 L1186.0,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="370" r="9" fill="#16a34a"/><path d="M1315.0,370.2 L1318.0,373.2 L1323.6,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="370" r="9" fill="#16a34a"/><path d="M1452.6,370.2 L1455.6,373.2 L1461.2,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="370" r="9" fill="#16a34a"/><path d="M1590.2,370.2 L1593.2,373.2 L1598.8,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="370" r="9" fill="#16a34a"/><path d="M1727.8,370.2 L1730.8,373.2 L1736.4,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="370" r="9" fill="#16a34a"/><path d="M1865.4,370.2 L1868.4,373.2 L1874.0,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="370" r="9" fill="#16a34a"/><path d="M2003.0,370.2 L2006.0,373.2 L2011.6,366.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="24" y="415.0" font-size="13.5" fill="#1e293b">External links</text>
+<text x="342" y="414.0" font-size="11.5" fill="#64748b">Clickable links to web addresses (https, mailto).</text>
+<circle cx="768.8" cy="410" r="9" fill="#16a34a"/><path d="M764.6,410.2 L767.6,413.2 L773.2,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="405" r="9" fill="#16a34a"/><path d="M902.2,405.2 L905.2,408.2 L910.8,401.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="906.4" y="425" text-anchor="middle" font-size="10" fill="#64748b">absolute URL only</text>
+<circle cx="1044.0" cy="410" r="9" fill="#16a34a"/><path d="M1039.8,410.2 L1042.8,413.2 L1048.4,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="410" r="9" fill="#16a34a"/><path d="M1177.4,410.2 L1180.4,413.2 L1186.0,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="410" r="9" fill="#16a34a"/><path d="M1315.0,410.2 L1318.0,413.2 L1323.6,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="410" r="9" fill="#16a34a"/><path d="M1452.6,410.2 L1455.6,413.2 L1461.2,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="410" r="9" fill="#16a34a"/><path d="M1590.2,410.2 L1593.2,413.2 L1598.8,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="410" r="9" fill="#16a34a"/><path d="M1727.8,410.2 L1730.8,413.2 L1736.4,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="410" r="9" fill="#16a34a"/><path d="M1865.4,410.2 L1868.4,413.2 L1874.0,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="410" r="9" fill="#16a34a"/><path d="M2003.0,410.2 L2006.0,413.2 L2011.6,406.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="430" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="455.0" font-size="13.5" fill="#1e293b">Images</text>
+<text x="342" y="454.0" font-size="11.5" fill="#64748b">Pictures placed in the page, e.g. screenshots or photos.</text>
+<circle cx="768.8" cy="450" r="9" fill="#16a34a"/><path d="M764.6,450.2 L767.6,453.2 L773.2,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="445" r="9" fill="#16a34a"/><path d="M902.2,445.2 L905.2,448.2 L910.8,441.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="906.4" y="465" text-anchor="middle" font-size="10" fill="#64748b">base64 asset</text>
+<circle cx="1044.0" cy="450" r="9" fill="#16a34a"/><path d="M1039.8,450.2 L1042.8,453.2 L1048.4,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="450" r="9" fill="#16a34a"/><path d="M1177.4,450.2 L1180.4,453.2 L1186.0,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="450" r="9" fill="#16a34a"/><path d="M1315.0,450.2 L1318.0,453.2 L1323.6,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="450" r="9" fill="#16a34a"/><path d="M1452.6,450.2 L1455.6,453.2 L1461.2,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="450" r="9" fill="#16a34a"/><path d="M1590.2,450.2 L1593.2,453.2 L1598.8,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="450" r="9" fill="#16a34a"/><path d="M1727.8,450.2 L1730.8,453.2 L1736.4,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="450" r="9" fill="#16a34a"/><path d="M1865.4,450.2 L1868.4,453.2 L1874.0,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="450" r="9" fill="#16a34a"/><path d="M2003.0,450.2 L2006.0,453.2 L2011.6,446.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="24" y="495.0" font-size="13.5" fill="#1e293b">Simple tables with header row</text>
+<text x="342" y="494.0" font-size="11.5" fill="#64748b">Rows and columns of plain text with a header row.</text>
+<circle cx="768.8" cy="490" r="9" fill="#16a34a"/><path d="M764.6,490.2 L767.6,493.2 L773.2,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="490" r="9" fill="#16a34a"/><path d="M902.2,490.2 L905.2,493.2 L910.8,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1038.0" y1="490" x2="1050.0" y2="490" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="490" r="9" fill="#16a34a"/><path d="M1177.4,490.2 L1180.4,493.2 L1186.0,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="490" r="9" fill="#16a34a"/><path d="M1315.0,490.2 L1318.0,493.2 L1323.6,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="490" r="9" fill="#16a34a"/><path d="M1452.6,490.2 L1455.6,493.2 L1461.2,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1588.4" y1="490" x2="1600.4" y2="490" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1732.0" cy="490" r="9" fill="#16a34a"/><path d="M1727.8,490.2 L1730.8,493.2 L1736.4,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="490" r="9" fill="#16a34a"/><path d="M1865.4,490.2 L1868.4,493.2 L1874.0,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="490" r="9" fill="#16a34a"/><path d="M2003.0,490.2 L2006.0,493.2 L2011.6,486.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="510" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="535.0" font-size="13.5" fill="#1e293b">Checklists / tasks</text>
+<text x="342" y="534.0" font-size="11.5" fill="#64748b">Items with a tick box that can be checked off.</text>
+<circle cx="768.8" cy="525" r="9" fill="#16a34a"/><path d="M764.6,525.2 L767.6,528.2 L773.2,521.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="545" text-anchor="middle" font-size="10" fill="#64748b">TaskList</text>
+<circle cx="906.4" cy="530" r="9" fill="#16a34a"/><path d="M902.2,530.2 L905.2,533.2 L910.8,526.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1038.0" y1="530" x2="1050.0" y2="530" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="530" r="9" fill="#16a34a"/><path d="M1177.4,530.2 L1180.4,533.2 L1186.0,526.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="530" r="9" fill="#16a34a"/><path d="M1315.0,530.2 L1318.0,533.2 L1323.6,526.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="525" r="9" fill="#16a34a"/><path d="M1452.6,525.2 L1455.6,528.2 L1461.2,521.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="545" text-anchor="middle" font-size="10" fill="#64748b">tasklist ext.</text>
+<line x1="1588.4" y1="530" x2="1600.4" y2="530" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1732.0" cy="530" r="9" fill="#16a34a"/><path d="M1727.8,530.2 L1730.8,533.2 L1736.4,526.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="525" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,516.5 A8.5,8.5 0 0 0 1869.6,533.5 z" fill="#d97706"/>
+<text x="1869.6" y="545" text-anchor="middle" font-size="10" fill="#64748b">&lt;input type=checkbox&gt;</text>
+<circle cx="2007.2" cy="530" r="9" fill="#16a34a"/><path d="M2003.0,530.2 L2006.0,533.2 L2011.6,526.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="24" y="575.0" font-size="13.5" fill="#1e293b">Quote block</text>
+<text x="342" y="574.0" font-size="11.5" fill="#64748b">Indented block for quoted text.</text>
+<circle cx="768.8" cy="570" r="9" fill="#16a34a"/><path d="M764.6,570.2 L767.6,573.2 L773.2,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="570" r="9" fill="#16a34a"/><path d="M902.2,570.2 L905.2,573.2 L910.8,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1044.0" cy="570" r="9" fill="#16a34a"/><path d="M1039.8,570.2 L1042.8,573.2 L1048.4,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="570" r="9" fill="#16a34a"/><path d="M1177.4,570.2 L1180.4,573.2 L1186.0,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="570" r="9" fill="#16a34a"/><path d="M1315.0,570.2 L1318.0,573.2 L1323.6,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="570" r="9" fill="#16a34a"/><path d="M1452.6,570.2 L1455.6,573.2 L1461.2,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="570" r="9" fill="#16a34a"/><path d="M1590.2,570.2 L1593.2,573.2 L1598.8,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="570" r="9" fill="#16a34a"/><path d="M1727.8,570.2 L1730.8,573.2 L1736.4,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="570" r="9" fill="#16a34a"/><path d="M1865.4,570.2 L1868.4,573.2 L1874.0,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="570" r="9" fill="#16a34a"/><path d="M2003.0,570.2 L2006.0,573.2 L2011.6,566.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="590" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="615.0" font-size="13.5" fill="#1e293b">Divider</text>
+<text x="342" y="614.0" font-size="11.5" fill="#64748b">Horizontal line that separates parts of a page.</text>
+<circle cx="768.8" cy="610" r="9" fill="#16a34a"/><path d="M764.6,610.2 L767.6,613.2 L773.2,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="610" r="9" fill="#16a34a"/><path d="M902.2,610.2 L905.2,613.2 L910.8,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1044.0" cy="610" r="9" fill="#16a34a"/><path d="M1039.8,610.2 L1042.8,613.2 L1048.4,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="610" r="9" fill="#16a34a"/><path d="M1177.4,610.2 L1180.4,613.2 L1186.0,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="610" r="9" fill="#16a34a"/><path d="M1315.0,610.2 L1318.0,613.2 L1323.6,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="610" r="9" fill="#16a34a"/><path d="M1452.6,610.2 L1455.6,613.2 L1461.2,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="610" r="9" fill="#16a34a"/><path d="M1590.2,610.2 L1593.2,613.2 L1598.8,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="610" r="9" fill="#16a34a"/><path d="M1727.8,610.2 L1730.8,613.2 L1736.4,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="610" r="9" fill="#16a34a"/><path d="M1865.4,610.2 L1868.4,613.2 L1874.0,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="610" r="9" fill="#16a34a"/><path d="M2003.0,610.2 L2006.0,613.2 L2011.6,606.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="24" y="655.0" font-size="13.5" fill="#1e293b">Code blocks with syntax highlighting</text>
+<text x="342" y="647.0" font-size="11.5" fill="#64748b">Multi-line code with a language tag so keywords are</text>
+<text x="342" y="661.0" font-size="11.5" fill="#64748b">coloured.</text>
+<circle cx="768.8" cy="645" r="9" fill="#16a34a"/><path d="M764.6,645.2 L767.6,648.2 L773.2,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="665" text-anchor="middle" font-size="10" fill="#64748b">CodeBlockLowlight</text>
+<circle cx="906.4" cy="645" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,636.5 A8.5,8.5 0 0 0 906.4,653.5 z" fill="#d97706"/>
+<text x="906.4" y="665" text-anchor="middle" font-size="10" fill="#64748b">no highlighting spec</text>
+<circle cx="1044.0" cy="645" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1044.0,636.5 A8.5,8.5 0 0 0 1044.0,653.5 z" fill="#d97706"/>
+<text x="1044.0" y="665" text-anchor="middle" font-size="10" fill="#64748b">indented, no language</text>
+<circle cx="1181.6" cy="645" r="9" fill="#16a34a"/><path d="M1177.4,645.2 L1180.4,648.2 L1186.0,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<circle cx="1319.2" cy="645" r="9" fill="#16a34a"/><path d="M1315.0,645.2 L1318.0,648.2 L1323.6,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<circle cx="1456.8" cy="645" r="9" fill="#16a34a"/><path d="M1452.6,645.2 L1455.6,648.2 L1461.2,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<circle cx="1594.4" cy="645" r="9" fill="#16a34a"/><path d="M1590.2,645.2 L1593.2,648.2 L1598.8,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1594.4" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<circle cx="1732.0" cy="645" r="9" fill="#16a34a"/><path d="M1727.8,645.2 L1730.8,648.2 L1736.4,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1732.0" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<circle cx="1869.6" cy="645" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,636.5 A8.5,8.5 0 0 0 1869.6,653.5 z" fill="#d97706"/>
+<text x="1869.6" y="665" text-anchor="middle" font-size="10" fill="#64748b">class, needs script</text>
+<circle cx="2007.2" cy="645" r="9" fill="#16a34a"/><path d="M2003.0,645.2 L2006.0,648.2 L2011.6,641.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="665" text-anchor="middle" font-size="10" fill="#64748b">```lang</text>
+<rect x="16" y="670" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="695.0" font-size="13.5" fill="#1e293b">Slides</text>
+<text x="342" y="687.0" font-size="11.5" fill="#64748b">Turn a page into a slide deck as Slidev does: slide</text>
+<text x="342" y="701.0" font-size="11.5" fill="#64748b">breaks, layout per slide, speaker notes.</text>
+<circle cx="768.8" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,676.5 A8.5,8.5 0 0 0 768.8,693.5 z" fill="#d97706"/>
+<text x="768.8" y="705" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<circle cx="906.4" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,676.5 A8.5,8.5 0 0 0 906.4,693.5 z" fill="#d97706"/>
+<text x="906.4" y="705" text-anchor="middle" font-size="10" fill="#64748b">fixed pages only</text>
+<circle cx="1044.0" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1044.0,676.5 A8.5,8.5 0 0 0 1044.0,693.5 z" fill="#d97706"/>
+<text x="1044.0" y="705" text-anchor="middle" font-size="10" fill="#64748b">--- (Slidev, Marp)</text>
+<circle cx="1181.6" cy="685" r="9" fill="#16a34a"/><path d="M1177.4,685.2 L1180.4,688.2 L1186.0,681.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="705" text-anchor="middle" font-size="10" fill="#64748b">Slides plugin, ---</text>
+<line x1="1313.2" y1="690" x2="1325.2" y2="690" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1450.8" y1="685" x2="1462.8" y2="685" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1456.8" y="705" text-anchor="middle" font-size="10" fill="#64748b">docs only</text>
+<circle cx="1594.4" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1594.4,676.5 A8.5,8.5 0 0 0 1594.4,693.5 z" fill="#d97706"/>
+<text x="1594.4" y="705" text-anchor="middle" font-size="10" fill="#64748b">--- (Slidev, Marp)</text>
+<circle cx="1732.0" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1732.0,676.5 A8.5,8.5 0 0 0 1732.0,693.5 z" fill="#d97706"/>
+<text x="1732.0" y="705" text-anchor="middle" font-size="10" fill="#64748b">--- (Slidev, Marp)</text>
+<circle cx="1869.6" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,676.5 A8.5,8.5 0 0 0 1869.6,693.5 z" fill="#d97706"/>
+<text x="1869.6" y="705" text-anchor="middle" font-size="10" fill="#64748b">reveal.js, script</text>
+<circle cx="2007.2" cy="685" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,676.5 A8.5,8.5 0 0 0 2007.2,693.5 z" fill="#d97706"/>
+<text x="2007.2" y="705" text-anchor="middle" font-size="10" fill="#64748b">--- + HTML layouts</text>
+<text x="24" y="735.0" font-size="13.5" fill="#1e293b">Table cell colour and column width</text>
+<text x="342" y="727.0" font-size="11.5" fill="#64748b">Background colour per cell (e.g. red/green status) and</text>
+<text x="342" y="741.0" font-size="11.5" fill="#64748b">set column widths.</text>
+<circle cx="768.8" cy="725" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,716.5 A8.5,8.5 0 0 0 768.8,733.5 z" fill="#d97706"/>
+<text x="768.8" y="745" text-anchor="middle" font-size="10" fill="#64748b">colwidth; colour custom attr</text>
+<circle cx="906.4" cy="725" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,716.5 A8.5,8.5 0 0 0 906.4,733.5 z" fill="#d97706"/>
+<text x="906.4" y="745" text-anchor="middle" font-size="10" fill="#64748b">row background only</text>
+<line x1="1038.0" y1="730" x2="1050.0" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="730" x2="1187.6" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="730" x2="1325.2" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1450.8" y1="730" x2="1462.8" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1588.4" y1="730" x2="1600.4" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="730" x2="1738.0" y2="730" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="730" r="9" fill="#16a34a"/><path d="M1865.4,730.2 L1868.4,733.2 L1874.0,726.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="725" r="9" fill="#16a34a"/><path d="M2003.0,725.2 L2006.0,728.2 L2011.6,721.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="745" text-anchor="middle" font-size="10" fill="#64748b">inline style</text>
+<rect x="16" y="750" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="775.0" font-size="13.5" fill="#1e293b">Merged cells, lists in cells</text>
+<text x="342" y="767.0" font-size="11.5" fill="#64748b">Cells spanning several rows or columns; cells holding</text>
+<text x="342" y="781.0" font-size="11.5" fill="#64748b">lists or several paragraphs.</text>
+<circle cx="768.8" cy="765" r="9" fill="#16a34a"/><path d="M764.6,765.2 L767.6,768.2 L773.2,761.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="785" text-anchor="middle" font-size="10" fill="#64748b">mergeCells</text>
+<circle cx="906.4" cy="765" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,756.5 A8.5,8.5 0 0 0 906.4,773.5 z" fill="#d97706"/>
+<text x="906.4" y="785" text-anchor="middle" font-size="10" fill="#64748b">merge, inline only</text>
+<line x1="1038.0" y1="770" x2="1050.0" y2="770" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="770" x2="1187.6" y2="770" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1319.2" cy="765" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,756.5 A8.5,8.5 0 0 0 1319.2,773.5 z" fill="#d97706"/>
+<text x="1319.2" y="785" text-anchor="middle" font-size="10" fill="#64748b">multi-line, no merge</text>
+<line x1="1450.8" y1="765" x2="1462.8" y2="765" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1456.8" y="785" text-anchor="middle" font-size="10" fill="#64748b">inline cells only</text>
+<line x1="1588.4" y1="770" x2="1600.4" y2="770" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="765" x2="1738.0" y2="765" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1732.0" y="785" text-anchor="middle" font-size="10" fill="#64748b">inline cells only</text>
+<circle cx="1869.6" cy="770" r="9" fill="#16a34a"/><path d="M1865.4,770.2 L1868.4,773.2 L1874.0,766.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="765" r="9" fill="#16a34a"/><path d="M2003.0,765.2 L2006.0,768.2 L2011.6,761.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="785" text-anchor="middle" font-size="10" fill="#64748b">HTML table</text>
+<text x="24" y="815.0" font-size="13.5" fill="#1e293b">Anchor links to headings</text>
+<text x="342" y="807.0" font-size="11.5" fill="#64748b">Links that jump to a heading in the same or another</text>
+<text x="342" y="821.0" font-size="11.5" fill="#64748b">page.</text>
+<circle cx="768.8" cy="805" r="9" fill="#16a34a"/><path d="M764.6,805.2 L767.6,808.2 L773.2,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="825" text-anchor="middle" font-size="10" fill="#64748b">UniqueID</text>
+<circle cx="906.4" cy="805" r="9" fill="#16a34a"/><path d="M902.2,805.2 L905.2,808.2 L910.8,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="906.4" y="825" text-anchor="middle" font-size="10" fill="#64748b">{#id}</text>
+<circle cx="1044.0" cy="805" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1044.0,796.5 A8.5,8.5 0 0 0 1044.0,813.5 z" fill="#d97706"/>
+<text x="1044.0" y="825" text-anchor="middle" font-size="10" fill="#64748b">ids by renderer</text>
+<circle cx="1181.6" cy="805" r="9" fill="#16a34a"/><path d="M1177.4,805.2 L1180.4,808.2 L1186.0,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="825" text-anchor="middle" font-size="10" fill="#64748b">[[#Heading]]</text>
+<circle cx="1319.2" cy="805" r="9" fill="#16a34a"/><path d="M1315.0,805.2 L1318.0,808.2 L1323.6,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="825" text-anchor="middle" font-size="10" fill="#64748b">#heading</text>
+<circle cx="1456.8" cy="805" r="9" fill="#16a34a"/><path d="M1452.6,805.2 L1455.6,808.2 L1461.2,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="825" text-anchor="middle" font-size="10" fill="#64748b">{#id}</text>
+<circle cx="1594.4" cy="805" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1594.4,796.5 A8.5,8.5 0 0 0 1594.4,813.5 z" fill="#d97706"/>
+<text x="1594.4" y="825" text-anchor="middle" font-size="10" fill="#64748b">ids by renderer</text>
+<circle cx="1732.0" cy="805" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1732.0,796.5 A8.5,8.5 0 0 0 1732.0,813.5 z" fill="#d97706"/>
+<text x="1732.0" y="825" text-anchor="middle" font-size="10" fill="#64748b">ids by renderer</text>
+<circle cx="1869.6" cy="810" r="9" fill="#16a34a"/><path d="M1865.4,810.2 L1868.4,813.2 L1874.0,806.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="805" r="9" fill="#16a34a"/><path d="M2003.0,805.2 L2006.0,808.2 L2011.6,801.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="825" text-anchor="middle" font-size="10" fill="#64748b">id + #link</text>
+<text x="24" y="852" font-size="12" font-weight="700" letter-spacing="1.2" fill="#475569">PRIORITY 2 · EXPECTED BY MOST TEAMS (weight 3)</text>
+<line x1="24" y1="860" x2="2076" y2="860" stroke="#e2e8f0"/>
+<rect x="16" y="864" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="889.0" font-size="13.5" fill="#1e293b">@mentions of people</text>
+<text x="342" y="888.0" font-size="11.5" fill="#64748b">Typing @name links a person and notifies them.</text>
+<circle cx="768.8" cy="879" r="9" fill="#16a34a"/><path d="M764.6,879.2 L767.6,882.2 L773.2,875.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="899" text-anchor="middle" font-size="10" fill="#64748b">Mention</text>
+<line x1="900.4" y1="884" x2="912.4" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="884" x2="1050.0" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="884" x2="1187.6" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1319.2" cy="879" r="9" fill="#16a34a"/><path d="M1315.0,879.2 L1318.0,882.2 L1323.6,875.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="899" text-anchor="middle" font-size="10" fill="#64748b">@[name](mention://…)</text>
+<line x1="1450.8" y1="884" x2="1462.8" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1588.4" y1="884" x2="1600.4" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="884" x2="1738.0" y2="884" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="879" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,870.5 A8.5,8.5 0 0 0 1869.6,887.5 z" fill="#d97706"/>
+<text x="1869.6" y="899" text-anchor="middle" font-size="10" fill="#64748b">as plain link</text>
+<circle cx="2007.2" cy="879" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,870.5 A8.5,8.5 0 0 0 2007.2,887.5 z" fill="#d97706"/>
+<text x="2007.2" y="899" text-anchor="middle" font-size="10" fill="#64748b">as plain link</text>
+<text x="24" y="929.0" font-size="13.5" fill="#1e293b">Comments (inline and page)</text>
+<text x="342" y="921.0" font-size="11.5" fill="#64748b">Discussion threads on selected text or on the whole</text>
+<text x="342" y="935.0" font-size="11.5" fill="#64748b">page, stored with it.</text>
+<circle cx="768.8" cy="919" r="9" fill="#16a34a"/><path d="M764.6,919.2 L767.6,922.2 L773.2,915.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="939" text-anchor="middle" font-size="10" fill="#64748b">Comments (Pro)</text>
+<circle cx="906.4" cy="919" r="9" fill="#16a34a"/><path d="M902.2,919.2 L905.2,922.2 L910.8,915.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="906.4" y="939" text-anchor="middle" font-size="10" fill="#64748b">comments section</text>
+<line x1="1038.0" y1="924" x2="1050.0" y2="924" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="919" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,910.5 A8.5,8.5 0 0 0 1181.6,927.5 z" fill="#d97706"/>
+<text x="1181.6" y="939" text-anchor="middle" font-size="10" fill="#64748b">%%x%%, author notes</text>
+<circle cx="1319.2" cy="919" r="9" fill="#16a34a"/><path d="M1315.0,919.2 L1318.0,922.2 L1323.6,915.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="939" text-anchor="middle" font-size="10" fill="#64748b">own syntax</text>
+<circle cx="1456.8" cy="919" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,910.5 A8.5,8.5 0 0 0 1456.8,927.5 z" fill="#d97706"/>
+<text x="1456.8" y="939" text-anchor="middle" font-size="10" fill="#64748b">Critic {&gt;&gt;…&lt;&lt;}</text>
+<line x1="1588.4" y1="924" x2="1600.4" y2="924" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="924" x2="1738.0" y2="924" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1863.6" y1="919" x2="1875.6" y2="919" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1869.6" y="939" text-anchor="middle" font-size="10" fill="#64748b">no standard</text>
+<line x1="2001.2" y1="919" x2="2013.2" y2="919" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="2007.2" y="939" text-anchor="middle" font-size="10" fill="#64748b">no standard</text>
+<rect x="16" y="944" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="969.0" font-size="13.5" fill="#1e293b">Callouts / info panels</text>
+<text x="342" y="968.0" font-size="11.5" fill="#64748b">Coloured boxes for info, warning, success or note.</text>
+<circle cx="768.8" cy="959" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,950.5 A8.5,8.5 0 0 0 768.8,967.5 z" fill="#d97706"/>
+<text x="768.8" y="979" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<circle cx="906.4" cy="959" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,950.5 A8.5,8.5 0 0 0 906.4,967.5 z" fill="#d97706"/>
+<text x="906.4" y="979" text-anchor="middle" font-size="10" fill="#64748b">::: note + own CSS</text>
+<line x1="1038.0" y1="964" x2="1050.0" y2="964" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="959" r="9" fill="#16a34a"/><path d="M1177.4,959.2 L1180.4,962.2 L1186.0,955.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="979" text-anchor="middle" font-size="10" fill="#64748b">&gt; [!info]</text>
+<circle cx="1319.2" cy="959" r="9" fill="#16a34a"/><path d="M1315.0,959.2 L1318.0,962.2 L1323.6,955.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="979" text-anchor="middle" font-size="10" fill="#64748b">::: info</text>
+<circle cx="1456.8" cy="959" r="9" fill="#16a34a"/><path d="M1452.6,959.2 L1455.6,962.2 L1461.2,955.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="979" text-anchor="middle" font-size="10" fill="#64748b">!!! note</text>
+<line x1="1588.4" y1="964" x2="1600.4" y2="964" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="959" x2="1738.0" y2="959" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1732.0" y="979" text-anchor="middle" font-size="10" fill="#64748b">alerts: not in spec</text>
+<circle cx="1869.6" cy="959" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,950.5 A8.5,8.5 0 0 0 1869.6,967.5 z" fill="#d97706"/>
+<text x="1869.6" y="979" text-anchor="middle" font-size="10" fill="#64748b">div + class</text>
+<circle cx="2007.2" cy="959" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,950.5 A8.5,8.5 0 0 0 2007.2,967.5 z" fill="#d97706"/>
+<text x="2007.2" y="979" text-anchor="middle" font-size="10" fill="#64748b">div + class</text>
+<text x="24" y="1009.0" font-size="13.5" fill="#1e293b">Text and background colour, highlight</text>
+<text x="342" y="1001.0" font-size="11.5" fill="#64748b">Coloured text and marker-style highlighting in several</text>
+<text x="342" y="1015.0" font-size="11.5" fill="#64748b">colours.</text>
+<circle cx="768.8" cy="999" r="9" fill="#16a34a"/><path d="M764.6,999.2 L767.6,1002.2 L773.2,995.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1019" text-anchor="middle" font-size="10" fill="#64748b">Color, Highlight</text>
+<circle cx="906.4" cy="999" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,990.5 A8.5,8.5 0 0 0 906.4,1007.5 z" fill="#d97706"/>
+<text x="906.4" y="1019" text-anchor="middle" font-size="10" fill="#64748b">:mark[] + CSS classes</text>
+<line x1="1038.0" y1="1004" x2="1050.0" y2="1004" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="999" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,990.5 A8.5,8.5 0 0 0 1181.6,1007.5 z" fill="#d97706"/>
+<text x="1181.6" y="1019" text-anchor="middle" font-size="10" fill="#64748b">==mark== only</text>
+<circle cx="1319.2" cy="999" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,990.5 A8.5,8.5 0 0 0 1319.2,1007.5 z" fill="#d97706"/>
+<text x="1319.2" y="1019" text-anchor="middle" font-size="10" fill="#64748b">==mark==, one colour</text>
+<circle cx="1456.8" cy="999" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,990.5 A8.5,8.5 0 0 0 1456.8,1007.5 z" fill="#d97706"/>
+<text x="1456.8" y="1019" text-anchor="middle" font-size="10" fill="#64748b">==mark== only</text>
+<line x1="1588.4" y1="1004" x2="1600.4" y2="1004" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1004" x2="1738.0" y2="1004" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1004" r="9" fill="#16a34a"/><path d="M1865.4,1004.2 L1868.4,1007.2 L1874.0,1000.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="999" r="9" fill="#16a34a"/><path d="M2003.0,999.2 L2006.0,1002.2 L2011.6,995.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1019" text-anchor="middle" font-size="10" fill="#64748b">inline style / CSS</text>
+<rect x="16" y="1024" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1049.0" font-size="13.5" fill="#1e293b">Underline, strikethrough</text>
+<text x="342" y="1048.0" font-size="11.5" fill="#64748b">Underlined text and crossed-out text.</text>
+<circle cx="768.8" cy="1044" r="9" fill="#16a34a"/><path d="M764.6,1044.2 L767.6,1047.2 L773.2,1040.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="906.4" cy="1039" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1030.5 A8.5,8.5 0 0 0 906.4,1047.5 z" fill="#d97706"/>
+<text x="906.4" y="1059" text-anchor="middle" font-size="10" fill="#64748b">strike; underline via CSS</text>
+<line x1="1038.0" y1="1044" x2="1050.0" y2="1044" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1039" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,1030.5 A8.5,8.5 0 0 0 1181.6,1047.5 z" fill="#d97706"/>
+<text x="1181.6" y="1059" text-anchor="middle" font-size="10" fill="#64748b">strike only</text>
+<circle cx="1319.2" cy="1039" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,1030.5 A8.5,8.5 0 0 0 1319.2,1047.5 z" fill="#d97706"/>
+<text x="1319.2" y="1059" text-anchor="middle" font-size="10" fill="#64748b">__u__ clashes w/ bold</text>
+<circle cx="1456.8" cy="1039" r="9" fill="#16a34a"/><path d="M1452.6,1039.2 L1455.6,1042.2 L1461.2,1035.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1059" text-anchor="middle" font-size="10" fill="#64748b">^^u^^ ~~s~~</text>
+<line x1="1588.4" y1="1044" x2="1600.4" y2="1044" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1732.0" cy="1039" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1732.0,1030.5 A8.5,8.5 0 0 0 1732.0,1047.5 z" fill="#d97706"/>
+<text x="1732.0" y="1059" text-anchor="middle" font-size="10" fill="#64748b">~~strike~~ only</text>
+<circle cx="1869.6" cy="1044" r="9" fill="#16a34a"/><path d="M1865.4,1044.2 L1868.4,1047.2 L1874.0,1040.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1039" r="9" fill="#16a34a"/><path d="M2003.0,1039.2 L2006.0,1042.2 L2011.6,1035.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1059" text-anchor="middle" font-size="10" fill="#64748b">&lt;u&gt; + ~~</text>
+<text x="24" y="1089.0" font-size="13.5" fill="#1e293b">Collapsible sections (toggle / expand)</text>
+<text x="342" y="1081.0" font-size="11.5" fill="#64748b">A heading or summary that opens and closes to show</text>
+<text x="342" y="1095.0" font-size="11.5" fill="#64748b">hidden content.</text>
+<circle cx="768.8" cy="1079" r="9" fill="#16a34a"/><path d="M764.6,1079.2 L767.6,1082.2 L773.2,1075.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1099" text-anchor="middle" font-size="10" fill="#64748b">Details</text>
+<line x1="900.4" y1="1084" x2="912.4" y2="1084" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1084" x2="1050.0" y2="1084" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1079" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,1070.5 A8.5,8.5 0 0 0 1181.6,1087.5 z" fill="#d97706"/>
+<text x="1181.6" y="1099" text-anchor="middle" font-size="10" fill="#64748b">foldable callout</text>
+<circle cx="1319.2" cy="1079" r="9" fill="#16a34a"/><path d="M1315.0,1079.2 L1318.0,1082.2 L1323.6,1075.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="1099" text-anchor="middle" font-size="10" fill="#64748b">&lt;details&gt;</text>
+<circle cx="1456.8" cy="1079" r="9" fill="#16a34a"/><path d="M1452.6,1079.2 L1455.6,1082.2 L1461.2,1075.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1099" text-anchor="middle" font-size="10" fill="#64748b">??? note</text>
+<line x1="1588.4" y1="1084" x2="1600.4" y2="1084" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1084" x2="1738.0" y2="1084" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1079" r="9" fill="#16a34a"/><path d="M1865.4,1079.2 L1868.4,1082.2 L1874.0,1075.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1099" text-anchor="middle" font-size="10" fill="#64748b">&lt;details&gt;</text>
+<circle cx="2007.2" cy="1079" r="9" fill="#16a34a"/><path d="M2003.0,1079.2 L2006.0,1082.2 L2011.6,1075.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1099" text-anchor="middle" font-size="10" fill="#64748b">&lt;details&gt;</text>
+<rect x="16" y="1104" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1129.0" font-size="13.5" fill="#1e293b">Table of contents, automatic</text>
+<text x="342" y="1121.0" font-size="11.5" fill="#64748b">A list of the page's headings that updates itself,</text>
+<text x="342" y="1135.0" font-size="11.5" fill="#64748b">placed in the page.</text>
+<circle cx="768.8" cy="1119" r="9" fill="#16a34a"/><path d="M764.6,1119.2 L767.6,1122.2 L773.2,1115.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1139" text-anchor="middle" font-size="10" fill="#64748b">TableOfContents</text>
+<circle cx="906.4" cy="1119" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1110.5 A8.5,8.5 0 0 0 906.4,1127.5 z" fill="#d97706"/>
+<text x="906.4" y="1139" text-anchor="middle" font-size="10" fill="#64748b">hand-built only</text>
+<line x1="1038.0" y1="1124" x2="1050.0" y2="1124" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1119" x2="1187.6" y2="1119" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1181.6" y="1139" text-anchor="middle" font-size="10" fill="#64748b">app panel only</text>
+<circle cx="1319.2" cy="1119" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,1110.5 A8.5,8.5 0 0 0 1319.2,1127.5 z" fill="#d97706"/>
+<text x="1319.2" y="1139" text-anchor="middle" font-size="10" fill="#64748b">side panel</text>
+<circle cx="1456.8" cy="1119" r="9" fill="#16a34a"/><path d="M1452.6,1119.2 L1455.6,1122.2 L1461.2,1115.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1139" text-anchor="middle" font-size="10" fill="#64748b">toc / [TOC]</text>
+<line x1="1588.4" y1="1124" x2="1600.4" y2="1124" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1124" x2="1738.0" y2="1124" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1863.6" y1="1119" x2="1875.6" y2="1119" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1869.6" y="1139" text-anchor="middle" font-size="10" fill="#64748b">manual list</text>
+<line x1="2001.2" y1="1119" x2="2013.2" y2="1119" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="2007.2" y="1139" text-anchor="middle" font-size="10" fill="#64748b">manual list</text>
+<text x="24" y="1169.0" font-size="13.5" fill="#1e293b">Status labels (lozenges)</text>
+<text x="342" y="1168.0" font-size="11.5" fill="#64748b">Small coloured tags in text such as IN PROGRESS or DONE.</text>
+<circle cx="768.8" cy="1159" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1150.5 A8.5,8.5 0 0 0 768.8,1167.5 z" fill="#d97706"/>
+<text x="768.8" y="1179" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<circle cx="906.4" cy="1159" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1150.5 A8.5,8.5 0 0 0 906.4,1167.5 z" fill="#d97706"/>
+<text x="906.4" y="1179" text-anchor="middle" font-size="10" fill="#64748b">:name[] + style</text>
+<line x1="1038.0" y1="1164" x2="1050.0" y2="1164" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1164" x2="1187.6" y2="1164" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1164" x2="1325.2" y2="1164" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1159" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,1150.5 A8.5,8.5 0 0 0 1456.8,1167.5 z" fill="#d97706"/>
+<text x="1456.8" y="1179" text-anchor="middle" font-size="10" fill="#64748b">attr_list + CSS</text>
+<line x1="1588.4" y1="1164" x2="1600.4" y2="1164" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1164" x2="1738.0" y2="1164" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1159" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,1150.5 A8.5,8.5 0 0 0 1869.6,1167.5 z" fill="#d97706"/>
+<text x="1869.6" y="1179" text-anchor="middle" font-size="10" fill="#64748b">span + class</text>
+<circle cx="2007.2" cy="1159" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,1150.5 A8.5,8.5 0 0 0 2007.2,1167.5 z" fill="#d97706"/>
+<text x="2007.2" y="1179" text-anchor="middle" font-size="10" fill="#64748b">span + class</text>
+<rect x="16" y="1184" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1209.0" font-size="13.5" fill="#1e293b">Dates in text</text>
+<text x="342" y="1201.0" font-size="11.5" fill="#64748b">A real date value in the text, e.g. a due date, not just</text>
+<text x="342" y="1215.0" font-size="11.5" fill="#64748b">typed digits.</text>
+<circle cx="768.8" cy="1199" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1190.5 A8.5,8.5 0 0 0 768.8,1207.5 z" fill="#d97706"/>
+<text x="768.8" y="1219" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<circle cx="906.4" cy="1199" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1190.5 A8.5,8.5 0 0 0 906.4,1207.5 z" fill="#d97706"/>
+<text x="906.4" y="1219" text-anchor="middle" font-size="10" fill="#64748b">meta and columns only</text>
+<line x1="1038.0" y1="1204" x2="1050.0" y2="1204" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1199" x2="1187.6" y2="1199" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1181.6" y="1219" text-anchor="middle" font-size="10" fill="#64748b">property only</text>
+<line x1="1313.2" y1="1204" x2="1325.2" y2="1204" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1450.8" y1="1204" x2="1462.8" y2="1204" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1588.4" y1="1204" x2="1600.4" y2="1204" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1204" x2="1738.0" y2="1204" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1199" r="9" fill="#16a34a"/><path d="M1865.4,1199.2 L1868.4,1202.2 L1874.0,1195.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1219" text-anchor="middle" font-size="10" fill="#64748b">&lt;time&gt;</text>
+<circle cx="2007.2" cy="1199" r="9" fill="#16a34a"/><path d="M2003.0,1199.2 L2006.0,1202.2 L2011.6,1195.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1219" text-anchor="middle" font-size="10" fill="#64748b">&lt;time&gt;</text>
+<text x="24" y="1249.0" font-size="13.5" fill="#1e293b">Embeds and link previews (video, Figma, issues)</text>
+<text x="342" y="1241.0" font-size="11.5" fill="#64748b">Live content from other services, or a card preview of a</text>
+<text x="342" y="1255.0" font-size="11.5" fill="#64748b">pasted link.</text>
+<circle cx="768.8" cy="1239" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1230.5 A8.5,8.5 0 0 0 768.8,1247.5 z" fill="#d97706"/>
+<text x="768.8" y="1259" text-anchor="middle" font-size="10" fill="#64748b">YouTube; rest custom</text>
+<line x1="900.4" y1="1244" x2="912.4" y2="1244" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1244" x2="1050.0" y2="1244" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1239" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,1230.5 A8.5,8.5 0 0 0 1181.6,1247.5 z" fill="#d97706"/>
+<text x="1181.6" y="1259" text-anchor="middle" font-size="10" fill="#64748b">YouTube, X only</text>
+<circle cx="1319.2" cy="1239" r="9" fill="#16a34a"/><path d="M1315.0,1239.2 L1318.0,1242.2 L1323.6,1235.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="1259" text-anchor="middle" font-size="10" fill="#64748b">link preview widget</text>
+<line x1="1450.8" y1="1239" x2="1462.8" y2="1239" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1456.8" y="1259" text-anchor="middle" font-size="10" fill="#64748b">HTML only</text>
+<line x1="1588.4" y1="1244" x2="1600.4" y2="1244" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1244" x2="1738.0" y2="1244" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1239" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,1230.5 A8.5,8.5 0 0 0 1869.6,1247.5 z" fill="#d97706"/>
+<text x="1869.6" y="1259" text-anchor="middle" font-size="10" fill="#64748b">&lt;iframe&gt;, no preview</text>
+<circle cx="2007.2" cy="1239" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,1230.5 A8.5,8.5 0 0 0 2007.2,1247.5 z" fill="#d97706"/>
+<text x="2007.2" y="1259" text-anchor="middle" font-size="10" fill="#64748b">&lt;iframe&gt;, no preview</text>
+<rect x="16" y="1264" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1289.0" font-size="13.5" fill="#1e293b">Column layout (2–3 columns)</text>
+<text x="342" y="1288.0" font-size="11.5" fill="#64748b">Content side by side in two or three columns.</text>
+<circle cx="768.8" cy="1279" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1270.5 A8.5,8.5 0 0 0 768.8,1287.5 z" fill="#d97706"/>
+<text x="768.8" y="1299" text-anchor="middle" font-size="10" fill="#64748b">custom (Columns: soon)</text>
+<circle cx="906.4" cy="1279" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1270.5 A8.5,8.5 0 0 0 906.4,1287.5 z" fill="#d97706"/>
+<text x="906.4" y="1299" text-anchor="middle" font-size="10" fill="#64748b">column-count, 0.2 draft</text>
+<line x1="1038.0" y1="1284" x2="1050.0" y2="1284" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1284" x2="1187.6" y2="1284" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1284" x2="1325.2" y2="1284" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1279" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,1270.5 A8.5,8.5 0 0 0 1456.8,1287.5 z" fill="#d97706"/>
+<text x="1456.8" y="1299" text-anchor="middle" font-size="10" fill="#64748b">grids via HTML</text>
+<line x1="1588.4" y1="1284" x2="1600.4" y2="1284" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1284" x2="1738.0" y2="1284" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1279" r="9" fill="#16a34a"/><path d="M1865.4,1279.2 L1868.4,1282.2 L1874.0,1275.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1299" text-anchor="middle" font-size="10" fill="#64748b">CSS grid / columns</text>
+<circle cx="2007.2" cy="1279" r="9" fill="#16a34a"/><path d="M2003.0,1279.2 L2006.0,1282.2 L2011.6,1275.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1299" text-anchor="middle" font-size="10" fill="#64748b">CSS grid / columns</text>
+<text x="24" y="1329.0" font-size="13.5" fill="#1e293b">Image caption and alignment</text>
+<text x="342" y="1321.0" font-size="11.5" fill="#64748b">A caption under an image; image placed left, centre or</text>
+<text x="342" y="1335.0" font-size="11.5" fill="#64748b">right.</text>
+<circle cx="768.8" cy="1319" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1310.5 A8.5,8.5 0 0 0 768.8,1327.5 z" fill="#d97706"/>
+<text x="768.8" y="1339" text-anchor="middle" font-size="10" fill="#64748b">custom figure node</text>
+<circle cx="906.4" cy="1319" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1310.5 A8.5,8.5 0 0 0 906.4,1327.5 z" fill="#d97706"/>
+<text x="906.4" y="1339" text-anchor="middle" font-size="10" fill="#64748b">figure, size only</text>
+<line x1="1038.0" y1="1324" x2="1050.0" y2="1324" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1324" x2="1187.6" y2="1324" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1319.2" cy="1319" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,1310.5 A8.5,8.5 0 0 0 1319.2,1327.5 z" fill="#d97706"/>
+<text x="1319.2" y="1339" text-anchor="middle" font-size="10" fill="#64748b">caption only</text>
+<circle cx="1456.8" cy="1319" r="9" fill="#16a34a"/><path d="M1452.6,1319.2 L1455.6,1322.2 L1461.2,1315.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1339" text-anchor="middle" font-size="10" fill="#64748b">attr_list + caption</text>
+<line x1="1588.4" y1="1324" x2="1600.4" y2="1324" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1324" x2="1738.0" y2="1324" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1319" r="9" fill="#16a34a"/><path d="M1865.4,1319.2 L1868.4,1322.2 L1874.0,1315.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1339" text-anchor="middle" font-size="10" fill="#64748b">&lt;figure&gt; + CSS</text>
+<circle cx="2007.2" cy="1319" r="9" fill="#16a34a"/><path d="M2003.0,1319.2 L2006.0,1322.2 L2011.6,1315.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1339" text-anchor="middle" font-size="10" fill="#64748b">&lt;figure&gt; + CSS</text>
+<rect x="16" y="1344" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1369.0" font-size="13.5" fill="#1e293b">Text alignment</text>
+<text x="342" y="1361.0" font-size="11.5" fill="#64748b">Paragraphs and headings centred, right-aligned or</text>
+<text x="342" y="1375.0" font-size="11.5" fill="#64748b">justified.</text>
+<circle cx="768.8" cy="1359" r="9" fill="#16a34a"/><path d="M764.6,1359.2 L767.6,1362.2 L773.2,1355.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1379" text-anchor="middle" font-size="10" fill="#64748b">TextAlign</text>
+<circle cx="906.4" cy="1359" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1350.5 A8.5,8.5 0 0 0 906.4,1367.5 z" fill="#d97706"/>
+<text x="906.4" y="1379" text-anchor="middle" font-size="10" fill="#64748b">text-align in style</text>
+<line x1="1038.0" y1="1364" x2="1050.0" y2="1364" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1364" x2="1187.6" y2="1364" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1364" x2="1325.2" y2="1364" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1359" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,1350.5 A8.5,8.5 0 0 0 1456.8,1367.5 z" fill="#d97706"/>
+<text x="1456.8" y="1379" text-anchor="middle" font-size="10" fill="#64748b">attr_list + CSS</text>
+<line x1="1588.4" y1="1364" x2="1600.4" y2="1364" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1364" x2="1738.0" y2="1364" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1364" r="9" fill="#16a34a"/><path d="M1865.4,1364.2 L1868.4,1367.2 L1874.0,1360.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1359" r="9" fill="#16a34a"/><path d="M2003.0,1359.2 L2006.0,1362.2 L2011.6,1355.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1379" text-anchor="middle" font-size="10" fill="#64748b">inline style</text>
+<text x="24" y="1409.0" font-size="13.5" fill="#1e293b">Emoji</text>
+<text x="342" y="1408.0" font-size="11.5" fill="#64748b">Emoji characters in text, typed or picked.</text>
+<circle cx="768.8" cy="1399" r="9" fill="#16a34a"/><path d="M764.6,1399.2 L767.6,1402.2 L773.2,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Emoji</text>
+<circle cx="906.4" cy="1399" r="9" fill="#16a34a"/><path d="M902.2,1399.2 L905.2,1402.2 L910.8,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="906.4" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="1044.0" cy="1399" r="9" fill="#16a34a"/><path d="M1039.8,1399.2 L1042.8,1402.2 L1048.4,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1044.0" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="1181.6" cy="1399" r="9" fill="#16a34a"/><path d="M1177.4,1399.2 L1180.4,1402.2 L1186.0,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="1319.2" cy="1399" r="9" fill="#16a34a"/><path d="M1315.0,1399.2 L1318.0,1402.2 L1323.6,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="1419" text-anchor="middle" font-size="10" fill="#64748b">picker, Unicode</text>
+<circle cx="1456.8" cy="1399" r="9" fill="#16a34a"/><path d="M1452.6,1399.2 L1455.6,1402.2 L1461.2,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1419" text-anchor="middle" font-size="10" fill="#64748b">:smile: + Unicode</text>
+<circle cx="1594.4" cy="1399" r="9" fill="#16a34a"/><path d="M1590.2,1399.2 L1593.2,1402.2 L1598.8,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1594.4" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="1732.0" cy="1399" r="9" fill="#16a34a"/><path d="M1727.8,1399.2 L1730.8,1402.2 L1736.4,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1732.0" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="1869.6" cy="1399" r="9" fill="#16a34a"/><path d="M1865.4,1399.2 L1868.4,1402.2 L1874.0,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<circle cx="2007.2" cy="1399" r="9" fill="#16a34a"/><path d="M2003.0,1399.2 L2006.0,1402.2 L2011.6,1395.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1419" text-anchor="middle" font-size="10" fill="#64748b">Unicode</text>
+<text x="24" y="1446" font-size="12" font-weight="700" letter-spacing="1.2" fill="#475569">PRIORITY 3 · POWER USERS (weight 2)</text>
+<line x1="24" y1="1454" x2="2076" y2="1454" stroke="#e2e8f0"/>
+<rect x="16" y="1458" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1483.0" font-size="13.5" fill="#1e293b">Image size and text wrap</text>
+<text x="342" y="1482.0" font-size="11.5" fill="#64748b">Set an image's size; let text flow around it.</text>
+<circle cx="768.8" cy="1473" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1464.5 A8.5,8.5 0 0 0 768.8,1481.5 z" fill="#d97706"/>
+<text x="768.8" y="1493" text-anchor="middle" font-size="10" fill="#64748b">resize; wrap custom</text>
+<circle cx="906.4" cy="1473" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1464.5 A8.5,8.5 0 0 0 906.4,1481.5 z" fill="#d97706"/>
+<text x="906.4" y="1493" text-anchor="middle" font-size="10" fill="#64748b">size only, no wrap</text>
+<line x1="1038.0" y1="1478" x2="1050.0" y2="1478" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1473" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,1464.5 A8.5,8.5 0 0 0 1181.6,1481.5 z" fill="#d97706"/>
+<text x="1181.6" y="1493" text-anchor="middle" font-size="10" fill="#64748b">size only (|100)</text>
+<line x1="1313.2" y1="1478" x2="1325.2" y2="1478" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1473" r="9" fill="#16a34a"/><path d="M1452.6,1473.2 L1455.6,1476.2 L1461.2,1469.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1493" text-anchor="middle" font-size="10" fill="#64748b">width, align=left</text>
+<line x1="1588.4" y1="1478" x2="1600.4" y2="1478" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1478" x2="1738.0" y2="1478" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1478" r="9" fill="#16a34a"/><path d="M1865.4,1478.2 L1868.4,1481.2 L1874.0,1474.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1473" r="9" fill="#16a34a"/><path d="M2003.0,1473.2 L2006.0,1476.2 L2011.6,1469.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1493" text-anchor="middle" font-size="10" fill="#64748b">HTML / CSS</text>
+<text x="24" y="1523.0" font-size="13.5" fill="#1e293b">Reused content (synced blocks, includes)</text>
+<text x="342" y="1515.0" font-size="11.5" fill="#64748b">One block shown in several pages; editing it updates all</text>
+<text x="342" y="1529.0" font-size="11.5" fill="#64748b">of them.</text>
+<circle cx="768.8" cy="1513" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1504.5 A8.5,8.5 0 0 0 768.8,1521.5 z" fill="#d97706"/>
+<text x="768.8" y="1533" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<line x1="900.4" y1="1518" x2="912.4" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1518" x2="1050.0" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1513" r="9" fill="#16a34a"/><path d="M1177.4,1513.2 L1180.4,1516.2 L1186.0,1509.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="1533" text-anchor="middle" font-size="10" fill="#64748b">![[note#^block]]</text>
+<line x1="1313.2" y1="1518" x2="1325.2" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1513" r="9" fill="#16a34a"/><path d="M1452.6,1513.2 L1455.6,1516.2 L1461.2,1509.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1533" text-anchor="middle" font-size="10" fill="#64748b">snippets --8&lt;--</text>
+<line x1="1588.4" y1="1518" x2="1600.4" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1518" x2="1738.0" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1863.6" y1="1513" x2="1875.6" y2="1513" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1869.6" y="1533" text-anchor="middle" font-size="10" fill="#64748b">needs server / script</text>
+<line x1="2001.2" y1="1518" x2="2013.2" y2="1518" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="16" y="1538" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1563.0" font-size="13.5" fill="#1e293b">Diagrams (Mermaid, draw.io)</text>
+<text x="342" y="1555.0" font-size="11.5" fill="#64748b">Flowcharts and diagrams written as text or drawn, kept</text>
+<text x="342" y="1569.0" font-size="11.5" fill="#64748b">editable.</text>
+<circle cx="768.8" cy="1553" r="9" fill="#16a34a"/><path d="M764.6,1553.2 L767.6,1556.2 L773.2,1549.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1573" text-anchor="middle" font-size="10" fill="#64748b">Diagrams (Pro, alpha)</text>
+<line x1="900.4" y1="1553" x2="912.4" y2="1553" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="906.4" y="1573" text-anchor="middle" font-size="10" fill="#64748b">SVG asset only</text>
+<line x1="1038.0" y1="1558" x2="1050.0" y2="1558" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1553" r="9" fill="#16a34a"/><path d="M1177.4,1553.2 L1180.4,1556.2 L1186.0,1549.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="1573" text-anchor="middle" font-size="10" fill="#64748b">mermaid</text>
+<circle cx="1319.2" cy="1553" r="9" fill="#16a34a"/><path d="M1315.0,1553.2 L1318.0,1556.2 L1323.6,1549.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="1573" text-anchor="middle" font-size="10" fill="#64748b">mermaid</text>
+<circle cx="1456.8" cy="1553" r="9" fill="#16a34a"/><path d="M1452.6,1553.2 L1455.6,1556.2 L1461.2,1549.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1573" text-anchor="middle" font-size="10" fill="#64748b">mermaid</text>
+<line x1="1588.4" y1="1558" x2="1600.4" y2="1558" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1553" x2="1738.0" y2="1553" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1732.0" y="1573" text-anchor="middle" font-size="10" fill="#64748b">mermaid not in spec</text>
+<circle cx="1869.6" cy="1553" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,1544.5 A8.5,8.5 0 0 0 1869.6,1561.5 z" fill="#d97706"/>
+<text x="1869.6" y="1573" text-anchor="middle" font-size="10" fill="#64748b">inline SVG</text>
+<circle cx="2007.2" cy="1553" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,1544.5 A8.5,8.5 0 0 0 2007.2,1561.5 z" fill="#d97706"/>
+<text x="2007.2" y="1573" text-anchor="middle" font-size="10" fill="#64748b">inline SVG</text>
+<text x="24" y="1603.0" font-size="13.5" fill="#1e293b">Video and audio</text>
+<text x="342" y="1602.0" font-size="11.5" fill="#64748b">Video or audio files that play inside the page.</text>
+<circle cx="768.8" cy="1593" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1584.5 A8.5,8.5 0 0 0 768.8,1601.5 z" fill="#d97706"/>
+<text x="768.8" y="1613" text-anchor="middle" font-size="10" fill="#64748b">Audio, YouTube; video custom</text>
+<line x1="900.4" y1="1598" x2="912.4" y2="1598" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1598" x2="1050.0" y2="1598" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1593" r="9" fill="#16a34a"/><path d="M1177.4,1593.2 L1180.4,1596.2 L1186.0,1589.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="1613" text-anchor="middle" font-size="10" fill="#64748b">![[video.mp4]]</text>
+<circle cx="1319.2" cy="1593" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,1584.5 A8.5,8.5 0 0 0 1319.2,1601.5 z" fill="#d97706"/>
+<text x="1319.2" y="1613" text-anchor="middle" font-size="10" fill="#64748b">as attachment</text>
+<line x1="1450.8" y1="1593" x2="1462.8" y2="1593" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1456.8" y="1613" text-anchor="middle" font-size="10" fill="#64748b">HTML only</text>
+<line x1="1588.4" y1="1598" x2="1600.4" y2="1598" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1598" x2="1738.0" y2="1598" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1598" r="9" fill="#16a34a"/><path d="M1865.4,1598.2 L1868.4,1601.2 L1874.0,1594.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1593" r="9" fill="#16a34a"/><path d="M2003.0,1593.2 L2006.0,1596.2 L2011.6,1589.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1613" text-anchor="middle" font-size="10" fill="#64748b">&lt;video&gt; / &lt;audio&gt;</text>
+<rect x="16" y="1618" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1643.0" font-size="13.5" fill="#1e293b">Superscript, subscript</text>
+<text x="342" y="1642.0" font-size="11.5" fill="#64748b">Raised or lowered small text, e.g. m², H₂O.</text>
+<circle cx="768.8" cy="1638" r="9" fill="#16a34a"/><path d="M764.6,1638.2 L767.6,1641.2 L773.2,1634.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="900.4" y1="1638" x2="912.4" y2="1638" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1638" x2="1050.0" y2="1638" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1633" x2="1187.6" y2="1633" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1181.6" y="1653" text-anchor="middle" font-size="10" fill="#64748b">HTML only</text>
+<line x1="1313.2" y1="1638" x2="1325.2" y2="1638" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1633" r="9" fill="#16a34a"/><path d="M1452.6,1633.2 L1455.6,1636.2 L1461.2,1629.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1653" text-anchor="middle" font-size="10" fill="#64748b">^sup^ ~sub~</text>
+<line x1="1588.4" y1="1638" x2="1600.4" y2="1638" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1638" x2="1738.0" y2="1638" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1638" r="9" fill="#16a34a"/><path d="M1865.4,1638.2 L1868.4,1641.2 L1874.0,1634.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1633" r="9" fill="#16a34a"/><path d="M2003.0,1633.2 L2006.0,1636.2 L2011.6,1629.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1653" text-anchor="middle" font-size="10" fill="#64748b">&lt;sup&gt; &lt;sub&gt;</text>
+<text x="24" y="1683.0" font-size="13.5" fill="#1e293b">Math formulas</text>
+<text x="342" y="1675.0" font-size="11.5" fill="#64748b">Mathematical notation such as fractions, sums,</text>
+<text x="342" y="1689.0" font-size="11.5" fill="#64748b">equations.</text>
+<circle cx="768.8" cy="1673" r="9" fill="#16a34a"/><path d="M764.6,1673.2 L767.6,1676.2 L773.2,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1693" text-anchor="middle" font-size="10" fill="#64748b">Mathematics (KaTeX)</text>
+<line x1="900.4" y1="1673" x2="912.4" y2="1673" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="906.4" y="1693" text-anchor="middle" font-size="10" fill="#64748b">not in 0.1</text>
+<line x1="1038.0" y1="1678" x2="1050.0" y2="1678" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1673" r="9" fill="#16a34a"/><path d="M1177.4,1673.2 L1180.4,1676.2 L1186.0,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1181.6" y="1693" text-anchor="middle" font-size="10" fill="#64748b">$…$ LaTeX</text>
+<circle cx="1319.2" cy="1673" r="9" fill="#16a34a"/><path d="M1315.0,1673.2 L1318.0,1676.2 L1323.6,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1319.2" y="1693" text-anchor="middle" font-size="10" fill="#64748b">TeX</text>
+<circle cx="1456.8" cy="1673" r="9" fill="#16a34a"/><path d="M1452.6,1673.2 L1455.6,1676.2 L1461.2,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1456.8" y="1693" text-anchor="middle" font-size="10" fill="#64748b">arithmatex</text>
+<line x1="1588.4" y1="1678" x2="1600.4" y2="1678" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1673" x2="1738.0" y2="1673" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1732.0" y="1693" text-anchor="middle" font-size="10" fill="#64748b">$…$ not in spec</text>
+<circle cx="1869.6" cy="1673" r="9" fill="#16a34a"/><path d="M1865.4,1673.2 L1868.4,1676.2 L1874.0,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="1693" text-anchor="middle" font-size="10" fill="#64748b">MathML</text>
+<circle cx="2007.2" cy="1673" r="9" fill="#16a34a"/><path d="M2003.0,1673.2 L2006.0,1676.2 L2011.6,1669.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1693" text-anchor="middle" font-size="10" fill="#64748b">MathML</text>
+<rect x="16" y="1698" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1723.0" font-size="13.5" fill="#1e293b">Buttons, template blocks</text>
+<text x="342" y="1715.0" font-size="11.5" fill="#64748b">Clickable buttons in a page, e.g. to create a page from</text>
+<text x="342" y="1729.0" font-size="11.5" fill="#64748b">a template.</text>
+<circle cx="768.8" cy="1713" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,1704.5 A8.5,8.5 0 0 0 768.8,1721.5 z" fill="#d97706"/>
+<text x="768.8" y="1733" text-anchor="middle" font-size="10" fill="#64748b">custom node</text>
+<line x1="900.4" y1="1718" x2="912.4" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1038.0" y1="1718" x2="1050.0" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1718" x2="1187.6" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1718" x2="1325.2" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1456.8" cy="1713" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,1704.5 A8.5,8.5 0 0 0 1456.8,1721.5 z" fill="#d97706"/>
+<text x="1456.8" y="1733" text-anchor="middle" font-size="10" fill="#64748b">link as .md-button</text>
+<line x1="1588.4" y1="1718" x2="1600.4" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1718" x2="1738.0" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1863.6" y1="1713" x2="1875.6" y2="1713" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1869.6" y="1733" text-anchor="middle" font-size="10" fill="#64748b">needs script</text>
+<line x1="2001.2" y1="1718" x2="2013.2" y2="1718" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="24" y="1760" font-size="12" font-weight="700" letter-spacing="1.2" fill="#475569">PRIORITY 4 · RARE (weight 1)</text>
+<line x1="24" y1="1768" x2="2076" y2="1768" stroke="#e2e8f0"/>
+<rect x="16" y="1772" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1797.0" font-size="13.5" fill="#1e293b">Footnotes</text>
+<text x="342" y="1789.0" font-size="11.5" fill="#64748b">Numbered references in text with notes at the end of the</text>
+<text x="342" y="1803.0" font-size="11.5" fill="#64748b">page.</text>
+<circle cx="768.8" cy="1787" r="9" fill="#16a34a"/><path d="M764.6,1787.2 L767.6,1790.2 L773.2,1783.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1807" text-anchor="middle" font-size="10" fill="#64748b">Footnotes (Pro, alpha)</text>
+<line x1="900.4" y1="1787" x2="912.4" y2="1787" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="906.4" y="1807" text-anchor="middle" font-size="10" fill="#64748b">not in 0.1</text>
+<line x1="1038.0" y1="1792" x2="1050.0" y2="1792" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1181.6" cy="1792" r="9" fill="#16a34a"/><path d="M1177.4,1792.2 L1180.4,1795.2 L1186.0,1788.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="1792" r="9" fill="#16a34a"/><path d="M1315.0,1792.2 L1318.0,1795.2 L1323.6,1788.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="1792" r="9" fill="#16a34a"/><path d="M1452.6,1792.2 L1455.6,1795.2 L1461.2,1788.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1588.4" y1="1792" x2="1600.4" y2="1792" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1792" x2="1738.0" y2="1792" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1787" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,1778.5 A8.5,8.5 0 0 0 1869.6,1795.5 z" fill="#d97706"/>
+<text x="1869.6" y="1807" text-anchor="middle" font-size="10" fill="#64748b">manual</text>
+<circle cx="2007.2" cy="1787" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,1778.5 A8.5,8.5 0 0 0 2007.2,1795.5 z" fill="#d97706"/>
+<text x="2007.2" y="1807" text-anchor="middle" font-size="10" fill="#64748b">manual</text>
+<text x="24" y="1837.0" font-size="13.5" fill="#1e293b">Font family and size</text>
+<text x="342" y="1836.0" font-size="11.5" fill="#64748b">Choice of typeface and text size per passage.</text>
+<circle cx="768.8" cy="1827" r="9" fill="#16a34a"/><path d="M764.6,1827.2 L767.6,1830.2 L773.2,1823.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1847" text-anchor="middle" font-size="10" fill="#64748b">FontFamily, FontSize</text>
+<circle cx="906.4" cy="1827" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1818.5 A8.5,8.5 0 0 0 906.4,1835.5 z" fill="#d97706"/>
+<text x="906.4" y="1847" text-anchor="middle" font-size="10" fill="#64748b">style, embedded fonts</text>
+<line x1="1038.0" y1="1832" x2="1050.0" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1832" x2="1187.6" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1832" x2="1325.2" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1450.8" y1="1832" x2="1462.8" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1588.4" y1="1832" x2="1600.4" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1832" x2="1738.0" y2="1832" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1832" r="9" fill="#16a34a"/><path d="M1865.4,1832.2 L1868.4,1835.2 L1874.0,1828.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1827" r="9" fill="#16a34a"/><path d="M2003.0,1827.2 L2006.0,1830.2 L2011.6,1823.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1847" text-anchor="middle" font-size="10" fill="#64748b">inline style</text>
+<rect x="16" y="1852" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1877.0" font-size="13.5" fill="#1e293b">Page break for print</text>
+<text x="342" y="1876.0" font-size="11.5" fill="#64748b">Forced new page when printing or exporting to PDF.</text>
+<circle cx="768.8" cy="1867" r="9" fill="#16a34a"/><path d="M764.6,1867.2 L767.6,1870.2 L773.2,1863.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="768.8" y="1887" text-anchor="middle" font-size="10" fill="#64748b">Pagination (Pro, alpha)</text>
+<circle cx="906.4" cy="1867" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1858.5 A8.5,8.5 0 0 0 906.4,1875.5 z" fill="#d97706"/>
+<text x="906.4" y="1887" text-anchor="middle" font-size="10" fill="#64748b">:: page-break, 0.2 draft</text>
+<line x1="1038.0" y1="1872" x2="1050.0" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1175.6" y1="1872" x2="1187.6" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1313.2" y1="1872" x2="1325.2" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1450.8" y1="1872" x2="1462.8" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1588.4" y1="1872" x2="1600.4" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<line x1="1726.0" y1="1872" x2="1738.0" y2="1872" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="1869.6" cy="1872" r="9" fill="#16a34a"/><path d="M1865.4,1872.2 L1868.4,1875.2 L1874.0,1868.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="2007.2" cy="1867" r="9" fill="#16a34a"/><path d="M2003.0,1867.2 L2006.0,1870.2 L2011.6,1863.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="1887" text-anchor="middle" font-size="10" fill="#64748b">CSS break-before</text>
+<line x1="24" y1="1892" x2="2076" y2="1892" stroke="#cbd5e1"/>
+<text x="24" y="1917.0" font-size="13.5" font-weight="700" fill="#0f172a">Feature score <tspan font-weight="400" fill="#64748b" font-size="12">(weighted, see note)</tspan></text>
+<text x="768.8" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#6d28d9">85 %</text>
+<text x="906.4" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#4e42b5">60 %</text>
+<text x="1044.0" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#0f766e">32 %</text>
+<text x="1181.6" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#2e5c92">62 %</text>
+<text x="1319.2" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#434ba9">66 %</text>
+<text x="1456.8" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#39539e">71 %</text>
+<text x="1594.4" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#196d7a">34 %</text>
+<text x="1732.0" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#246586">42 %</text>
+<text x="1869.6" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#6331cd">80 %</text>
+<text x="2007.2" y="1918.0" text-anchor="middle" font-size="16" font-weight="700" fill="#5839c1">83 %</text>
+<text x="24" y="1954" font-size="12" font-weight="700" letter-spacing="1.2" fill="#475569">PORTABILITY AND STANDARDS</text>
+<line x1="24" y1="1962" x2="2076" y2="1962" stroke="#e2e8f0"/>
+<rect x="16" y="1966" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="1991.0" font-size="13.5" fill="#1e293b">Edit with any text editor</text>
+<line x1="762.8" y1="1981" x2="774.8" y2="1981" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="768.8" y="2001" text-anchor="middle" font-size="10" fill="#64748b">single-line JSON</text>
+<circle cx="906.4" cy="1981" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,1972.5 A8.5,8.5 0 0 0 906.4,1989.5 z" fill="#d97706"/>
+<text x="906.4" y="2001" text-anchor="middle" font-size="10" fill="#64748b">base64 assets inline</text>
+<circle cx="1044.0" cy="1986" r="9" fill="#16a34a"/><path d="M1039.8,1986.2 L1042.8,1989.2 L1048.4,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="1986" r="9" fill="#16a34a"/><path d="M1177.4,1986.2 L1180.4,1989.2 L1186.0,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="1986" r="9" fill="#16a34a"/><path d="M1315.0,1986.2 L1318.0,1989.2 L1323.6,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="1986" r="9" fill="#16a34a"/><path d="M1452.6,1986.2 L1455.6,1989.2 L1461.2,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="1986" r="9" fill="#16a34a"/><path d="M1590.2,1986.2 L1593.2,1989.2 L1598.8,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="1986" r="9" fill="#16a34a"/><path d="M1727.8,1986.2 L1730.8,1989.2 L1736.4,1982.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="1981" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,1972.5 A8.5,8.5 0 0 0 1869.6,1989.5 z" fill="#d97706"/>
+<text x="1869.6" y="2001" text-anchor="middle" font-size="10" fill="#64748b">verbose markup</text>
+<circle cx="2007.2" cy="1981" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M2007.2,1972.5 A8.5,8.5 0 0 0 2007.2,1989.5 z" fill="#d97706"/>
+<text x="2007.2" y="2001" text-anchor="middle" font-size="10" fill="#64748b">HTML gets messy</text>
+<text x="24" y="2031.0" font-size="13.5" fill="#1e293b">Renders in common tools</text>
+<line x1="762.8" y1="2021" x2="774.8" y2="2021" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="768.8" y="2041" text-anchor="middle" font-size="10" fill="#64748b">Pages only</text>
+<line x1="900.4" y1="2021" x2="912.4" y2="2021" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="906.4" y="2041" text-anchor="middle" font-size="10" fill="#64748b">needs PMD viewer</text>
+<circle cx="1044.0" cy="2026" r="9" fill="#16a34a"/><path d="M1039.8,2026.2 L1042.8,2029.2 L1048.4,2022.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="2021" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1181.6,2012.5 A8.5,8.5 0 0 0 1181.6,2029.5 z" fill="#d97706"/>
+<text x="1181.6" y="2041" text-anchor="middle" font-size="10" fill="#64748b">own syntax shows raw</text>
+<circle cx="1319.2" cy="2021" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1319.2,2012.5 A8.5,8.5 0 0 0 1319.2,2029.5 z" fill="#d97706"/>
+<text x="1319.2" y="2041" text-anchor="middle" font-size="10" fill="#64748b">extensions show raw</text>
+<circle cx="1456.8" cy="2021" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1456.8,2012.5 A8.5,8.5 0 0 0 1456.8,2029.5 z" fill="#d97706"/>
+<text x="1456.8" y="2041" text-anchor="middle" font-size="10" fill="#64748b">!!! and {…} show raw</text>
+<circle cx="1594.4" cy="2026" r="9" fill="#16a34a"/><path d="M1590.2,2026.2 L1593.2,2029.2 L1598.8,2022.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="2026" r="9" fill="#16a34a"/><path d="M1727.8,2026.2 L1730.8,2029.2 L1736.4,2022.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="2021" r="9" fill="#16a34a"/><path d="M1865.4,2021.2 L1868.4,2024.2 L1874.0,2017.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="2041" text-anchor="middle" font-size="10" fill="#64748b">every browser</text>
+<circle cx="2007.2" cy="2021" r="9" fill="#16a34a"/><path d="M2003.0,2021.2 L2006.0,2024.2 L2011.6,2017.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="2041" text-anchor="middle" font-size="10" fill="#64748b">spec allows HTML</text>
+<rect x="16" y="2046" width="2068" height="40" fill="#f8fafc" fill-opacity="0.8"/>
+<text x="24" y="2071.0" font-size="13.5" fill="#1e293b">Formal open specification</text>
+<circle cx="768.8" cy="2061" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M768.8,2052.5 A8.5,8.5 0 0 0 768.8,2069.5 z" fill="#d97706"/>
+<text x="768.8" y="2081" text-anchor="middle" font-size="10" fill="#64748b">model open, schema ours</text>
+<circle cx="906.4" cy="2061" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,2052.5 A8.5,8.5 0 0 0 906.4,2069.5 z" fill="#d97706"/>
+<text x="906.4" y="2081" text-anchor="middle" font-size="10" fill="#64748b">draft 0.1</text>
+<line x1="1038.0" y1="2061" x2="1050.0" y2="2061" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1044.0" y="2081" text-anchor="middle" font-size="10" fill="#64748b">informal (2004)</text>
+<line x1="1175.6" y1="2061" x2="1187.6" y2="2061" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1181.6" y="2081" text-anchor="middle" font-size="10" fill="#64748b">help pages only</text>
+<line x1="1313.2" y1="2061" x2="1325.2" y2="2061" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1319.2" y="2081" text-anchor="middle" font-size="10" fill="#64748b">defined by code</text>
+<line x1="1450.8" y1="2061" x2="1462.8" y2="2061" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1456.8" y="2081" text-anchor="middle" font-size="10" fill="#64748b">not CommonMark</text>
+<circle cx="1594.4" cy="2061" r="9" fill="#16a34a"/><path d="M1590.2,2061.2 L1593.2,2064.2 L1598.8,2057.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1594.4" y="2081" text-anchor="middle" font-size="10" fill="#64748b">0.31.2 (2024)</text>
+<circle cx="1732.0" cy="2061" r="9" fill="#16a34a"/><path d="M1727.8,2061.2 L1730.8,2064.2 L1736.4,2057.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1732.0" y="2081" text-anchor="middle" font-size="10" fill="#64748b">0.29 (2019)</text>
+<circle cx="1869.6" cy="2061" r="9" fill="#16a34a"/><path d="M1865.4,2061.2 L1868.4,2064.2 L1874.0,2057.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1869.6" y="2081" text-anchor="middle" font-size="10" fill="#64748b">WHATWG living std</text>
+<circle cx="2007.2" cy="2061" r="9" fill="#16a34a"/><path d="M2003.0,2061.2 L2006.0,2064.2 L2011.6,2057.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2007.2" y="2081" text-anchor="middle" font-size="10" fill="#64748b">CommonMark HTML blocks</text>
+<text x="24" y="2111.0" font-size="13.5" fill="#1e293b">Diff and merge in Git</text>
+<line x1="762.8" y1="2101" x2="774.8" y2="2101" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="768.8" y="2121" text-anchor="middle" font-size="10" fill="#64748b">whole doc on one line</text>
+<circle cx="906.4" cy="2101" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M906.4,2092.5 A8.5,8.5 0 0 0 906.4,2109.5 z" fill="#d97706"/>
+<text x="906.4" y="2121" text-anchor="middle" font-size="10" fill="#64748b">base64 assets inline</text>
+<circle cx="1044.0" cy="2106" r="9" fill="#16a34a"/><path d="M1039.8,2106.2 L1042.8,2109.2 L1048.4,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1181.6" cy="2106" r="9" fill="#16a34a"/><path d="M1177.4,2106.2 L1180.4,2109.2 L1186.0,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1319.2" cy="2106" r="9" fill="#16a34a"/><path d="M1315.0,2106.2 L1318.0,2109.2 L1323.6,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1456.8" cy="2106" r="9" fill="#16a34a"/><path d="M1452.6,2106.2 L1455.6,2109.2 L1461.2,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1594.4" cy="2106" r="9" fill="#16a34a"/><path d="M1590.2,2106.2 L1593.2,2109.2 L1598.8,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1732.0" cy="2106" r="9" fill="#16a34a"/><path d="M1727.8,2106.2 L1730.8,2109.2 L1736.4,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1869.6" cy="2101" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M1869.6,2092.5 A8.5,8.5 0 0 0 1869.6,2109.5 z" fill="#d97706"/>
+<text x="1869.6" y="2121" text-anchor="middle" font-size="10" fill="#64748b">markup noise</text>
+<circle cx="2007.2" cy="2106" r="9" fill="#16a34a"/><path d="M2003.0,2106.2 L2006.0,2109.2 L2011.6,2102.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="24" y1="2126" x2="2076" y2="2126" stroke="#cbd5e1"/>
+<text x="24" y="2151.0" font-size="13.5" font-weight="700" fill="#0f172a">Portability score <tspan font-weight="400" fill="#64748b" font-size="12">(full = 1, partial = ½, of 4)</tspan></text>
+<text x="768.8" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#6d28d9">½</text>
+<text x="906.4" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#4e42b5">1½</text>
+<text x="1044.0" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#0f766e">3</text>
+<text x="1181.6" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#2e5c92">2½</text>
+<text x="1319.2" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#434ba9">2½</text>
+<text x="1456.8" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#39539e">2½</text>
+<text x="1594.4" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#196d7a">4</text>
+<text x="1732.0" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#246586">4</text>
+<text x="1869.6" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#6331cd">3</text>
+<text x="2007.2" y="2152.0" text-anchor="middle" font-size="16" font-weight="700" fill="#5839c1">3½</text>
+<rect x="16" y="2180" width="2068" height="52" rx="8" fill="#0f172a"/>
+<text x="24" y="2211.0" font-size="15" font-weight="700" fill="#ffffff">Overall score <tspan font-weight="400" fill="#cbd5e1" font-size="12">(50 : 50)</tspan></text>
+<text x="768.8" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">49 %</text>
+<text x="906.4" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">49 %</text>
+<text x="1044.0" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">54 %</text>
+<text x="1181.6" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">62 %</text>
+<text x="1319.2" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">64 %</text>
+<text x="1456.8" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">67 %</text>
+<text x="1594.4" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">67 %</text>
+<text x="1732.0" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">71 %</text>
+<text x="1869.6" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">77 %</text>
+<text x="2007.2" y="2212.0" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">85 %</text>
+<circle cx="33.0" cy="2266" r="9" fill="#16a34a"/><path d="M28.8,2266.2 L31.8,2269.2 L37.4,2262.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="50" y="2271" font-size="13" fill="#334155">supported natively</text>
+<circle cx="213.0" cy="2266" r="8.5" fill="#fffbeb" stroke="#d97706" stroke-width="2"/><path d="M213.0,2257.5 A8.5,8.5 0 0 0 213.0,2274.5 z" fill="#d97706"/>
+<text x="230" y="2271" font-size="13" fill="#334155">partly, or only with workarounds</text>
+<line x1="467.0" y1="2266" x2="479.0" y2="2266" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/>
+<text x="490" y="2271" font-size="13" fill="#334155">not supported</text>
+<text x="24" y="2300" font-size="12" fill="#64748b">Dialect columns rate native syntax only; “HTML only” counts as not supported there. Priorities: estimate of what Notion and Confluence users use, not usage data.</text>
+<text x="24" y="2319" font-size="12" fill="#64748b">Basic Markdown, CommonMark and GFM also allow raw HTML. Using it is the “Markdown + HTML” column (GFM + HTML).</text>
+<text x="24" y="2338" font-size="12" fill="#64748b">Rendering is judged on the format, not on tools: tools that strip or escape HTML (e.g. GitHub style=, Nextcloud Text) are a display choice.</text>
+<text x="24" y="2357" font-size="12" fill="#64748b">Tiptap JSON: rated on what ProseMirror/Tiptap can express with official extensions (free or Pro); ◐ = needs a custom node or attribute. Pages today ships a subset.</text>
+<text x="24" y="2376" font-size="12" fill="#64748b">GitHub renders more than the GFM spec (alerts, math, footnotes). Only the spec is rated. Nextcloud Text: nextcloud/text main, 2026-12-22.</text>
+<text x="24" y="2395" font-size="12" fill="#64748b">Feature score = weighted share: priority 1 counts 4, priority 2 counts 3, priority 3 counts 2, priority 4 counts 1. Overall = average of feature and portability share (50 : 50, a choice).</text>
+<text x="24" y="2414" font-size="12" fill="#64748b">Sources: obsidian.md/help; squidfunk.github.io/mkdocs-material; PMD spec 0.1 and LAYOUT draft 0.2 (marked “0.2 draft”).</text>
+</svg>
