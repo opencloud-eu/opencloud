@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -126,6 +127,37 @@ var _ = Describe("Userlog http service", func() {
 		Expect(json.Unmarshal(rr.Body.Bytes(), &resp)).To(Succeed())
 		Expect(resp.OCS.Data).To(HaveLen(1))
 		Expect(resp.OCS.Data[0].EventID).To(Equal(eventID))
+	})
+
+	It("stops converting events when the request is cancelled", func() {
+		ctx, cancel := context.WithCancel(revactx.ContextSetUser(context.Background(), &user.User{Id: &user.UserId{OpaqueId: "userid"}}))
+		defer cancel()
+
+		// the client goes away while we look up the user of the first event
+		gatewayClient.On("GetUser", mock.Anything, mock.Anything).Unset()
+		gatewayClient.On("GetUser", mock.Anything, mock.Anything).Run(func(mock.Arguments) { cancel() }).Return(nil, context.Canceled)
+
+		var evs []*ehmsg.Event
+		for _, id := range []string{"first", "second"} {
+			ev := events.SpaceDisabled{
+				Executant: &user.UserId{OpaqueId: id},
+				ID:        &provider.StorageSpaceId{OpaqueId: "spaceid"},
+				Timestamp: time.Now(),
+			}
+			b, err := json.Marshal(ev)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ul.AddEventToUser("userid", events.Event{ID: id})).To(Succeed())
+			evs = append(evs, &ehmsg.Event{Id: id, Type: reflect.TypeOf(ev).String(), Event: b})
+		}
+		ehc.On("GetEvents", mock.Anything, mock.Anything).Return(&ehsvc.GetEventsResponse{Events: evs}, nil)
+
+		req := httptest.NewRequest(http.MethodGet, "/ocs/v2.php/apps/notifications/api/v1/notifications", nil)
+		rr := httptest.NewRecorder()
+
+		hs.HandleGetEvents(rr, req.WithContext(ctx))
+
+		gatewayClient.AssertNumberOfCalls(GinkgoT(), "GetUser", 1)
+		Expect(rr.Body.Len()).To(BeZero())
 	})
 
 	It("responds with unauthorized when no user is in context", func() {

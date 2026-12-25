@@ -67,7 +67,7 @@ func (s *Service) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	ctx, err = utils.GetServiceUserContext(s.cfg.ServiceAccount.ServiceAccountID, gwc, s.cfg.ServiceAccount.ServiceAccountSecret)
+	ctx, err = utils.GetServiceUserContextWithContext(ctx, gwc, s.cfg.ServiceAccount.ServiceAccountID, s.cfg.ServiceAccount.ServiceAccountSecret)
 	if err != nil {
 		s.log.Error().Err(err).Msg("cant get service account")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -92,6 +92,10 @@ func (s *Service) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 		}
 
 		noti, err := conv.ConvertEvent(e.Id, einterface)
+		if ctx.Err() != nil {
+			s.log.Debug().Err(ctx.Err()).Msg("request cancelled, not converting the remaining events")
+			return
+		}
 		if err != nil {
 			if utils.IsErrNotFound(err) || utils.IsErrPermissionDenied(err) {
 				outdatedEvents = append(outdatedEvents, e.Id)

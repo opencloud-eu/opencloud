@@ -23,6 +23,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"google.golang.org/grpc/metadata"
 
 	ocEvents "github.com/opencloud-eu/opencloud/pkg/events"
 	"github.com/opencloud-eu/opencloud/pkg/l10n"
@@ -71,7 +72,10 @@ type Converter struct {
 	translationPath       string
 	defaultLanguage       string
 	serviceAccountContext context.Context
-	logger                log.Logger
+	// tokenlessContext is the serviceAccountContext without its token, for the calls that must not
+	// go out as the service account
+	tokenlessContext context.Context
+	logger           log.Logger
 
 	// cached within one request not to query other service too much
 	spaces    map[string]*storageprovider.StorageSpace
@@ -79,7 +83,7 @@ type Converter struct {
 	resources map[string]*storageprovider.ResourceInfo
 }
 
-// NewConverter returns a new Converter
+// NewConverter returns a new Converter. The requests to other services stop when ctx is done.
 func NewConverter(ctx context.Context, loc string, gatewaySelector pool.Selectable[gateway.GatewayAPIClient], name, translationPath, defaultLanguage string, logger log.Logger) *Converter {
 	return &Converter{
 		locale:                loc,
@@ -88,6 +92,7 @@ func NewConverter(ctx context.Context, loc string, gatewaySelector pool.Selectab
 		translationPath:       translationPath,
 		defaultLanguage:       defaultLanguage,
 		serviceAccountContext: ctx,
+		tokenlessContext:      metadata.NewOutgoingContext(ctx, metadata.MD{}),
 		logger:                logger,
 		spaces:                make(map[string]*storageprovider.StorageSpace),
 		users:                 make(map[string]*user.User),
@@ -162,7 +167,7 @@ func (c *Converter) ConvertGlobalEvent(typ string, data json.RawMessage) (OC10No
 }
 
 func (c *Converter) spaceDeletedMessage(eventid string, executant *user.UserId, spaceid string, spacename string, ts time.Time) (OC10Notification, error) {
-	usr, err := c.getUser(context.Background(), executant)
+	usr, err := c.getUser(c.tokenlessContext, executant)
 	if err != nil {
 		return OC10Notification{}, err
 	}
@@ -193,7 +198,7 @@ func (c *Converter) spaceDeletedMessage(eventid string, executant *user.UserId, 
 }
 
 func (c *Converter) spaceMessage(eventid string, nt NotificationTemplate, executant *user.UserId, spaceid string, ts time.Time) (OC10Notification, error) {
-	usr, err := c.getUser(context.Background(), executant)
+	usr, err := c.getUser(c.tokenlessContext, executant)
 	if err != nil {
 		return OC10Notification{}, err
 	}
@@ -261,7 +266,7 @@ func (c *Converter) spaceMembershipExpiredMessage(eventid string, nt Notificatio
 }
 
 func (c *Converter) resourceMention(eventid string, nt NotificationTemplate, executant *user.UserId, resourceid *storageprovider.ResourceId, ts time.Time) (OC10Notification, error) {
-	usr, err := c.getUser(context.Background(), executant)
+	usr, err := c.getUser(c.tokenlessContext, executant)
 	if err != nil {
 		return OC10Notification{}, err
 	}
@@ -295,7 +300,7 @@ func (c *Converter) resourceMention(eventid string, nt NotificationTemplate, exe
 }
 
 func (c *Converter) shareMessage(eventid string, nt NotificationTemplate, executant *user.UserId, resourceid *storageprovider.ResourceId, shareid *collaboration.ShareId, ts time.Time) (OC10Notification, error) {
-	usr, err := c.getUser(context.Background(), executant)
+	usr, err := c.getUser(c.tokenlessContext, executant)
 	if err != nil {
 		return OC10Notification{}, err
 	}
@@ -410,7 +415,7 @@ func (c *Converter) lookupOCMUser(sharer *user.UserId, grantee *user.UserId) *us
 		logger.Error().Err(err).Msg("cannot marshal the grantee to look up the federated sharer")
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), _ocmUserLookupTimeout)
+	ctx, cancel := context.WithTimeout(c.tokenlessContext, _ocmUserLookupTimeout)
 	defer cancel()
 	res, err := gwc.GetAcceptedUser(ctx, &invitepb.GetAcceptedUserRequest{
 		RemoteUserId: sharer,
@@ -421,6 +426,9 @@ func (c *Converter) lookupOCMUser(sharer *user.UserId, grantee *user.UserId) *us
 		},
 	})
 	switch {
+	case c.tokenlessContext.Err() != nil:
+		// the client is gone, nobody waits for the notification
+		return nil
 	case err != nil:
 		logger.Error().Err(err).Msg("cannot look up the federated sharer")
 		return nil
