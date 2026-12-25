@@ -12,32 +12,6 @@ import (
 	"github.com/lestrrat-go/dsig/internal/ecutil"
 )
 
-func ecdsaGetSignerKey(key any) (*ecdsa.PrivateKey, crypto.Signer, bool, error) {
-	cs, isCryptoSigner := key.(crypto.Signer)
-	if isCryptoSigner {
-		if !isValidECDSAKey(key) {
-			return nil, nil, false, fmt.Errorf(`invalid key type %T for ECDSA algorithm`, key)
-		}
-
-		switch key.(type) {
-		case ecdsa.PrivateKey, *ecdsa.PrivateKey:
-			// if it's ecdsa.PrivateKey, it's more efficient to
-			// go through the non-crypto.Signer route. Set isCryptoSigner to false
-			isCryptoSigner = false
-		}
-	}
-
-	if isCryptoSigner {
-		return nil, cs, true, nil
-	}
-
-	privkey, ok := key.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, nil, false, fmt.Errorf(`invalid key type %T. *ecdsa.PrivateKey is required`, key)
-	}
-	return privkey, nil, false, nil
-}
-
 // UnpackASN1ECDSASignature unpacks an ASN.1 encoded ECDSA signature into r and s values.
 // This is typically used when working with crypto.Signer interfaces that return ASN.1 encoded signatures.
 func UnpackASN1ECDSASignature(signed []byte, r, s *big.Int) error {
@@ -101,9 +75,6 @@ func PackECDSASignature(r *big.Int, sbig *big.Int, curveBits int) ([]byte, error
 //
 // rr is an io.Reader that provides randomness for signing. if rr is nil, it defaults to rand.Reader.
 func SignECDSA(key *ecdsa.PrivateKey, payload []byte, h crypto.Hash, rr io.Reader) ([]byte, error) {
-	if !isValidECDSAKey(key) {
-		return nil, fmt.Errorf(`invalid key type %T for ECDSA algorithm`, key)
-	}
 	hh := h.New()
 	if _, err := hh.Write(payload); err != nil {
 		return nil, fmt.Errorf(`failed to write payload using ecdsa: %w`, err)
@@ -131,9 +102,6 @@ func SignECDSA(key *ecdsa.PrivateKey, payload []byte, h crypto.Hash, rr io.Reade
 // The payload is hashed with h before signing. rr provides randomness; if nil,
 // rand.Reader is used.
 func SignECDSADER(key *ecdsa.PrivateKey, payload []byte, h crypto.Hash, rr io.Reader) ([]byte, error) {
-	if !isValidECDSAKey(key) {
-		return nil, fmt.Errorf(`invalid key type %T for ECDSA algorithm`, key)
-	}
 	hh := h.New()
 	if _, err := hh.Write(payload); err != nil {
 		return nil, fmt.Errorf(`failed to write payload using ecdsa: %w`, err)
@@ -170,28 +138,24 @@ func VerifyECDSADER(key *ecdsa.PublicKey, payload, signature []byte, h crypto.Ha
 //
 // rr is an io.Reader that provides randomness for signing. If rr is nil, it defaults to rand.Reader.
 func SignECDSACryptoSigner(signer crypto.Signer, raw []byte, h crypto.Hash, rr io.Reader) ([]byte, error) {
+	_, pub, err := signerKey(signer, pointerPublicKey[ecdsa.PublicKey])
+	if err != nil {
+		return nil, fmt.Errorf(`failed to validate crypto.Signer: %w`, err)
+	}
 	signed, err := SignCryptoSigner(signer, raw, h, h, rr)
 	if err != nil {
 		return nil, fmt.Errorf(`failed to sign payload using crypto.Signer: %w`, err)
 	}
 
-	return signECDSACryptoSigner(signer, signed)
+	return packECDSASignerSignature(pub, signed)
 }
 
-func signECDSACryptoSigner(signer crypto.Signer, signed []byte) ([]byte, error) {
-	cpub := signer.Public()
-	pubkey, ok := cpub.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf(`expected *ecdsa.PublicKey, got %T`, pubkey)
-	}
-	curveBits := pubkey.Curve.Params().BitSize
-
+func packECDSASignerSignature(pubkey *ecdsa.PublicKey, signed []byte) ([]byte, error) {
 	var r, s big.Int
 	if err := UnpackASN1ECDSASignature(signed, &r, &s); err != nil {
 		return nil, fmt.Errorf(`failed to unpack ASN1 encoded signature: %w`, err)
 	}
-
-	return PackECDSASignature(&r, &s, curveBits)
+	return PackECDSASignature(&r, &s, pubkey.Curve.Params().BitSize)
 }
 
 func ecdsaVerify(key *ecdsa.PublicKey, buf []byte, h crypto.Hash, r, s *big.Int) error {
@@ -236,20 +200,9 @@ func VerifyECDSADigest(key *ecdsa.PublicKey, digest, signature []byte) error {
 // or other implementations of the crypto.Signer interface.
 // The payload parameter should be the pre-computed signing input (typically header.payload).
 func VerifyECDSACryptoSigner(signer crypto.Signer, payload, signature []byte, h crypto.Hash) error {
-	var pubkey *ecdsa.PublicKey
-	switch cpub := signer.Public(); cpub := cpub.(type) {
-	case ecdsa.PublicKey:
-		pubkey = &cpub
-	case *ecdsa.PublicKey:
-		pubkey = cpub
-	default:
-		return fmt.Errorf(`dsig.VerifyECDSACryptoSigner: expected *ecdsa.PublicKey, got %T`, cpub)
+	pub, err := verificationKey(signer, pointerPublicKey[ecdsa.PublicKey])
+	if err != nil {
+		return fmt.Errorf(`dsig.VerifyECDSACryptoSigner: %w`, err)
 	}
-
-	var r, s big.Int
-	if err := UnpackECDSASignature(signature, pubkey, &r, &s); err != nil {
-		return fmt.Errorf("dsig.VerifyECDSACryptoSigner: failed to unpack ASN.1 encoded ECDSA signature: %w", err)
-	}
-
-	return ecdsaVerify(pubkey, payload, h, &r, &s)
+	return VerifyECDSA(pub, payload, signature, h)
 }

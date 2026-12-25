@@ -110,7 +110,8 @@ func (s *svc) RemoveOCMShare(ctx context.Context, req *ocm.RemoveOCMShareRequest
 	if err != nil {
 		return nil, errors.Wrap(err, "gateway: error removing grant from storage")
 	}
-	if status.Code != rpc.Code_CODE_OK {
+	// the storage drops the grant when the date passes
+	if status.Code != rpc.Code_CODE_OK && status.Code != rpc.Code_CODE_NOT_FOUND {
 		return &ocm.RemoveOCMShareResponse{
 			Status: status,
 		}, err
@@ -224,6 +225,13 @@ func (s *svc) UpdateOCMShare(ctx context.Context, req *ocm.UpdateOCMShareRequest
 	updateGrantStatus, err := s.updateGrant(ctx, gRes.GetShare().GetResourceId(), grant, nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "gateway: error calling updateGrant")
+	}
+	if updateGrantStatus.GetCode() == rpc.Code_CODE_NOT_FOUND {
+		// the storage drops the grant when the date passes
+		updateGrantStatus, err = s.addGrant(ctx, gRes.GetShare().GetResourceId(), grant.GetGrantee(), perms, grant.GetExpiration(), nil)
+		if err != nil {
+			return nil, errors.Wrap(err, "gateway: error calling addGrant")
+		}
 	}
 	if updateGrantStatus.GetCode() != rpc.Code_CODE_OK {
 		return &ocm.UpdateOCMShareResponse{
