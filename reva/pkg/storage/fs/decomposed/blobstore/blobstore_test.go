@@ -19,9 +19,12 @@
 package blobstore_test
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path"
+	"sync"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed/blobstore"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
@@ -126,6 +129,64 @@ var _ = Describe("Blobstore", func() {
 				_, err = os.Stat(blobPath)
 				Expect(err).To(HaveOccurred())
 			})
+
+			It("removes the empty folders of the blob but keeps the blobs folder of the space", func() {
+				Expect(bs.Delete(blobNode)).To(Succeed())
+
+				blobsDir := path.Join(tmpRoot, "spaces", "wo", "nderfullspace", "blobs")
+				_, err := os.Stat(path.Join(blobsDir, "hu"))
+				Expect(os.IsNotExist(err)).To(BeTrue())
+				_, err = os.Stat(blobsDir)
+				Expect(err).ToNot(HaveOccurred())
+			})
+		})
+	})
+
+	Context("when blobs in the same folder are deleted at the same time", func() {
+		It("uploads every blob", func() {
+			const rounds = 2000
+			blobNodeFor := func(id string) *node.Node {
+				return &node.Node{BaseNode: node.BaseNode{SpaceID: "wonderfullspace"}, BlobID: "racedblob" + id}
+			}
+			hammer := func(id string, upload func(n *node.Node, round int) error) error {
+				n := blobNodeFor(id)
+				for round := range rounds {
+					if err := upload(n, round); err != nil {
+						return fmt.Errorf("round %d: %w", round, err)
+					}
+					if err := bs.Delete(n); err != nil {
+						return fmt.Errorf("round %d: %w", round, err)
+					}
+				}
+				return nil
+			}
+
+			errs := make(chan error, 3)
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				errs <- hammer("a", func(n *node.Node, round int) error {
+					src := path.Join(tmpRoot, fmt.Sprintf("src-a-%d", round))
+					if err := os.WriteFile(src, data, 0600); err != nil {
+						return err
+					}
+					return bs.Upload(n, src, "")
+				})
+			})
+			wg.Go(func() {
+				errs <- hammer("b", func(n *node.Node, _ int) error {
+					return bs.UploadFromReader(n, bytes.NewReader(data), int64(len(data)))
+				})
+			})
+			wg.Go(func() {
+				errs <- hammer("c", func(n *node.Node, _ int) error {
+					return bs.UploadFromReader(n, bytes.NewReader(data), int64(len(data)))
+				})
+			})
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				Expect(err).ToNot(HaveOccurred())
+			}
 		})
 	})
 
