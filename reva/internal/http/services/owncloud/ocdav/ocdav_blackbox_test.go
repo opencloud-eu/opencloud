@@ -1594,6 +1594,34 @@ var _ = Describe("ocdav", func() {
 			})
 		})
 
+		Describe("COPY between received shares", func() {
+			It("does not copy when the check for a recursive copy fails", func() {
+				jail := func(id string) *cs3storageprovider.ResourceId {
+					return &cs3storageprovider.ResourceId{StorageId: utils.ShareStorageProviderID, SpaceId: utils.ShareStorageSpaceID, OpaqueId: id}
+				}
+				rr = httptest.NewRecorder()
+				req, err = http.NewRequest("COPY", basePath+"/"+storagespace.FormatResourceID(jail("outer")), strings.NewReader(""))
+				Expect(err).ToNot(HaveOccurred())
+				req = req.WithContext(ctx)
+				req.Header.Set(net.HeaderDestination, basePath+"/"+storagespace.FormatResourceID(jail("inner"))+"/new")
+
+				// machine auth is not configured, so the paths of the shares can't be compared
+				client.On("Stat", mock.Anything, mock.Anything).Return(&cs3storageprovider.StatResponse{
+					Status: status.NewOK(ctx),
+					Info: &cs3storageprovider.ResourceInfo{
+						Id:    &cs3storageprovider.ResourceId{StorageId: "provider-1", SpaceId: "project", OpaqueId: "outer"},
+						Type:  cs3storageprovider.ResourceType_RESOURCE_TYPE_CONTAINER,
+						Owner: user.Id,
+					},
+				}, nil)
+
+				handler.Handler().ServeHTTP(rr, req)
+				Expect(rr).To(HaveHTTPStatus(http.StatusForbidden))
+				// only the source, the destination is not looked up any more
+				client.AssertNumberOfCalls(GinkgoT(), "Stat", 1)
+			})
+		})
+
 		Describe("COPY of a folder", func() {
 			var (
 				downloads   atomic.Int32
