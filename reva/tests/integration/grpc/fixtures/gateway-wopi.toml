@@ -1,0 +1,25 @@
+[shared]
+jwt_secret = "changemeplease"
+gatewaysvc = "{{grpc_address}}"
+
+[grpc]
+address = "{{grpc_address}}"
+
+[grpc.services.gateway]
+storageregistrysvc = "{{grpc_address}}"
+userprovidersvc = "{{users_address}}"
+permissionssvc = "{{permissions_address}}"
+usershareprovidersvc = "{{shares_address}}"
+commit_share_to_storage_grant = true
+
+[grpc.services.storageregistry]
+driver = "spaces"
+
+[grpc.services.storageregistry.drivers.spaces]
+home_template = "/users/{{.Id.OpaqueId}}"
+
+[grpc.services.storageregistry.drivers.spaces.providers."{{storage_address}}"]
+providerid = "guestlinks-storage"
+
+[grpc.services.storageregistry.drivers.spaces.providers."{{storage_address}}".spaces]
+"personal" = { "mount_point" = "/users", "path_template" = "/users/{{.Space.Owner.Id.OpaqueId}}" }

@@ -27,12 +27,15 @@ import (
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/golang/protobuf/proto"
 	"github.com/google/uuid"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	rjwt "github.com/opencloud-eu/opencloud/reva/pkg/token/manager/jwt"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
 	microstore "go-micro.dev/v4/store"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/connector/fileinfo"
@@ -44,7 +47,8 @@ import (
 const (
 	// WOPI Locks generally have a lock duration of 30 minutes and will be refreshed before expiration if needed
 	// https://docs.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/concepts#lock
-	lockDuration time.Duration = 30 * time.Minute
+	lockDuration               time.Duration = 30 * time.Minute
+	unlockTokenLifetimeSeconds int64         = 30
 
 	// LastModifiedTime has to be ISO 8601 round-trip formatted
 	// https://learn.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/files/checkfileinfo/checkfileinfo-other#lastmodifiedtime
@@ -196,6 +200,16 @@ func (f *FileConnector) GetLock(ctx context.Context) (*ConnectorResponse, error)
 	return NewResponseWithLock(200, lockID), nil
 }
 
+func newWOPIWriteLock(appName, lockID, session string, expires time.Time) *providerv1beta1.Lock {
+	return &providerv1beta1.Lock{
+		LockId:     lockID,
+		AppName:    appName,
+		Type:       providerv1beta1.LockType_LOCK_TYPE_WRITE,
+		Expiration: utils.TimeToTS(expires),
+		Opaque:     scope.WOPILockOpaque(session),
+	}
+}
+
 // Lock returns a WOPI lock or performs an unlock and relock
 // https://docs.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/files/lock
 // https://docs.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/files/unlockandrelock
@@ -246,15 +260,8 @@ func (f *FileConnector) Lock(ctx context.Context, lockID, oldLockID string) (*Co
 		// If the oldLockID is empty, this is a "LOCK" request
 		logger.Debug().Msg("Lock: this is a SetLock request")
 		req := &providerv1beta1.SetLockRequest{
-			Ref: wopiContext.FileReference,
-			Lock: &providerv1beta1.Lock{
-				LockId:  lockID,
-				AppName: f.cfg.App.Name,
-				Type:    providerv1beta1.LockType_LOCK_TYPE_WRITE,
-				Expiration: &typesv1beta1.Timestamp{
-					Seconds: uint64(time.Now().Add(lockDuration).Unix()),
-				},
-			},
+			Ref:  wopiContext.FileReference,
+			Lock: newWOPIWriteLock(f.cfg.App.Name, lockID, wopiContext.LockSession, time.Now().Add(lockDuration)),
 		}
 
 		gwc, err := f.gws.Next()
@@ -272,15 +279,8 @@ func (f *FileConnector) Lock(ctx context.Context, lockID, oldLockID string) (*Co
 		// do a "RefreshLock" in reva and provide the old lock
 		logger.Debug().Msg("Lock: this is a RefreshLock request")
 		req := &providerv1beta1.RefreshLockRequest{
-			Ref: wopiContext.FileReference,
-			Lock: &providerv1beta1.Lock{
-				LockId:  lockID,
-				AppName: f.cfg.App.Name,
-				Type:    providerv1beta1.LockType_LOCK_TYPE_WRITE,
-				Expiration: &typesv1beta1.Timestamp{
-					Seconds: uint64(time.Now().Add(lockDuration).Unix()),
-				},
-			},
+			Ref:            wopiContext.FileReference,
+			Lock:           newWOPIWriteLock(f.cfg.App.Name, lockID, wopiContext.LockSession, time.Now().Add(lockDuration)),
 			ExistingLockId: oldLockID,
 		}
 
@@ -415,15 +415,8 @@ func (f *FileConnector) RefreshLock(ctx context.Context, lockID string) (*Connec
 	}
 
 	req := &providerv1beta1.RefreshLockRequest{
-		Ref: wopiContext.FileReference,
-		Lock: &providerv1beta1.Lock{
-			LockId:  lockID,
-			AppName: f.cfg.App.Name,
-			Type:    providerv1beta1.LockType_LOCK_TYPE_WRITE,
-			Expiration: &typesv1beta1.Timestamp{
-				Seconds: uint64(time.Now().Add(lockDuration).Unix()),
-			},
-		},
+		Ref:  wopiContext.FileReference,
+		Lock: newWOPIWriteLock(f.cfg.App.Name, lockID, wopiContext.LockSession, time.Now().Add(lockDuration)),
 	}
 
 	gwc, err := f.gws.Next()
@@ -523,6 +516,47 @@ func (f *FileConnector) RefreshLock(ctx context.Context, lockID string) (*Connec
 	}
 }
 
+// releaseWOPILock retries with a short-lived token for this exact unlock request.
+// The token cannot renew the lock, read the file, or save edits.
+func releaseWOPILock(ctx context.Context, gwc gatewayv1beta1.GatewayAPIClient, req *providerv1beta1.UnlockRequest, secret string) (*ConnectorResponse, error) {
+	user, ok := ctxpkg.ContextGetUser(ctx)
+	if !ok || user.GetId() == nil {
+		return NewResponse(http.StatusForbidden), nil
+	}
+	scopes, err := scope.WOPIUnlockScope(req)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := rjwt.New(map[string]any{"secret": secret, "expires": unlockTokenLifetimeSeconds})
+	if err != nil {
+		return nil, err
+	}
+	token, err := manager.MintToken(ctx, user, scopes)
+	if err != nil {
+		return nil, err
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if md == nil {
+		md = metadata.MD{}
+	}
+	md.Set(ctxpkg.TokenHeader, token)
+	resp, err := gwc.Unlock(metadata.NewOutgoingContext(ctx, md), req)
+	if err != nil {
+		return nil, err
+	}
+	// The former editor no longer has access to the file version or the current lock ID.
+	switch resp.GetStatus().GetCode() {
+	case rpcv1beta1.Code_CODE_OK:
+		return NewResponse(http.StatusOK), nil
+	case rpcv1beta1.Code_CODE_LOCKED, rpcv1beta1.Code_CODE_ABORTED:
+		return NewResponseLockConflict("", "Lock mismatch"), nil
+	case rpcv1beta1.Code_CODE_PERMISSION_DENIED, rpcv1beta1.Code_CODE_NOT_FOUND:
+		return NewResponse(http.StatusForbidden), nil
+	default:
+		return NewResponse(http.StatusInternalServerError), nil
+	}
+}
+
 // UnLock removes a given lock from a file
 // https://docs.microsoft.com/en-us/microsoft-365/cloud-storage-partner-program/rest/files/unlock
 //
@@ -570,6 +604,14 @@ func (f *FileConnector) UnLock(ctx context.Context, lockID string) (*ConnectorRe
 	if err != nil {
 		logger.Error().Err(err).Msg("Unlock failed")
 		return nil, err
+	}
+
+	if code := resp.GetStatus().GetCode(); code == rpcv1beta1.Code_CODE_PERMISSION_DENIED || code == rpcv1beta1.Code_CODE_NOT_FOUND {
+		if wopiContext.LockSession != "" && wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+			req.Lock.Opaque = scope.WOPILockOpaque(wopiContext.LockSession)
+			return releaseWOPILock(ctx, gwc, req, f.cfg.TokenManager.JWTSecret)
+		}
+		return NewResponse(http.StatusForbidden), nil
 	}
 
 	gwc, err = f.gws.Next()
