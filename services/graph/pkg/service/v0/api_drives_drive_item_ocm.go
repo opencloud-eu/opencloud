@@ -24,34 +24,27 @@ type (
 	UpdateOCMShareClosure func(share *ocm.ReceivedShare, request *ocm.UpdateReceivedOCMShareRequest)
 )
 
-// GetOCMSharesForResource returns all federated shares for a given resourceID
+// GetOCMSharesForResource returns the received federated share a given resourceID belongs to
 func (s DrivesDriveItemService) GetOCMSharesForResource(ctx context.Context, resourceID *storageprovider.ResourceId) ([]*ocm.ReceivedShare, error) {
-	// Find all accepted shares for this resource
 	gatewayClient, err := s.gatewaySelector.Next()
 	if err != nil {
 		return nil, err
 	}
 
-	receivedOCMSharesResponse, err := gatewayClient.ListReceivedOCMShares(ctx, &ocm.ListReceivedOCMSharesRequest{
-		/* ocm has no filters, yet
-		Filters: append([]*collaboration.Filter{
-			{
-				Type: collaboration.Filter_TYPE_RESOURCE_ID,
-				Term: &collaboration.Filter_ResourceId{
-					ResourceId: resourceID,
-				},
-			},
-		}, filters...),
-		*/
-	})
-	switch {
-	case err != nil:
+	// ocm has no filters, yet
+	res, err := gatewayClient.ListReceivedOCMShares(ctx, &ocm.ListReceivedOCMSharesRequest{})
+	if err := errorcode.FromCS3Status(res.GetStatus(), err); err != nil {
 		return nil, err
-	case len(receivedOCMSharesResponse.GetShares()) == 0:
-		return nil, ErrNoShares
-	default:
-		return receivedOCMSharesResponse.GetShares(), errorcode.FromCS3Status(receivedOCMSharesResponse.GetStatus(), err)
 	}
+
+	// the received storage uses the id of the share as the space id
+	for _, share := range res.GetShares() {
+		if share.GetId().GetOpaqueId() == resourceID.GetSpaceId() {
+			return []*ocm.ReceivedShare{share}, nil
+		}
+	}
+
+	return nil, ErrNoShares
 }
 
 // UpdateShares updates multiple shares;

@@ -1756,14 +1756,17 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 				// 4 = create
 				// 8 = delete
 				// 16 = share
-				// shared files can never have the create or delete permission bit set
+				// shared files can never have the create permission bit set, the delete bit only in a federated share
 				case "share-permissions":
 					if md.PermissionSet != nil {
 						perms := role.OCSPermissions()
-						// shared files cant have the create or delete permission set
+						// shared files cant have the create permission set
 						if md.Type == provider.ResourceType_RESOURCE_TYPE_FILE {
 							perms &^= conversions.PermissionCreate
-							perms &^= conversions.PermissionDelete
+							// Nextcloud lets the recipient of a federated share delete a file only with this bit
+							if !strings.HasSuffix(baseURI, "/dav/ocm") {
+								perms &^= conversions.PermissionDelete
+							}
 						}
 						appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, perms.String()))
 					}
