@@ -18,4 +18,18 @@ docker compose restart
 
 The certificate and key are automatically regenerated when the container starts again. For more details, see [Internal LibreIDM cert expires](https://docs.opencloud.eu/docs/admin/resources/common-issues/#internal-libreidm-cert-expires).
 
+## Resetting Passwords
+
+The `opencloud idm resetpassword` command sets a new password for an account in the IDM database. It needs exclusive access to the database, so stop OpenCloud before running it.
+
+```bash
+# a regular user in ou=users, e.g. the admin
+opencloud idm resetpassword -u admin
+
+# a service user in ou=sysusers: libregraph, idp or reva
+opencloud idm resetpassword -u reva --user-type service
+```
+
+The service users are created with the passwords from the `IDM_SVC_PASSWORD`, `IDM_IDPSVC_PASSWORD` and `IDM_REVASVC_PASSWORD` settings when the IDM database is first created, and the services connect to IDM with the same passwords from their `bind_password` settings. After resetting the password of a service user, set the new password in those settings before starting OpenCloud again, otherwise the services can't connect to IDM. The command lists the settings to change.
+
 Note: IDM is limited in its functionality. It only supports a subset of the LDAP operations (namely `BIND`, `SEARCH`, `ADD`, `MODIFY`, `DELETE`). Also, IDM currently does not do any schema verification (like. structural vs. auxiliary object classes, require and option attributes, syntax checks, …). Therefore it is not meant as a general purpose LDAP server.
