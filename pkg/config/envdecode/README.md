@@ -38,6 +38,20 @@ struct tag. Required values may be marked by appending ",required" to the
 struct tag. Strict values may be marked by appending ",strict" which will
 return an error on Decode if there is an error while parsing.
 
+Every field can also be read from a file, for example to keep secrets out of
+the environment: if its environment variable `XYZ` is not set, but `XYZ_FILE`
+is, then `XYZ_FILE` is the path to a file that contains the value. For example,
+store the access key in a file and set `AWS_SECRET_ACCESS_KEY_FILE` to its path,
+instead of setting `AWS_SECRET_ACCESS_KEY` to the key itself.
+
+- Newlines at the end of the file are ignored.
+- If both are set, `XYZ` takes precedence and `XYZ_FILE` is ignored.
+- It is an error if `XYZ_FILE` is empty or the file can't be read.
+- If `XYZ_FILE` is itself declared in an `env` tag, it is an independent variable
+  and never provides the value of `XYZ`.
+- If a tag has several names, this applies to each of them, and the last one that
+  is set, directly or by file, wins.
+
 Then call `envdecode.Decode`:
 
 ```go
