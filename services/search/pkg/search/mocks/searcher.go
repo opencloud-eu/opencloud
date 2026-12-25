@@ -97,8 +97,8 @@ func (_c *Searcher_IndexSpace_Call) RunAndReturn(run func(spaceID *providerv1bet
 }
 
 // MoveItem provides a mock function for the type Searcher
-func (_mock *Searcher) MoveItem(ref *providerv1beta1.Reference) {
-	_mock.Called(ref)
+func (_mock *Searcher) MoveItem(ref *providerv1beta1.Reference, oldRef *providerv1beta1.Reference) {
+	_mock.Called(ref, oldRef)
 	return
 }
 
@@ -109,18 +109,24 @@ type Searcher_MoveItem_Call struct {
 
 // MoveItem is a helper method to define mock.On call
 //   - ref *providerv1beta1.Reference
-func (_e *Searcher_Expecter) MoveItem(ref any) *Searcher_MoveItem_Call {
-	return &Searcher_MoveItem_Call{Call: _e.mock.On("MoveItem", ref)}
+//   - oldRef *providerv1beta1.Reference
+func (_e *Searcher_Expecter) MoveItem(ref any, oldRef any) *Searcher_MoveItem_Call {
+	return &Searcher_MoveItem_Call{Call: _e.mock.On("MoveItem", ref, oldRef)}
 }
 
-func (_c *Searcher_MoveItem_Call) Run(run func(ref *providerv1beta1.Reference)) *Searcher_MoveItem_Call {
+func (_c *Searcher_MoveItem_Call) Run(run func(ref *providerv1beta1.Reference, oldRef *providerv1beta1.Reference)) *Searcher_MoveItem_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 *providerv1beta1.Reference
 		if args[0] != nil {
 			arg0 = args[0].(*providerv1beta1.Reference)
 		}
+		var arg1 *providerv1beta1.Reference
+		if args[1] != nil {
+			arg1 = args[1].(*providerv1beta1.Reference)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -131,7 +137,7 @@ func (_c *Searcher_MoveItem_Call) Return() *Searcher_MoveItem_Call {
 	return _c
 }
 
-func (_c *Searcher_MoveItem_Call) RunAndReturn(run func(ref *providerv1beta1.Reference)) *Searcher_MoveItem_Call {
+func (_c *Searcher_MoveItem_Call) RunAndReturn(run func(ref *providerv1beta1.Reference, oldRef *providerv1beta1.Reference)) *Searcher_MoveItem_Call {
 	_c.Run(run)
 	return _c
 }

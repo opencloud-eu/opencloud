@@ -106,6 +106,15 @@ func SharingConfigFromStruct(cfg *config.Config, logger log.Logger) (map[string]
 						"json": map[string]any{
 							"file":         cfg.PublicSharingDrivers.JSON.File,
 							"gateway_addr": cfg.Reva.Address,
+							"events": map[string]any{
+								"natsaddress":          cfg.Events.Addr,
+								"natsclusterid":        cfg.Events.ClusterID,
+								"enabletls":            cfg.Events.EnableTLS,
+								"tlsinsecure":          cfg.Events.TLSInsecure,
+								"tlsrootcacertificate": cfg.Events.TLSRootCaCertPath,
+								"authusername":         cfg.Events.AuthUsername,
+								"authpassword":         cfg.Events.AuthPassword,
+							},
 						},
 						"sql": map[string]any{
 							"db_username":                   cfg.PublicSharingDrivers.SQL.DBUsername,
@@ -132,6 +141,15 @@ func SharingConfigFromStruct(cfg *config.Config, logger log.Logger) (map[string]
 							"machine_auth_apikey":           cfg.PublicSharingDrivers.JSONCS3.SystemUserAPIKey,
 							"enable_expired_shares_cleanup": cfg.EnableExpiredSharesCleanup,
 							"janitor_run_interval":          cfg.JanitorRunInterval,
+							"events": map[string]any{
+								"natsaddress":          cfg.Events.Addr,
+								"natsclusterid":        cfg.Events.ClusterID,
+								"enabletls":            cfg.Events.EnableTLS,
+								"tlsinsecure":          cfg.Events.TLSInsecure,
+								"tlsrootcacertificate": cfg.Events.TLSRootCaCertPath,
+								"authusername":         cfg.Events.AuthUsername,
+								"authpassword":         cfg.Events.AuthPassword,
+							},
 						},
 					},
 				},

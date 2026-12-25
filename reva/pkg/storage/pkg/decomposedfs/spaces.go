@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -638,6 +639,13 @@ func (fs *Decomposedfs) UpdateStorageSpace(ctx context.Context, req *provider.Up
 	space := req.StorageSpace
 	_, spaceID, _, _ := storagespace.SplitID(space.GetId().GetOpaqueId())
 
+	unlockSpace, err := fs.lockSpace(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	unlockOnce := sync.OnceFunc(unlockSpace)
+	defer unlockOnce()
+
 	metadata := make(node.Attributes, 5)
 	if space.Name != "" {
 		metadata.SetString(prefixes.NameAttr, space.Name)
@@ -778,6 +786,7 @@ func (fs *Decomposedfs) UpdateStorageSpace(ctx context.Context, req *provider.Up
 				},
 			}
 			// delete old image after new image was successfully set
+			unlockOnce()
 			_, _ = fs.Delete(ctx, delRef)
 			// silently ignore failed deletion
 		}
@@ -813,6 +822,12 @@ func (fs *Decomposedfs) DeleteStorageSpace(ctx context.Context, req *provider.De
 	if err != nil {
 		return nil, err
 	}
+
+	unlockSpace, err := fs.lockSpace(spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockSpace()
 
 	n, err := node.ReadNode(ctx, fs.lu, spaceID, spaceID, "", true, nil, false) // permission to read disabled space is checked later
 	if err != nil {

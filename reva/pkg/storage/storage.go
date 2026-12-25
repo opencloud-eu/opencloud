@@ -36,6 +36,14 @@ type MoveResult struct {
 	NewReference *provider.Reference
 }
 
+// MoveReplacer defines the interface for FS implementations whose Move replaces an existing
+// destination when the context asks for it, see ctx.ContextSetMoveOverwrite. A Move of any
+// other FS must not be asked to.
+type MoveReplacer interface {
+	// ReplacesOnMove reports whether Move replaces an existing destination.
+	ReplacesOnMove() bool
+}
+
 type UploadChecksums struct {
 	SHA1    []byte
 	MD5     []byte

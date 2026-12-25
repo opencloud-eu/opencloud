@@ -33,10 +33,17 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
 )
 
 // MarkProcessing toggles the processing marker on a resource for a single upload session.
 func (fs *Decomposedfs) MarkProcessing(ctx context.Context, ref *provider.Reference, processing bool, sessionID string) error {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	resolved, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		return err
@@ -87,6 +94,12 @@ func (fs *Decomposedfs) MarkProcessing(ctx context.Context, ref *provider.Refere
 // PrepareUpload finished itself (PrepareUploadResult.Committed) have no mark and must not be
 // committed again.
 func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Reference, sessionID string, source storage.UploadSource) error {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	if source.Body == nil && source.Path == "" {
 		return errtypes.BadRequest("Decomposedfs: source has neither body nor path")
 	}
@@ -114,11 +127,11 @@ func (fs *Decomposedfs) CommitUpload(ctx context.Context, ref *provider.Referenc
 	// (see package revisioncleanup) once more. HandleUploadFinished, which triggers it for all
 	// other uploads, can't tell this case: the versionCreated of this upload is about the content
 	// it replaced itself, not about this revision. It never fails the upload. Registered before
-	// the lock is taken, so that it runs once the locks are released, for the reasons given in
-	// RestoreRevision.
+	// the lock of the node is taken, so that it runs once that lock is released, for the reasons
+	// given in RestoreRevision. The space stays locked until it returned.
 	defer func() {
 		if cleanupRevisions {
-			fs.revisionsCleanup.HandleRevisionCreated(ctx, n)
+			fs.revisionsCleanup.HandleRevisionCreated(revisioncleanup.WithSpaceLocked(ctx, n.SpaceID), n)
 		}
 	}()
 

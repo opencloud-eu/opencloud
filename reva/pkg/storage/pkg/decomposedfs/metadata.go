@@ -34,6 +34,12 @@ import (
 
 // SetArbitraryMetadata sets the metadata on a resource
 func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) (*storage.MetadataResult, error) {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "SetArbitraryMetadata")
 	defer span.End()
 	n, err := fs.lu.NodeFromResource(ctx, ref)
@@ -131,6 +137,12 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 
 // UnsetArbitraryMetadata unsets the metadata on the given resource
 func (fs *Decomposedfs) UnsetArbitraryMetadata(ctx context.Context, ref *provider.Reference, keys []string) (*storage.MetadataResult, error) {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "UnsetArbitraryMetadata")
 	defer span.End()
 	n, err := fs.lu.NodeFromResource(ctx, ref)

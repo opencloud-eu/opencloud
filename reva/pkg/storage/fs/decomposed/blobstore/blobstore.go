@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -101,6 +102,57 @@ func (bs *Blobstore) Upload(node *node.Node, source, _copyTarget string) (err er
 	}
 
 	return nil
+}
+
+// CopyToSpace copies the blob of n into the space spaceID, as a hard link where the file system
+// allows it, see node.SpaceBlobstore
+func (bs *Blobstore) CopyToSpace(n *node.Node, spaceID string) error {
+	if n.BlobID == "" {
+		return ErrBlobIDEmpty
+	}
+	src := bs.Path(n)
+	dst := bs.Path(&node.Node{BaseNode: node.BaseNode{SpaceID: spaceID}, BlobID: n.BlobID})
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return errors.Wrap(err, "Decomposed blobstore: error creating parent folders for blob")
+	}
+	err := os.Link(src, dst)
+	switch {
+	case err == nil:
+		return nil
+	case os.IsExist(err):
+		return errtypes.AlreadyExists("blob " + n.BlobID + " in space " + spaceID)
+	}
+	tmp := dst + ".copy"
+	if err := copyFile(src, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		_ = os.Remove(tmp)
+		return errtypes.AlreadyExists("blob " + n.BlobID + " in space " + spaceID)
+	}
+	return os.Rename(tmp, dst)
+}
+
+func copyFile(src, dst string) (err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return errors.Wrapf(err, "could not read blob '%s'", src)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
+	if err != nil {
+		return errors.Wrapf(err, "could not open blob '%s' for writing", dst)
+	}
+	defer func() {
+		if cerr := out.Close(); cerr != nil && err == nil {
+			err = errors.Wrapf(cerr, "could not close blob '%s'", dst)
+		}
+	}()
+	if _, err = io.Copy(out, in); err != nil {
+		return errors.Wrapf(err, "could not write blob '%s'", dst)
+	}
+	return out.Sync()
 }
 
 // UploadFromReader stores data from a reader under the given blob key.

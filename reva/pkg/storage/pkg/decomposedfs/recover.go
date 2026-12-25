@@ -38,6 +38,13 @@ func (fs *Decomposedfs) recoverInterruptedUpload(ctx context.Context, n *node.No
 	}
 	log := appctx.GetLogger(ctx).With().Str("spaceid", n.SpaceID).Str("nodeid", n.ID).Logger()
 
+	unlockSpace, err := fs.lockSpace(n.SpaceID)
+	if err != nil {
+		log.Error().Err(err).Msg("could not lock the space to recover an interrupted upload")
+		return false
+	}
+	defer unlockSpace()
+
 	unlock, err := fs.lu.MetadataBackend().Lock(n)
 	if err != nil {
 		log.Error().Err(err).Msg("could not lock node to recover an interrupted upload")

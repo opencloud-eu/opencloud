@@ -676,9 +676,10 @@ func (s *service) Move(ctx context.Context, req *provider.MoveRequest) (*provide
 		}, nil
 	}
 
-	if dstReceivedShare.Share.Id.OpaqueId != srcReceivedShare.Share.Id.OpaqueId {
+	src := buildReferenceInShare(req.Source, srcReceivedShare)
+	if src.GetPath() == "." && dstReceivedShare.GetShare().GetId().GetOpaqueId() != srcReceivedShare.GetShare().GetId().GetOpaqueId() {
 		return &provider.MoveResponse{
-			Status: status.NewUnimplemented(ctx, nil, "cross storage moves are not supported, use copy and delete"),
+			Status: status.NewUnimplemented(ctx, nil, "a share cannot be moved into another share"),
 		}, nil
 	}
 
@@ -689,7 +690,7 @@ func (s *service) Move(ctx context.Context, req *provider.MoveRequest) (*provide
 
 	return gatewayClient.Move(ctx, &provider.MoveRequest{
 		Opaque:      req.Opaque,
-		Source:      buildReferenceInShare(req.Source, srcReceivedShare),
+		Source:      src,
 		Destination: buildReferenceInShare(req.Destination, dstReceivedShare),
 	})
 }

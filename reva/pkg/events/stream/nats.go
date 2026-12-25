@@ -35,6 +35,19 @@ type NatsConfig struct {
 
 }
 
+// Raw returns the config for a raw stream, whose events are acknowledged by the consumer
+func (cfg NatsConfig) Raw() raw.Config {
+	return raw.Config{
+		Endpoint:             cfg.Endpoint,
+		Cluster:              cfg.Cluster,
+		TLSInsecure:          cfg.TLSInsecure,
+		TLSRootCACertificate: cfg.TLSRootCACertificate,
+		EnableTLS:            cfg.EnableTLS,
+		AuthUsername:         cfg.AuthUsername,
+		AuthPassword:         cfg.AuthPassword,
+	}
+}
+
 // NatsFromConfig returns a nats stream from the given config
 func NatsFromConfig(connName string, disableDurability bool, cfg NatsConfig) (events.Stream, error) {
 	var tlsConf *tls.Config
@@ -80,15 +93,7 @@ func NatsFromConfig(connName string, disableDurability bool, cfg NatsConfig) (ev
 
 	// apply a MaxAge to the main queue to prevent it from filling up
 	ctx := context.Background()
-	jsConn, err := raw.JetStream(ctx, connName, raw.Config{
-		Endpoint:             cfg.Endpoint,
-		Cluster:              cfg.Cluster,
-		TLSInsecure:          cfg.TLSInsecure,
-		TLSRootCACertificate: cfg.TLSRootCACertificate,
-		EnableTLS:            cfg.EnableTLS,
-		AuthUsername:         cfg.AuthUsername,
-		AuthPassword:         cfg.AuthPassword,
-	})
+	jsConn, err := raw.JetStream(ctx, connName, cfg.Raw())
 	if err != nil {
 		return nil, err
 	}

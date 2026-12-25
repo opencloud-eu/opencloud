@@ -29,6 +29,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/pkg/errors"
@@ -134,6 +135,38 @@ func (bs *Blobstore) Download(node *node.Node) (io.ReadCloser, error) {
 	}
 
 	return reader, nil
+}
+
+// maxSingleCopySize is the largest object S3 copies in a single request, larger ones are copied
+// in parts
+const maxSingleCopySize = 5 * 1024 * 1024 * 1024
+
+// CopyToSpace copies the blob of n into the space spaceID on the S3 server, see
+// node.SpaceBlobstore
+func (bs *Blobstore) CopyToSpace(n *node.Node, spaceID string) error {
+	dst := bs.Path(&node.Node{BaseNode: node.BaseNode{SpaceID: spaceID}, BlobID: n.BlobID})
+	ctx := context.Background()
+	src := minio.CopySrcOptions{Bucket: bs.bucket, Object: bs.Path(n)}
+	dstOpts := minio.CopyDestOptions{Bucket: bs.bucket, Object: dst}
+	_, err := bs.client.StatObject(ctx, bs.bucket, dst, minio.StatObjectOptions{})
+	switch {
+	case err == nil:
+		return errtypes.AlreadyExists(dst)
+	case minio.ToErrorResponse(err).Code != minio.NoSuchKey:
+		return errors.Wrapf(err, "could not stat object '%s' in bucket '%s'", dst, bs.bucket)
+	}
+	info, err := bs.client.StatObject(ctx, bs.bucket, bs.Path(n), minio.StatObjectOptions{})
+	if err == nil {
+		if info.Size > maxSingleCopySize {
+			_, err = bs.client.ComposeObject(ctx, dstOpts, src)
+		} else {
+			_, err = bs.client.CopyObject(ctx, dstOpts, src)
+		}
+	}
+	if err != nil {
+		return errors.Wrapf(err, "could not copy object '%s' to '%s' in bucket '%s'", bs.Path(n), dst, bs.bucket)
+	}
+	return nil
 }
 
 // Delete deletes a blob from the blobstore

@@ -99,6 +99,13 @@ type Blobstore interface {
 	Delete(node *Node) error
 }
 
+// SpaceBlobstore is a Blobstore that keeps the blobs of each space apart and can copy a blob
+// into another space, for moves across spaces. The copy must not change the original, nor a
+// blob the other space has already: then it returns errtypes.AlreadyExists.
+type SpaceBlobstore interface {
+	CopyToSpace(n *Node, spaceID string) error
+}
+
 type TimeManager interface {
 	// OverrideMTime overrides the mtime of the node, either on the node itself or in the given attributes, depending on the implementation
 	OverrideMtime(ctx context.Context, n *Node, attrs *Attributes, mtime time.Time) error
@@ -1571,10 +1578,16 @@ func (n *Node) ScanData(ctx context.Context) (scanned bool, virus string, scanti
 // reduce the used bytes by the old file size and then add the new size.
 // If overwrite is false oldSize will be ignored.
 var CheckQuota = func(ctx context.Context, spaceRoot *Node, overwrite bool, oldSize, newSize uint64) (quotaSufficient bool, err error) {
-	used, _ := spaceRoot.GetTreeSize(ctx)
 	if !enoughDiskSpace(spaceRoot.InternalPath(), newSize) {
 		return false, errtypes.InsufficientStorage("disk full")
 	}
+	return CheckSpaceQuota(ctx, spaceRoot, overwrite, oldSize, newSize)
+}
+
+// CheckSpaceQuota checks the quota of the space like CheckQuota, but not the free space on
+// the disk, for changes that take no new space on it, like a move.
+func CheckSpaceQuota(ctx context.Context, spaceRoot *Node, overwrite bool, oldSize, newSize uint64) (quotaSufficient bool, err error) {
+	used, _ := spaceRoot.GetTreeSize(ctx)
 	quotaByteStr, _ := spaceRoot.XattrString(ctx, prefixes.QuotaAttr)
 	switch quotaByteStr {
 	case "":
