@@ -10,6 +10,7 @@ import (
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	collaborationv1beta1 "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
+	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/go-chi/chi/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -475,6 +476,28 @@ var _ = Describe("DrivesDriveItemService", func() {
 
 			shares, err := drivesDriveItemService.MountShare(context.Background(), nil, "some")
 			Expect(err).To(BeNil())
+			Expect(shares).To(HaveLen(1))
+		})
+	})
+
+	var _ = Describe("MountOCMShare", func() {
+		BeforeEach(func() {
+			gatewayClient.EXPECT().ListReceivedOCMShares(mock.Anything, mock.Anything).Return(&ocm.ListReceivedOCMSharesResponse{
+				Status: status.NewOK(context.Background()),
+				Shares: []*ocm.ReceivedShare{
+					{Id: &ocm.ShareId{OpaqueId: "other"}, State: ocm.ShareState_SHARE_STATE_PENDING},
+					{Id: &ocm.ShareId{OpaqueId: "selected"}, State: ocm.ShareState_SHARE_STATE_PENDING},
+				},
+			}, nil).Once()
+		})
+
+		It("accepts only the share the resource belongs to", func() {
+			gatewayClient.EXPECT().UpdateReceivedOCMShare(mock.Anything, mock.MatchedBy(func(req *ocm.UpdateReceivedOCMShareRequest) bool {
+				return req.GetShare().GetId().GetOpaqueId() == "selected"
+			})).Return(&ocm.UpdateReceivedOCMShareResponse{Status: status.NewOK(context.Background())}, nil).Once()
+
+			shares, err := drivesDriveItemService.MountOCMShare(context.Background(), &storageprovider.ResourceId{SpaceId: "selected", OpaqueId: "Lw=="})
+			Expect(err).ToNot(HaveOccurred())
 			Expect(shares).To(HaveLen(1))
 		})
 	})
