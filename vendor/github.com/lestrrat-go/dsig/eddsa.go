@@ -1,29 +1,9 @@
 package dsig
 
 import (
-	"crypto"
 	"crypto/ed25519"
 	"fmt"
 )
-
-func eddsaGetSigner(key any) (crypto.Signer, error) {
-	// The ed25519.PrivateKey object implements crypto.Signer, so we should
-	// simply accept a crypto.Signer here.
-	signer, ok := key.(crypto.Signer)
-	if ok {
-		if !isValidEDDSAKey(key) {
-			return nil, fmt.Errorf(`invalid key type %T for EdDSA algorithm`, key)
-		}
-		return signer, nil
-	}
-
-	// This fallback exists for cases when users give us a pointer instead of non-pointer, etc.
-	privkey, ok := key.(ed25519.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf(`failed to retrieve ed25519.PrivateKey out of %T`, key)
-	}
-	return privkey, nil
-}
 
 // SignEdDSA generates an EdDSA (Ed25519) signature for the given payload.
 // The raw parameter should be the pre-computed signing input (typically header.payload).
