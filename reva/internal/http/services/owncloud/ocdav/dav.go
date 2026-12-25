@@ -21,6 +21,7 @@ package ocdav
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
+	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/config"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocdav/errors"
@@ -36,6 +38,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/accesstoken"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/router"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/grants"
@@ -203,23 +206,49 @@ func (h *DavHandler) Handler(s *svc) http.Handler {
 				return
 			}
 
-			// OC10 and Nextcloud (OCM 1.0) are using basic auth for carrying the
-			// ocm share id.
 			var ocmshare, sharedSecret string
-			// With OCM 1.0, the share id is the shared secret too, so it
-			// must not be logged.
-			ocmlog := log.With().Logger()
 			username, _, ok := r.BasicAuth()
+			addShareID := ok
 			if ok {
-				// OCM 1.0
-				ocmshare = username
+				// OC10 and Nextcloud (OCM 1.0) send the shared secret as the user name
+				// and no share id. The secret must not be logged, the id can be.
 				sharedSecret = username
-				r.URL.Path = filepath.Join("/", ocmshare, r.URL.Path)
+				res, err := c.GetOCMShareByToken(ctx, &ocm.GetOCMShareByTokenRequest{Token: sharedSecret})
+				switch code := res.GetStatus().GetCode(); {
+				case err == nil && code == rpc.Code_CODE_NOT_FOUND:
+					w.WriteHeader(http.StatusNotFound)
+					return
+				case err != nil || code != rpc.Code_CODE_OK:
+					log.Error().Err(err).Str("code", code.String()).Msg("error getting the ocm share of a basic auth request")
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				ocmshare = res.GetShare().GetId().GetOpaqueId()
 			} else {
 				ocmshare, _ = router.ShiftPath(r.URL.Path)
 				sharedSecret = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-				ocmlog = log.With().Str("ocmshare", ocmshare).Logger()
+				if accesstoken.Is(sharedSecret) {
+					// The login below uses the secret, so that a request gets the rights
+					// the share has now and not the ones from when the token was made.
+					share, err := accesstoken.Open(sharedSecret)
+					if err != nil {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					// Nextcloud sends no share id with a token either
+					addShareID = ocmshare != share.ID
+					ocmshare, sharedSecret = share.ID, share.Secret
+				}
 			}
+			if addShareID {
+				r.URL.Path = filepath.Join("/", ocmshare, r.URL.Path)
+				// the destination of a MOVE or COPY has no share id either
+				if dst, err := net.ParseDestination(base, r.Header.Get(net.HeaderDestination)); err == nil {
+					u := url.URL{Path: path.Join(base, ocmshare, path.Join("/", dst))} // the inner Join keeps ".." in the share
+					r.Header.Set(net.HeaderDestination, u.String())
+				}
+			}
+			ocmlog := log.With().Str("ocmshare", ocmshare).Logger()
 
 			authRes, err := handleOCMAuth(ctx, c, ocmshare, sharedSecret)
 			switch {

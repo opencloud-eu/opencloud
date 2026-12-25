@@ -65,6 +65,12 @@ func (s *svc) routerInit() error {
 	wkocmHandler.init(&s.Conf.OCMProvider)
 	s.router.Get("/.well-known/ocm", wkocmHandler.Ocm)
 	s.router.Get("/ocm-provider", wkocmHandler.Ocm)
+	if s.Conf.OCMProvider.SigningKey != "" {
+		if err := wkocmHandler.publishKey(&s.Conf.OCMProvider); err != nil {
+			return err
+		}
+		s.router.Get(jwksPath, wkocmHandler.JWKS)
+	}
 	return nil
 }
 
@@ -77,7 +83,7 @@ func (s *svc) Prefix() string {
 }
 
 func (s *svc) Unprotected() []string {
-	return []string{"/", "/.well-known/ocm", "/ocm-provider"}
+	return []string{"/", "/.well-known/ocm", "/ocm-provider", jwksPath}
 }
 
 func (s *svc) Handler() http.Handler {
