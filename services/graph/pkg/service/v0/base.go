@@ -1133,14 +1133,12 @@ func (g BaseGraphService) updateOCMPermission(ctx context.Context, permissionID 
 	}
 
 	if expiration, ok := newPermission.GetExpirationDateTimeOk(); ok {
-		cs3UpdateOCMShareReq.Field = append(
-			cs3UpdateOCMShareReq.Field,
-			&ocm.UpdateOCMShareRequest_UpdateField{
-				Field: &ocm.UpdateOCMShareRequest_UpdateField_Expiration{
-					Expiration: utils.TimeToTS(*expiration),
-				},
-			},
-		)
+		// no date removes the expiry
+		field := &ocm.UpdateOCMShareRequest_UpdateField_Expiration{}
+		if expiration != nil {
+			field.Expiration = utils.TimeToTS(*expiration)
+		}
+		cs3UpdateOCMShareReq.Field = append(cs3UpdateOCMShareReq.Field, &ocm.UpdateOCMShareRequest_UpdateField{Field: field})
 	}
 
 	var allowedResourceActions []string

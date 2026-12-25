@@ -400,8 +400,11 @@ func (m *mgr) UpdateShare(ctx context.Context, user *userpb.User, ref *ocm.Share
 			if utils.UserEqual(user.Id, s.Owner) || utils.UserEqual(user.Id, s.Creator) {
 
 				for _, f := range fields {
-					if exp := f.GetExpiration(); exp != nil {
-						s.Expiration = exp
+					if exp, ok := f.GetField().(*ocm.UpdateOCMShareRequest_UpdateField_Expiration); ok {
+						s.Expiration = exp.Expiration
+						if exp.Expiration.GetSeconds() == 0 { // a removed date arrives empty over gRPC
+							s.Expiration = nil
+						}
 					}
 					if am := f.GetAccessMethods(); am != nil {
 						var (

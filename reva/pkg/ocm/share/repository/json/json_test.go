@@ -29,4 +29,12 @@ func TestChangeExpiration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = repo.GetShare(t.Context(), nil, byToken)
 	require.ErrorIs(t, err, share.ErrShareNotFound)
+
+	// a removed date arrives empty over gRPC
+	updated, err := repo.UpdateShare(t.Context(), alice, byID, &ocm.UpdateOCMShareRequest_UpdateField{
+		Field: &ocm.UpdateOCMShareRequest_UpdateField_Expiration{Expiration: &typespb.Timestamp{}}})
+	require.NoError(t, err)
+	require.Nil(t, updated.GetExpiration())
+	_, err = repo.GetShare(t.Context(), nil, byToken)
+	require.NoError(t, err)
 }
