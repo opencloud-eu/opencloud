@@ -71,7 +71,8 @@ func (c *IDCache) DeleteByPath(ctx context.Context, path string) error {
 		if _, ok := err.(errtypes.NotFound); !ok {
 			return err
 		}
-		appctx.GetLogger(ctx).Error().Err(err).Str("record", path).Msg("could not get spaceID and nodeID from cache")
+		// Deleting an item removes its entry more than once, so a missing entry is expected.
+		appctx.GetLogger(ctx).Debug().Err(err).Str("record", path).Msg("could not get spaceID and nodeID from cache")
 	} else {
 		err := retryErr(ctx, func() error {
 			return c.kv.Purge(ctx, baseKey)
@@ -88,7 +89,7 @@ func (c *IDCache) DeleteByPath(ctx context.Context, path string) error {
 		}
 	}
 
-	watcher, err := retry(ctx, func() (jetstream.KeyWatcher, error) { return c.kv.Watch(ctx, baseKey+".>") })
+	watcher, err := retry(ctx, func() (jetstream.KeyWatcher, error) { return c.kv.Watch(ctx, baseKey+".>", jetstream.IgnoreDeletes()) })
 	if err != nil {
 		return err
 	}
@@ -100,6 +101,10 @@ func (c *IDCache) DeleteByPath(ctx context.Context, path string) error {
 		}
 		key := update.Key()
 		spaceID, nodeID, err := c.getByReverseCacheKey(ctx, key)
+		if _, ok := err.(errtypes.NotFound); ok {
+			// Another deletion removed the entry after the watcher had listed it.
+			continue
+		}
 		if err != nil {
 			appctx.GetLogger(ctx).Error().Err(err).Str("record", key).Msg("could not get spaceID and nodeID from cache")
 			continue
