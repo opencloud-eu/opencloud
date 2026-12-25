@@ -5,15 +5,16 @@
 # 
 # Translators:
 # LinkinWires <darkinsonic13@gmail.com>, 2025
+# Hug Syou, 2026
 # 
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-08 23:17+0000\n"
+"POT-Creation-Date: 2026-12-25 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
-"Last-Translator: LinkinWires <darkinsonic13@gmail.com>, 2025\n"
+"Last-Translator: Hug Syou, 2026\n"
 "Language-Team: Ukrainian (https://app.transifex.com/opencloud-eu/teams/204053/uk/)\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -46,7 +47,7 @@ msgstr "Може редагувати"
 #. directly)
 #: pkg/unifiedrole/roles.go:183
 msgid "Can edit with versions"
-msgstr ""
+msgstr "Може редагувати, з доступом до версій"
 
 #. UnifiedRole SpaseEditorWithoutVersions, Role DisplayName (resolves
 #. directly)
@@ -99,7 +100,7 @@ msgstr "Тут можна додати опис до цього простору
 #. UnifiedRole SpaceViewer, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:120 pkg/unifiedrole/roles.go:138
 msgid "View and download including the history."
-msgstr ""
+msgstr "Може переглядати та завантажувати файли, у тому числі їх історію."
 
 #. UnifiedRole Viewer, Role Description (resolves directly)
 #. UnifiedRole SpaceViewer, Role Description (resolves directly)
@@ -118,6 +119,8 @@ msgstr ""
 #: pkg/unifiedrole/roles.go:210
 msgid "View, download and edit including the history."
 msgstr ""
+"Може переглядати, завантажувати та редагувати файли, у тому числі їх "
+"історію."
 
 #. UnifiedRole FileEditor, Role Description (resolves directly)
 #: pkg/unifiedrole/roles.go:192
@@ -145,6 +148,8 @@ msgstr ""
 #: pkg/unifiedrole/roles.go:150
 msgid "View, download, upload, edit, add and delete including the history."
 msgstr ""
+"Може переглядати, завантажувати, вивантажувати, редагувати, додавати та "
+"видаляти файли, у тому числі їх історію."
 
 #. UnifiedRole Editor, Role Description (resolves directly)
 #. UnifiedRole SpaseEditorWithoutVersions, Role Description (resolves
@@ -188,6 +193,8 @@ msgid ""
 "View, download, upload, edit, delete, show all versions and all invited "
 "people."
 msgstr ""
+"Може переглядати, завантажувати, вивантажувати, редагувати та видаляти "
+"файли, а також бачити всі версії й усіх запрошених людей."
 
 #. UnifiedRole FileEditorListGrantsWithVersions, Role Description (resolves
 #. directly)
@@ -195,3 +202,5 @@ msgstr ""
 msgid ""
 "View, download, upload, edit, show all versions and all invited people."
 msgstr ""
+"Може переглядати, завантажувати, вивантажувати та редагувати файли, а також "
+"бачити всі версії й усіх запрошених людей."
