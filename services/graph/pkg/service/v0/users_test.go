@@ -1810,6 +1810,62 @@ var _ = Describe("Users", func() {
 				assertRejected(userUpdate, "user is not allowed to change own password profile")
 			})
 
+			Context("with a backend that would apply the update", func() {
+				BeforeEach(func() {
+					identityBackend.On("GetUser", mock.Anything, mock.Anything, mock.Anything).Return(user, nil)
+					identityBackend.On("UpdateUser", mock.Anything, mock.Anything, mock.Anything).Return(expectedUser, nil)
+					permissionService.On("GetPermissionByID", mock.Anything, mock.Anything).Return(noAccountPermissions(), nil)
+					valueService.On("GetValueByUniqueIdentifiers", mock.Anything, mock.Anything, mock.Anything).
+						Return(nil, errors.New("no language set"))
+					valueService.On("SaveValue", mock.Anything, mock.Anything, mock.Anything).
+						Return(&settings.SaveValueResponse{}, nil)
+				})
+
+				It("rejects disabling the own account", func() {
+					userUpdate.SetAccountEnabled(false)
+					assertRejected(userUpdate, "user is not allowed to change own accountEnabled")
+				})
+
+				It("rejects enabling the own account", func() {
+					userUpdate.SetAccountEnabled(true)
+					assertRejected(userUpdate, "user is not allowed to change own accountEnabled")
+				})
+
+				It("rejects changing the own user name", func() {
+					userUpdate.SetOnPremisesSamAccountName("newusername")
+					assertRejected(userUpdate, "user is not allowed to change own onPremisesSamAccountName")
+				})
+
+				It("rejects an empty own user name", func() {
+					userUpdate.SetOnPremisesSamAccountName("")
+					assertRejected(userUpdate, "user is not allowed to change own onPremisesSamAccountName")
+				})
+
+				It("saves and publishes nothing when a restricted attribute comes with an allowed one", func() {
+					// the publisher mock is shared by all tests of this file, so compare its calls
+					publishedBefore := len(eventsPublisher.Calls)
+
+					userUpdate.SetPreferredLanguage("de")
+					userUpdate.SetAccountEnabled(false)
+					assertRejected(userUpdate, "user is not allowed to change own accountEnabled")
+
+					identityBackend.AssertNotCalled(GinkgoT(), "GetUser", mock.Anything, mock.Anything, mock.Anything)
+					valueService.AssertNotCalled(GinkgoT(), "SaveValue", mock.Anything, mock.Anything, mock.Anything)
+					Expect(eventsPublisher.Calls).To(HaveLen(publishedBefore))
+				})
+			})
+
+			It("treats a null accountEnabled as not set", func() {
+				identityBackend.On("GetUser", mock.Anything, mock.Anything, mock.Anything).Return(user, nil)
+
+				r := httptest.NewRequest(http.MethodPatch, "/graph/v1.0/me", bytes.NewBufferString(`{"accountEnabled":null}`))
+				r = r.WithContext(revactx.ContextSetUser(ctx, currentUser))
+				svc.PatchMe(rr, r)
+
+				Expect(rr.Code).To(Equal(http.StatusNoContent))
+				identityBackend.AssertNumberOfCalls(GinkgoT(), "UpdateUser", 0)
+			})
+
 			It("still updates allowed attributes", func() {
 				identityBackend.On("GetUser", mock.Anything, mock.Anything, mock.Anything).Return(user, nil)
 

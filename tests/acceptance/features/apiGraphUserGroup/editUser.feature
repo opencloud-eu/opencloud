@@ -398,3 +398,92 @@ Feature: edit user
       | Space Admin |
       | User        |
       | User Light  |
+
+
+  Scenario Outline: user should not be able to disable his/her own account
+    Given the administrator has assigned the role "<user-role>" to user "Brian" using the Graph API
+    When user "Brian" tries to change the following attributes of their own account using the Graph API:
+      | accountEnabled | false |
+    Then the HTTP status code should be "403"
+    When user "Alice" gets information of user "Brian" using Graph API
+    Then the HTTP status code should be "200"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": [
+          "onPremisesSamAccountName",
+          "accountEnabled"
+        ],
+        "properties": {
+          "onPremisesSamAccountName": {
+            "type": "string",
+            "enum": ["Brian"]
+          },
+          "accountEnabled": {
+            "type": "boolean",
+            "enum": [true]
+          }
+        }
+      }
+      """
+    Examples:
+      | user-role   |
+      | Admin       |
+      | Space Admin |
+      | User        |
+      | User Light  |
+
+
+  Scenario Outline: user should not be able to change his/her own user name
+    Given the administrator has assigned the role "<user-role>" to user "Brian" using the Graph API
+    When user "Brian" tries to change the following attributes of their own account using the Graph API:
+      | onPremisesSamAccountName | newbrian |
+    Then the HTTP status code should be "403"
+    When user "Alice" gets information of user "Brian" using Graph API
+    Then the HTTP status code should be "200"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": [
+          "onPremisesSamAccountName"
+        ],
+        "properties": {
+          "onPremisesSamAccountName": {
+            "type": "string",
+            "enum": ["Brian"]
+          }
+        }
+      }
+      """
+    Examples:
+      | user-role   |
+      | Admin       |
+      | Space Admin |
+      | User        |
+      | User Light  |
+
+
+  Scenario: user should not be able to disable his/her own account together with an allowed change
+    When user "Brian" tries to change the following attributes of their own account using the Graph API:
+      | preferredLanguage | de    |
+      | accountEnabled    | false |
+    Then the HTTP status code should be "403"
+    When user "Alice" gets information of user "Brian" using Graph API
+    Then the HTTP status code should be "200"
+    And the JSON data of the response should match
+      """
+      {
+        "type": "object",
+        "required": [
+          "accountEnabled"
+        ],
+        "properties": {
+          "accountEnabled": {
+            "type": "boolean",
+            "enum": [true]
+          }
+        }
+      }
+      """

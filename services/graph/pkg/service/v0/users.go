@@ -865,6 +865,18 @@ func (g Graph) PatchMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if changes.HasAccountEnabled() {
+		logger.Info().Msg("could not update user: user is not allowed to change own accountEnabled")
+		errorcode.AccessDenied.Render(w, r, http.StatusForbidden, "user is not allowed to change own accountEnabled")
+		return
+	}
+
+	if changes.HasOnPremisesSamAccountName() {
+		logger.Info().Msg("could not update user: user is not allowed to change own onPremisesSamAccountName")
+		errorcode.AccessDenied.Render(w, r, http.StatusForbidden, "user is not allowed to change own onPremisesSamAccountName")
+		return
+	}
+
 	g.patchUser(w, r, userID, changes)
 }
 
