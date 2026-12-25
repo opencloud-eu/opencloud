@@ -316,11 +316,11 @@ func (m *mgr) GetShare(ctx context.Context, user *userpb.User, ref *ocm.ShareRef
 
 func (m *mgr) getByToken(ctx context.Context, token string) (*ocm.Share, error) {
 	for _, share := range m.model.Shares {
-		if share.Token == token {
+		if share.Token == token && (share.Expiration == nil || time.Now().Before(utils.TSToTime(share.Expiration))) {
 			return share, nil
 		}
 	}
-	return nil, errtypes.NotFound("share with the given token not found")
+	return nil, share.ErrShareNotFound
 }
 
 func (m *mgr) getByID(ctx context.Context, id *ocm.ShareId) (*ocm.Share, error) {
