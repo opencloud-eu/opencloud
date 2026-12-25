@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
-	"github.com/test-go/testify/require"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLocalBlobstoreRoundTrip(t *testing.T) {
@@ -64,6 +64,7 @@ func Test_parseBlobPath(t *testing.T) {
 	tests := []struct {
 		name        string
 		path        string
+		prefix      string
 		wantSpaceID string
 		wantBlobID  string
 		wantErr     bool
@@ -72,6 +73,27 @@ func Test_parseBlobPath(t *testing.T) {
 			// s3ng: <spaceID>/<pathified_blobID>
 			name:        "s3ng format",
 			path:        "b19ec764-5398-458a-8ff1-1925bd906999/61/03/ab/c3/-b08a-4556-9937-2bf3065c1202",
+			wantSpaceID: "b19ec764-5398-458a-8ff1-1925bd906999",
+			wantBlobID:  "6103abc3-b08a-4556-9937-2bf3065c1202",
+		},
+		{
+			name:        "prefixed S3 key",
+			path:        "opencloud/b19ec764-5398-458a-8ff1-1925bd906999/61/03/ab/c3/-b08a-4556-9937-2bf3065c1202",
+			prefix:      "opencloud",
+			wantSpaceID: "b19ec764-5398-458a-8ff1-1925bd906999",
+			wantBlobID:  "6103abc3-b08a-4556-9937-2bf3065c1202",
+		},
+		{
+			name:        "nested prefix containing local path markers",
+			path:        "services/spaces/opencloud/b19ec764-5398-458a-8ff1-1925bd906999/61/03/ab/c3/-b08a-4556-9937-2bf3065c1202",
+			prefix:      "services/spaces/opencloud/",
+			wantSpaceID: "b19ec764-5398-458a-8ff1-1925bd906999",
+			wantBlobID:  "6103abc3-b08a-4556-9937-2bf3065c1202",
+		},
+		{
+			name:        "relative S3 key with a configured prefix",
+			path:        "b19ec764-5398-458a-8ff1-1925bd906999/61/03/ab/c3/-b08a-4556-9937-2bf3065c1202",
+			prefix:      "opencloud/",
 			wantSpaceID: "b19ec764-5398-458a-8ff1-1925bd906999",
 			wantBlobID:  "6103abc3-b08a-4556-9937-2bf3065c1202",
 		},
@@ -100,19 +122,14 @@ func Test_parseBlobPath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotSpaceID, gotBlobID, err := parseBlobPath(tt.path)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("parseBlobPath(%q) error = %v, wantErr %v", tt.path, err, tt.wantErr)
-			}
-			if err != nil {
+			gotSpaceID, gotBlobID, err := parseBlobPath(tt.path, tt.prefix)
+			if tt.wantErr {
+				require.Error(t, err)
 				return
 			}
-			if gotSpaceID != tt.wantSpaceID {
-				t.Errorf("parseBlobPath(%q) spaceID = %q, want %q", tt.path, gotSpaceID, tt.wantSpaceID)
-			}
-			if gotBlobID != tt.wantBlobID {
-				t.Errorf("parseBlobPath(%q) blobID = %q, want %q", tt.path, gotBlobID, tt.wantBlobID)
-			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantSpaceID, gotSpaceID)
+			require.Equal(t, tt.wantBlobID, gotBlobID)
 		})
 	}
 }

@@ -56,6 +56,7 @@ func New(m map[string]interface{}, stream events.Stream, log *zerolog.Logger) (s
 	}
 
 	defaultPutOptions := blobstore.Options{
+		Prefix:                o.S3Prefix,
 		DisableContentSha256:  o.DisableContentSha256,
 		DisableMultipart:      o.DisableMultipart,
 		SendContentMd5:        o.SendContentMd5,
