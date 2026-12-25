@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/mock"
 
 	user "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	"github.com/opencloud-eu/opencloud/pkg/crypto"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appauth"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appauth/manager/jsoncs3"
 	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
@@ -156,6 +157,21 @@ var _ = Describe("Jsoncs3", func() {
 					Expect(ok).To(BeTrue())
 					Expect(apppw.Password).ToNot(BeEmpty())
 					Expect(len(strings.Split(apppw.Password, " "))).To(Equal(3))
+				})
+				It("hashes the password with the fixed argon2 parameters", func() {
+					md.EXPECT().Upload(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, req metadata.UploadRequest) (*metadata.UploadResponse, error) {
+						return &metadata.UploadResponse{}, json.Unmarshal(req.Content, &uploadedPw)
+					}).Once()
+					apppw, err := manager.GenerateAppPassword(ctx, scopes, "testing", nil)
+					Expect(err).ToNot(HaveOccurred())
+					delete(uploadedPw, "existing-id")
+					Expect(uploadedPw).To(HaveLen(1))
+					for _, stored := range uploadedPw {
+						match, params, err := argon2id.CheckHash(apppw.Password, stored.Password)
+						Expect(err).ToNot(HaveOccurred())
+						Expect(match).To(BeTrue())
+						Expect(params).To(Equal(crypto.Argon2Params))
+					}
 				})
 				It("retries when the etag on the app password changed", func() {
 					dlRes := metadata.DownloadResponse{

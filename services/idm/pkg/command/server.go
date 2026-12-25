@@ -9,10 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/config/defaults"
+	"github.com/opencloud-eu/opencloud/pkg/crypto"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	"github.com/opencloud-eu/opencloud/services/idm"
@@ -25,6 +28,7 @@ import (
 	"github.com/libregraph/idm/pkg/ldbbolt"
 	"github.com/libregraph/idm/server"
 	"github.com/spf13/cobra"
+	bolt "go.etcd.io/bbolt"
 )
 
 // Server is the entrypoint for the server command.
@@ -67,11 +71,8 @@ func Server(cfg *config.Config) *cobra.Command {
 					return fmt.Errorf("could not create data directory for idm: %w", err)
 				}
 
-				if _, err := os.Stat(servercfg.BoltDBFile); errors.Is(err, os.ErrNotExist) {
-					logger.Debug().Msg("Bootstrapping IDM database")
-					if err = bootstrap(logger, cfg, servercfg); err != nil {
-						logger.Error().Err(err).Msg("failed to bootstrap idm database")
-					}
+				if err := initDatabase(logger, cfg, servercfg); err != nil {
+					return fmt.Errorf("could not initialize idm database: %w", err)
 				}
 
 				svc, err := server.NewServer(&servercfg)
@@ -116,6 +117,139 @@ func Server(cfg *config.Config) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// bootstrapSuffix marks the temporary files that the database is bootstrapped in.
+const bootstrapSuffix = ".bootstrap-"
+
+// initDatabase bootstraps the IDM database unless it exists and holds entries.
+func initDatabase(logger log.Logger, cfg *config.Config, srvcfg server.Config) error {
+	// The IDM server hashes passwords with ldappassword.Argon2DefaultParams.
+	ldappassword.Argon2DefaultParams = crypto.Argon2Params
+
+	db, err := resolveSymlinks(srvcfg.BoltDBFile)
+	if err != nil {
+		return fmt.Errorf("could not resolve idm database path: %w", err)
+	}
+	srvcfg.BoltDBFile = db
+	removeStaleBootstrapFiles(logger, db)
+
+	if _, err := os.Stat(db); err == nil {
+		blank, err := isBlankDatabase(db)
+		if err != nil {
+			return fmt.Errorf("could not read idm database: %w", err)
+		}
+		if !blank {
+			return nil
+		}
+		// Earlier versions left a blank database behind when bootstrapping
+		// failed. Keep it, but out of the way.
+		broken := db + ".broken-" + time.Now().UTC().Format("20060102T150405Z")
+		if err := os.Rename(db, broken); err != nil {
+			return fmt.Errorf("could not move blank idm database aside: %w", err)
+		}
+		logger.Warn().Str("file", broken).Msg("Moved blank idm database aside")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("could not stat idm database: %w", err)
+	}
+
+	logger.Debug().Msg("Bootstrapping IDM database")
+	return bootstrapDatabase(logger, cfg, srvcfg)
+}
+
+// resolveSymlinks follows the symlinks at path, also to a target that does not
+// exist yet.
+func resolveSymlinks(path string) (string, error) {
+	for range 40 {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return "", fmt.Errorf("too many levels of symlinks: %s", path)
+}
+
+// removeStaleBootstrapFiles removes the temporary files that a process killed
+// while bootstrapping leaves behind.
+func removeStaleBootstrapFiles(logger log.Logger, db string) {
+	dir, prefix := filepath.Dir(db), filepath.Base(db)+bootstrapSuffix
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger.Warn().Err(err).Str("dir", dir).Msg("could not look for stale idm bootstrap files")
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		f := filepath.Join(dir, e.Name())
+		if err := os.Remove(f); err != nil {
+			logger.Warn().Err(err).Str("file", f).Msg("could not remove stale idm bootstrap file")
+		}
+	}
+}
+
+// isBlankDatabase reports whether the bolt database at path holds no data.
+func isBlankDatabase(path string) (bool, error) {
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
+		return err == nil, err
+	}
+	// The file exists and is opened read-only, so the mode is not used.
+	db, err := bolt.Open(path, 0, &bolt.Options{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+
+	blank := true
+	err = db.View(func(tx *bolt.Tx) error {
+		return tx.ForEach(func(_ []byte, b *bolt.Bucket) error {
+			if k, _ := b.Cursor().First(); k != nil {
+				blank = false
+			}
+			return nil
+		})
+	})
+	return blank, err
+}
+
+// bootstrapDatabase bootstraps the database in a temporary file next to it and
+// moves that into place only once bootstrapping has completed, so that the
+// database never exists incomplete, also when the process dies.
+func bootstrapDatabase(logger log.Logger, cfg *config.Config, srvcfg server.Config) error {
+	db := srvcfg.BoltDBFile
+	f, err := os.CreateTemp(filepath.Dir(db), filepath.Base(db)+bootstrapSuffix+"*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	// Also on a panic. After a link the temporary file is a second name only.
+	defer func() { _ = os.Remove(tmp) }()
+	if err := f.Close(); err != nil {
+		return err
+	}
+
+	srvcfg.BoltDBFile = tmp
+	if err := bootstrap(logger, cfg, srvcfg); err != nil {
+		return err
+	}
+
+	err = os.Link(tmp, db)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// The file system does not support hard links.
+	return os.Rename(tmp, db)
 }
 
 func bootstrap(logger log.Logger, cfg *config.Config, srvcfg server.Config) error {
