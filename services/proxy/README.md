@@ -79,6 +79,22 @@ The disabled default is a compatibility decision. It does not relax the
 a resource server following that JWT access token profile must reject tokens
 whose audience does not identify the resource server.
 
+### OIDC Profile Pictures
+
+When the proxy sees a new OIDC session, it asks Graph to sync the user's photo
+from the `picture` claim. Set `PROXY_OIDC_PICTURE_CLAIM` to use a different claim,
+or set it to an empty string to disable syncing. Account auto-provisioning is
+independent of this setting.
+
+Graph accepts photo URLs from the OIDC issuer's origin by default. Set
+`GRAPH_PROFILE_PICTURE_URL_ALLOWLIST` if your provider serves photos from a
+different origin, for example `https://cdn.example.org/avatars/*`. Graph only
+accepts HTTP(S) URLs and does not follow redirects.
+
+To limit repeat downloads on token refresh, each Graph instance normally
+syncs a user's photo at most once every five minutes. A successful sync replaces
+the stored photo, including a photo uploaded through OpenCloud.
+
 ## Configuring Routes
 
 The proxy handles routing to all endpoints that OpenCloud offers. The currently availabe default routes can be found [in the code](https://github.com/opencloud-eu/opencloud/blob/main/services/proxy/pkg/config/defaults/defaultconfig.go). Changing or adding routes can be necessary when writing own OpenCloud extensions.
