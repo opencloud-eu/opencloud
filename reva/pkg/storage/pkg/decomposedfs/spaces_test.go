@@ -121,6 +121,27 @@ var _ = Describe("Spaces", func() {
 			})
 		})
 
+		Context("when the id of a personal space is taken", func() {
+			create := func(spaceType, id string) error {
+				_, err := env.Fs.CreateStorageSpace(env.Ctx, &provider.CreateStorageSpaceRequest{
+					Name:   "Taken",
+					Type:   spaceType,
+					Owner:  env.Users[0],
+					Opaque: utils.AppendPlainToOpaque(nil, "spaceid", id),
+				})
+				return err
+			}
+
+			It("returns AlreadyExists for the user's own personal space", func() {
+				Expect(create("personal", "own-id")).To(Succeed())
+				Expect(create("personal", "own-id")).To(BeAssignableToTypeOf(errtypes.AlreadyExists("")))
+			})
+			It("returns a distinct error when another space holds the id", func() {
+				Expect(create("project", "taken-id")).To(Succeed())
+				Expect(create("personal", "taken-id")).To(BeAssignableToTypeOf(errtypes.PreconditionFailed("")))
+			})
+		})
+
 		Context("needs to check node permissions", func() {
 			It("returns false on requesting for other user with canlistallspaces und no unrestricted privilege", func() {
 				resp := env.Fs.MustCheckNodePermissions(env.Ctx, false)
