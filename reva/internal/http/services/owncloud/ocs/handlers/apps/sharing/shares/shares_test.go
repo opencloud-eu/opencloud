@@ -24,6 +24,7 @@ import (
 	"math/rand"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,9 +37,11 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/grpc"
 
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/config"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/owncloud/ocs/handlers/apps/sharing/shares"
+	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/owncloud/ocs"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
@@ -718,6 +721,71 @@ var _ = Describe("The ocs API", func() {
 					gatewayClient.AssertNumberOfCalls(GinkgoT(), "UpdatePublicShare", 1)
 				})
 			})
+		})
+	})
+
+	Describe("UpdateShare of a user share", func() {
+		BeforeEach(func() {
+			// the lookup of the share takes the gateway client from the pool
+			pool.RemoveSelector("GatewaySelector" + "gatewaysvc")
+			pool.GetSelector[gateway.GatewayAPIClient]("GatewaySelector", "gatewaysvc", func(grpc.ClientConnInterface) gateway.GatewayAPIClient {
+				return gatewayClient
+			})
+			DeferCleanup(pool.RemoveSelector, "GatewaySelector"+"gatewaysvc")
+
+			resID := &provider.ResourceId{StorageId: "storageid", SpaceId: "spaceid", OpaqueId: "spaceid"}
+			share := &collaboration.Share{
+				Id:          &collaboration.ShareId{OpaqueId: "1"},
+				ResourceId:  resID,
+				Grantee:     &provider.Grantee{Type: provider.GranteeType_GRANTEE_TYPE_USER, Id: &provider.Grantee_UserId{UserId: user.Id}},
+				Permissions: &collaboration.SharePermissions{Permissions: conversions.NewSpaceViewerRole().CS3ResourcePermissions()},
+				Owner:       user.Id,
+				Creator:     user.Id,
+			}
+			gatewayClient.On("GetPublicShare", mock.Anything, mock.Anything).Return(&link.GetPublicShareResponse{
+				Status: status.NewNotFound(context.Background(), "not found"),
+			}, nil)
+			gatewayClient.On("GetShare", mock.Anything, mock.Anything).Return(&collaboration.GetShareResponse{
+				Status: status.NewOK(context.Background()),
+				Share:  share,
+			}, nil)
+			gatewayClient.On("CheckPermission", mock.Anything, mock.Anything).Return(&permissions.CheckPermissionResponse{
+				Status: status.NewOK(context.Background()),
+			}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&provider.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info: &provider.ResourceInfo{
+					Type:          provider.ResourceType_RESOURCE_TYPE_CONTAINER,
+					Path:          "/",
+					Id:            resID,
+					Owner:         user.Id,
+					PermissionSet: conversions.NewManagerRole().CS3ResourcePermissions(),
+				},
+			}, nil)
+			gatewayClient.On("UpdateShare", mock.Anything, mock.Anything).Return(&collaboration.UpdateShareResponse{
+				Status: status.NewOK(context.Background()),
+				Share:  share,
+			}, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(&userpb.GetUserResponse{
+				Status: status.NewOK(context.Background()),
+				User:   user,
+			}, nil)
+		})
+
+		It("keeps the permissions when only the expiration changes", func() {
+			form := url.Values{"expireDate": {"2042-01-01T00:00:00Z"}}
+			req := httptest.NewRequest("PUT", "/ocs/v1.php/apps/files_sharing/api/v1/shares", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("shareid", "1")
+
+			w := httptest.NewRecorder()
+			h.UpdateShare(w, req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx)))
+
+			Expect(w.Code).To(Equal(200))
+			gatewayClient.AssertCalled(GinkgoT(), "UpdateShare", mock.Anything, mock.MatchedBy(func(req *collaboration.UpdateShareRequest) bool {
+				return slices.Equal(req.GetUpdateMask().GetPaths(), []string{"expiration"})
+			}))
 		})
 	})
 
