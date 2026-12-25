@@ -16,8 +16,8 @@ Running the `userlog` service without running the `eventhistory` service is not 
 ## Storing
 
 The `userlog` service persists information via the configured store in `USERLOG_STORE`. Possible stores are:
-  -   `memory`: Basic in-memory store and the default.
-  -   `nats-js-kv`: Stores data using key-value-store feature of [nats jetstream](https://docs.nats.io/nats-concepts/jetstream/key-value-store)
+  -   `memory`: Basic in-memory store. Will not survive a restart.
+  -   `nats-js-kv`: Stores data using key-value-store feature of [nats jetstream](https://docs.nats.io/nats-concepts/jetstream/key-value-store). This is the default value.
   -   `noop`: Stores nothing. Useful for testing. Not recommended in production environments.
 
 Other store types may work but are not supported currently.
