@@ -67,6 +67,8 @@ var _ = Describe("ContentConnector", func() {
 			switch req.URL.Path {
 			case "/download/failed.png":
 				w.WriteHeader(404)
+			case "/download/processing.txt":
+				w.WriteHeader(http.StatusTooEarly)
 			case "/download/test.txt":
 				w.Write([]byte(randomContent))
 			case "/upload/failed.png":
@@ -165,6 +167,49 @@ var _ = Describe("ContentConnector", func() {
 			Expect(err).To(HaveOccurred())
 			conErr := err.(*connector.ConnectorError)
 			Expect(conErr.HttpCodeOut).To(Equal(500))
+		})
+
+		It("File in processing", func() {
+			gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Unset()
+			gatewayClient.EXPECT().Stat(mock.Anything, mock.Anything).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(context.Background()),
+				Info: &providerv1beta1.ResourceInfo{
+					Id: &providerv1beta1.ResourceId{
+						StorageId: "abc",
+						OpaqueId:  "12345",
+						SpaceId:   "zzz",
+					},
+					Path:   ".",
+					Opaque: utils.AppendPlainToOpaque(nil, "status", "processing"),
+				},
+			}, nil)
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+
+			err := cc.GetFile(ctx, httptest.NewRecorder())
+			Expect(err).To(HaveOccurred())
+			conErr := err.(*connector.ConnectorError)
+			Expect(conErr.HttpCodeOut).To(Equal(http.StatusTooEarly))
+			gatewayClient.AssertNotCalled(GinkgoT(), "InitiateFileDownload", mock.Anything, mock.Anything)
+		})
+
+		It("File in processing after the stat", func() {
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+
+			gatewayClient.On("InitiateFileDownload", mock.Anything, mock.Anything).Times(1).Return(&gateway.InitiateFileDownloadResponse{
+				Status: status.NewOK(ctx),
+				Protocols: []*gateway.FileDownloadProtocol{
+					{
+						Protocol:         "spaces",
+						DownloadEndpoint: srv.URL + "/download/processing.txt",
+						Token:            "MyDownloadToken",
+					},
+				},
+			}, nil)
+
+			err := cc.GetFile(ctx, httptest.NewRecorder())
+			Expect(err).To(HaveOccurred())
+			conErr := err.(*connector.ConnectorError)
+			Expect(conErr.HttpCodeOut).To(Equal(http.StatusTooEarly))
 		})
 
 		It("Download request success", func() {
