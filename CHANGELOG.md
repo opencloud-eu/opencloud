@@ -1,5 +1,121 @@
 # Changelog
 
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-25
+
+### ❤️ Thanks to all contributors! ❤️
+
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+
+### 🔒 Security
+
+- fix(docker): use alpine 3.25, apk upgrade, drop imagemagick [[#4376](https://github.com/opencloud-eu/opencloud/pull/4376)]
+
+### ✨ Features
+
+- feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
+
+### 🐛 Bug Fixes
+
+- fix(audit): flush the audit records of the events middleware on shutdown [[#4452](https://github.com/opencloud-eu/opencloud/pull/4452)]
+- fix(search): read a value by the type of its field [[#4435](https://github.com/opencloud-eu/opencloud/pull/4435)]
+- Fix unstable tests of the common grpc_client_tls settings [[#4443](https://github.com/opencloud-eu/opencloud/pull/4443)]
+- Don't delete the blob when an upload is committed twice [[#4437](https://github.com/opencloud-eu/opencloud/pull/4437)]
+- fix(search): apply operator precedence in both engines [[#4428](https://github.com/opencloud-eu/opencloud/pull/4428)]
+- fix(search): keep zero values in OpenSearch queries [[#4430](https://github.com/opencloud-eu/opencloud/pull/4430)]
+- fix(kql): rank the implicit operator last [[#4429](https://github.com/opencloud-eu/opencloud/pull/4429)]
+- fix(sharing,notifications): apply the common grpc_client_tls settings [[#4424](https://github.com/opencloud-eu/opencloud/pull/4424)]
+- fix(collaboration): don't replace a newer version on PutFile [[#4425](https://github.com/opencloud-eu/opencloud/pull/4425)]
+- fix(search): read a date as its whole span [[#4313](https://github.com/opencloud-eu/opencloud/pull/4313)]
+- fix(search): resolve scope and driveId in received shares [[#4411](https://github.com/opencloud-eu/opencloud/pull/4411)]
+- fix(settings): translate the file rejected notification [[#4410](https://github.com/opencloud-eu/opencloud/pull/4410)]
+- fix(ocdav): return a webdav error body when listing a space container fails [[#4422](https://github.com/opencloud-eu/opencloud/pull/4422)]
+- fix(graph): clean the name of received ocm file shares [[#4260](https://github.com/opencloud-eu/opencloud/pull/4260)]
+- [full-ci] chore: bump reva to f3de08699f98 [[#4344](https://github.com/opencloud-eu/opencloud/pull/4344)]
+- fix(search): keep field:* out of the bleve ranking [[#4404](https://github.com/opencloud-eu/opencloud/pull/4404)]
+- fix(search): expire cached results after a second [[#4400](https://github.com/opencloud-eu/opencloud/pull/4400)]
+- fix(auth-app): answer 201 on token creation and set the content type [[#4281](https://github.com/opencloud-eu/opencloud/pull/4281)]
+- fix(oidc): handle quoted string email_verified values (#4395) [[#4396](https://github.com/opencloud-eu/opencloud/pull/4396)]
+- fix(search): start without a reachable tika [[#4245](https://github.com/opencloud-eu/opencloud/pull/4245)]
+- fix(proxy): don't sync group memberships without a groups claim name [[#4361](https://github.com/opencloud-eu/opencloud/pull/4361)]
+- [full-ci] fix(auth-app): skip expired app tokens [[#4322](https://github.com/opencloud-eu/opencloud/pull/4322)]
+- fix(search): log bleve's background errors [[#3782](https://github.com/opencloud-eu/opencloud/pull/3782)]
+- fix(Dockerfile): run node-generate-prod from the repo root [[#3175](https://github.com/opencloud-eu/opencloud/pull/3175)]
+- fix(posixfs): find spaces by their space ID, not in users/ and projects/ [[#3717](https://github.com/opencloud-eu/opencloud/pull/3717)]
+- Allow configuring the service registry in opencloud.yaml [[#3875](https://github.com/opencloud-eu/opencloud/pull/3875)]
+- fix(proxy): keep the final response after a 1xx of the backend [[#4285](https://github.com/opencloud-eu/opencloud/pull/4285)]
+- fix(search): engine wrapper which handles panics [[#3854](https://github.com/opencloud-eu/opencloud/pull/3854)]
+- fix(sse): stop the keepalive goroutine when the connection ends [[#4319](https://github.com/opencloud-eu/opencloud/pull/4319)]
+- fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
+- fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
+- fix(proxy): send each security header once [[#4292](https://github.com/opencloud-eu/opencloud/pull/4292)]
+- fix(idp): reject a redirect_uri that isn't registered for the client [[#4297](https://github.com/opencloud-eu/opencloud/pull/4297)]
+- fix(audit): never write an empty action for share updates [[#4303](https://github.com/opencloud-eu/opencloud/pull/4303)]
+- fix(idp): replace __PATH_PREFIX__ in the sign-in page [[#4301](https://github.com/opencloud-eu/opencloud/pull/4301)]
+- fix(proxy): reject signed URLs when the user has no signing key [[#4302](https://github.com/opencloud-eu/opencloud/pull/4302)]
+- fix(proxy): mask secrets in the config dump and require the debug token [[#4274](https://github.com/opencloud-eu/opencloud/pull/4274)]
+- fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
+- fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
+- fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
+
+### ✅ Tests
+
+- test: audit record of a request with an invalid token [[#4440](https://github.com/opencloud-eu/opencloud/pull/4440)]
+- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
+
+### 📈 Enhancement
+
+- chore(metrics): deprecate the latency Summaries of invitations and webfinger [[#3827](https://github.com/opencloud-eu/opencloud/pull/3827)]
+- fix(collaboration): reuse one HTTP client for the WOPI discovery fetch [[#3933](https://github.com/opencloud-eu/opencloud/pull/3933)]
+- feat(antivirus): prioritize scans from light uploaders [[#3659](https://github.com/opencloud-eu/opencloud/pull/3659)]
+- feat(web): add env vars for the avatars and folderTree concurrency [[#4386](https://github.com/opencloud-eu/opencloud/pull/4386)]
+- perf(oidc): decode access token claims once [[#3530](https://github.com/opencloud-eu/opencloud/pull/3530)]
+- feat(cli): add --log-level to the posixfs and shares commands [[#4191](https://github.com/opencloud-eu/opencloud/pull/4191)]
+- feat(storage-publiclink): limit failed password attempts for public links [[#4216](https://github.com/opencloud-eu/opencloud/pull/4216)]
+- feat(cli): add report command for users per role [[#4034](https://github.com/opencloud-eu/opencloud/pull/4034)]
+- feat(proxy): turn off the browser XSS filter and add an option to force HSTS [[#4172](https://github.com/opencloud-eu/opencloud/pull/4172)]
+- fix(grpc): warn about the insecure client TLS mode unless it is explicitly allowed [[#4117](https://github.com/opencloud-eu/opencloud/pull/4117)]
+
+### 📚 Documentation
+
+- docs(search): say what ctrl+c leaves behind during optimize [[#4155](https://github.com/opencloud-eu/opencloud/pull/4155)]
+
+### 📦️ Dependencies
+
+- chore(idp): update node dependencies with security fixes [[#4439](https://github.com/opencloud-eu/opencloud/pull/4439)]
+- build(deps): bump the go-dependencies group across 1 directory with 14 updates [[#4436](https://github.com/opencloud-eu/opencloud/pull/4436)]
+- Upgrade OpenCloud to Go 1.27 [[#4420](https://github.com/opencloud-eu/opencloud/pull/4420)]
+- [full-ci] Merge reva into this repository [[#4405](https://github.com/opencloud-eu/opencloud/pull/4405)]
+- build(deps): bump the go-dependencies group with 19 updates [[#4388](https://github.com/opencloud-eu/opencloud/pull/4388)]
+- build(deps): bump go.etcd.io/bbolt from 1.5.0 to 1.5.1 [[#4384](https://github.com/opencloud-eu/opencloud/pull/4384)]
+- build(deps): bump go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc from 0.23.0 to 0.24.0 [[#4383](https://github.com/opencloud-eu/opencloud/pull/4383)]
+- build(deps): bump golang.org/x/crypto from 0.59.0 to 0.61.0 [[#4382](https://github.com/opencloud-eu/opencloud/pull/4382)]
+- build(deps): bump github.com/blevesearch/bleve/v2 from 2.6.1 to 2.6.4 [[#4381](https://github.com/opencloud-eu/opencloud/pull/4381)]
+- build(deps): bump go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc from 0.72.0 to 0.73.0 [[#4378](https://github.com/opencloud-eu/opencloud/pull/4378)]
+- build(deps): bump github.com/tidwall/gjson from 1.20.0 to 1.21.3 [[#4377](https://github.com/opencloud-eu/opencloud/pull/4377)]
+- build(deps): bump github.com/tus/tusd/v2 from 2.10.0 to 2.10.4 [[#4379](https://github.com/opencloud-eu/opencloud/pull/4379)]
+- build(deps): bump go.opentelemetry.io/otel/exporters/stdout/stdouttrace from 1.47.0 to 1.48.0 [[#4364](https://github.com/opencloud-eu/opencloud/pull/4364)]
+- build(deps): bump github.com/KimMachineGun/automemlimit from 1.0.1 to 1.0.2 [[#4367](https://github.com/opencloud-eu/opencloud/pull/4367)]
+- build(deps): bump github.com/open-policy-agent/opa from 1.21.1 to 1.23.2 [[#4365](https://github.com/opencloud-eu/opencloud/pull/4365)]
+- build(deps): bump guzzlehttp/guzzle from 8.6.2 to 8.6.4 in /vendor-bin/behat [[#4356](https://github.com/opencloud-eu/opencloud/pull/4356)]
+- build(deps): bump go.opentelemetry.io/otel/log from 1.47.0 to 1.48.0 [[#4357](https://github.com/opencloud-eu/opencloud/pull/4357)]
+- build(deps): bump github.com/testcontainers/testcontainers-go/modules/opensearch from 0.44.0 to 0.45.0 [[#4358](https://github.com/opencloud-eu/opencloud/pull/4358)]
+- build(deps): bump github.com/gabriel-vasile/mimetype from 1.4.15 to 1.4.16 [[#4359](https://github.com/opencloud-eu/opencloud/pull/4359)]
+- build(deps): bump google.golang.org/grpc from 1.85.0 to 1.86.0 [[#4360](https://github.com/opencloud-eu/opencloud/pull/4360)]
+- build(deps): bump github.com/prometheus/common from 0.72.0 to 0.74.0 [[#4337](https://github.com/opencloud-eu/opencloud/pull/4337)]
+- build(deps): bump golang.org/x/image from 0.48.0 to 0.49.0 [[#4336](https://github.com/opencloud-eu/opencloud/pull/4336)]
+- chore(deps-dev): bump @babel/core from 8.0.7 to 8.1.7 in /services/idp [[#4221](https://github.com/opencloud-eu/opencloud/pull/4221)]
+- build(deps): bump github.com/go-chi/chi/v5 from 5.4.0 to 5.5.0 [[#3916](https://github.com/opencloud-eu/opencloud/pull/3916)]
+- build(deps-dev): bump mini-css-extract-plugin from 2.9.2 to 2.10.2 in /services/idp [[#3304](https://github.com/opencloud-eu/opencloud/pull/3304)]
+- build(deps): bump github.com/onsi/gomega from 1.43.1 to 1.45.0 [[#4335](https://github.com/opencloud-eu/opencloud/pull/4335)]
+- build(deps): bump github.com/libregraph/lico from 0.67.0 to 0.69.0 [[#3849](https://github.com/opencloud-eu/opencloud/pull/3849)]
+- chore(deps): bump github.com/nats-io/nats-server/v2 from 2.15.0 to 2.15.3 [[#4180](https://github.com/opencloud-eu/opencloud/pull/4180)]
+- chore(deps): bump golang.org/x/image from 0.47.0 to 0.48.0 [[#4179](https://github.com/opencloud-eu/opencloud/pull/4179)]
+- build(deps-dev): bump postcss-preset-env from 11.2.0 to 11.6.3 in /services/idp [[#4220](https://github.com/opencloud-eu/opencloud/pull/4220)]
+- chore(deps): bump splitbrain/php-archive from 1.6.0 to 1.6.1 in /vendor-bin/behat [[#4320](https://github.com/opencloud-eu/opencloud/pull/4320)]
+
 ## [9.3.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.3.0) - 2026-12-08
 
 ### ❤️ Thanks to all contributors! ❤️
