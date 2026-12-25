@@ -3252,16 +3252,16 @@
         },
         {
             "name": "splitbrain/php-archive",
-            "version": "1.6.1",
+            "version": "1.6.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitbrain/php-archive.git",
-                "reference": "d9c75532a9e9bbb8688a45517b498b234a24766e"
+                "reference": "ea3903ae4c5c008504d37069c43b9fa0bb044faa"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitbrain/php-archive/zipball/d9c75532a9e9bbb8688a45517b498b234a24766e",
-                "reference": "d9c75532a9e9bbb8688a45517b498b234a24766e",
+                "url": "https://api.github.com/repos/splitbrain/php-archive/zipball/ea3903ae4c5c008504d37069c43b9fa0bb044faa",
+                "reference": "ea3903ae4c5c008504d37069c43b9fa0bb044faa",
                 "shasum": ""
             },
             "require": {
@@ -3306,7 +3306,7 @@
             ],
             "support": {
                 "issues": "https://github.com/splitbrain/php-archive/issues",
-                "source": "https://github.com/splitbrain/php-archive/tree/1.6.1"
+                "source": "https://github.com/splitbrain/php-archive/tree/1.6.2"
             },
             "funding": [
                 {
@@ -3314,7 +3314,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-03T14:48:30+00:00"
+            "time": "2026-12-08T12:21:14+00:00"
         },
         {
             "name": "staabm/side-effects-detector",
@@ -5231,5 +5231,5 @@
     "platform-overrides": {
         "php": "8.4.1"
     },
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.9.0"
 }
