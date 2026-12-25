@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/json"
@@ -40,7 +41,7 @@ func TestUpdateOCMShareWhenThePeerIsNotTold(t *testing.T) {
 	require.NoError(t, err)
 	ref := &ocm.ShareReference{Spec: &ocm.ShareReference_Id{Id: stored.Id}}
 
-	res, err := (&service{repo: repo, gatewaySelector: selector}).UpdateOCMShare(ctx, &ocm.UpdateOCMShareRequest{Ref: ref, Field: []*ocm.UpdateOCMShareRequest_UpdateField{{
+	res, err := (&service{conf: &config{}, repo: repo, discovery: &ocmd.NotificationDiscovery{GatewaySelector: selector}}).UpdateOCMShare(ctx, &ocm.UpdateOCMShareRequest{Ref: ref, Field: []*ocm.UpdateOCMShareRequest_UpdateField{{
 		Field: &ocm.UpdateOCMShareRequest_UpdateField_AccessMethods{AccessMethods: share.NewWebDavAccessMethod(&provider.ResourcePermissions{Stat: true})},
 	}}})
 

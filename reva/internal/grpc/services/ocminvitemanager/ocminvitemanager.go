@@ -25,8 +25,8 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
-	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/client"
@@ -172,7 +172,7 @@ func (s *service) ListInviteTokens(ctx context.Context, req *invitepb.ListInvite
 func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInviteRequest) (*invitepb.ForwardInviteResponse, error) {
 	user := ctxpkg.ContextMustGetUser(ctx)
 
-	ocmEndpoint, err := getOCMEndpoint(req.GetOriginSystemProvider())
+	ocmEndpoint, err := ocmd.GetOCMEndpoint(req.GetOriginSystemProvider())
 	if err != nil {
 		return nil, err
 	}
@@ -254,15 +254,6 @@ func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInvite
 		Email:       remoteUser.Email,
 		DisplayName: remoteUser.Name,
 	}, nil
-}
-
-func getOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
-	for _, s := range originProvider.Services {
-		if s.Endpoint.Type.Name == "OCM" {
-			return s.Endpoint.Path, nil
-		}
-	}
-	return "", errors.New("ocm endpoint not specified for mesh provider")
 }
 
 func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRequest) (*invitepb.AcceptInviteResponse, error) {

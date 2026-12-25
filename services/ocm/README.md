@@ -51,6 +51,12 @@ http_sig_private_peers:
 
 The name has no `https://` and no `:443`, other ports belong to it. The address always needs its port.
 
+### Notifications
+
+When the rights of a share change or it is removed, OpenCloud tells the server that received it. With signing turned on, a server that announces `notifications` gets them signed and in the format of the OCM specification. All others get the format of OpenCloud 9.3, and so does everyone while signing is off.
+
+A change always takes effect here, also if the other server cannot be reached. Notifications are not repeated.
+
 ## Trust Between Instances
 
 The `ocm` services implements an invitation workflow which needs to be followed before creating federated shares. Invitations are limited to trusted instances, however.

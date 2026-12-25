@@ -26,13 +26,18 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"syscall"
 	"time"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/wellknown"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/pkg/errors"
 )
 
@@ -130,6 +135,46 @@ func (c *OCMClient) Discover(ctx context.Context, endpoint string) (*wellknown.O
 
 	log.Debug().Str("sender", remoteurl).Any("response", disco).Msg("discovery response")
 	return &disco, nil
+}
+
+// NotificationDiscovery finds out where other servers get their notifications.
+type NotificationDiscovery struct {
+	Client          *OCMClient
+	GatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	Signs           bool // tells if we sign, which the format of the OCM specification needs
+}
+
+// Endpoint returns the OCM endpoint of the server at domain, and if we can use the format of the OCM specification there.
+func (d *NotificationDiscovery) Endpoint(ctx context.Context, domain string) (endpoint string, standard bool, err error) {
+	gatewayClient, err := d.GatewaySelector.Next()
+	if err != nil {
+		return "", false, err
+	}
+	providerInfoResp, err := gatewayClient.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
+		Domain: domain,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if providerInfoResp.Status.Code != rpc.Code_CODE_OK {
+		return "", false, errors.New("error getting provider info: " + providerInfoResp.Status.Message)
+	}
+	endpoint, err = GetOCMEndpoint(providerInfoResp.GetProviderInfo())
+	if err != nil || !d.Signs {
+		return endpoint, false, err
+	}
+	discovery, err := d.Client.Discover(ctx, "https://"+domain)
+	return endpoint, err == nil && slices.Contains(discovery.Capabilities, "notifications"), nil
+}
+
+// GetOCMEndpoint returns the URL of the OCM API of a provider.
+func GetOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
+	for _, s := range originProvider.Services {
+		if s.Endpoint.Type.Name == "OCM" {
+			return s.Endpoint.Path, nil
+		}
+	}
+	return "", errors.New("ocm endpoint not specified for mesh provider")
 }
 
 func (c *OCMClient) discover(ctx context.Context, url string) ([]byte, error) {
