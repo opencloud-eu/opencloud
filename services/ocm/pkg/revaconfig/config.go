@@ -93,6 +93,7 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"prefix":                        cfg.OCMD.Prefix,
 					"gatewaysvc":                    cfg.Reva.Address,
 					"expose_recipient_display_name": cfg.OCMD.ExposeRecipientDisplayName,
+					"webdav_insecure":               cfg.OCMStorageProvider.Insecure,
 				},
 				"dataprovider": map[string]any{
 					"prefix":           "data",
