@@ -466,7 +466,9 @@ func (s *svc) handleLock(w http.ResponseWriter, r *http.Request, ns string) (ret
 		return http.StatusInternalServerError, ocdavErrors.NewErrFromStatus(cs3Status)
 	}
 
-	return s.lockReference(ctx, w, r, ref)
+	href := path.Join(ctx.Value(net.CtxKeyBaseURI).(string), r.URL.Path)
+
+	return s.lockReference(ctx, w, r, ref, href)
 }
 
 func (s *svc) handleSpacesLock(w http.ResponseWriter, r *http.Request, spaceID string) (retStatus int, retErr error) {
@@ -480,10 +482,12 @@ func (s *svc) handleSpacesLock(w http.ResponseWriter, r *http.Request, spaceID s
 		return http.StatusBadRequest, fmt.Errorf("invalid space id")
 	}
 
-	return s.lockReference(ctx, w, r, &ref)
+	href := path.Join(ctx.Value(net.CtxKeyBaseURI).(string), spaceID, r.URL.Path)
+
+	return s.lockReference(ctx, w, r, &ref, href)
 }
 
-func (s *svc) lockReference(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference) (retStatus int, retErr error) {
+func (s *svc) lockReference(ctx context.Context, w http.ResponseWriter, r *http.Request, ref *provider.Reference, href string) (retStatus int, retErr error) {
 	sublog := appctx.GetLogger(ctx).With().Interface("ref", ref).Logger()
 	duration, err := parseTimeout(r.Header.Get(net.HeaderTimeout))
 	if err != nil {
@@ -592,7 +596,7 @@ func (s *svc) lockReference(ctx context.Context, w http.ResponseWriter, r *http.
 		// and Handler.ServeHTTP would otherwise write "Created".
 		w.WriteHeader(http.StatusCreated)
 	}
-	n, err := writeLockInfo(w, token, ld)
+	n, err := writeLockInfo(w, token, href, ld)
 	if err != nil {
 		sublog.Err(err).Int("bytes_written", n).Msg("error writing response")
 	}
@@ -652,13 +656,11 @@ func (s *svc) createEmptyResource(ctx context.Context, ref *provider.Reference) 
 	}
 }
 
-func writeLockInfo(w io.Writer, token string, ld LockDetails) (int, error) {
+func writeLockInfo(w io.Writer, token, href string, ld LockDetails) (int, error) {
 	depth := "infinity"
 	if ld.ZeroDepth {
 		depth = "0"
 	}
-	href := ld.Root.Path // FIXME add base url and space?
-
 	lockdiscovery := strings.Builder{}
 	lockdiscovery.WriteString(xml.Header)
 	lockdiscovery.WriteString("<d:prop xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\"><d:lockdiscovery><d:activelock>\n")
@@ -678,7 +680,7 @@ func writeLockInfo(w io.Writer, token string, ld LockDetails) (int, error) {
 		fmt.Fprintf(&lockdiscovery, "  <d:locktoken><d:href>%s</d:href></d:locktoken>\n", prop.Escape(token))
 	}
 	if href != "" {
-		fmt.Fprintf(&lockdiscovery, "  <d:lockroot><d:href>%s</d:href></d:lockroot>\n", prop.Escape(href))
+		fmt.Fprintf(&lockdiscovery, "  <d:lockroot><d:href>%s</d:href></d:lockroot>\n", prop.Escape(net.EncodePath(href)))
 	}
 	if ld.OwnerName != "" {
 		fmt.Fprintf(&lockdiscovery, "  <oc:ownername>%s</oc:ownername>\n", prop.Escape(ld.OwnerName))
