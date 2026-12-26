@@ -569,6 +569,9 @@ func (s *Service) CreateStorageSpace(ctx context.Context, req *provider.CreateSt
 			}
 		case errtypes.AlreadyExists:
 			st = status.NewAlreadyExists(ctx, err, "already exists")
+		case errtypes.PreconditionFailed:
+			st = status.NewFailedPrecondition(ctx, err, err.Error())
+			appctx.GetLogger(ctx).Error().Err(err).Msg("failed to create storage space")
 		case errtypes.BadRequest:
 			st = status.NewInvalid(ctx, err.Error())
 		default:
