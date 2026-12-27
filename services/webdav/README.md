@@ -187,6 +187,8 @@ See the [search](https://github.com/opencloud-eu/opencloud/tree/main/services/se
 
 The webdav service persists generated thumbnails to its thumbnail cache (file backend by default). When running multiple instances behind a load balancer, point `WEBDAV_THUMBNAILS_CACHE_BACKEND` at a shared `s3` bucket so all instances read and write the same cache; otherwise each instance keeps its own on-disk cache.
 
+Set `WEBDAV_THUMBNAILS_CACHE_S3_ENDPOINT` to a URL such as `https://s3.example.com` or `http://minio:9000`, or to a host with an optional port, which uses HTTPS.
+
 ### SSE-C for the S3 thumbnail cache
 
 The S3 thumbnail cache accepts a customer-provided encryption key beside its
