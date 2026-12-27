@@ -39,6 +39,12 @@ import (
 
 // DenyGrant denies access to a resource.
 func (fs *Decomposedfs) DenyGrant(ctx context.Context, ref *provider.Reference, grantee *provider.Grantee) error {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "DenyGrant")
 	defer span.End()
 	log := appctx.GetLogger(ctx)
@@ -77,6 +83,12 @@ func (fs *Decomposedfs) DenyGrant(ctx context.Context, ref *provider.Reference, 
 
 // AddGrant adds a grant to a resource
 func (fs *Decomposedfs) AddGrant(ctx context.Context, ref *provider.Reference, g *provider.Grant) (err error) {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "AddGrant")
 	defer span.End()
 	log := appctx.GetLogger(ctx)
@@ -199,6 +211,12 @@ func (fs *Decomposedfs) ListGrants(ctx context.Context, ref *provider.Reference)
 
 // RemoveGrant removes a grant from resource
 func (fs *Decomposedfs) RemoveGrant(ctx context.Context, ref *provider.Reference, g *provider.Grant) (err error) {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "RemoveGrant")
 	defer span.End()
 	grantNode, unlockFunc, grant, err := fs.loadGrant(ctx, ref, g)
@@ -268,6 +286,12 @@ func isShareGrant(ctx context.Context) bool {
 // UpdateGrant updates a grant on a resource
 // TODO remove AddGrant or UpdateGrant grant from CS3 api, redundant? tracked in https://github.com/cs3org/cs3apis/issues/92
 func (fs *Decomposedfs) UpdateGrant(ctx context.Context, ref *provider.Reference, g *provider.Grant) error {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	_, span := tracer.Start(ctx, "UpdateGrant")
 	defer span.End()
 	log := appctx.GetLogger(ctx)

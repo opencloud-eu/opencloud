@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"strconv"
@@ -43,6 +44,9 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare/manager/json/persistence/cs3"
@@ -79,7 +83,7 @@ func NewFile(c map[string]interface{}) (publicshare.Manager, error) {
 	}
 
 	p := file.New(conf.File)
-	return New(conf.GatewayAddr, conf.SharePasswordHashCost, conf.JanitorRunInterval, conf.EnableExpiredSharesCleanup, p)
+	return newSubscribed(conf.commonConfig, p)
 }
 
 // NewMemory returns a new in-memory public shares manager.
@@ -92,7 +96,7 @@ func NewMemory(c map[string]interface{}) (publicshare.Manager, error) {
 	conf.init()
 	p := memory.New()
 
-	return New(conf.GatewayAddr, conf.SharePasswordHashCost, conf.JanitorRunInterval, conf.EnableExpiredSharesCleanup, p)
+	return newSubscribed(*conf, p)
 }
 
 // NewCS3 returns a new cs3 public shares manager.
@@ -110,7 +114,39 @@ func NewCS3(c map[string]interface{}) (publicshare.Manager, error) {
 	}
 	p := cs3.New(s)
 
-	return New(conf.GatewayAddr, conf.SharePasswordHashCost, conf.JanitorRunInterval, conf.EnableExpiredSharesCleanup, p)
+	return newSubscribed(conf.commonConfig, p)
+}
+
+func newSubscribed(conf commonConfig, p persistence.Persistence) (publicshare.Manager, error) {
+	mgr, err := New(conf.GatewayAddr, conf.SharePasswordHashCost, conf.JanitorRunInterval, conf.EnableExpiredSharesCleanup, p)
+	if err != nil {
+		return nil, err
+	}
+	if conf.Events.Endpoint == "" {
+		log.Warn().Msg("publicShareJSONManager: no event stream configured (events.natsaddress), the public links of resources moved into another space are not removed")
+		return mgr, nil
+	}
+	es, err := stream.NatsFromConfig("publicshare-manager", false, stream.NatsConfig(conf.Events))
+	if err != nil {
+		return nil, err
+	}
+	rs, err := raw.FromConfig(context.Background(), "publicshare-manager", stream.NatsConfig(conf.Events).Raw())
+	if err != nil {
+		return nil, err
+	}
+	ch, err := rs.Consume("publicsharemanager", events.ResourcesUnshared{})
+	if err != nil {
+		return nil, err
+	}
+	m := mgr.(*manager)
+	m.publisher = es
+	go raw.Process(ch, &log.Logger, func(ctx context.Context, event events.Event) error {
+		if ev, ok := event.Event.(events.ResourcesUnshared); ok {
+			return m.removeLinksOf(ctx, ev)
+		}
+		return nil
+	})
+	return m, nil
 }
 
 // New returns a new public share manager instance
@@ -130,10 +166,22 @@ func New(gwAddr string, pwHashCost, janitorRunInterval int, enableCleanup bool, 
 }
 
 type commonConfig struct {
-	GatewayAddr                string `mapstructure:"gateway_addr"`
-	SharePasswordHashCost      int    `mapstructure:"password_hash_cost"`
-	JanitorRunInterval         int    `mapstructure:"janitor_run_interval"`
-	EnableExpiredSharesCleanup bool   `mapstructure:"enable_expired_shares_cleanup"`
+	GatewayAddr                string       `mapstructure:"gateway_addr"`
+	SharePasswordHashCost      int          `mapstructure:"password_hash_cost"`
+	JanitorRunInterval         int          `mapstructure:"janitor_run_interval"`
+	EnableExpiredSharesCleanup bool         `mapstructure:"enable_expired_shares_cleanup"`
+	Events                     EventOptions `mapstructure:"events"`
+}
+
+// EventOptions are the options of the event stream the manager removes links on
+type EventOptions struct {
+	Endpoint             string `mapstructure:"natsaddress"`
+	Cluster              string `mapstructure:"natsclusterid"`
+	TLSInsecure          bool   `mapstructure:"tlsinsecure"`
+	TLSRootCACertificate string `mapstructure:"tlsrootcacertificate"`
+	EnableTLS            bool   `mapstructure:"enabletls"`
+	AuthUsername         string `mapstructure:"authusername"`
+	AuthPassword         string `mapstructure:"authpassword"`
 }
 
 type fileConfig struct {
@@ -171,6 +219,8 @@ type manager struct {
 	passwordHashCost           int
 	janitorRunInterval         int
 	enableExpiredSharesCleanup bool
+
+	publisher events.Publisher
 }
 
 func (m *manager) init() error {
@@ -751,6 +801,76 @@ func (m *manager) cleanupExpiredShares() {
 			_ = m.revokeExpiredPublicShare(context.Background(), &ps)
 		}
 	}
+}
+
+func (m *manager) removeLinksOf(ctx context.Context, ev events.ResourcesUnshared) error {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	logger := appctx.GetLogger(ctx)
+	if err := m.init(); err != nil {
+		return errors.Wrap(err, "publicShareJSONManager: error initializing the persistence")
+	}
+	stored, err := m.persistence.Read(ctx)
+	if err != nil {
+		return errors.Wrap(err, "publicShareJSONManager: error reading the public shares")
+	}
+	// the persistence may return its cache, which must keep the links if they can't be removed
+	db := maps.Clone(stored)
+
+	key := func(id *provider.ResourceId) string {
+		return id.GetStorageId() + "!" + id.GetSpaceId() + "!" + id.GetOpaqueId()
+	}
+	unshared := make(map[string]bool, len(ev.IDs))
+	for _, id := range ev.IDs {
+		unshared[key(id)] = true
+	}
+	var removed []*link.PublicShare
+	for id, v := range db {
+		entry, ok := v.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		raw, ok := entry["share"].(string)
+		if !ok {
+			continue
+		}
+		ps := &link.PublicShare{}
+		if err := utils.UnmarshalJSONToProtoV1([]byte(raw), ps); err != nil {
+			continue
+		}
+		if !unshared[key(ps.GetResourceId())] || createdAfter(ps.GetCtime(), ev.Timestamp) {
+			continue
+		}
+		delete(db, id)
+		removed = append(removed, ps)
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	if err := m.persistence.Write(ctx, db); err != nil {
+		return errors.Wrap(err, "publicShareJSONManager: error removing the public shares of unshared resources")
+	}
+	if m.publisher == nil {
+		return nil
+	}
+	for _, ps := range removed {
+		err := events.Publish(ctx, m.publisher, events.LinkRemoved{
+			Executant:  ev.Executant,
+			ShareID:    ps.GetId(),
+			ShareToken: ps.GetToken(),
+			Timestamp:  utils.TSNow(),
+			ItemID:     ps.GetResourceId(),
+		})
+		if err != nil {
+			logger.Error().Err(err).Str("id", ps.GetId().GetOpaqueId()).Msg("publicShareJSONManager: error publishing the removal of a public share")
+		}
+	}
+	return nil
+}
+
+func createdAfter(ctime, ts *typespb.Timestamp) bool {
+	return ctime != nil && ts != nil && utils.TSToTime(ctime).After(utils.TSToTime(ts))
 }
 
 // revokeExpiredPublicShare doesn't have a lock inside, ensure a lock before call

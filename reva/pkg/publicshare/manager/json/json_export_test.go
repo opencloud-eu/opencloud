@@ -19,6 +19,9 @@
 package json
 
 import (
+	"context"
+
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/publicshare"
 )
 
@@ -30,4 +33,12 @@ import (
 // Export for testing only.
 func SetStatConcurrency(m publicshare.Manager, n int) {
 	m.(*manager).maxConcurrency = n
+}
+
+// RemoveLinksOf removes the links of the resources, as the manager does for a ResourcesUnshared
+// event.
+//
+// Export for testing only.
+func RemoveLinksOf(m publicshare.Manager, ctx context.Context, ev events.ResourcesUnshared) error {
+	return m.(*manager).removeLinksOf(ctx, ev)
 }

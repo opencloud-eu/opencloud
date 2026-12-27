@@ -68,6 +68,12 @@ func (f *FS) PrepareCreatesNode() bool {
 	return ok && nc.PrepareCreatesNode()
 }
 
+// ReplacesOnMove reports whether the wrapped driver's Move replaces an existing destination.
+func (f *FS) ReplacesOnMove() bool {
+	r, ok := f.next.(storage.MoveReplacer)
+	return ok && r.ReplacesOnMove()
+}
+
 // HandleUploadFinished passes the end of an upload on to the wrapped driver, if it
 // handles it, see storage.UploadFinishedHandler.
 func (f *FS) HandleUploadFinished(ctx context.Context, ref *provider.Reference, sessionID string, versionCreated bool) {

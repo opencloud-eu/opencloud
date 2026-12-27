@@ -971,15 +971,33 @@ var _ = Describe("ocdav", func() {
 					mockPathStat(mReq.Source.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Source.ResourceId})
 					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Destination.ResourceId})
 
-					client.On("Delete", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.DeleteRequest) bool {
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewOK(ctx),
+					}, nil).Once()
+
+					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: &cs3storageprovider.ResourceId{}})
+
+					handler.Handler().ServeHTTP(rr, req)
+					Expect(rr).To(HaveHTTPStatus(http.StatusNoContent))
+					client.AssertNotCalled(GinkgoT(), "Delete", mock.Anything, mock.Anything)
+				})
+
+				It("the source and the destination exist, and the storage cannot replace the destination", func() {
+
+					mockPathStat(mReq.Source.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Source.ResourceId})
+					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Destination.ResourceId})
+
+					replacing := client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewAlreadyExists(ctx, nil, "exists"),
+					}, nil).Once()
+					deleting := client.On("Delete", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.DeleteRequest) bool {
 						return utils.ResourceEqual(req.Ref, mReq.Destination)
 					})).Return(&cs3storageprovider.DeleteResponse{
 						Status: status.NewOK(ctx),
-					}, nil)
-
-					client.On("Move", mock.Anything, mReq).Return(&cs3storageprovider.MoveResponse{
+					}, nil).Once().NotBefore(replacing)
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, false))).Return(&cs3storageprovider.MoveResponse{
 						Status: status.NewOK(ctx),
-					}, nil)
+					}, nil).Once().NotBefore(deleting)
 
 					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: &cs3storageprovider.ResourceId{}})
 
@@ -989,19 +1007,44 @@ var _ = Describe("ocdav", func() {
 			})
 
 			When("the source and the destination exist in different spaces", func() {
-				It("does not delete the destination", func() {
-
+				BeforeEach(func() {
 					mockPathStat(mReq.Source.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Source.ResourceId})
 					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: &cs3storageprovider.ResourceId{
 						StorageId: mReq.Destination.ResourceId.StorageId,
 						SpaceId:   "other-space",
 						OpaqueId:  "other-file",
 					}})
+				})
+
+				It("lets the storage replace the destination", func() {
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewOK(ctx),
+					}, nil).Once()
+					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: &cs3storageprovider.ResourceId{}})
+
+					handler.Handler().ServeHTTP(rr, req)
+					Expect(rr).To(HaveHTTPStatus(http.StatusNoContent))
+					client.AssertNotCalled(GinkgoT(), "Delete", mock.Anything, mock.Anything)
+				})
+
+				It("does not delete the destination when the storage cannot move across spaces", func() {
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewUnimplemented(ctx, nil, "cross storage moves are not supported"),
+					}, nil).Once()
 
 					handler.Handler().ServeHTTP(rr, req)
 					Expect(rr).To(HaveHTTPStatus(http.StatusBadGateway))
 					client.AssertNotCalled(GinkgoT(), "Delete", mock.Anything, mock.Anything)
-					client.AssertNotCalled(GinkgoT(), "Move", mock.Anything, mock.Anything)
+				})
+
+				It("does not delete the destination when the storage cannot replace it", func() {
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewAlreadyExists(ctx, nil, "exists"),
+					}, nil).Once()
+
+					handler.Handler().ServeHTTP(rr, req)
+					Expect(rr).To(HaveHTTPStatus(http.StatusBadGateway))
+					client.AssertNotCalled(GinkgoT(), "Delete", mock.Anything, mock.Anything)
 				})
 			})
 
@@ -1052,6 +1095,10 @@ var _ = Describe("ocdav", func() {
 					mockPathStat(mReq.Source.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Source.ResourceId, Path: "./file"})
 					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Destination.ResourceId, Path: "./newfile"})
 
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewAlreadyExists(ctx, nil, "exists"),
+					}, nil).Once()
+
 					client.On("Delete", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.DeleteRequest) bool {
 						return utils.ResourceEqual(req.Ref, mReq.Destination)
 					})).Return(nil, fmt.Errorf("unexpected io error"))
@@ -1073,6 +1120,10 @@ var _ = Describe("ocdav", func() {
 
 					mockPathStat(mReq.Source.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Source.ResourceId, Path: "./file"})
 					mockPathStat(mReq.Destination.Path, status.NewOK(ctx), &cs3storageprovider.ResourceInfo{Id: mReq.Destination.ResourceId, Path: "./newfile"})
+
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(mReq, true))).Return(&cs3storageprovider.MoveResponse{
+						Status: status.NewAlreadyExists(ctx, nil, "exists"),
+					}, nil).Once()
 
 					client.On("Delete", mock.Anything, mock.MatchedBy(func(req *cs3storageprovider.DeleteRequest) bool {
 						return utils.ResourceEqual(req.Ref, mReq.Destination)
@@ -1496,7 +1547,7 @@ var _ = Describe("ocdav", func() {
 							StorageId: "provider-1", OpaqueId: "dstId", SpaceId: "userspace"}, Path: "./dstFileName"},
 					}
 
-					client.On("Move", mock.Anything, expReq).Return(&cs3storageprovider.MoveResponse{
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(expReq, true))).Return(&cs3storageprovider.MoveResponse{
 						Status: status.NewOK(ctx),
 					}, nil)
 
@@ -1526,7 +1577,7 @@ var _ = Describe("ocdav", func() {
 							StorageId: "provider-1", OpaqueId: "dstId", SpaceId: "userspace"}, Path: "."},
 					}
 
-					client.On("Move", mock.Anything, expReq).Return(&cs3storageprovider.MoveResponse{
+					client.On("Move", mock.Anything, mock.MatchedBy(isMoveReplacing(expReq, true))).Return(&cs3storageprovider.MoveResponse{
 						Status: status.NewOK(ctx),
 					}, nil)
 
@@ -2487,3 +2538,11 @@ var _ = Describe("ocdav", func() {
 	})
 
 })
+
+func isMoveReplacing(want *cs3storageprovider.MoveRequest, replacing bool) func(*cs3storageprovider.MoveRequest) bool {
+	return func(req *cs3storageprovider.MoveRequest) bool {
+		return utils.ResourceEqual(req.GetSource(), want.GetSource()) &&
+			utils.ResourceEqual(req.GetDestination(), want.GetDestination()) &&
+			(utils.ReadPlainFromOpaque(req.GetOpaque(), "overwrite") == "true") == replacing
+	}
+}

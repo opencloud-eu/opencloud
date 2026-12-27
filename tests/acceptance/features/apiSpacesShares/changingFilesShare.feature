@@ -10,7 +10,7 @@ Feature: change shared resource
       | Alice    |
       | Brian    |
 
-  @issue-4421
+
   Scenario: move files between shares by different users
     Given user "Carol" has been created with default attributes
     And user "Alice" has uploaded file with content "some data" to "/textfile0.txt"
@@ -30,10 +30,11 @@ Feature: change shared resource
       | shareType       | user     |
       | permissionsRole | Editor   |
     When user "Carol" moves file "PARENT/from_alice.txt" to "PARENT (1)/from_alice.txt" in space "Shares" using the WebDAV API
-    Then the HTTP status code should be "502"
-    And for user "Carol" folder "PARENT" of the space "Shares" should contain these entries:
+    Then the HTTP status code should be "201"
+    And for user "Carol" folder "PARENT (1)" of the space "Shares" should contain these entries:
       | from_alice.txt |
-    And for user "Carol" folder "PARENT (1)" of the space "Shares" should not contain these entries:
+    And for user "Brian" the content of the file "PARENT/from_alice.txt" of the space "Personal" should be "some data"
+    But for user "Carol" folder "PARENT" of the space "Shares" should not contain these entries:
       | from_alice.txt |
 
 

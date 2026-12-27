@@ -120,6 +120,9 @@ type RunOptions struct {
 	// Shuffle walks the files and folders within each folder in a random order, see
 	// Request.Shuffle. The order of the roots is the caller's.
 	Shuffle bool
+	// LockSpace, if set, locks the space of a file while its revisions are cleaned up, see
+	// Service.SetSpaceLocker.
+	LockSpace SpaceLocker
 }
 
 // Run cleans up the revisions of the given roots, files or folders (recursively, e.g. space roots),
@@ -182,6 +185,7 @@ func Run(ctx context.Context, lu node.PathLookup, w Walker, roots []*node.Node, 
 	if err != nil {
 		return err
 	}
+	s.SetSpaceLocker(o.LockSpace)
 	// stop the workers also when ctx ended; they are idle by then unless ctx ended
 	defer func() { _ = s.Shutdown(context.WithoutCancel(ctx)) }()
 

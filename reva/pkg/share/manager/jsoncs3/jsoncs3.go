@@ -31,12 +31,14 @@ import (
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
+	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/share"
@@ -208,6 +210,13 @@ func NewDefault(m map[string]interface{}, logger *zerolog.Logger) (share.Manager
 	mgr, err := New(s, logger, gatewaySelector, c.CacheTTL, es, c.MaxConcurrency)
 	if err != nil {
 		return nil, err
+	}
+	if es != nil {
+		if err := mgr.consumeUnshared(stream.NatsConfig(c.Events)); err != nil {
+			return nil, err
+		}
+	} else {
+		mgr.logger.Warn().Msg("share manager: no event stream configured (events.natsaddress), the shares of resources moved into another space are not removed")
 	}
 	if c.SkipMigrations {
 		mgr.logger.Warn().Msg("share manager: skipping data migrations")
@@ -450,6 +459,28 @@ func (m *Manager) ProcessEvents(ch <-chan events.Event) {
 			go func() { m.purgeSpace(ctx, ev.ID) }()
 		}
 	}
+}
+
+func (m *Manager) consumeUnshared(cfg stream.NatsConfig) error {
+	rs, err := raw.FromConfig(context.Background(), "jsoncs3-share-manager", cfg.Raw())
+	if err != nil {
+		return err
+	}
+	ch, err := rs.Consume("jsoncs3sharemanager-unshared", events.ResourcesUnshared{})
+	if err != nil {
+		return err
+	}
+	go raw.Process(ch, m.logger, func(ctx context.Context, event events.Event) error {
+		ev, ok := event.Event.(events.ResourcesUnshared)
+		if !ok {
+			return nil
+		}
+		if err := m.waitForInit(ctx); err != nil {
+			return err
+		}
+		return m.RemoveSharesOf(ctx, ev)
+	})
+	return nil
 }
 
 // Share creates a new share
@@ -1436,6 +1467,60 @@ func (m *Manager) Load(ctx context.Context, shareChan <-chan *collaboration.Shar
 	wg.Wait()
 
 	return nil
+}
+
+// RemoveSharesOf removes the shares of the resources of the event, without checking any
+// permissions, e.g. after a move took them into another space. It keeps the shares created after
+// the event, which a late event must not remove. It can be called again if it returns an error.
+func (m *Manager) RemoveSharesOf(ctx context.Context, ev events.ResourcesUnshared) error {
+	var errs []error
+	log := appctx.GetLogger(ctx)
+	bySpace := map[[2]string]map[string]bool{}
+	for _, id := range ev.IDs {
+		key := [2]string{id.GetStorageId(), id.GetSpaceId()}
+		if bySpace[key] == nil {
+			bySpace[key] = map[string]bool{}
+		}
+		bySpace[key][id.GetOpaqueId()] = true
+	}
+	for key, nodes := range bySpace {
+		shares, err := m.Cache.ListSpace(ctx, key[0], key[1])
+		if err != nil {
+			errs = append(errs, errors.Wrapf(err, "error listing the shares in space %s", key[1]))
+			continue
+		}
+		var matching []*collaboration.Share
+		for _, share := range shares.Shares {
+			if nodes[share.GetResourceId().GetOpaqueId()] && !createdAfter(share.GetCtime(), ev.Timestamp) {
+				matching = append(matching, share)
+			}
+		}
+		for _, share := range matching {
+			if err := m.removeShare(ctx, share, false); err != nil {
+				errs = append(errs, errors.Wrapf(err, "error removing share %s", share.GetId().GetOpaqueId()))
+				continue
+			}
+			if m.eventStream == nil {
+				continue
+			}
+			err := events.Publish(ctx, m.eventStream, events.ShareRemoved{
+				Executant:      ev.Executant,
+				ShareID:        share.GetId(),
+				GranteeUserID:  share.GetGrantee().GetUserId(),
+				GranteeGroupID: share.GetGrantee().GetGroupId(),
+				ItemID:         share.GetResourceId(),
+				Timestamp:      time.Now(),
+			})
+			if err != nil {
+				log.Error().Err(err).Str("shareid", share.GetId().GetOpaqueId()).Msg("error publishing the removal of a share")
+			}
+		}
+	}
+	return stderrors.Join(errs...)
+}
+
+func createdAfter(ctime, ts *typesv1beta1.Timestamp) bool {
+	return ctime != nil && ts != nil && utils.TSToTime(ctime).After(utils.TSToTime(ts))
 }
 
 func (m *Manager) purgeSpace(ctx context.Context, id *provider.StorageSpaceId) {

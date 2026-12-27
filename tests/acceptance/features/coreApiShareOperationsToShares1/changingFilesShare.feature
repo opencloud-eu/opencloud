@@ -30,11 +30,11 @@ Feature: sharing
       | shareType       | user     |
       | permissionsRole | Editor   |
     When user "Brian" moves file "/Shares/share1/textfile0.txt" to "/Shares/share2/textfile0.txt" using the WebDAV API
-    Then the HTTP status code should be "502"
-    And as "Brian" file "/Shares/share1/textfile0.txt" should exist
-    And as "Alice" file "share1/textfile0.txt" should exist
-    But as "Brian" file "/Shares/share2/textfile0.txt" should not exist
-    And as "Alice" file "share2/textfile0.txt" should not exist
+    Then the HTTP status code should be "201"
+    And as "Brian" file "/Shares/share2/textfile0.txt" should exist
+    And as "Alice" file "share2/textfile0.txt" should exist
+    But as "Brian" file "/Shares/share1/textfile0.txt" should not exist
+    And as "Alice" file "share1/textfile0.txt" should not exist
     Examples:
       | dav-path-version |
       | old              |

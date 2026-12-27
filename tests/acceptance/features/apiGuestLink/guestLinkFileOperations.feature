@@ -227,18 +227,16 @@ Feature: file operations of a guest on shared resources
     When guest "guest@example.org" moves "viewer.txt" inside folder "folderToShare" of space "Personal" of user "Alice" to folder "editorFolder" of space "Personal" of user "Alice" using the WebDAV API
     Then the HTTP status code should be "201"
     When guest "guest@example.org" moves "inside.txt" inside folder "folderToShare" of space "Personal" of user "Alice" to folder "brianFolder" of space "Personal" of user "Brian" using the WebDAV API
-    Then the HTTP status code should be "502"
-    When guest "guest@example.org" copies "inside.txt" inside folder "folderToShare" of space "Personal" of user "Alice" to folder "brianFolder" of space "Personal" of user "Brian" using the WebDAV API
     Then the HTTP status code should be "201"
     And for user "Alice" the content of the file "editorFolder/inside.txt" of the space "Personal" should be "inside"
     And for user "Alice" the content of the file "editorFolder/viewer.txt" of the space "Personal" should be "viewer"
     And for user "Brian" the content of the file "brianFolder/inside.txt" of the space "Personal" should be "inside"
-    And as "Alice" file "folderToShare/inside.txt" should exist
+    And as "Alice" file "folderToShare/inside.txt" should not exist
     And as "Alice" file "folderToShare/viewer.txt" should not exist
     And as "Alice" file "viewerFolder/viewer.txt" should exist
     And as "Alice" file "viewerFolder/inside.txt" should not exist
 
-  @issue-3767
+
   Scenario: guest moves a file into a share of another user over an existing file
     Given user "Brian" has been created with default attributes
     And user "Brian" has created folder "brianFolder"
@@ -250,7 +248,7 @@ Feature: file operations of a guest on shared resources
       | shareType       | guest             |
       | permissionsRole | Editor            |
     When guest "guest@example.org" moves "inside.txt" inside folder "folderToShare" of space "Personal" of user "Alice" to folder "brianFolder" of space "Personal" of user "Brian" using the WebDAV API
-    Then the HTTP status code should be "502"
-    And for user "Brian" the content of the file "brianFolder/inside.txt" of the space "Personal" should be "from Brian"
-    And for user "Alice" the content of the file "folderToShare/inside.txt" of the space "Personal" should be "inside"
+    Then the HTTP status code should be "204"
+    And for user "Brian" the content of the file "brianFolder/inside.txt" of the space "Personal" should be "inside"
+    And as "Alice" file "folderToShare/inside.txt" should not exist
 

@@ -102,7 +102,7 @@ func (fs *Decomposedfs) CleanupRevisionsUnchecked(ctx context.Context, req revis
 	if !policy.Enabled() {
 		return errors.New("no revisions cleanup strategy configured or given")
 	}
-	o := revisioncleanup.RunOptions{Async: revisioncleanup.AsyncOptionsFromOptions(fs.o), DryRun: req.DryRun, Shuffle: req.Shuffle}
+	o := revisioncleanup.RunOptions{Async: revisioncleanup.AsyncOptionsFromOptions(fs.o), DryRun: req.DryRun, Shuffle: req.Shuffle, LockSpace: fs.lockSpace}
 	// a run queues the files as fast as it finds them: dropping them, or giving up after
 	// the timeout meant for uploads, would skip most of them
 	o.Async.QueueFull, o.Async.QueueFullTimeout = revisioncleanup.QueueFullBlock, 0

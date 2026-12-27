@@ -52,6 +52,7 @@ type AsyncPropagator struct {
 	propagationDelay   time.Duration
 	lookup             node.PathLookup
 	log                *zerolog.Logger
+	sync               SyncPropagator
 }
 
 // Change represents a change to the tree
@@ -70,6 +71,7 @@ func NewAsyncPropagator(treeSizeAccounting, treeTimeAccounting bool, o options.A
 		propagationDelay:   o.PropagationDelay,
 		lookup:             lookup,
 		log:                log,
+		sync:               NewSyncPropagator(treeSizeAccounting, treeTimeAccounting, lookup),
 	}
 
 	log.Info().Msg("async propagator starting up...")
@@ -141,6 +143,9 @@ func NewAsyncPropagator(treeSizeAccounting, treeTimeAccounting bool, o options.A
 
 // Propagate triggers a propagation
 func (p AsyncPropagator) Propagate(ctx context.Context, n *node.Node, sizeDiff int64) error {
+	if recalculation(ctx) != nil {
+		return p.sync.Propagate(ctx, n, sizeDiff)
+	}
 	ctx, span := tracer.Start(ctx, "Propagate")
 	defer span.End()
 	log := appctx.GetLogger(ctx).With().

@@ -854,6 +854,18 @@ func (s *Service) Delete(ctx context.Context, req *provider.DeleteRequest) (*pro
 
 func (s *Service) Move(ctx context.Context, req *provider.MoveRequest) (*provider.MoveResponse, error) {
 	ctx = ctxpkg.ContextSetLockID(ctx, req.LockId)
+	if s.Coordinator != nil {
+		ctx = storage.ContextSetOpenUploads(ctx, s.openUploads)
+	}
+	if utils.ReadPlainFromOpaque(req.GetOpaque(), ctxpkg.MoveOverwriteOpaqueKey) == "true" {
+		if r, ok := s.Storage.(storage.MoveReplacer); ok && r.ReplacesOnMove() {
+			ctx = ctxpkg.ContextSetMoveOverwrite(ctx)
+		} else if err := s.checkMoveDestinationFree(ctx, req.Destination); err != nil {
+			return &provider.MoveResponse{
+				Status: status.NewStatusFromErrType(ctx, "move", err),
+			}, nil
+		}
+	}
 
 	result, err := s.Storage.Move(ctx, req.Source, req.Destination)
 	if err == nil && result != nil {
@@ -862,6 +874,44 @@ func (s *Service) Move(ctx context.Context, req *provider.MoveRequest) (*provide
 	return &provider.MoveResponse{
 		Status: status.NewStatusFromErrType(ctx, "move", err),
 	}, nil
+}
+
+func (s *Service) openUploads(ctx context.Context) ([]storage.OpenUpload, error) {
+	receiving := false
+	sessions, err := s.Coordinator.ListUploadSessions(ctx, storage.UploadSessionFilter{Processing: &receiving})
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	uploads := make([]storage.OpenUpload, 0, len(sessions))
+	for _, session := range sessions {
+		if expires := session.Expires(); !expires.IsZero() && now.After(expires) {
+			continue
+		}
+		target, ok := session.(interface {
+			SpaceID() string
+			NodeID() string
+			NodeParentID() string
+		})
+		if !ok {
+			continue
+		}
+		uploads = append(uploads, storage.OpenUpload{SpaceID: target.SpaceID(), NodeID: target.NodeID(), ParentID: target.NodeParentID()})
+	}
+	return uploads, nil
+}
+
+func (s *Service) checkMoveDestinationFree(ctx context.Context, dst *provider.Reference) error {
+	_, err := s.Storage.GetMD(ctx, dst, nil, nil)
+	var notFound errtypes.IsNotFound
+	switch {
+	case err == nil:
+		return errtypes.AlreadyExists(dst.GetPath())
+	case errors.As(err, &notFound):
+		return nil
+	default:
+		return err
+	}
 }
 
 func (s *Service) Stat(ctx context.Context, req *provider.StatRequest) (*provider.StatResponse, error) {

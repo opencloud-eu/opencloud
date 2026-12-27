@@ -36,6 +36,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -777,7 +778,13 @@ var _ = Describe("Sharesstorageprovider", func() {
 				sharingCollaborationClient.AssertCalled(GinkgoT(), "UpdateReceivedShare", mock.Anything, mock.Anything)
 			})
 
-			It("refuses to move a file between shares", func() {
+			movedTo := func(src, dst *sprovider.Reference) interface{} {
+				return mock.MatchedBy(func(req *sprovider.MoveRequest) bool {
+					return proto.Equal(req.GetSource(), src) && proto.Equal(req.GetDestination(), dst)
+				})
+			}
+
+			It("moves a file between shares addressed by their mount points", func() {
 				req := &sprovider.MoveRequest{
 					Source: &sprovider.Reference{
 						ResourceId: ShareJail,
@@ -789,28 +796,57 @@ var _ = Describe("Sharesstorageprovider", func() {
 					},
 				}
 				res, err := s.Move(ctx, req)
-				gatewayClient.AssertNotCalled(GinkgoT(), "Move", mock.Anything, mock.Anything)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(res).ToNot(BeNil())
-				Expect(res.Status.Code).To(Equal(rpc.Code_CODE_UNIMPLEMENTED))
+				Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_OK))
+				gatewayClient.AssertCalled(GinkgoT(), "Move", mock.Anything, movedTo(
+					&sprovider.Reference{ResourceId: BaseShare.Share.ResourceId, Path: "./share1-shareddir-file"},
+					&sprovider.Reference{ResourceId: BaseShareTwo.Share.ResourceId, Path: "./share1-shareddir-file"},
+				))
 			})
 
-			It("refuses to move a file between shares resolving to the same space", func() {
+			It("refuses to move a share into another share", func() {
 				req := &sprovider.MoveRequest{
 					Source: &sprovider.Reference{
 						ResourceId: ShareJail,
-						Path:       "./share1-shareddir/share1-shareddir-file",
+						Path:       "./share1-shareddir",
 					},
 					Destination: &sprovider.Reference{
 						ResourceId: ShareJail,
-						Path:       "./share2-shareddir2/share1-shareddir-file",
+						Path:       "./share2-shareddir2/share1-shareddir",
 					},
 				}
 				res, err := s.Move(ctx, req)
-				gatewayClient.AssertNotCalled(GinkgoT(), "Move", mock.Anything, mock.Anything)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(res).ToNot(BeNil())
-				Expect(res.Status.Code).To(Equal(rpc.Code_CODE_UNIMPLEMENTED))
+				Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_UNIMPLEMENTED))
+				gatewayClient.AssertNotCalled(GinkgoT(), "Move", mock.Anything, mock.Anything)
+			})
+
+			It("moves a file between shares addressed by their ids", func() {
+				req := &sprovider.MoveRequest{
+					Source: &sprovider.Reference{
+						ResourceId: &sprovider.ResourceId{
+							StorageId: utils.ShareStorageProviderID,
+							SpaceId:   utils.ShareStorageSpaceID,
+							OpaqueId:  BaseShare.Share.Id.OpaqueId,
+						},
+						Path: "./share1-shareddir-file",
+					},
+					Destination: &sprovider.Reference{
+						ResourceId: &sprovider.ResourceId{
+							StorageId: utils.ShareStorageProviderID,
+							SpaceId:   utils.ShareStorageSpaceID,
+							OpaqueId:  BaseShareTwo.Share.Id.OpaqueId,
+						},
+						Path: "./sub/share1-shareddir-file",
+					},
+				}
+				res, err := s.Move(ctx, req)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(res.GetStatus().GetCode()).To(Equal(rpc.Code_CODE_OK))
+				gatewayClient.AssertCalled(GinkgoT(), "Move", mock.Anything, movedTo(
+					&sprovider.Reference{ResourceId: BaseShare.Share.ResourceId, Path: "./share1-shareddir-file"},
+					&sprovider.Reference{ResourceId: BaseShareTwo.Share.ResourceId, Path: "./sub/share1-shareddir-file"},
+				))
 			})
 
 			It("moves a file", func() {

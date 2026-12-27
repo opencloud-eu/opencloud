@@ -11,8 +11,10 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/walker"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/activitylog/pkg/config"
@@ -158,6 +160,10 @@ func (s *ActivitylogService) processEvent(e events.Event) error {
 		// remove the cached parent id for this resource
 		s.removeCachedParentID(ctx, ev.Ref)
 
+		if err := s.moveActivitiesToSpace(ctx, ev.OldReference, ev.Ref); err != nil {
+			s.log.Error().Err(err).Msg("could not move the activities of a resource moved into another space")
+		}
+
 		return s.AddActivity(ctx, ev.Ref, nil, e.ID, utils.TSToTime(ev.Timestamp))
 	case events.ShareCreated:
 		return s.AddActivity(ctx, toRef(ev.ItemID), nil, e.ID, utils.TSToTime(ev.CTime))
@@ -299,4 +305,36 @@ func (a *ActivitylogService) removeCachedParentID(ctx context.Context, ref *prov
 		purgeId = info.GetId()
 	}
 	a.al.InvalidateCachedParentID(purgeId)
+}
+
+func (a *ActivitylogService) moveActivitiesToSpace(ctx context.Context, oldRef, newRef *provider.Reference) error {
+	oldSpaceID := oldRef.GetResourceId().GetSpaceId()
+	if oldSpaceID == "" || oldSpaceID == newRef.GetResourceId().GetSpaceId() {
+		return nil
+	}
+
+	gwc, err := a.gws.Next()
+	if err != nil {
+		return fmt.Errorf("cant get gateway client: %w", err)
+	}
+	ctx, err = utils.GetServiceUserContextWithContext(ctx, gwc, a.sa.ServiceAccountID, a.sa.ServiceAccountSecret)
+	if err != nil {
+		return fmt.Errorf("cant get service user context: %w", err)
+	}
+	moved, err := utils.GetResource(ctx, newRef, gwc)
+	if err != nil {
+		return fmt.Errorf("could not get the moved resource: %w", err)
+	}
+
+	return walker.NewWalker(a.gws).Walk(auth.NewStaticSession(ctx), moved.GetId(), func(_ string, info *provider.ResourceInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		id := info.GetId()
+		return a.al.MoveActivities(&provider.ResourceId{
+			StorageId: id.GetStorageId(),
+			SpaceId:   oldSpaceID,
+			OpaqueId:  id.GetOpaqueId(),
+		}, id)
+	})
 }

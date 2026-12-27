@@ -165,7 +165,13 @@ func (p SyncPropagator) propagateItem(ctx context.Context, n *node.Node, sTime t
 		} else {
 			treeSize, err = n.GetTreeSize(ctx)
 		}
+		list := recalculation(ctx)
 		switch {
+		case list != nil:
+			newSize, err = recalculateTreeSize(ctx, list, n)
+			if err != nil {
+				return n, true, err
+			}
 		case metadata.IsAttrUnset(err):
 			// fallback to calculating the treesize
 			log.Warn().Msg("treesize attribute unset, falling back to calculating the treesize")

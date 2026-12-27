@@ -27,6 +27,25 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 )
 
+type OpenUpload struct {
+	SpaceID  string
+	NodeID   string
+	ParentID string
+}
+
+type OpenUploadsFunc func(ctx context.Context) ([]OpenUpload, error)
+
+type openUploadsKey struct{}
+
+func ContextSetOpenUploads(ctx context.Context, f OpenUploadsFunc) context.Context {
+	return context.WithValue(ctx, openUploadsKey{}, f)
+}
+
+func ContextGetOpenUploads(ctx context.Context) OpenUploadsFunc {
+	f, _ := ctx.Value(openUploadsKey{}).(OpenUploadsFunc)
+	return f
+}
+
 type skipTouchPropagationKey struct{}
 
 // ContextSkipTouchPropagation tells TouchFile not to propagate.

@@ -38,6 +38,9 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/client"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/registry"
@@ -68,6 +71,20 @@ type config struct {
 	WebDAVEndpoint       string                            `mapstructure:"webdav_endpoint" validate:"required"`
 	WebappTemplate       string                            `mapstructure:"webapp_template"`
 	DisableNewUserShares bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new federated shares. Existing shares are not affected."`
+	Events               EventOptions                      `mapstructure:"events" docs:";The event stream on which the shares of resources that lost them, e.g. by a move into another space, are removed."`
+	ServiceAccountID     string                            `mapstructure:"service_account_id" docs:";The service account that notifies the remote providers of shares removed that way."`
+	ServiceAccountSecret string                            `mapstructure:"service_account_secret"`
+}
+
+// EventOptions are the options of the event stream
+type EventOptions struct {
+	Endpoint             string `mapstructure:"natsaddress"`
+	Cluster              string `mapstructure:"natsclusterid"`
+	TLSInsecure          bool   `mapstructure:"tlsinsecure"`
+	TLSRootCACertificate string `mapstructure:"tlsrootcacertificate"`
+	EnableTLS            bool   `mapstructure:"enabletls"`
+	AuthUsername         string `mapstructure:"authusername"`
+	AuthPassword         string `mapstructure:"authpassword"`
 }
 
 type service struct {
@@ -105,7 +122,7 @@ func getShareRepository(c *config) (share.Repository, error) {
 }
 
 // New creates a new ocm share provider svc.
-func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Service, error) {
+func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.Service, error) {
 	var c config
 	if err := cfg.Decode(m, &c); err != nil {
 		return nil, err
@@ -141,7 +158,66 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		walker:          walker,
 	}
 
+	if c.Events.Endpoint != "" {
+		if c.ServiceAccountID == "" && log != nil {
+			log.Warn().Msg("ocmshareprovider: no service account configured, the remote providers of ocm shares removed with their resources are not notified")
+		}
+		if _, err := stream.NatsFromConfig("ocmshareprovider", false, stream.NatsConfig(c.Events)); err != nil {
+			return nil, err
+		}
+		rs, err := raw.FromConfig(context.Background(), "ocmshareprovider", stream.NatsConfig(c.Events).Raw())
+		if err != nil {
+			return nil, err
+		}
+		ch, err := rs.Consume("ocmshareprovider", events.ResourcesUnshared{})
+		if err != nil {
+			return nil, err
+		}
+		if log == nil {
+			nop := zerolog.Nop()
+			log = &nop
+		}
+		go raw.Process(ch, log, func(ctx context.Context, event events.Event) error {
+			if ev, ok := event.Event.(events.ResourcesUnshared); ok {
+				return service.removeSharesOf(ctx, ev)
+			}
+			return nil
+		})
+	} else if log != nil {
+		log.Warn().Msg("ocmshareprovider: no event stream configured (events.natsaddress), the ocm shares of resources moved into another space are not removed")
+	}
+
 	return service, nil
+}
+
+func (s *service) removeSharesOf(ctx context.Context, ev events.ResourcesUnshared) error {
+	log := appctx.GetLogger(ctx)
+	removed, err := s.repo.DeleteSharesOf(ctx, ev.IDs, ev.Timestamp)
+	var notSupported errtypes.IsNotSupported
+	if errors.As(err, &notSupported) {
+		log.Debug().Err(err).Msg("the ocm share repository cannot remove the shares of unshared resources")
+		return nil
+	}
+	if err != nil {
+		return errors.Wrap(err, "error removing the ocm shares of unshared resources")
+	}
+	if len(removed) == 0 || s.conf.ServiceAccountID == "" {
+		return nil
+	}
+	gwc, err := s.gatewaySelector.Next()
+	if err == nil {
+		ctx, err = utils.GetServiceUserContextWithContext(ctx, gwc, s.conf.ServiceAccountID, s.conf.ServiceAccountSecret)
+	}
+	if err != nil {
+		log.Error().Err(err).Msg("error authenticating the service account, the remote providers of the removed ocm shares are not notified")
+		return nil
+	}
+	for _, sh := range removed {
+		if err := s.notify(ctx, client.SHARE_UNSHARED, sh); err != nil {
+			log.Error().Err(err).Str("share", sh.GetId().GetOpaqueId()).Msg("error notifying the ocm remote provider of a removed share")
+		}
+	}
+	return nil
 }
 
 func (s *service) Close() error {

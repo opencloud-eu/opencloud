@@ -45,6 +45,12 @@ func (fs *Decomposedfs) PrepareCreatesNode() bool {
 // never marked. Readers get either the old or the new content, and an interrupted upload
 // leaves no processing mark that nothing would ever remove.
 func (fs *Decomposedfs) PrepareUpload(ctx context.Context, ref *provider.Reference, sessionID string, info storage.UploadInfo) (*storage.PrepareUploadResult, error) {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlockSpace()
+
 	ctx, span := tracer.Start(ctx, "PrepareUpload")
 	defer span.End()
 
@@ -436,6 +442,12 @@ func removeRevision(ctx context.Context, lu node.PathLookup, revisionNode *node.
 // When the node metadata has become unreadable the ids recorded in info are used to release
 // its quota, and to remove the node if the upload created it.
 func (fs *Decomposedfs) RollbackUpload(ctx context.Context, ref *provider.Reference, sessionID string, info storage.RollbackInfo) error {
+	unlockSpace, lockErr := fs.lockSpaces(ref)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlockSpace()
+
 	n, err := fs.lu.NodeFromResource(ctx, ref)
 	if err != nil {
 		if !errors.Is(err, node.ErrMissingParentID) {

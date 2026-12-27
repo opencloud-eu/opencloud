@@ -221,6 +221,8 @@ func NewStatusFromErrType(ctx context.Context, msg string, err error) *rpc.Statu
 		return NewTooManyRequests(ctx, msg+": "+e.Error())
 	case errtypes.ResourceProcessing:
 		return NewTooEarly(ctx, msg+": "+e.Error())
+	case errtypes.IsInsufficientStorage:
+		return NewInsufficientStorage(ctx, e, msg+": "+e.Error())
 	}
 
 	// map GRPC status codes coming from the auth middleware

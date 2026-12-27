@@ -34,10 +34,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/permissions"
@@ -68,23 +70,44 @@ type Tree struct {
 	options *options.Options
 
 	idCache store.Store
+
+	moves     *movetx.Engine
+	publisher events.Publisher
+	log       *zerolog.Logger
 }
 
 var _ node.Tree = &Tree{}
+
+var _ movetx.HookSetter = &Tree{}
+
+// SetMoveHook sets the hook that is called before each step of a move, see movetx.Hook.
+func (t *Tree) SetMoveHook(h movetx.Hook) {
+	t.moves.SetHook(h)
+}
+
+// SetEventPublisher sets the publisher of the events of the moves. It must be called before Setup,
+// which completes the moves that stopped in the middle.
+func (t *Tree) SetEventPublisher(p events.Publisher) {
+	t.publisher = p
+}
 
 // PermissionCheckFunc defined a function used to check resource permissions
 type PermissionCheckFunc func(rp *provider.ResourcePermissions) bool
 
 // New returns a new instance of Tree
 func New(lu node.PathLookup, bs node.Blobstore, o *options.Options, p permissions.Permissions, cache store.Store, log *zerolog.Logger) *Tree {
-	return &Tree{
+	t := &Tree{
 		lookup:      lu,
 		blobstore:   bs,
 		options:     o,
 		permissions: p,
 		idCache:     cache,
 		propagator:  propagator.New(lu, o, log),
+		log:         log,
 	}
+	t.moves = movetx.New(movesDir(o.Root), filepath.Join(o.Root, "locks", "moves"), t, log)
+	t.moves.SetSpaceLocker(movetx.ExclusiveSpaceLocker(movetx.NewSpaceLocks(movetx.SpaceLocksDir(o.Root), movetx.DefaultSpaceLockTimeout)))
+	return t
 }
 
 // Setup prepares the tree structure
@@ -102,6 +125,10 @@ func (t *Tree) Setup() error {
 			return err
 		}
 	}
+	if err := t.recoverMoves(); err != nil && t.log != nil {
+		t.log.Error().Err(err).Msg("could not recover all moves that stopped in the middle, retrying later")
+	}
+	t.moves.RecoverEvery(movetx.RecoveryInterval)
 	return nil
 }
 
@@ -227,103 +254,6 @@ func (t *Tree) CreateDir(ctx context.Context, n *node.Node) (err error) {
 		return errtypes.AlreadyExists(err.Error())
 	}
 	return t.Propagate(ctx, n, 0)
-}
-
-// Move replaces the target with the source
-func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) (err error) {
-	_, span := tracer.Start(ctx, "Move")
-	defer span.End()
-	if oldNode.SpaceID != newNode.SpaceID {
-		// WebDAV RFC https://www.rfc-editor.org/rfc/rfc4918#section-9.9.4 says to use
-		// > 502 (Bad Gateway) - This may occur when the destination is on another
-		// > server and the destination server refuses to accept the resource.
-		// > This could also occur when the destination is on another sub-section
-		// > of the same server namespace.
-		// but we only have a not supported error
-		return errtypes.NotSupported("cannot move across spaces")
-	}
-	// if target exists delete it without trashing it
-	if newNode.Exists {
-		// TODO make sure all children are deleted
-		if err := os.RemoveAll(newNode.InternalPath()); err != nil {
-			return errors.Wrap(err, "Decomposedfs: Move: error deleting target node "+newNode.ID)
-		}
-	}
-
-	// remove cache entry in any case to avoid inconsistencies
-	defer func() { _ = t.idCache.Delete(filepath.Join(oldNode.ParentPath(), oldNode.Name)) }()
-
-	// Always target the old node ID for xattr updates.
-	// The new node id is empty if the target does not exist
-	// and we need to overwrite the new one when overwriting an existing path.
-	// are we just renaming (parent stays the same)?
-	if oldNode.ParentID == newNode.ParentID {
-
-		// parentPath := t.lookup.InternalPath(oldNode.SpaceID, oldNode.ParentID)
-		parentPath := oldNode.ParentPath()
-
-		// rename child
-		err = os.Rename(
-			filepath.Join(parentPath, oldNode.Name),
-			filepath.Join(parentPath, newNode.Name),
-		)
-		if err != nil {
-			return errors.Wrap(err, "Decomposedfs: could not rename child")
-		}
-
-		// update name attribute
-		if err := oldNode.SetXattrString(ctx, prefixes.NameAttr, newNode.Name); err != nil {
-			return errors.Wrap(err, "Decomposedfs: could not set name attribute")
-		}
-
-		return t.Propagate(ctx, newNode, 0)
-	}
-
-	// we are moving the node to a new parent, any target has been removed
-	// bring old node to the new parent
-
-	// rename child
-	err = os.Rename(
-		filepath.Join(oldNode.ParentPath(), oldNode.Name),
-		filepath.Join(newNode.ParentPath(), newNode.Name),
-	)
-	if err != nil {
-		return errors.Wrap(err, "Decomposedfs: could not move child")
-	}
-
-	// update target parentid and name
-	attribs := node.Attributes{}
-	attribs.SetString(prefixes.ParentidAttr, newNode.ParentID)
-	attribs.SetString(prefixes.NameAttr, newNode.Name)
-	if err := oldNode.SetXattrsWithContext(ctx, attribs); err != nil {
-		return errors.Wrap(err, "Decomposedfs: could not update old node attributes")
-	}
-
-	// the size diff is the current treesize or blobsize of the old/source node
-	var sizeDiff int64
-	if oldNode.IsDir(ctx) {
-		treeSize, err := oldNode.GetTreeSize(ctx)
-		if err != nil {
-			return err
-		}
-		sizeDiff = int64(treeSize)
-	} else {
-		sizeDiff = oldNode.Blobsize
-	}
-
-	// TODO inefficient because we might update several nodes twice, only propagate unchanged nodes?
-	// collect in a list, then only stat each node once
-	// also do this in a go routine ... webdav should check the etag async
-
-	err = t.Propagate(ctx, oldNode, -sizeDiff)
-	if err != nil {
-		return errors.Wrap(err, "Decomposedfs: Move: could not propagate old node")
-	}
-	err = t.Propagate(ctx, newNode, sizeDiff)
-	if err != nil {
-		return errors.Wrap(err, "Decomposedfs: Move: could not propagate new node")
-	}
-	return nil
 }
 
 // ListFolder lists the content of a folder node
@@ -835,8 +765,9 @@ func (t *Tree) Propagate(ctx context.Context, n *node.Node, sizeDiff int64) (err
 	return t.propagator.Propagate(ctx, n, sizeDiff)
 }
 
-// Shutdown does nothing: the tree has no background work of its own.
+// Shutdown stops the retries of moves that could not be finished.
 func (t *Tree) Shutdown(_ context.Context) error {
+	t.moves.Close()
 	return nil
 }
 

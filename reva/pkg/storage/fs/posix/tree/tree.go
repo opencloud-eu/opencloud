@@ -60,6 +60,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/movetx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/permissions"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
@@ -139,6 +140,8 @@ type Tree struct {
 	es  events.Stream
 	log *zerolog.Logger
 
+	moves *movetx.Engine
+
 	// ctx ends the watcher and the assimilation workers, see Shutdown
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -182,6 +185,8 @@ func New(lu node.PathLookup, bs node.Blobstore, um usermapper.Mapper, trashbin *
 	}
 	t.idResolver = t.lookup
 	t.assimilateFunc = t.assimilate
+	t.moves = movetx.New(filepath.Join(o.Root, "moves"), filepath.Join(o.Root, "locks", "moves"), t, log)
+	t.moves.SetSpaceLocker(movetx.ExclusiveSpaceLocker(movetx.NewSpaceLocks(movetx.SpaceLocksDir(o.Root), movetx.DefaultSpaceLockTimeout)))
 	// The tree creates the revision cleanup itself, as assimilation needs it for
 	// revisions created from changes on disk, and the watcher started below may
 	// assimilate right away. posix.New passes the same instance (with the same background
@@ -374,6 +379,10 @@ func (t *Tree) Setup() error {
 		return err
 	}
 
+	if err := t.moves.Recover(context.Background()); err != nil {
+		t.log.Error().Err(err).Msg("could not recover all moves that stopped in the middle, retrying later")
+	}
+	t.moves.RecoverEvery(movetx.RecoveryInterval)
 	return nil
 }
 
@@ -486,130 +495,11 @@ func (t *Tree) CreateDir(ctx context.Context, n *node.Node) (err error) {
 	return t.Propagate(ctx, n, 0)
 }
 
-// Move replaces the target with the source
-func (t *Tree) Move(ctx context.Context, oldNode *node.Node, newNode *node.Node) (err error) {
-	ctx, span := tracer.Start(ctx, "Move")
-	defer span.End()
+var _ movetx.HookSetter = &Tree{}
 
-	if oldNode.SpaceID != newNode.SpaceID {
-		// WebDAV RFC https://www.rfc-editor.org/rfc/rfc4918#section-9.9.4 says to use
-		// > 502 (Bad Gateway) - This may occur when the destination is on another
-		// > server and the destination server refuses to accept the resource.
-		// > This could also occur when the destination is on another sub-section
-		// > of the same server namespace.
-		// but we only have a not supported error
-		return errtypes.NotSupported("cannot move across spaces")
-	}
-	// if target exists delete it without trashing it
-	if newNode.Exists {
-		// TODO make sure all children are deleted
-		if err := os.RemoveAll(newNode.InternalPath()); err != nil {
-			return errors.Wrap(err, "posixfs: Move: error deleting target node "+newNode.ID)
-		}
-	}
-	oldParent := oldNode.ParentPath()
-	newParent := newNode.ParentPath()
-	if newNode.ID == "" {
-		newNode.ID = oldNode.ID
-	}
-
-	// The watcher assimilates the moved item under its metadata lock. Hold the lock until the id
-	// cache and the attributes know the new path: the assimilation then finds the move done,
-	// instead of taking it for a change outside of OpenCloud and publishing events of its own.
-	unlock, err := t.lookup.MetadataBackend().Lock(newNode)
-	if err != nil {
-		return errors.Wrap(err, "posixfs: could not lock the node to move")
-	}
-	locked := true
-	defer func() {
-		if locked {
-			_ = unlock()
-		}
-	}()
-
-	_, subspan := tracer.Start(ctx, "os.Rename")
-	// rename node
-	err = os.Rename(
-		filepath.Join(oldParent, oldNode.Name),
-		filepath.Join(newParent, newNode.Name),
-	)
-	if err != nil {
-		return errors.Wrap(err, "posixfs: could not move child")
-	}
-	subspan.End()
-
-	_, subspan = tracer.Start(ctx, "update id cache and attributes")
-	// update the id cache
-	// invalidate old tree
-	err = t.lookup.IDCache.DeleteByPath(ctx, filepath.Join(oldNode.ParentPath(), oldNode.Name))
-	if err != nil {
-		return err
-	}
-	if err := t.lookup.CacheID(ctx, newNode.SpaceID, newNode.ID, filepath.Join(newNode.ParentPath(), newNode.Name)); err != nil {
-		t.log.Error().Err(err).Str("spaceID", newNode.SpaceID).Str("id", newNode.ID).Str("path", filepath.Join(newNode.ParentPath(), newNode.Name)).Msg("could not cache id")
-	}
-
-	// update target parentid and name
-	attribs := node.Attributes{}
-	attribs.SetString(prefixes.ParentidAttr, newNode.ParentID)
-	attribs.SetString(prefixes.NameAttr, newNode.Name)
-	if err := newNode.SetXattrsWithContext(ctx, attribs); err != nil {
-		return errors.Wrap(err, "posixfs: could not update node attributes")
-	}
-	locked = false
-	if err := unlock(); err != nil {
-		// log error but continue anyway. The move itself was successful
-		t.log.Error().Err(err).Str("path", newNode.InternalPath()).Msg("could not unlock the moved node")
-	}
-
-	subspan.End()
-
-	// A pure rename within the same parent must not change treesize accounting.
-	if oldNode.ParentID == newNode.ParentID {
-		err = t.Propagate(ctx, newNode, 0)
-		if err != nil {
-			t.log.Error().Err(err).Str("path", newNode.InternalPath()).Msg("could not propagate size changes for renamed node")
-		}
-	} else {
-		// the size diff is the current treesize or blobsize of the old/source node
-		var sizeDiff int64
-		if oldNode.IsDir(ctx) {
-			treeSize, err := oldNode.GetTreeSize(ctx)
-			if err != nil {
-				return err
-			}
-			sizeDiff = int64(treeSize)
-		} else {
-			sizeDiff = oldNode.Blobsize
-		}
-
-		_, subspan = tracer.Start(ctx, "propagate size changes")
-		err = t.Propagate(ctx, oldNode, -sizeDiff)
-		if err != nil {
-			// log error but continue anyway. The move itself was successful and the treesize will self-heal during the next fs scan
-			t.log.Error().Err(err).Str("path", oldNode.InternalPath()).Msg("could not propagate size changes for old node")
-		}
-		err = t.Propagate(ctx, newNode, sizeDiff)
-		if err != nil {
-			// log error but continue anyway. The move itself was successful and the treesize will self-heal during the next fs scan
-			t.log.Error().Err(err).Str("path", newNode.InternalPath()).Msg("could not propagate size changes for new node")
-		}
-		subspan.End()
-	}
-
-	if oldNode.IsDir(ctx) {
-		go func() {
-			_, subspan = tracer.Start(ctx, "warmup id cache for moved subtree")
-			// update id cache for the moved subtree.
-			err = t.WarmupIDCache(filepath.Join(newNode.ParentPath(), newNode.Name), false, false)
-			if err != nil {
-				t.log.Error().Err(err).Str("path", filepath.Join(newNode.ParentPath(), newNode.Name)).Msg("failed to warmup id cache for moved subtree")
-			}
-			subspan.End()
-		}()
-	}
-
-	return nil
+// SetMoveHook sets the hook that is called before each step of a move, see movetx.Hook.
+func (t *Tree) SetMoveHook(h movetx.Hook) {
+	t.moves.SetHook(h)
 }
 
 // ListFolder lists the content of a folder node
@@ -846,6 +736,7 @@ func (t *Tree) Propagate(ctx context.Context, n *node.Node, sizeDiff int64) (err
 // revision. That work may still finish after Shutdown has returned, or it is cut off when the process exits.
 func (t *Tree) Shutdown(ctx context.Context) error {
 	t.cancel()
+	t.moves.Close()
 	if t.watcherDone == nil {
 		return nil
 	}
