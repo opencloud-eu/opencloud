@@ -41,9 +41,13 @@ type Blobstore struct {
 	defaultPutOptions Options
 
 	bucket string
+	prefix string
 }
 
 type Options struct {
+	// Prefix scopes objects and listings to a relative directory in the bucket.
+	// An empty prefix preserves root-level keys. A trailing slash is optional.
+	Prefix                string
 	DisableContentSha256  bool
 	DisableMultipart      bool
 	SendContentMd5        bool
@@ -54,6 +58,10 @@ type Options struct {
 
 // New returns a new Blobstore
 func New(endpoint, region, bucket, accessKey, secretKey string, defaultPutOptions Options) (*Blobstore, error) {
+	prefix, err := normalizePrefix(defaultPutOptions.Prefix)
+	if err != nil {
+		return nil, err
+	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to parse s3 endpoint")
@@ -72,8 +80,25 @@ func New(endpoint, region, bucket, accessKey, secretKey string, defaultPutOption
 	return &Blobstore{
 		client:            client,
 		bucket:            bucket,
+		prefix:            prefix,
 		defaultPutOptions: defaultPutOptions,
 	}, nil
+}
+
+func normalizePrefix(prefix string) (string, error) {
+	if prefix == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(prefix, "/") || strings.ContainsAny(prefix, "\\\x00") {
+		return "", fmt.Errorf("invalid s3 object-key prefix: expected a relative slash-separated path")
+	}
+	prefix = strings.TrimSuffix(prefix, "/")
+	for _, part := range strings.Split(prefix, "/") {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("invalid s3 object-key prefix: empty, '.' and '..' path segments are not allowed")
+		}
+	}
+	return prefix + "/", nil
 }
 
 // Upload stores some data in the blobstore under the given key
@@ -147,7 +172,7 @@ func (bs *Blobstore) Delete(node *node.Node) error {
 
 // List lists all blobs in the Blobstore
 func (bs *Blobstore) List() ([]*node.Node, error) {
-	ch := bs.client.ListObjects(context.Background(), bs.bucket, minio.ListObjectsOptions{Recursive: true})
+	ch := bs.client.ListObjects(context.Background(), bs.bucket, minio.ListObjectsOptions{Prefix: bs.prefix, Recursive: true})
 
 	var err error
 	ids := make([]*node.Node, 0)
@@ -156,15 +181,26 @@ func (bs *Blobstore) List() ([]*node.Node, error) {
 			err = oi.Err
 			continue
 		}
-		spaceid, blobid, _ := strings.Cut(oi.Key, "/")
-		ids = append(ids, &node.Node{
-			BaseNode: node.BaseNode{
-				SpaceID: strings.ReplaceAll(spaceid, "/", ""),
-			},
-			BlobID: strings.ReplaceAll(blobid, "/", ""),
-		})
+		if n := parseBlobKey(oi.Key, bs.prefix); n != nil {
+			ids = append(ids, n)
+		}
 	}
 	return ids, err
+}
+
+func parseBlobKey(key, prefix string) *node.Node {
+	key, ok := strings.CutPrefix(key, prefix)
+	if !ok || strings.HasSuffix(key, "/") {
+		return nil
+	}
+	spaceID, blobID, ok := strings.Cut(key, "/")
+	if !ok || spaceID == "" || blobID == "" {
+		return nil
+	}
+	return &node.Node{
+		BaseNode: node.BaseNode{SpaceID: spaceID},
+		BlobID:   strings.ReplaceAll(blobID, "/", ""),
+	}
 }
 
 func (bs *Blobstore) Path(node *node.Node) string {
@@ -176,5 +212,5 @@ func (bs *Blobstore) Path(node *node.Node) string {
 	//
 	// Since the spaceID is always the same for a space, we don't need to pathify that, because it would
 	// not yield any performance gains
-	return filepath.Clean(filepath.Join(node.SpaceID, lookup.Pathify(node.BlobID, 4, 2)))
+	return bs.prefix + filepath.Clean(filepath.Join(node.SpaceID, lookup.Pathify(node.BlobID, 4, 2)))
 }

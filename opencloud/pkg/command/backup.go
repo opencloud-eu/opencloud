@@ -48,7 +48,7 @@ func ConsistencyCommand(cfg *config.Config) *cobra.Command {
 					cfg.StorageUsers.Drivers.DecomposedS3.Bucket,
 					cfg.StorageUsers.Drivers.DecomposedS3.AccessKey,
 					cfg.StorageUsers.Drivers.DecomposedS3.SecretKey,
-					decomposeds3bs.Options{},
+					decomposeds3bs.Options{Prefix: cfg.StorageUsers.Drivers.DecomposedS3.Prefix},
 				)
 			case "decomposed":
 				bs, err = decomposedbs.New(basePath)

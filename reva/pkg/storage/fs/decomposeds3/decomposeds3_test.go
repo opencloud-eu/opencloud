@@ -68,5 +68,11 @@ var _ = Describe("decomposeds3", func() {
 			_, err := decomposeds3.New(options, nil, &zerolog.Logger{})
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		It("rejects an invalid object-key prefix", func() {
+			options["s3.prefix"] = "../"
+			_, err := decomposeds3.New(options, nil, &zerolog.Logger{})
+			Expect(err).To(MatchError(ContainSubstring("invalid s3 object-key prefix")))
+		})
 	})
 })

@@ -85,7 +85,11 @@ func BlobstoreGet(cfg *config.Config) *cobra.Command {
 				return err
 			}
 			if cmd.Flags().Changed("path") {
-				spaceID, blobID, err = parseBlobPath(path)
+				prefix := ""
+				if cfg.Driver == "s3ng" || cfg.Driver == "decomposeds3" {
+					prefix = cfg.Drivers.DecomposedS3.Prefix
+				}
+				spaceID, blobID, err = parseBlobPath(path, prefix)
 				if err != nil {
 					return err
 				}
@@ -110,15 +114,12 @@ func BlobstoreGet(cfg *config.Config) *cobra.Command {
 	return cmd
 }
 
-// parseBlobPath extracts spaceID and blobID from a blobstore path as it
-// appears in log lines.  Two formats are supported:
-//
-//   - S3NG:  "<spaceID>/<pathified_blobID>"
-//     e.g.  "b19ec764-5398-458a-8ff1-1925bd906999/61/03/ab/c3/-b08a-4556-9937-2bf3065c1202"
-//
-//   - OCIS:  any path containing "/spaces/<pathified_spaceID>/blobs/<pathified_blobID>"
-//     e.g.  "/var/lib/ocis/storage/users/spaces/b1/9ec764-.../blobs/61/03/ab/c3/-b08a-..."
-func parseBlobPath(path string) (spaceID, blobID string, err error) {
+// parseBlobPath accepts an S3 key with an optional prefix, or a local path
+// containing /spaces/<spaceID>/blobs/<blobID>.
+func parseBlobPath(path, prefix string) (spaceID, blobID string, err error) {
+	if prefix != "" {
+		path = strings.TrimPrefix(path, strings.TrimSuffix(prefix, "/")+"/")
+	}
 	// OCIS paths contain both /spaces/ and /blobs/ as structural markers.
 	if _, rest, ok := strings.Cut(path, "/spaces/"); ok {
 		pathifiedSpaceID, pathifiedBlobID, ok := strings.Cut(rest, "/blobs/")
@@ -164,6 +165,7 @@ func initBlobstore(cfg *config.Config) (node.Blobstore, error) {
 			cfg.Drivers.DecomposedS3.AccessKey,
 			cfg.Drivers.DecomposedS3.SecretKey,
 			s3bs.Options{
+				Prefix:                cfg.Drivers.DecomposedS3.Prefix,
 				DisableContentSha256:  cfg.Drivers.DecomposedS3.DisableContentSha256,
 				DisableMultipart:      cfg.Drivers.DecomposedS3.DisableMultipart,
 				SendContentMd5:        cfg.Drivers.DecomposedS3.SendContentMd5,

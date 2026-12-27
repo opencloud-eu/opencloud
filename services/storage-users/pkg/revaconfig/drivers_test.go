@@ -7,13 +7,26 @@ import (
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/options"
 	"github.com/opencloud-eu/opencloud/reva/pkg/upload"
-	"github.com/test-go/testify/require"
+	"github.com/stretchr/testify/require"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/storage"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/defaults"
 )
+
+func TestS3ObjectPrefixReachesAllServices(t *testing.T) {
+	t.Setenv("STORAGE_USERS_DECOMPOSEDS3_PREFIX", "opencloud/")
+	cfg := defaults.FullDefaultConfig()
+	cfg.Commons = &shared.Commons{GRPCClientTLS: &shared.GRPCClientTLS{}}
+	require.NoError(t, envdecode.Decode(cfg))
+	for name, driver := range map[string]map[string]any{
+		"storageprovider": DecomposedS3NoEvents(cfg),
+		"dataprovider":    DecomposedS3(cfg),
+	} {
+		require.Equal(t, "opencloud/", driver["s3.prefix"], name)
+	}
+}
 
 func TestMetadataPrefixReachesAllDrivers(t *testing.T) {
 	t.Setenv("OC_METADATA_PREFIX", "user.foreign.")

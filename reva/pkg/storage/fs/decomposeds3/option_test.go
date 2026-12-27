@@ -38,6 +38,7 @@ var _ = Describe("Options", func() {
 			"s3.endpoint":   "http://1.2.3.4:5000",
 			"s3.region":     "default",
 			"s3.bucket":     "the-bucket",
+			"s3.prefix":     "opencloud/",
 			"s3.access_key": "foo",
 			"s3.secret_key": "bar",
 		}
@@ -49,6 +50,7 @@ var _ = Describe("Options", func() {
 	It("parses s3 configuration", func() {
 		Expect(o.S3Endpoint).To(Equal("http://1.2.3.4:5000"))
 		Expect(o.S3Region).To(Equal("default"))
+		Expect(o.S3Prefix).To(Equal("opencloud/"))
 		Expect(o.S3AccessKey).To(Equal("foo"))
 		Expect(o.S3SecretKey).To(Equal("bar"))
 	})
