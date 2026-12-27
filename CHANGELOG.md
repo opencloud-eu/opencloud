@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-25
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-27
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -16,6 +16,7 @@
 
 ### 🐛 Bug Fixes
 
+- fix(search): read the audio year from every release date [[#4487](https://github.com/opencloud-eu/opencloud/pull/4487)]
 - fix(audit): flush the audit records of the events middleware on shutdown [[#4452](https://github.com/opencloud-eu/opencloud/pull/4452)]
 - fix(search): read a value by the type of its field [[#4435](https://github.com/opencloud-eu/opencloud/pull/4435)]
 - Fix unstable tests of the common grpc_client_tls settings [[#4443](https://github.com/opencloud-eu/opencloud/pull/4443)]
