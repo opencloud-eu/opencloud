@@ -21,6 +21,7 @@ package ocminvitemanager
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -69,6 +70,7 @@ type config struct {
 type service struct {
 	conf            *config
 	repo            invite.Repository
+	removeMu        sync.Mutex
 	ocmClient       *client.OCMClient
 	discovery       *ocmd.NotificationDiscovery
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
@@ -461,6 +463,9 @@ func (s *service) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAc
 
 // removeContact returns the stored ID of the removed contact, or nil if there was none.
 func (s *service) removeContact(ctx context.Context, owner, remote *userpb.UserId) (*userpb.UserId, error) {
+	s.removeMu.Lock()
+	defer s.removeMu.Unlock()
+
 	contacts, err := s.repo.FindRemoteUsers(ctx, owner, "")
 	if err != nil {
 		return nil, err

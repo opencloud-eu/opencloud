@@ -7,12 +7,14 @@ import (
 	"cmp"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	microevents "go-micro.dev/v4/events"
@@ -28,12 +30,40 @@ import (
 
 type recordingStream struct {
 	events.Stream
+	mu        sync.Mutex
 	published []any
 }
 
 func (s *recordingStream) Publish(_ string, ev any, _ ...microevents.PublishOption) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.published = append(s.published, ev)
 	return nil
+}
+
+func TestConcurrentDeleteAcceptedUser(t *testing.T) {
+	repo, err := json.New(map[string]any{"file": filepath.Join(t.TempDir(), "invites.json")})
+	require.NoError(t, err)
+	remote := &userpb.UserId{OpaqueId: "marie", Idp: "peer.example"}
+	require.NoError(t, repo.AddRemoteUser(t.Context(), &userpb.UserId{OpaqueId: "alice"}, &userpb.User{Id: remote}))
+	ctx := ctxpkg.ContextSetUser(t.Context(), &userpb.User{Id: &userpb.UserId{Type: userpb.UserType_USER_TYPE_SERVICE}})
+	req := &invitepb.DeleteAcceptedUserRequest{RemoteUserId: remote, Opaque: utils.AppendPlainToOpaque(nil, "target", "alice")}
+
+	bus := &recordingStream{}
+	s := &service{repo: repo, eventStream: bus}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			res, err := s.DeleteAcceptedUser(ctx, req)
+			assert.NoError(t, err)
+			assert.Equal(t, rpc.Code_CODE_OK, res.GetStatus().GetCode())
+		})
+	}
+	close(start)
+	wg.Wait()
+	require.Len(t, bus.published, 1)
 }
 
 func TestDeleteAcceptedUser(t *testing.T) {
