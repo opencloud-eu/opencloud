@@ -165,7 +165,6 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 - Who may write an extension. Today everybody who may upload to a file may set its arbitrary metadata, and the values are shared by all users of the file. The prototypes keep that.
 - Limits: how many extensions and properties per file, and how large a value. Microsoft Graph has 100 extensions per item, five per app and 50 KB per extension.
 - What happens to custom metadata when a file is copied, when a version is restored, and in the trash bin. Today a version does not carry arbitrary metadata and a WebDAV `COPY` does not copy it.
-- Whether the facets should become schema extensions.
 
 ### Implementation Steps
 
