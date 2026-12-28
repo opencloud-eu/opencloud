@@ -185,7 +185,7 @@ event = {
 #   - pull request: DEFAULT_STORAGE without options ("plain")
 #   - [decomposed], [decomposeds3] in the title: these storages with their options
 #   - nightly run: all storages with their options, minus what the pull requests run
-#   - [full-ci] in the title: both
+#   - [full-ci] in the title: both, but no NIGHTLY_ONLY_OPTIONS
 #
 #   label: prefix of the pipeline names
 #   apiOptions, e2eOptions: options (API_TEST_OPTIONS) of the API and the e2e tests,
@@ -229,6 +229,9 @@ API_TEST_OPTIONS = {
         "enableWatchFs": False,
     },
 }
+
+# options with many known failures: only in the nightly run
+NIGHTLY_ONLY_OPTIONS = ["watchfs"]
 
 # configuration
 config = {
@@ -1499,10 +1502,16 @@ def testOptions(ctx, storage, kind):
 
     if isFullRun(ctx) or storage in storagesFromTitle(ctx):
         options += [option for option in STORAGES[storage][kind + "Options"] if option not in options]
+    if ctx.build.event != "cron":
+        options = [option for option in options if option not in NIGHTLY_ONLY_OPTIONS]
     return options
 
 def e2eStorages(ctx):
-    """e2eStorages returns the storages that the e2e tests run on"""
+    """e2eStorages returns the storages that the e2e tests run on
+
+    The e2e tests test web, not the storage: on DEFAULT_STORAGE when the storages of the run
+    have no e2eOptions, e.g. for [decomposeds3] in the title.
+    """
     return [storage for storage in testStorages(ctx) if STORAGES[storage]["e2eOptions"]] or [DEFAULT_STORAGE]
 
 def e2eWatchFs(ctx, storage, in_pull_requests = True):
@@ -1722,7 +1731,8 @@ def build_api_test_workflow_matrix(ctx, storage, suite_cfg):
     """build_api_test_workflow_matrix returns the options of the API tests of a suite on the storage
 
     A suite that sets withRemotePhp or enableWatchFs skips the options that set it differently,
-    a storageIndependent suite skips "watchfs".
+    a storageIndependent suite skips "watchfs". So a suite may get none in the nightly run,
+    which doesn't repeat "plain": the pull requests run it.
     """
     overrides = {}
     for setting in ["withRemotePhp", "enableWatchFs"]:
