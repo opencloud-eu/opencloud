@@ -56,7 +56,7 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
 | Custom WebDAV property | nobody | `xsi:type` on the value | no |
-| Open extension | nobody, an app just writes it | the JSON value | no |
+| Open extension | nobody | the JSON value | no |
 | Schema extension | an administrator, in the configuration | the definition | yes |
 
 ### A further use: mapping extracted metadata
