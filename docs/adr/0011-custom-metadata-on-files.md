@@ -14,7 +14,7 @@ Apps and users want to attach their own metadata to a file: a status, a priority
 
 ### What exists today
 
-**Custom WebDAV properties** (dead properties in RFC 4918). Next to the properties the server computes, such as the size or the ETag, a client can set any property of its own on a file with `PROPPATCH` and read it with `PROPFIND`. The storage keeps it as arbitrary metadata (the `ArbitraryMetadata` of a CS3 resource), which the storage drivers (decomposedfs, posix) write as one extended attribute per property: `user.oc.md.<namespace>/<name>`. The value is text, nothing says whether `5` is a number. These properties are not indexed, and the Graph API does not return them.
+**Custom WebDAV properties.** Next to the properties the server computes, such as the size or the ETag, a client can set any property of its own on a file with `PROPPATCH` and read it with `PROPFIND`. The server only stores it and gives it no meaning. (RFC 4918 calls the first kind live and the second kind dead properties.) The storage keeps it as arbitrary metadata (the `ArbitraryMetadata` of a CS3 resource), which the storage drivers (decomposedfs, posix) write as one extended attribute per property: `user.oc.md.<namespace>/<name>`. The value is text, nothing says whether `5` is a number. These properties are not indexed, and the Graph API does not return them.
 
 **Facets** (`audio`, `image`, `location`, `photo` of a driveItem). The search service extracts them from the file and writes them as arbitrary metadata too, one key per field (`libre.graph.audio.artist`). Their fields and types are fixed in the code, as the types of the Libre Graph SDK that every service compiles in. They are indexed and searchable. This record does not change them.
 
