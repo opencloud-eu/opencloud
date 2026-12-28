@@ -142,7 +142,7 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 | A | **A2** | An app that attaches a status to a file should not need an administrator first. |
 | B | **B1** | The only option that is backwards compatible for every custom property, and the only one with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
 | C | **C1** | The server does nothing with the type of an undefined value but return it, so it only has to keep what a reader cannot tell otherwise: whether `5` is a number or a string. Whoever writes a date can check it before writing. Types can be added later, never removed. |
-| D | **D1** | It is the point of the exercise. |
+| D | **D1** | The web client uses the Graph API, the desktop and mobile clients and most third party tools use WebDAV. With two stores a status set in the web is invisible to a sync client, and each new consumer needs a second implementation. With one store whatever writes a value, also the mapping of extracted metadata, is readable over both without further code. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
 | F | **F2** | An installation can show a value from its documents without writing a definition first, and add the definition when it wants to search it. Open. |
 
