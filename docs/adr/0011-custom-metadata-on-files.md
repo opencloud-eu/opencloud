@@ -152,7 +152,7 @@ A WebDAV client sets a priority:
 ```xml
 PROPPATCH /dav/spaces/{drive-id}/report.txt
 
-<d:propertyupdate xmlns:d="DAV:" xmlns:p="http://opencloud.eu/ns/extensions/com.example.project"
+<d:propertyupdate xmlns:d="DAV:" xmlns:p="http://opencloud.eu/ns/extensions/open/com.example.project"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <d:set><d:prop><p:priority xsi:type="xs:double">5</p:priority></d:prop></d:set>
 </d:propertyupdate>
@@ -161,8 +161,8 @@ PROPPATCH /dav/spaces/{drive-id}/report.txt
 The storage holds two attributes on the file:
 
 ```
-user.oc.md.http://opencloud.eu/ns/extensions/com.example.project/priority = 5
-user.oc.mt.http://opencloud.eu/ns/extensions/com.example.project/priority = double
+user.oc.md.http://opencloud.eu/ns/extensions/open/com.example.project/priority = 5
+user.oc.mt.http://opencloud.eu/ns/extensions/open/com.example.project/priority = double
 ```
 
 The Graph API returns it as an open extension, as a JSON number. Without the stored type it could only return the string `"5"`.
@@ -175,15 +175,49 @@ GET /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions/com.example.proj
 
 A `PATCH` of that extension over the Graph API changes the same two attributes, and the next `PROPFIND` returns the new value with `xsi:type="xs:double"`.
 
+### The same for a schema extension
+
+Proposed, with the definition `contoso_project` from above, whose `priority` is an `Integer`. A WebDAV client does not name the type, the definition has it:
+
+```xml
+PROPPATCH /dav/spaces/{drive-id}/report.txt
+
+<d:propertyupdate xmlns:d="DAV:" xmlns:p="http://opencloud.eu/ns/extensions/schema/contoso_project">
+  <d:set><d:prop><p:priority>5</p:priority></d:prop></d:set>
+</d:propertyupdate>
+```
+
+The storage holds the value. It needs no type attribute, every reader has the definition:
+
+```
+user.oc.md.http://opencloud.eu/ns/extensions/schema/contoso_project/priority = 5
+```
+
+The Graph API returns it as a property of the driveItem, and writes it the same way:
+
+```http
+GET /graph/v1beta1/drives/{drive-id}/items/{item-id}
+
+{"id": "...", "name": "report.txt", "contoso_project": {"priority": 5}}
+```
+
+```http
+PATCH /graph/v1beta1/drives/{drive-id}/items/{item-id}
+
+{"contoso_project": {"priority": 7}}
+```
+
+Both protocols refuse a value that is no integer (`high`) and a property the definition does not have. The search finds the file with `contoso_project.priority>2`.
+
 ### Names
 
 | | WebDAV | Graph API |
 |---|---|---|
-| Open extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/com.example.project` | member `priority` of the extension `com.example.project` in the `extensions` of the driveItem |
-| Schema extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/contoso_project` | member `priority` of the property `contoso_project` of the driveItem |
+| Open extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/open/com.example.project` | member `priority` of the extension `com.example.project` in the `extensions` of the driveItem |
+| Schema extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/schema/contoso_project` | member `priority` of the property `contoso_project` of the driveItem |
 | Any other custom WebDAV property | property in its own namespace | not visible |
 
-Both kinds share the namespace `http://opencloud.eu/ns/extensions/`, so their names must not collide. Microsoft Graph suggests a reversed domain name for an open extension (`com.contoso.project`) without requiring it, and forms the id of a schema extension as `{domain}_{name}` (`contoso_project`). It says nothing about the two colliding, there they live in different places. The proposal makes a rule of it: the name of an open extension has a dot, the id of a schema extension has none. A property name is letters and digits. A WebDAV property in the extensions namespace whose name does not fit these rules is stored, and the Graph API leaves it out.
+The two kinds have a namespace each, so the name of an open extension can never collide with the id of a schema extension, and a service sees from the key whether there is a definition to look up. Microsoft Graph suggests a reversed domain name for an open extension (`com.contoso.project`) and forms the id of a schema extension as `{domain}_{name}` (`contoso_project`). A property name is letters and digits. A WebDAV property in one of the two namespaces whose name does not fit is not shown by the Graph API.
 
 ### Types
 
