@@ -28,6 +28,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/pkg/errors"
@@ -63,10 +64,11 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 		return nil, err
 	}
 
-	existingAttribs, err := n.Xattrs(ctx)
+	existingAttribs, release, err := fs.lockedAttribs(ctx, n)
 	if err != nil {
 		return nil, errors.Wrap(err, "Decomposedfs: could not read metadata attributes")
 	}
+	defer release()
 
 	errs := []error{}
 	// TODO should we really continue updating when an error occurs?
@@ -120,7 +122,7 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 			staleTypes = append(staleTypes, prefixes.MetadataTypePrefix+k)
 		}
 	}
-	// the type goes before the value: a reader in between sees the old value as a string,
+	// the type goes before the value: a cached read in between sees the old value as a string,
 	// never the new value with the old type
 	for _, key := range staleTypes {
 		if err = n.RemoveXattr(ctx, key); err != nil && !metadata.IsAttrUnset(err) {
@@ -132,6 +134,8 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 			errs = append(errs, errors.Wrap(err, "Decomposedfs: could not set metadata attributes"))
 		}
 	}
+
+	release()
 
 	if len(result.ChangedKeys) > 0 {
 		if err = fs.tp.Propagate(ctx, n, 0); err != nil {
@@ -150,6 +154,32 @@ func (fs *Decomposedfs) SetArbitraryMetadata(ctx context.Context, ref *provider.
 		// TODO how to return multiple errors?
 		return nil, errors.New("multiple errors occurred, see log for details")
 	}
+}
+
+// lockedAttribs locks the metadata of the node and reads it from storage, so that what a
+// write decides on cannot change before it is written. release may be called more than once.
+func (fs *Decomposedfs) lockedAttribs(ctx context.Context, n *node.Node) (map[string][]byte, func(), error) {
+	unlock, err := fs.lu.MetadataBackend().Lock(n)
+	if err != nil {
+		return nil, nil, err
+	}
+	n.SetLockHeld(true)
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		n.SetLockHeld(false)
+		_ = unlock()
+	}
+	n.ResetXattrsCache()
+	attribs, err := fs.lu.MetadataBackend().Reload(ctx, n)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return attribs, release, nil
 }
 
 // UnsetArbitraryMetadata unsets the metadata on the given resource
@@ -186,10 +216,11 @@ func (fs *Decomposedfs) UnsetArbitraryMetadata(ctx context.Context, ref *provide
 
 	errs := []error{}
 	result := &storage.MetadataResult{SpaceOwner: n.SpaceOwnerOrManager(ctx)}
-	existingAttribs, err := n.Xattrs(ctx)
+	existingAttribs, release, err := fs.lockedAttribs(ctx, n)
 	if err != nil {
 		return nil, errors.Wrap(err, "Decomposedfs: could not read metadata attributes")
 	}
+	defer release()
 	for _, k := range keys {
 		if _, ok := existingAttribs[prefixes.MetadataPrefix+k]; !ok {
 			continue // already gone, ignore
@@ -215,6 +246,8 @@ func (fs *Decomposedfs) UnsetArbitraryMetadata(ctx context.Context, ref *provide
 			errs = append(errs, errors.Wrap(err, "could not unset metadata type"))
 		}
 	}
+	release()
+
 	switch len(errs) {
 	case 0:
 		if len(result.RemovedKeys) > 0 {

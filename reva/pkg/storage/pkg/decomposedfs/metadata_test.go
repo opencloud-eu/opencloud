@@ -20,6 +20,7 @@ package decomposedfs_test
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
@@ -226,6 +227,28 @@ var _ = Describe("SetArbitraryMetadata", func() {
 			Expect(md).To(HaveKeyWithValue("priority", "5"))
 			Expect(md).To(HaveKeyWithValue("note", "5"))
 			Expect(types).To(Equal(map[string]string{"priority": "int64"}))
+		})
+
+		It("keeps a value and its type together when two writers race", func() {
+			writers := map[string]string{"5": "int64", "high": ""}
+			for round := 0; round < 20; round++ {
+				wg := sync.WaitGroup{}
+				for value, typeName := range writers {
+					wg.Add(1)
+					go func() {
+						defer GinkgoRecover()
+						defer wg.Done()
+						_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+							Metadata: map[string]string{"priority": value},
+						}, map[string]string{"priority": typeName})
+						Expect(err).ToNot(HaveOccurred())
+					}()
+				}
+				wg.Wait()
+
+				md, types := stat()
+				Expect(types["priority"]).To(Equal(writers[md["priority"]]))
+			}
 		})
 
 		It("reads a value written without a type as a string", func() {
