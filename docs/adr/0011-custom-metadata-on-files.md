@@ -18,7 +18,9 @@ Apps and users want to attach their own metadata to a file: a status, a priority
 
 **Facets** (`audio`, `image`, `location`, `photo` of a driveItem). The search service extracts them from the file and writes them as arbitrary metadata too, one key per field (`libre.graph.audio.artist`). Their fields and types are fixed in the code, as the types of the Libre Graph SDK that every service compiles in. They are indexed and searchable. This record does not change them.
 
-### The three ways to add custom metadata
+### What the drafts would add
+
+None of the following is in OpenCloud today. Each is a draft pull request with a working prototype.
 
 **Typed custom WebDAV properties.** RFC 4316 lets a client name the type of the value of a custom property with `xsi:type`. Prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493).
 
