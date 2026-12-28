@@ -56,8 +56,10 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
 | Custom WebDAV property | nobody | `xsi:type` on the value | no |
-| Open extension | nobody | the JSON value | no |
+| Open extension | nobody | the JSON value, and for what JSON cannot express `@odata.type` next to it | no |
 | Schema extension | an administrator, in the configuration | the definition | yes |
+
+JSON only has strings, numbers and booleans. For a date or a 64 bit integer the writer adds the type as an OData annotation: `"due": "2026-10-01", "due@odata.type": "#Date"`. Microsoft Graph does not do this for open extensions, it is part of this proposal.
 
 ### A further use: mapping extracted metadata
 
