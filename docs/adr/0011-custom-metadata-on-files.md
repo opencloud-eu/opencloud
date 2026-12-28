@@ -154,8 +154,7 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 
 ### Consequences
 
-- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them. Updating and deleting an extension, and schema extensions on a driveItem, are our own use of the pattern.
-- A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
+- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has create, get, update and delete for them. Version 1.0 has none. Schema extensions on a driveItem are our own use of the pattern.
 - A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
 - Only schema extensions are indexed: each defined property gets a field in the search index and a key in KQL (`contoso_project.priority>2`). A value nobody defined is never indexed. This is not up for decision, it follows from the decision drivers: a field per name that anybody can write would grow the index without limit.
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
@@ -173,11 +172,10 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 
 1. Typed arbitrary metadata in the storage and typed custom properties in WebDAV ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)).
 2. Open extensions in the Graph API ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312), specification in [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35)).
-3. Store custom WebDAV properties without a type unescaped.
-4. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
-5. Index fields and KQL keys for schema extensions.
-6. A configurable mapping of extracted metadata to custom properties.
-7. Custom properties in search hits.
+3. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
+4. Index fields and KQL keys for schema extensions.
+5. A configurable mapping of extracted metadata to custom properties.
+6. Custom properties in search hits.
 
 ## Appendix: one property over both protocols
 
