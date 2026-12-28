@@ -26,7 +26,8 @@ func TestCS3ResourceToDriveItemPopulatesWebUrl(t *testing.T) {
 		base, err := url.Parse("https://example.com")
 		require.NoError(t, err)
 
-		item, err := cs3ResourceToDriveItem(&logger, base, res)
+		g := BaseGraphService{logger: &logger, publicBaseURL: base}
+		item, err := g.cs3ResourceToDriveItem(res)
 		require.NoError(t, err)
 		require.NotNil(t, item.WebUrl)
 		assert.Equal(t, "https://example.com/f/storage-1$space-1%21item-1", *item.WebUrl)
@@ -36,7 +37,8 @@ func TestCS3ResourceToDriveItemPopulatesWebUrl(t *testing.T) {
 		base, err := url.Parse("https://example.com/cloud")
 		require.NoError(t, err)
 
-		item, err := cs3ResourceToDriveItem(&logger, base, res)
+		g := BaseGraphService{logger: &logger, publicBaseURL: base}
+		item, err := g.cs3ResourceToDriveItem(res)
 		require.NoError(t, err)
 		require.NotNil(t, item.WebUrl)
 		assert.Equal(t, "https://example.com/cloud/f/storage-1$space-1%21item-1", *item.WebUrl)
@@ -65,7 +67,7 @@ func TestCS3ResourceToDriveItemParentReference(t *testing.T) {
 			Type: provider.ResourceType_RESOURCE_TYPE_CONTAINER,
 		}
 
-		item, err := cs3ResourceToDriveItem(&logger, base, res)
+		item, err := BaseGraphService{logger: &logger, publicBaseURL: base}.cs3ResourceToDriveItem(res)
 		require.NoError(t, err)
 		require.NotNil(t, item.Name)
 		assert.Equal(t, "SpaceName", *item.Name)
@@ -91,7 +93,7 @@ func TestCS3ResourceToDriveItemParentReference(t *testing.T) {
 			Type: provider.ResourceType_RESOURCE_TYPE_FILE,
 		}
 
-		item, err := cs3ResourceToDriveItem(&logger, base, res)
+		item, err := BaseGraphService{logger: &logger, publicBaseURL: base}.cs3ResourceToDriveItem(res)
 		require.NoError(t, err)
 		require.NotNil(t, item.ParentReference)
 		assert.Equal(t, "folder", item.ParentReference.GetName())
