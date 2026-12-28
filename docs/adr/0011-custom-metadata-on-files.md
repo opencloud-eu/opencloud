@@ -65,19 +65,23 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 
 An idea, not built anywhere. The search service sends every file to Apache Tika, which returns its metadata as keys and values. The facets use a fixed handful of those keys. Tika returns many more: the custom document properties of an office file, the keywords of a PDF, the XMP fields of an image. A configuration could map such a key to a custom property, so that an installation makes the metadata of its own documents visible and searchable without a change to the code.
 
-A Word document with the custom property `Customer` comes back from Tika with the key `custom:Customer` and the value `Miller`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. The format is not decided here, it could look like this:
+A Word document with the custom property `Customer` comes back from Tika with the key `custom:Customer` and the value `Miller`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. Naming an extension and a property instead is only a shorter way to write the same key. The option `metadata_mapping` does not exist and its format is not decided here, in the configuration of the search service it could look like this:
 
 ```yaml
-- source: "custom:Customer"
-  target: "http://opencloud.eu/ns/extensions/contoso_project/customer"
-```
-
-Naming an extension and a property instead would only be a shorter way to write the same key:
-
-```yaml
-- source: "custom:Customer"
-  extension: contoso_project
-  property: customer
+# opencloud.yaml
+search:
+  extractor:
+    type: tika
+    tika:
+      tika_url: http://tika:9998
+      metadata_mapping:
+        # the full metadata key: any custom property can be a target
+        - source: "custom:Customer"
+          target: "http://opencloud.eu/ns/extensions/contoso_project/customer"
+        # the same for the property "due" of the same extension, written shorter
+        - source: "custom:Due"
+          extension: contoso_project
+          property: due
 ```
 
 ### The problem
