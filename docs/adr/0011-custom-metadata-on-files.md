@@ -10,7 +10,7 @@ Reference: [#4493](https://github.com/opencloud-eu/opencloud/pull/4493), [#4312]
 
 ## Context and Problem Statement
 
-Apps and users want to attach their own metadata to a file: a status, a priority, a due date, a customer, a place. There are three ways to offer this, each with a draft pull request, and so far they were treated as competing. This record proposes how they fit together.
+Apps and users want to attach their own metadata to a file: a status, a priority, a due date, a customer, a place. There are three proposals for this, each with a draft pull request, and so far they were treated as competing. This record proposes how they fit together.
 
 ### What exists today
 
@@ -18,7 +18,7 @@ Apps and users want to attach their own metadata to a file: a status, a priority
 
 **Facets** (`audio`, `image`, `location`, `photo` of a driveItem). The search service extracts them from the file and writes them as arbitrary metadata too, one key per field (`libre.graph.audio.artist`). Their fields and types are fixed in the code, as the types of the Libre Graph SDK that every service compiles in. They are indexed and searchable. This record does not change them.
 
-### What the drafts would add
+### Three proposals
 
 None of the following is in OpenCloud today. Each is a draft pull request with a working prototype.
 
