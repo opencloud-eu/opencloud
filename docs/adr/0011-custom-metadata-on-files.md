@@ -94,6 +94,7 @@ Every custom property belongs to a schema extension.
 - Good: the type is in the definition. Nothing has to be stored but the value, and the storage stays as it is.
 - Good: every property is known to the server, so it can be validated, indexed and documented.
 - Bad: an app cannot store a typed value before an administrator has added a definition. A web extension that only wants to attach a status to a file needs a change to the server configuration.
+- Bad: a definition is hard to change once it is in use. Each of its properties is a field of the search index, and the index has no migrations: a property cannot change its type without a rebuild of the index, and a removed property leaves its field and its values behind.
 - Bad: no open extensions.
 
 #### A2: Yes
@@ -101,6 +102,7 @@ Every custom property belongs to a schema extension.
 An app, or a WebDAV client, writes a property nobody defined, with a type. Schema extensions exist next to it for what has to be validated and searched.
 
 - Good: an app works on any installation.
+- Good: lightweight. A property that is not indexed can be added, retyped and removed at any time, the only state is the value on the file.
 - Bad: the type has to be stored with the value (group B). Even the smallest form of an open extension, a JSON number, string or boolean, has to tell `5` from `"5"` when it is read back.
 - Bad: nothing checks the names. Two apps can use the same extension name.
 
@@ -335,6 +337,7 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 
 - Extensions on a driveItem, and `@odata.type` on the properties of an open extension, are our own use of the pattern of Microsoft Graph and not a copy of an existing API.
 - A WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
+- A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep.
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
 - Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
 
