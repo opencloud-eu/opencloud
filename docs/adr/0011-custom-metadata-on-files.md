@@ -61,29 +61,6 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 | Open extension | nobody | the JSON value | no |
 | Schema extension | an administrator, in the configuration | the definition | yes |
 
-### A further use: mapping extracted metadata
-
-An idea, not built anywhere. The search service sends every file to Apache Tika, which returns its metadata as keys and values. The facets use a fixed handful of those keys. Tika returns many more: the custom document properties of an office file, the keywords of a PDF, the XMP fields of an image. A configuration could map such a key to a custom property, so that an installation makes the metadata of its own documents visible and searchable without a change to the code.
-
-A Word document with the custom property `Customer` comes back from Tika with the key `custom:Customer` and the value `Miller`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. Naming an extension and a property instead is only a shorter way to write the same key. The option `metadata_mapping` does not exist and its format is not decided here, in the configuration of the search service it could look like this:
-
-```yaml
-# opencloud.yaml
-search:
-  extractor:
-    type: tika
-    tika:
-      tika_url: http://tika:9998
-      metadata_mapping:
-        # the full metadata key: any custom property can be a target
-        - source: "custom:Customer"
-          target: "http://opencloud.eu/ns/extensions/contoso_project/customer"
-        # the same for the property "due" of the same extension, written shorter
-        - source: "custom:Due"
-          extension: contoso_project
-          property: due
-```
-
 ### The problem
 
 The prototypes store their values in different ways, and each had to solve the same question on its own: how does a service know that a stored `5` is a number? This record decides whether we want all three, where the type of a value lives, how a value written over WebDAV looks in the Graph API and the other way round, and which service has to know what.
@@ -120,14 +97,13 @@ Only relevant with A2.
 
 B1 is the only one of the three that is strictly backwards compatible. A value stored today keeps its meaning, and a client that knows nothing about types reads a typed value as the plain text it always got. B2 and B3 change what is stored as the value, so a client that does not know the format reads something else than the value. That is harmless only as long as typed values are confined to a namespace nobody has used yet, such as the one proposed for extensions (D1). The custom properties that clients already use could then never get a type.
 
-### C to F
+### C to E
 
 | Question | Options |
 |---|---|
 | **C. Which types can a value without a definition have?** A name that was stored once has to be understood forever. | **C1:** what JSON has: string, number, boolean, and lists of them. It is what Microsoft Graph has for open extensions. A date is a string.<br><br>**C2:** every type XML Schema and OData share, fourteen names, and a position. In the Graph API a type JSON cannot express needs an OData annotation next to the property (`"due@odata.type": "#Date"`), which Microsoft Graph does not have for open extensions.<br><br>**C3:** a core of C2: 64 bit integers, decimals, dates, bytes. |
 | **D. Are a custom WebDAV property and an open extension the same data?** | **D1:** yes, an extension is a WebDAV namespace and both protocols use the same attribute.<br><br>**D2:** no, each protocol has its own. Simpler, and a WebDAV client cannot read what a web app wrote over the Graph API. |
 | **E. Who checks a write to a schema extension?** | **E1:** every service that writes reads the definitions. The same files have to reach several services.<br><br>**E2:** the storage provider. One place, but reva has to know the definitions.<br><br>**E3:** WebDAV cannot write a defined property. |
-| **F. Which properties can extracted metadata be mapped to?** | **F1:** only properties of a schema extension. The value gets the type of the definition and can be searched.<br><br>**F2:** any custom property, defined or not. For a property without a definition the value is stored as a string, or as a number or a boolean if the mapping entry says so. It can be read over WebDAV and the Graph API, and not searched. |
 
 ## Decision Outcome
 
@@ -142,14 +118,12 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 | A | **A2** | An app that attaches a status to a file should not need an administrator first. |
 | B | **B1** | The only option that is backwards compatible for every custom property, and the only one with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
 | C | **C1** | The server does nothing with the type of an undefined value but return it, so it only has to keep what a reader cannot tell otherwise: whether `5` is a number or a string. Whoever writes a date can check it before writing. Types can be added later, never removed. |
-| D | **D1** | The web client uses the Graph API, the desktop and mobile clients and most third party tools use WebDAV. With two stores a status set in the web is invisible to a sync client, and each new consumer needs a second implementation. With one store whatever writes a value, also the mapping of extracted metadata, is readable over both without further code. |
+| D | **D1** | The web client uses the Graph API, the desktop and mobile clients and most third party tools use WebDAV. With two stores a status set in the web is invisible to a sync client, and each new consumer needs a second implementation. With one store whatever writes a value is readable over both without further code. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
-| F | **F2** | An installation can show a value from its documents without writing a definition first, and add the definition when it wants to search it. |
 
 B and C exist only because of A2. With A1 typed storage ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)) is not needed and open extensions ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312)) are dropped, because the type of a value is stored for whoever has no definition to look it up in:
 
 - open extensions and typed custom WebDAV properties: always
-- mapped metadata: when the target has no definition
 - schema extensions: never
 
 ### Consequences
@@ -172,8 +146,7 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 2. Open extensions in the Graph API ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312), specification in [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35)).
 3. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
 4. Index fields and KQL keys for schema extensions.
-5. A configurable mapping of extracted metadata to custom properties.
-6. Custom properties in search hits.
+5. Custom properties in search hits.
 
 ## Appendix: one property over both protocols
 
