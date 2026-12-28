@@ -188,7 +188,7 @@ A `PATCH` of that extension over the Graph API changes the same two attributes, 
 | Schema extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/contoso_project` | member `priority` of the property `contoso_project` of the driveItem |
 | Any other custom WebDAV property | property in its own namespace | not visible |
 
-Both kinds share the namespace `http://opencloud.eu/ns/extensions/`, so their names must not collide. Microsoft Graph recommends a reversed domain name for an open extension (`com.contoso.project`) and forms the id of a schema extension as `{domain}_{name}` (`contoso_project`), and does not require either. The proposal makes it a rule: the name of an open extension has a dot, the id of a schema extension has none. A property name is letters and digits. A WebDAV property in the extensions namespace whose name does not fit these rules is stored, and the Graph API leaves it out.
+Both kinds share the namespace `http://opencloud.eu/ns/extensions/`, so their names must not collide. Microsoft Graph suggests a reversed domain name for an open extension (`com.contoso.project`) without requiring it, and forms the id of a schema extension as `{domain}_{name}` (`contoso_project`). It says nothing about the two colliding, there they live in different places. The proposal makes a rule of it: the name of an open extension has a dot, the id of a schema extension has none. A property name is letters and digits. A WebDAV property in the extensions namespace whose name does not fit these rules is stored, and the Graph API leaves it out.
 
 ### Types
 
