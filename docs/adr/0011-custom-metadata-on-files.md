@@ -51,7 +51,7 @@ PATCH /graph/v1beta1/drives/{drive-id}/items/{item-id}
 {"contoso_project": {"priority": 5}}
 ```
 
-Microsoft Graph has open extensions on a driveItem only in its beta version, which it does not support for production use: an extension can be created and read, with at most 100 extensions per item, five per app and 50 KB per extension. Its v1.0 has none. Schema extensions on a driveItem are in neither version. The properties of an open extension are described as untyped, their values as "primitive types, or arrays of primitive types", and the examples show strings and booleans.
+Microsoft Graph has open extensions on a driveItem only in its beta version, which it does not support for production use: an extension can be created and read, with at most 100 extensions per item, five per app and 50 KB per extension. Its v1.0 has none. Schema extensions exist in both versions, but only for directory, mail and calendar resources (users, groups, devices, contacts, events, messages, posts and a few more), not for a driveItem. The properties of an open extension are described as untyped, their values as "primitive types, or arrays of primitive types", and the examples show strings and booleans.
 
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
@@ -337,7 +337,7 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 
 - Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them and no types beyond those of JSON. Updating and deleting an extension, `@odata.type` on a property, and schema extensions on a driveItem are our own use of the pattern.
 - A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
-- A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep.
+- A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
 - Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
 
@@ -364,5 +364,6 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 - [RFC 4316: Datatypes for WebDAV Properties](https://www.rfc-editor.org/rfc/rfc4316)
 - [OData JSON Format 4.01](https://docs.oasis-open.org/odata/odata-json-format/v4.01/odata-json-format-v4.01.html)
 - [Microsoft Graph: add custom data to resources using extensions](https://learn.microsoft.com/en-us/graph/extensibility-overview)
+- [Microsoft Graph: schemaExtension](https://learn.microsoft.com/en-us/graph/api/resources/schemaextension?view=graph-rest-1.0)
 - [Microsoft Graph beta: openTypeExtension](https://learn.microsoft.com/en-us/graph/api/resources/opentypeextension?view=graph-rest-beta)
 - [ADR 0005: Unified search index mapping](0005-unified-search-index-mapping.md)
