@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -14,16 +15,21 @@ import (
 	"strings"
 	"time"
 
+	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/iancoleman/strcase"
 	merrors "go-micro.dev/v4/errors"
 	"go-micro.dev/v4/metadata"
+	grpcmetadata "google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/tags"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -43,7 +49,7 @@ const (
 	// TODO elementNameFilterFiles = "filter-files"
 )
 
-var spacesSearchRegex = regexp.MustCompile(`^/(?:remote\.php/)?dav/spaces/([^/]+)`)
+var spacesSearchRegex = regexp.MustCompile(`(?s)^/(?:remote\.php/)?dav/spaces/([^/]+)(.*)`)
 
 // Search is the endpoint for retrieving search results for REPORT requests
 func (g Webdav) Search(w http.ResponseWriter, r *http.Request) {
@@ -86,25 +92,29 @@ func (g Webdav) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Limit search to the according space when searching /dav/spaces/<spaceid>
-	if matches := spacesSearchRegex.FindStringSubmatch(r.URL.Path); matches != nil {
-		space := matches[1]
-		rid, err := storagespace.ParseID(space)
-		if err != nil {
-			logger.Debug().Err(err).Msg("error parsing the space id for filtering")
-		} else {
-			req.Ref = &searchmsg.Reference{
-				ResourceId: &searchmsg.ResourceID{
-					StorageId: rid.StorageId,
-					SpaceId:   rid.SpaceId,
-					OpaqueId:  rid.SpaceId,
-				},
-			}
-		}
-	}
 	davPrefix := ""
 	if strings.HasPrefix(r.URL.Path, "/remote.php") {
 		davPrefix = "/remote.php"
+	}
+
+	// Limit search to the space, share or folder of /dav/spaces/<id>/<path>
+	if matches := spacesSearchRegex.FindStringSubmatch(r.URL.Path); matches != nil {
+		rid, err := storagespace.ParseID(matches[1])
+		if err != nil {
+			logger.Debug().Err(err).Msg("error parsing the space id for filtering")
+		} else {
+			ref, found, err := searchRefOf(grpcmetadata.AppendToOutgoingContext(r.Context(), revactx.TokenHeader, t), gatewayClient, &rid, matches[2])
+			if err != nil {
+				logger.Error().Err(err).Msg("could not look up the folder to search")
+				renderError(w, r, errInternalError("could not get search results"))
+				return
+			}
+			if !found {
+				g.sendSearchResponse(davPrefix, &searchsvc.SearchResponse{}, w, r, user)
+				return
+			}
+			req.Ref = ref
+		}
 	}
 
 	rsp, err := g.searchClient.Search(ctx, req)
@@ -114,6 +124,39 @@ func (g Webdav) Search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.sendSearchResponse(davPrefix, rsp, w, r, user)
+}
+
+// searchRefOf is the space, received share or folder the URL names, by its ID.
+// A folder below that ID is looked up as the user and not found when they
+// cannot see it. The search service gets no path: it does not check one.
+func searchRefOf(ctx context.Context, gatewayClient gatewayv1beta1.GatewayAPIClient, rid *provider.ResourceId, subpath string) (*searchmsg.Reference, bool, error) {
+	id := &provider.ResourceId{
+		StorageId: rid.GetStorageId(),
+		SpaceId:   rid.GetSpaceId(),
+		OpaqueId:  cmp.Or(rid.GetOpaqueId(), rid.GetSpaceId()),
+	}
+	if below := utils.MakeRelativePath(subpath); below != "." {
+		res, err := gatewayClient.Stat(ctx, &provider.StatRequest{
+			Ref:       &provider.Reference{ResourceId: id, Path: below},
+			FieldMask: &fieldmaskpb.FieldMask{Paths: []string{"id"}},
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		switch res.GetStatus().GetCode() {
+		case rpcv1beta1.Code_CODE_OK:
+		case rpcv1beta1.Code_CODE_NOT_FOUND, rpcv1beta1.Code_CODE_PERMISSION_DENIED:
+			return nil, false, nil
+		default:
+			return nil, false, errtypes.NewErrtypeFromStatus(res.GetStatus())
+		}
+		id = res.GetInfo().GetId()
+	}
+	return &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{
+		StorageId: id.GetStorageId(),
+		SpaceId:   id.GetSpaceId(),
+		OpaqueId:  id.GetOpaqueId(),
+	}}, true, nil
 }
 
 // searchErrorResponse is the answer to an error of the search service. Only a

@@ -1365,6 +1365,13 @@ var _ = Describe("Searchprovider", func() {
 				drive  string
 				where  position
 				scope  string
+				// what the request is for: a share, "jail" for the space around all
+				// shares or "space" for the space of the owner
+				requested string
+				// the folder the request is for instead
+				folder string
+				// a path the request names on top
+				path string
 			}
 			var (
 				jail  = "a0ca6a90-a365-4782-871e-d44447bbc668"
@@ -1486,6 +1493,12 @@ var _ = Describe("Searchprovider", func() {
 						}
 						return &sprovider.GetPathResponse{Status: status.NewOK(ctx), Path: p}, nil
 					})
+				if g.folder != "" {
+					gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   &sprovider.ResourceInfo{Id: &sprovider.ResourceId{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.folder}},
+					}, nil)
+				}
 				if g.scope != "" {
 					gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
 						Status: status.NewOK(ctx),
@@ -1498,7 +1511,23 @@ var _ = Describe("Searchprovider", func() {
 				}
 				indexClient.On("Search", mock.Anything, mock.Anything).Return(index)
 
-				res, err := s.Search(ctx, &searchsvc.SearchRequest{Query: query})
+				req := &searchsvc.SearchRequest{Query: query}
+				switch g.requested {
+				case "":
+				case "space":
+					req.Ref = &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: "spaceid"}}
+				case "jail":
+					req.Ref = &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: jail, SpaceId: jail, OpaqueId: jail}}
+				default:
+					req.Ref = &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: jail, SpaceId: jail, OpaqueId: "share-" + g.requested}}
+				}
+				if g.folder != "" {
+					req.Ref = &searchmsg.Reference{ResourceId: &searchmsg.ResourceID{StorageId: "storageproviderid", SpaceId: "spaceid", OpaqueId: g.folder}}
+				}
+				if g.path != "" {
+					req.Ref.Path = g.path
+				}
+				res, err := s.Search(ctx, req)
 
 				Expect(err).ToNot(HaveOccurred())
 				return res
@@ -1586,6 +1615,30 @@ var _ = Describe("Searchprovider", func() {
 				Entry("through the share around the scope when a driveId next to an OR names it",
 					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR, scope: "sub"},
 					"share-a ./sub/Song1.mp3"),
+				Entry("through the requested share, not through any other",
+					given{shares: []string{"a", "b", "c"}, requested: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the requested share for a member of its space",
+					given{member: true, shares: []string{"a"}, requested: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the requested share of a folder shared twice",
+					given{shares: []string{"a", "a-group"}, requested: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("through the requested share when a driveId names it as well",
+					given{shares: []string{"a", "c"}, requested: "a", drive: "a"},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("below the requested folder of a space",
+					given{member: true, shares: []string{"a"}, folder: "sub"},
+					"spaceid ./Music/A/sub/Song1.mp3"),
+				Entry("below the requested folder of a share",
+					given{shares: []string{"a", "c"}, folder: "sub"},
+					"share-a ./sub/Song1.mp3"),
+				Entry("through the deepest share around the requested folder",
+					given{shares: []string{"a", "b"}, folder: "b"},
+					"share-b ./Song2.mp3"),
+				Entry("below the scope, whichever share is requested",
+					given{shares: []string{"a", "c"}, requested: "c", scope: "sub"},
+					"share-a ./sub/Song1.mp3"),
 			)
 
 			DescribeTable("searches no space",
@@ -1605,6 +1658,12 @@ var _ = Describe("Searchprovider", func() {
 					given{shares: []string{"a"}, hidden: []string{"a"}, drive: "a"}),
 				Entry("nowhere when the named share is not one of the user's",
 					given{shares: []string{"a"}, drive: "x"}),
+				Entry("nowhere when the requested share is hidden",
+					given{shares: []string{"a", "c"}, hidden: []string{"a"}, requested: "a"}),
+				Entry("nowhere when the requested share is not one of the user's",
+					given{shares: []string{"a"}, requested: "x"}),
+				Entry("nowhere when the space around all shares is requested",
+					given{shares: []string{"a"}, requested: "jail"}),
 			)
 
 			DescribeTable("finds a file in every space it reaches the user through",
@@ -1619,6 +1678,11 @@ var _ = Describe("Searchprovider", func() {
 					"spaceid ./Music/A/sub/Song1.mp3", "spaceid ./Music/A/B/Song2.mp3", "spaceid ./Music/C/Song3.mp3",
 					"spaceid ./Music/AB/Song4.mp3", "spaceid ./Private/Song5.mp3", "spaceid ./A/sub/Song6.mp3",
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
+				Entry("only below the shares from the requested space, whatever path the request names",
+					given{shares: []string{"a", "c"}, requested: "space", path: "."},
+					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3", "share-c ./Song3.mp3"),
+				Entry("nowhere when a driveId names another share than the requested one",
+					given{shares: []string{"a", "c"}, requested: "a", drive: "c"}),
 				Entry("through the share a driveId names next to an OR",
 					given{shares: []string{"a", "c"}, drive: "a", where: nextToOR},
 					"share-a ./sub/Song1.mp3", "share-a ./B/Song2.mp3"),
