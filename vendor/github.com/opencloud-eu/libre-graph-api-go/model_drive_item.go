@@ -51,6 +51,8 @@ type DriveItem struct {
 	Location *GeoCoordinates `json:"location,omitempty"`
 	// Collection containing ThumbnailSet objects associated with the item. Read-only. Nullable.
 	Thumbnails []ThumbnailSet `json:"thumbnails,omitempty"`
+	// The open extensions of the item. Returned only on $expand. PoC: stands in for the model the spec generates.
+	Extensions []map[string]interface{} `json:"extensions,omitempty"`
 	// If this property is non-null, it indicates that the driveItem is the top-most driveItem in the drive.
 	Root map[string]interface{} `json:"root,omitempty"`
 	Trash *Trash `json:"trash,omitempty"`
@@ -1486,6 +1488,9 @@ func (o DriveItem) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.Thumbnails) {
 		toSerialize["thumbnails"] = o.Thumbnails
+	}
+	if o.Extensions != nil {
+		toSerialize["extensions"] = o.Extensions
 	}
 	if !IsNil(o.Root) {
 		toSerialize["root"] = o.Root
