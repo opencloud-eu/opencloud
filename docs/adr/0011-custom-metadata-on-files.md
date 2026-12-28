@@ -6,7 +6,7 @@ title: "11. Custom Metadata on Files"
 * Deciders: @dschmidt
 * Date: 2026-12-28
 
-Reference: #4493, #4312, #4316, opencloud-eu/libre-graph-api#35, opencloud-eu/libre-graph-api#93
+Reference: [#4493](https://github.com/opencloud-eu/opencloud/pull/4493), [#4312](https://github.com/opencloud-eu/opencloud/pull/4312), [#4316](https://github.com/opencloud-eu/opencloud/pull/4316), [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35), [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)
 
 ## Context and Problem Statement
 
@@ -14,19 +14,19 @@ Apps and users want to attach their own metadata to a file: a status, a priority
 
 ### What exists today
 
-**WebDAV properties.** A client sets any property on a file with `PROPPATCH` and reads it with `PROPFIND`. The storage keeps it as arbitrary metadata (the `ArbitraryMetadata` of a CS3 resource), which the storage drivers (decomposedfs, posix) write as one extended attribute per property: `user.oc.md.<namespace>/<name>`. The value is text, nothing says whether `5` is a number. These properties are not indexed, and the Graph API does not return them.
+**Custom WebDAV properties** (dead properties in RFC 4918). Next to the properties the server computes, such as the size or the ETag, a client can set any property of its own on a file with `PROPPATCH` and read it with `PROPFIND`. The storage keeps it as arbitrary metadata (the `ArbitraryMetadata` of a CS3 resource), which the storage drivers (decomposedfs, posix) write as one extended attribute per property: `user.oc.md.<namespace>/<name>`. The value is text, nothing says whether `5` is a number. These properties are not indexed, and the Graph API does not return them.
 
 **Facets** (`audio`, `image`, `location`, `photo` of a driveItem). The search service extracts them from the file and writes them as arbitrary metadata too, one key per field (`libre.graph.audio.artist`). Their fields and types are fixed in the code, as the types of the Libre Graph SDK that every service compiles in. They are indexed and searchable. This record does not change them.
 
 ### The three ways to add custom metadata
 
-**Typed WebDAV properties.** RFC 4316 lets a client name the type of a property value with `xsi:type`. Prototyped in #4493.
+**Typed custom WebDAV properties.** RFC 4316 lets a client name the type of the value of a custom property with `xsi:type`. Prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493).
 
 ```xml
 <x:priority xmlns:x="http://example.org/ns" xsi:type="xs:long">5</x:priority>
 ```
 
-**Open extensions**, a term of the Microsoft Graph API: an app attaches a named group of properties to a resource without defining them anywhere first. Prototyped in #4312.
+**Open extensions**, a term of the Microsoft Graph API: an app attaches a named group of properties to a resource without defining them anywhere first. Prototyped in [#4312](https://github.com/opencloud-eu/opencloud/pull/4312).
 
 ```http
 POST /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions
@@ -34,7 +34,7 @@ POST /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions
 {"extensionName": "com.example.project", "priority": 5, "due": "2026-10-01"}
 ```
 
-**Schema extensions**, also a term of the Microsoft Graph API: a group of properties with fixed names and types is defined once, for all files. In Microsoft Graph an app registers the definition through the API. Here an administrator would put it into a configuration file. Prototyped in #4316.
+**Schema extensions**, also a term of the Microsoft Graph API: a group of properties with fixed names and types is defined once, for all files. In Microsoft Graph an app registers the definition through the API. Here an administrator would put it into a configuration file. Prototyped in [#4316](https://github.com/opencloud-eu/opencloud/pull/4316).
 
 ```yaml
 schemaExtensions:
@@ -55,7 +55,7 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
-| WebDAV property | nobody | `xsi:type` on the value | no |
+| Custom WebDAV property | nobody | `xsi:type` on the value | no |
 | Open extension | nobody, an app just writes it | the JSON value | no |
 | Schema extension | an administrator, in the configuration | the definition | yes |
 
@@ -163,7 +163,7 @@ String, number, boolean, as the examples of Microsoft show for open extensions.
 - Good: covers the uses we know. The narrow number types, `time` and `duration` can follow when somebody needs them.
 - Bad: a client that wants an `int32` gets an `int64`.
 
-### D. Are a WebDAV property and an open extension the same data?
+### D. Are a custom WebDAV property and an open extension the same data?
 
 #### D1: Yes
 
@@ -236,9 +236,9 @@ Proposed, to be decided in the review of this record:
 |---|---|---|
 | A | **A2**: typed values without a definition are allowed | An app that attaches a status to a file should not need an administrator first. Schema extensions stay for what has to be validated and searched. |
 | B | **B1**: the type is stored in a second attribute | The only option that gives both protocols single typed values without a format one of them has to learn, and without lost updates. |
-| C | **C3**: a core of the shared types | Types can be added, not removed. Open: the prototype #4493 implements C2. |
+| C | **C3**: a core of the shared types | Types can be added, not removed. Open: the prototype [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) implements C2. |
 | D | **D1**: the same data | It is the point of the whole exercise. |
-| E | **E1**: every writing service reads the definitions | Keeps the storage unaware. The prototype #4316 already does this. |
+| E | **E1**: every writing service reads the definitions | Keeps the storage unaware. The prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) already does this. |
 | F | **F1**: only schema extensions are indexed | Follows from ADR 0005. |
 | G | **G1**: defined properties only | Mapped metadata is wanted for search. Open. |
 
@@ -247,19 +247,19 @@ B and C only matter because of A2. With A1 the type of every value is in a defin
 | Use | Does it need the type in the storage? |
 |---|---|
 | Open extensions | Yes, for everything. |
-| Typed WebDAV properties on their own | Yes. The server does nothing with the type but check the value and return it. |
+| Typed custom WebDAV properties on their own | Yes. The server does nothing with the type but check the value and return it. |
 | Mapped extracted metadata | With G2, so that the services that read the value know its type without the mapping. With G1 no. |
 | Schema extensions | No. The definition has the type. A stored type only spares a reader the lookup. |
 
 With these decisions the three ways are layers of one store and not three features:
 
-- A **WebDAV property** is a value with an optional type.
+- A **custom WebDAV property** is a value with an optional type.
 - An **open extension** is how the Graph API shows the properties of one WebDAV namespace.
 - A **schema extension** is an open extension whose names and types are defined, checked on every write, and indexed.
 
 ### One property over both protocols
 
-What follows is prototyped in #4493 and #4312 for open extensions. The part on schema extensions is proposed and differs from the prototype #4316 where noted.
+What follows is prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) and [#4312](https://github.com/opencloud-eu/opencloud/pull/4312) for open extensions. The part on schema extensions is proposed and differs from the prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) where noted.
 
 A WebDAV client sets a priority:
 
@@ -295,7 +295,7 @@ A `PATCH` of that extension over the Graph API changes the same two attributes, 
 |---|---|---|
 | Open extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/com.example.project` | member `priority` of the extension `com.example.project` in the `extensions` of the driveItem |
 | Schema extension | property `priority` in the namespace `http://opencloud.eu/ns/extensions/contoso_project` | member `priority` of the property `contoso_project` of the driveItem |
-| Any other WebDAV property | property in its own namespace | not visible |
+| Any other custom WebDAV property | property in its own namespace | not visible |
 
 The name of an open extension is a reversed domain name (`com.example.project`), the id of a schema extension has no dot (`contoso_project`), so the two cannot collide. A property name is letters and digits. A WebDAV property in the extensions namespace whose name does not fit these rules is stored, and the Graph API leaves it out.
 
@@ -336,7 +336,7 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 ### Consequences
 
 - Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them and no types beyond those of JSON. Updating and deleting an extension, `@odata.type` on a property, and schema extensions on a driveItem are our own use of the pattern.
-- A WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
+- A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
 - A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep.
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
 - Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
@@ -351,10 +351,10 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 
 ### Implementation Steps
 
-1. Typed arbitrary metadata in the storage and in WebDAV (#4493).
-2. Open extensions in the Graph API (#4312, specification in opencloud-eu/libre-graph-api#35).
-3. Store WebDAV properties without a type unescaped.
-4. Schema extensions from configuration files, checked by every writing service (#4316, specification in opencloud-eu/libre-graph-api#93).
+1. Typed arbitrary metadata in the storage and typed custom properties in WebDAV ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)).
+2. Open extensions in the Graph API ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312), specification in [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35)).
+3. Store custom WebDAV properties without a type unescaped.
+4. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
 5. Index fields and KQL keys for schema extensions.
 6. A configurable mapping of extracted metadata to custom properties.
 7. Custom properties in search hits.
