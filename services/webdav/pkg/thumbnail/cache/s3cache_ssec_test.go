@@ -6,18 +6,17 @@ package cache
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/minio/minio-go/v7"
 )
 
 func TestS3CacheSSECValidation(t *testing.T) {
@@ -118,16 +117,8 @@ func TestS3CacheSSECRoundTrip(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			cert := filepath.Join(t.TempDir(), "ca.pem")
-			if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("SSL_CERT_FILE", cert)
 			cfg := BuildS3CacheConfig("test-bucket", "us-east-1", srv.URL, "ak", "sk", key)
-			c, err := NewThumbnailCache("s3", "", cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
+			c := newTLSTestCache(t, cfg, srv)
 			want := []byte("thumbnail-data")
 			if err := c.Put("preview.jpg", want); err != nil {
 				t.Fatal(err)
@@ -142,10 +133,7 @@ func TestS3CacheSSECRoundTrip(t *testing.T) {
 			if encrypted {
 				for _, badKey := range []string{"", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))} {
 					cfg.SSECKey = badKey
-					bad, err := NewThumbnailCache("s3", "", cfg)
-					if err != nil {
-						t.Fatal(err)
-					}
+					bad := newTLSTestCache(t, cfg, srv)
 					mu.Lock()
 					before := requests[http.MethodGet]
 					mu.Unlock()
@@ -167,4 +155,32 @@ func TestS3CacheSSECRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newTLSTestCache builds the cache like the service does, but its S3 client
+// trusts the certificate of the test server through its own transport. This
+// leaves the process-wide certificate pool alone.
+func newTLSTestCache(t *testing.T, cfg *S3CacheConfig, srv *httptest.Server) ThumbnailCache {
+	t.Helper()
+	c, err := NewThumbnailCache("s3", "", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3c, ok := c.(*S3Cache)
+	if !ok {
+		t.Fatalf("unexpected cache type %T", c)
+	}
+	s3c.newFunc = func(cfg S3CacheConfig) (s3Client, error) {
+		cl, err := minio.New(cfg.Endpoint, &minio.Options{
+			Creds:     cfg.Credentials,
+			Secure:    cfg.Secure,
+			Region:    cfg.Region,
+			Transport: srv.Client().Transport,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &realS3Client{Client: cl}, nil
+	}
+	return s3c
 }
