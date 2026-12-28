@@ -165,7 +165,7 @@ user.oc.md.http://opencloud.eu/ns/extensions/open/com.example.project/priority =
 user.oc.mt.http://opencloud.eu/ns/extensions/open/com.example.project/priority = double
 ```
 
-The Graph API returns it as an open extension, as a JSON number. Without the stored type it could only return the string `"5"`.
+The Graph API returns it as an open extension, as a JSON number. Without the stored type it could only return the string `"5"`. A driveItem carries its open extensions only with `$expand=extensions`.
 
 ```http
 GET /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions/com.example.project
@@ -193,10 +193,10 @@ The storage holds the value. It needs no type attribute, every reader has the de
 user.oc.md.http://opencloud.eu/ns/extensions/schema/contoso_project/priority = 5
 ```
 
-The Graph API returns it as a property of the driveItem, and writes it the same way:
+The Graph API returns it as a property of the driveItem when `$select` names the extension, as Microsoft Graph does, and writes it the same way:
 
 ```http
-GET /graph/v1beta1/drives/{drive-id}/items/{item-id}
+GET /graph/v1beta1/drives/{drive-id}/items/{item-id}?$select=id,name,contoso_project
 
 {"id": "...", "name": "report.txt", "contoso_project": {"priority": 5}}
 ```
