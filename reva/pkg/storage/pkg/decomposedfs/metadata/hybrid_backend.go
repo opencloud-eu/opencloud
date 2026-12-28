@@ -645,7 +645,9 @@ func (b HybridBackend) cacheKey(n MetadataNode) string {
 }
 
 func isOffloadingAttribute(key string) bool {
-	return strings.HasPrefix(key, prefixes.GrantPrefix) || strings.HasPrefix(key, prefixes.MetadataPrefix)
+	return strings.HasPrefix(key, prefixes.GrantPrefix) ||
+		strings.HasPrefix(key, prefixes.MetadataPrefix) ||
+		strings.HasPrefix(key, prefixes.MetadataTypePrefix)
 }
 
 func pathify(id string, depth, width int) string {

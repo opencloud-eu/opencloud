@@ -50,6 +50,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/ace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/grants"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/pkg/errors"
 	"go.opentelemetry.io/otel"
@@ -962,6 +963,7 @@ func (n *Node) AsResourceInfo(ctx context.Context, rp *provider.ResourcePermissi
 	}
 
 	metadata := map[string]string{}
+	metadataTypes := map[string]string{}
 
 	fieldMaskKeysMap := make(map[string]struct{})
 	for _, k := range fieldMask {
@@ -1068,20 +1070,29 @@ func (n *Node) AsResourceInfo(ctx context.Context, rp *provider.ResourcePermissi
 	} else {
 		for key, value := range attrs {
 			// filter out non-custom properties
-			if !strings.HasPrefix(key, prefixes.MetadataPrefix) {
-				continue
+			target := metadata
+			k, ok := strings.CutPrefix(key, prefixes.MetadataPrefix)
+			if !ok {
+				if k, ok = strings.CutPrefix(key, prefixes.MetadataTypePrefix); !ok || len(value) == 0 {
+					continue
+				}
+				target = metadataTypes
 			}
 			// only read when key was requested
-			k := key[len(prefixes.MetadataPrefix):]
 			if _, ok := mdKeysMap[k]; returnAllMetadata || ok {
-				metadata[k] = string(value)
+				target[k] = string(value)
 			}
-
 		}
 	}
 	ri.ArbitraryMetadata = &provider.ArbitraryMetadata{
 		Metadata: metadata,
 	}
+	for k := range metadataTypes {
+		if _, ok := metadata[k]; !ok {
+			delete(metadataTypes, k)
+		}
+	}
+	ri.Opaque = typedmetadata.AppendTypesToOpaque(ri.Opaque, metadataTypes)
 
 	// add virusscan information
 	if scanned, _, date := n.ScanData(ctx); scanned {

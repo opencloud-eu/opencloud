@@ -28,6 +28,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
 	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/testhelpers"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -58,7 +59,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("sets arbitrary metadata attributes", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar", "baz": "qux"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
@@ -76,7 +77,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("sets the mtime", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"mtime": "1600000000.0"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
@@ -94,7 +95,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("sets the etag", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"etag": "abcdef"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
@@ -126,7 +127,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 			// initial write changes the metadata and therefore propagates
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			afterChange := tmtimeOf()
 
@@ -134,7 +135,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 			// independent of the clock, because propagation is skipped entirely
 			_, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(tmtimeOf()).To(BeTemporally("==", afterChange))
 
@@ -146,7 +147,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 				i++
 				_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 					Metadata: map[string]string{"foo": fmt.Sprintf("baz%d", i)},
-				})
+				}, nil)
 				Expect(err).ToNot(HaveOccurred())
 				return tmtimeOf()
 			}).Should(BeTemporally(">", afterChange))
@@ -157,7 +158,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("reports only the keys that were actually written", func() {
 			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar", "baz": "qux"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result).ToNot(BeNil())
 			Expect(result.SpaceOwner.GetOpaqueId()).To(Equal(env.Owner.GetId().GetOpaqueId()))
@@ -166,7 +167,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 
 			result, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar", "baz": "changed"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.ChangedKeys).To(ConsistOf("baz"))
 		})
@@ -174,12 +175,12 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("reports nothing when the values did not change", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result).ToNot(BeNil())
 			Expect(result.ChangedKeys).To(BeEmpty())
@@ -188,9 +189,153 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("counts mtime and etag as changed keys", func() {
 			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"mtime": "1700000000", "etag": "abc"},
-			})
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.ChangedKeys).To(ConsistOf("mtime", "etag"))
+		})
+	})
+
+	Context("with a type", func() {
+		stat := func() (map[string]string, map[string]string) {
+			ri, err := env.Fs.GetMD(env.Ctx, ref, []string{"*"}, []string{"*"})
+			Expect(err).ToNot(HaveOccurred())
+			return ri.GetArbitraryMetadata().GetMetadata(), typedmetadata.TypesFromOpaque(ri.GetOpaque())
+		}
+		typeAttr := func(key string) (string, error) {
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			return n.XattrString(env.Ctx, prefixes.MetadataTypePrefix+key)
+		}
+
+		It("stores the type next to the unchanged value", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5", "note": "5"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+
+			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
+			Expect(err).ToNot(HaveOccurred())
+			raw, err := n.XattrString(env.Ctx, prefixes.MetadataPrefix+"priority")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(raw).To(Equal("5"))
+			Expect(typeAttr("priority")).To(Equal("int64"))
+			_, err = typeAttr("note")
+			Expect(err).To(HaveOccurred())
+
+			md, types := stat()
+			Expect(md).To(HaveKeyWithValue("priority", "5"))
+			Expect(md).To(HaveKeyWithValue("note", "5"))
+			Expect(types).To(Equal(map[string]string{"priority": "int64"}))
+		})
+
+		It("reads a value written without a type as a string", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"legacy": "n:5"},
+			}, nil)
+			Expect(err).ToNot(HaveOccurred())
+
+			md, types := stat()
+			Expect(md).To(HaveKeyWithValue("legacy", "n:5"))
+			Expect(types).To(BeEmpty())
+		})
+
+		It("stores no type for a string", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"note": "hello"},
+			}, map[string]string{"note": "string"})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = typeAttr("note")
+			Expect(err).To(HaveOccurred())
+			_, types := stat()
+			Expect(types).To(BeEmpty())
+		})
+
+		It("stores the name of a type it does not know", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"embedding": "[0.1,0.2]"},
+			}, map[string]string{"embedding": "com.example.vector"})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, types := stat()
+			Expect(types).To(Equal(map[string]string{"embedding": "com.example.vector"}))
+		})
+
+		It("drops the type when the value is written again without one", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+
+			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "high"},
+			}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ChangedKeys).To(ConsistOf("priority"))
+
+			_, err = typeAttr("priority")
+			Expect(err).To(HaveOccurred())
+			md, types := stat()
+			Expect(md).To(HaveKeyWithValue("priority", "high"))
+			Expect(types).To(BeEmpty())
+		})
+
+		It("reports a key as changed when only its type changes", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, nil)
+			Expect(err).ToNot(HaveOccurred())
+
+			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ChangedKeys).To(ConsistOf("priority"))
+			_, types := stat()
+			Expect(types).To(Equal(map[string]string{"priority": "int64"}))
+
+			result, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ChangedKeys).To(BeEmpty())
+
+			result, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.ChangedKeys).To(ConsistOf("priority"))
+			_, types = stat()
+			Expect(types).To(BeEmpty())
+		})
+
+		It("removes the type with the value", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"priority": "5"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+
+			result, err := env.Fs.UnsetArbitraryMetadata(env.Ctx, ref, []string{"priority"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.RemovedKeys).To(ConsistOf("priority"))
+
+			_, err = typeAttr("priority")
+			Expect(err).To(HaveOccurred())
+			md, types := stat()
+			Expect(md).ToNot(HaveKey("priority"))
+			Expect(types).To(BeEmpty())
+		})
+
+		It("ignores a type without a value", func() {
+			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
+				Metadata: map[string]string{"note": "hello"},
+			}, map[string]string{"priority": "int64"})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = typeAttr("priority")
+			Expect(err).To(HaveOccurred())
+			_, types := stat()
+			Expect(types).To(BeEmpty())
 		})
 	})
 
@@ -203,7 +348,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).To(MatchError(ContainSubstring("permission denied")))
 		})
 
@@ -213,7 +358,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).To(MatchError(ContainSubstring("not found")))
 		})
 	})
@@ -225,7 +370,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 				Path:       "/does-not-exist",
 			}, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).To(MatchError(ContainSubstring("not found")))
 		})
 	})
@@ -244,7 +389,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 
 			_, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"foo": "bar"},
-			})
+			}, nil)
 			Expect(err).To(HaveOccurred())
 		})
 	})
@@ -268,7 +413,7 @@ var _ = Describe("UnsetArbitraryMetadata", func() {
 
 		_, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 			Metadata: map[string]string{"foo": "bar"},
-		})
+		}, nil)
 		Expect(err).ToNot(HaveOccurred())
 	})
 
@@ -324,7 +469,7 @@ var _ = Describe("UnsetArbitraryMetadata", func() {
 		for i := range 200 {
 			keys[fmt.Sprintf("key%d", i)] = "value"
 		}
-		_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{Metadata: keys})
+		_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{Metadata: keys}, nil)
 		Expect(err).ToNot(HaveOccurred())
 		afterSet := tmtimeOf()
 

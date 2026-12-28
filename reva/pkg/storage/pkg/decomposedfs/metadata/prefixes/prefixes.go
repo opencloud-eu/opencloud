@@ -61,6 +61,7 @@ var (
 	GrantGroupAcePrefix string = OcPrefix + "grant." + ace.GroupAcePrefix
 	GrantMailAcePrefix  string = OcPrefix + "grant." + ace.MailAcePrefix
 	MetadataPrefix      string = OcPrefix + "md."
+	MetadataTypePrefix  string = OcPrefix + "mt."
 
 	// favorite flag, per user
 	FavPrefix string = OcPrefix + "fav."
@@ -166,6 +167,7 @@ func setKeys(p string) {
 	GrantGroupAcePrefix = p + "grant." + ace.GroupAcePrefix
 	GrantMailAcePrefix = p + "grant." + ace.MailAcePrefix
 	MetadataPrefix = p + "md."
+	MetadataTypePrefix = p + "mt."
 	FavPrefix = p + "fav."
 	TmpEtagAttr = p + "tmp.etag"
 	ReferenceAttr = p + "cs3.ref"
