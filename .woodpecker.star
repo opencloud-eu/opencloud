@@ -1574,7 +1574,8 @@ def cs3ApiTests(ctx, storage):
         "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  waitForStorage(storage) +
-                 opencloudServer(storage, deploy_type = "cs3api_validator") +
+                 # the validator reads a file right after uploading it, which fails while postprocessing is still running
+                 opencloudServer(storage, deploy_type = "cs3api_validator", extra_server_environment = {"OC_ASYNC_UPLOADS": False}) +
                  [
                      {
                          "name": "cs3ApiTests",
@@ -1624,7 +1625,9 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
     ]
 
     validatorTests = []
-    extra_server_environment = {}
+
+    # the validator reads a file right after writing it, which fails while postprocessing is still running
+    extra_server_environment = {"OC_ASYNC_UPLOADS": False}
 
     if wopiServerType == "cs3":
         wopiServer = [
@@ -1640,9 +1643,7 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
             },
         ]
     else:
-        extra_server_environment = {
-            "OC_EXCLUDE_RUN_SERVICES": "app-provider",
-        }
+        extra_server_environment["OC_EXCLUDE_RUN_SERVICES"] = "app-provider"
 
         wopiServer = wopiCollaborationService("fakeoffice")
 
