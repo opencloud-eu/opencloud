@@ -25,7 +25,7 @@ None of the following is in OpenCloud today. Each is a draft pull request with a
 **Typed custom WebDAV properties.** RFC 4316 lets a client name the type of the value of a custom property with `xsi:type`. Prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493).
 
 ```xml
-<x:priority xmlns:x="http://example.org/ns" xsi:type="xs:long">5</x:priority>
+<x:priority xmlns:x="http://example.org/ns" xsi:type="xs:double">5</x:priority>
 ```
 
 **Open extensions**, a term of the Microsoft Graph API: an app attaches a named group of properties to a resource without defining them anywhere first. Prototyped in [#4312](https://github.com/opencloud-eu/opencloud/pull/4312).
@@ -58,10 +58,8 @@ Microsoft Graph has open extensions on a driveItem only in its beta version, whi
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
 | Custom WebDAV property | nobody | `xsi:type` on the value | no |
-| Open extension | nobody | the JSON value, and for what JSON cannot express `@odata.type` next to it | no |
+| Open extension | nobody | the JSON value | no |
 | Schema extension | an administrator, in the configuration | the definition | yes |
-
-JSON only has strings, numbers and booleans. For a date or a 64 bit integer the writer adds the type as an OData annotation: `"due": "2026-10-01", "due@odata.type": "#Date"`. Microsoft Graph does not do this for open extensions, it is part of this proposal.
 
 ### A further use: mapping extracted metadata
 
@@ -122,7 +120,7 @@ B1 is the only one of the three that is strictly backwards compatible. A value s
 
 | Question | Options |
 |---|---|
-| **C. Which types?** A name that was stored once has to be understood forever. | **C1:** what JSON has (string, number, boolean). No dates, no exact large numbers. **C2:** every type XML Schema and OData share, fourteen names. **C3:** a core of them: `boolean`, `int64`, `double`, `decimal`, `dateTime`, `date`, `binary`, lists, `geoCoordinates`. More can follow, none can be removed. |
+| **C. Which types can a value without a definition have?** A name that was stored once has to be understood forever. | **C1:** what JSON has: string, number, boolean, and lists of them. It is what Microsoft Graph has for open extensions. A date is a string. **C2:** every type XML Schema and OData share, fourteen names, and a position. In the Graph API a type JSON cannot express needs an OData annotation next to the property (`"due@odata.type": "#Date"`), which Microsoft Graph does not have for open extensions. **C3:** a core of C2: 64 bit integers, decimals, dates, bytes. |
 | **D. Are a custom WebDAV property and an open extension the same data?** | **D1:** yes, an extension is a WebDAV namespace and both protocols use the same attribute. **D2:** no, each protocol has its own. Simpler, and a WebDAV client cannot read what a web app wrote. |
 | **E. Who checks a write to a schema extension?** | **E1:** every service that writes reads the definitions. The same files have to reach several services. **E2:** the storage provider. One place, but reva has to know the definitions. **E3:** WebDAV cannot write a defined property. |
 | **F. What is indexed?** | **F1:** only schema extensions, with a field and a KQL key per property (`contoso_project.priority>2`). **F2:** every custom property. Every name anybody writes becomes an index field. |
@@ -140,7 +138,7 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 |---|---|---|
 | A | **A2** | An app that attaches a status to a file should not need an administrator first. |
 | B | **B1** | The only option that is backwards compatible for every custom property, and the only one with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
-| C | **C3** | Types can be added, not removed. Open: the prototype implements C2. |
+| C | **C1** | The server does nothing with the type of an undefined value but return it, so it only has to keep what a reader cannot tell otherwise: whether `5` is a number or a string. Whoever writes a date can check it before writing. Types can be added later, never removed. The prototype implements C2 and would shrink. |
 | D | **D1** | It is the point of the exercise. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
 | F | **F1** | Names that anybody can choose must not become index fields. |
@@ -154,7 +152,7 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 
 ### Consequences
 
-- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them and no types beyond those of JSON. Updating and deleting an extension, `@odata.type` on a property, and schema extensions on a driveItem are our own use of the pattern.
+- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them. Updating and deleting an extension, and schema extensions on a driveItem, are our own use of the pattern.
 - A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
 - A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
@@ -189,7 +187,7 @@ PROPPATCH /dav/spaces/{drive-id}/report.txt
 
 <d:propertyupdate xmlns:d="DAV:" xmlns:p="http://opencloud.eu/ns/extensions/com.example.project"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <d:set><d:prop><p:priority xsi:type="xs:long">5</p:priority></d:prop></d:set>
+  <d:set><d:prop><p:priority xsi:type="xs:double">5</p:priority></d:prop></d:set>
 </d:propertyupdate>
 ```
 
@@ -197,18 +195,18 @@ The storage holds two attributes on the file:
 
 ```
 user.oc.md.http://opencloud.eu/ns/extensions/com.example.project/priority = 5
-user.oc.mt.http://opencloud.eu/ns/extensions/com.example.project/priority = int64
+user.oc.mt.http://opencloud.eu/ns/extensions/com.example.project/priority = double
 ```
 
-The Graph API returns it as an open extension. `priority@odata.type` is the way of OData to give the type of a property that has no declared one. It is only sent where JSON alone does not say it: a JSON number without it is a `double`.
+The Graph API returns it as an open extension, as a JSON number. Without the stored type it could only return the string `"5"`.
 
 ```http
 GET /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions/com.example.project
 
-{"extensionName": "com.example.project", "priority": 5, "priority@odata.type": "#Int64"}
+{"extensionName": "com.example.project", "priority": 5}
 ```
 
-A `PATCH` of that extension over the Graph API changes the same two attributes, and the next `PROPFIND` returns the new value with `xsi:type="xs:long"`.
+A `PATCH` of that extension over the Graph API changes the same two attributes, and the next `PROPFIND` returns the new value with `xsi:type="xs:double"`.
 
 ### Names
 
@@ -222,22 +220,18 @@ The name of an open extension is a reversed domain name (`com.example.project`),
 
 ### Types
 
-For C3.
+For C1.
 
-| Stored type name | WebDAV `xsi:type` | Graph API `@odata.type` | JSON value |
-|---|---|---|---|
-| none | none or `xs:string` | none | string |
-| `boolean` | `xs:boolean` | none | boolean |
-| `double` | `xs:double` | none | number |
-| `int64` | `xs:long` | `#Int64` | number |
-| `decimal` | `xs:decimal` | `#Decimal` | number |
-| `dateTime` | `xs:dateTime` | `#DateTimeOffset` | string |
-| `date` | `xs:date` | `#Date` | string |
-| `binary` | `xs:base64Binary` | `#Binary` | string |
-| `int64[]` and so on | `oc:list` with one `oc:item` per value, each with its `xsi:type` | `#Collection(Int64)` | array |
-| `geoCoordinates` | `oc:geoCoordinates` with `oc:latitude`, `oc:longitude`, `oc:altitude` | `#microsoft.graph.geoCoordinates` | object |
+| Stored type name | WebDAV `xsi:type` | JSON value in the Graph API |
+|---|---|---|
+| none | none or `xs:string` | string |
+| `boolean` | `xs:boolean` | boolean |
+| `double` | `xs:double` | number |
+| `string[]`, `boolean[]`, `double[]` | `oc:list` with one `oc:item` per value, each with its `xsi:type` | array |
 
-RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordinates` are new elements of the OpenCloud namespace.
+RFC 4316 has no lists. `oc:list` and `oc:item` are new elements of the OpenCloud namespace.
+
+A date, a large integer or bytes are strings, and the writer is responsible for their form. A further type would be one more row here, and in the Graph API an OData annotation next to the property.
 
 ### Rules for an open extension
 
@@ -252,7 +246,7 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 - A write that names no type is read as the defined type: `<p:priority>5</p:priority>` and `"priority": 5` both store the integer 5.
 - A write that names another type than the defined one is refused. (The prototype takes the type from the definition and ignores the one in the request.)
 - A property the definition does not have is refused.
-- The type is stored as for an open extension. When a definition is removed, its values stay readable.
+- The value is stored as for an open extension, with the nearest type of the table above. When a definition is removed, its values stay readable.
 
 ### Errors
 
@@ -261,7 +255,6 @@ A `PROPPATCH` with an invalid property answers 422 for it and 424 (failed depend
 ## References
 
 - [RFC 4316: Datatypes for WebDAV Properties](https://www.rfc-editor.org/rfc/rfc4316)
-- [OData JSON Format 4.01](https://docs.oasis-open.org/odata/odata-json-format/v4.01/odata-json-format-v4.01.html)
 - [Microsoft Graph: add custom data to resources using extensions](https://learn.microsoft.com/en-us/graph/extensibility-overview)
 - [Microsoft Graph: schemaExtension](https://learn.microsoft.com/en-us/graph/api/resources/schemaextension?view=graph-rest-1.0)
 - [Microsoft Graph beta: openTypeExtension](https://learn.microsoft.com/en-us/graph/api/resources/opentypeextension?view=graph-rest-beta)
