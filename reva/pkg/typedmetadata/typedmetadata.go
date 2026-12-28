@@ -3,6 +3,7 @@ package typedmetadata
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math"
 	"regexp"
 	"strconv"
@@ -65,7 +66,7 @@ type scalar struct {
 }
 
 // The scalar types are the ones that XML Schema and OData both have, so that a value keeps its type
-// whichever API reads or writes it. A value is stored in the form OData writes it in.
+// whichever API reads or writes it.
 var scalars = map[string]scalar{
 	String:   {KindString, func(s string) (string, bool) { return s, true }},
 	Boolean:  {KindBoolean, boolean},
@@ -77,15 +78,32 @@ var scalars = map[string]scalar{
 	Double:   {KindNumber, floating(64)},
 	Float:    {KindNumber, floating(32)},
 	Decimal:  {KindNumber, decimal},
-	DateTime: {KindString, as(func(s string) bool { _, err := time.Parse(time.RFC3339Nano, s); return err == nil })},
-	Date:     {KindString, as(func(s string) bool { _, err := time.Parse(time.DateOnly, s); return err == nil })},
-	Time:     {KindString, as(func(s string) bool { _, err := time.Parse(time.TimeOnly, s); return err == nil })},
+	DateTime: {KindString, as(moment(dateTimePattern, time.RFC3339Nano))},
+	Date:     {KindString, as(moment(datePattern, time.DateOnly))},
+	Time:     {KindString, as(moment(timePattern, time.TimeOnly))},
 	Duration: {KindString, as(duration)},
 	Binary:   {KindString, binary},
 }
 
 func as(valid func(string) bool) func(string) (string, bool) {
 	return func(s string) (string, bool) { return s, valid(s) }
+}
+
+var (
+	dateTimePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](0\d|1[0-3]):[0-5]\d|[+-]14:00)$`)
+	datePattern     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	timePattern     = regexp.MustCompile(`^\d{2}:\d{2}:\d{2}(\.\d+)?$`)
+)
+
+// time.Parse alone takes more than XML Schema and OData do, a comma before the fraction for one.
+func moment(pattern *regexp.Regexp, layout string) func(string) bool {
+	return func(s string) bool {
+		if !pattern.MatchString(s) {
+			return false
+		}
+		_, err := time.Parse(layout, s)
+		return err == nil
+	}
 }
 
 func boolean(s string) (string, bool) {
@@ -128,7 +146,7 @@ func floating(bits int) func(string) (string, bool) {
 			return "", false
 		}
 		f, err := strconv.ParseFloat(s, bits)
-		return strconv.FormatFloat(f, 'g', -1, bits), err == nil
+		return formatFloat(f, bits), err == nil
 	}
 }
 
@@ -165,9 +183,18 @@ func binary(s string) (string, bool) {
 
 // Bytes reads a binary value in either alphabet of base64, with or without padding.
 func Bytes(s string) ([]byte, bool) {
-	s = strings.TrimRight(strings.Join(strings.Fields(s), ""), "=")
-	s = strings.NewReplacer("+", "-", "/", "_").Replace(s)
-	b, err := base64.RawURLEncoding.DecodeString(s)
+	s = strings.Join(strings.Fields(s), "")
+	encoding := base64.RawURLEncoding
+	if strings.ContainsAny(s, "+/") {
+		encoding = base64.RawStdEncoding
+	}
+	if strings.HasSuffix(s, "=") {
+		if len(s)%4 != 0 {
+			return nil, false
+		}
+		s = strings.TrimRight(s, "=")
+	}
+	b, err := encoding.Strict().DecodeString(s)
 	return b, err == nil
 }
 
@@ -260,7 +287,10 @@ func listItems(item, raw string) ([]string, bool) {
 	var values []any
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.UseNumber()
-	if err := d.Decode(&values); err != nil || d.More() || values == nil {
+	if err := d.Decode(&values); err != nil || values == nil {
+		return nil, false
+	}
+	if _, err := d.Token(); err != io.EOF {
 		return nil, false
 	}
 	kind := scalars[item].kind
@@ -351,5 +381,12 @@ func EncodeGeo(g Geo) (raw string, name string, ok bool) {
 }
 
 func FormatFloat(f float64) string {
-	return strconv.FormatFloat(f, 'g', -1, 64)
+	return formatFloat(f, 64)
+}
+
+func formatFloat(f float64, bits int) string {
+	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		return strconv.FormatFloat(f, 'e', -1, bits)
+	}
+	return strconv.FormatFloat(f, 'f', -1, bits)
 }

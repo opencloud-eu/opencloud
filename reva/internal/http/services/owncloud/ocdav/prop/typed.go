@@ -142,9 +142,10 @@ func MetadataValue(p PropertyXML) (value string, name string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	stored, ok := typedmetadata.Canonical(name, strings.TrimSpace(value))
+	value = strings.Trim(value, " \t\r\n")
+	stored, ok := typedmetadata.Canonical(name, value)
 	if !ok {
-		return "", "", fmt.Errorf("%q is no %s", strings.TrimSpace(value), declared.Local)
+		return "", "", fmt.Errorf("%q is no %s", value, declared.Local)
 	}
 	return stored, name, nil
 }

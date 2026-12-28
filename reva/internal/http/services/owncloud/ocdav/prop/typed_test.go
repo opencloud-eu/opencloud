@@ -76,6 +76,7 @@ var _ = Describe("typed properties", func() {
 		Entry("a value out of the range of its type", `<x:p xsi:type="xs:byte">128</x:p>`),
 		Entry("a scalar with an element", `<x:p xsi:type="xs:long"><x:q>5</x:q></x:p>`),
 		Entry("a type of another namespace", `<x:p xmlns:v="https://example.org/types" xsi:type="v:vector">[1,2]</x:p>`),
+		Entry("a no-break space next to a number", "<x:p xsi:type=\"xs:long\">\u00a05</x:p>"),
 		Entry("a known name in another namespace", `<x:p xsi:type="x:long">5</x:p>`),
 		Entry("a type of the oc namespace it does not know", `<x:p xsi:type="oc:vector">[1,2]</x:p>`),
 		Entry("a type without a namespace", `<x:p xsi:type="vector">[1,2]</x:p>`),
@@ -101,6 +102,7 @@ var _ = Describe("typed properties", func() {
 		Entry("unknown type", "[1,2]", "vector", `<p xmlns="http://example.org/ns">[1,2]</p>`),
 		Entry("list of strings", `["rot & blau"]`, "string[]", `<p xmlns="http://example.org/ns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:oc="http://owncloud.org/ns" xsi:type="oc:list"><oc:item>rot &amp; blau</oc:item></p>`),
 		Entry("bytes", "-_8", "binary", `<p xmlns="http://example.org/ns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:base64Binary">+/8=</p>`),
+		Entry("no bytes", "", "binary", `<p xmlns="http://example.org/ns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:base64Binary"></p>`),
 		Entry("list of integers", `[1,2]`, "int64[]", `<p xmlns="http://example.org/ns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:oc="http://owncloud.org/ns" xsi:type="oc:list"><oc:item xsi:type="xs:long">1</oc:item><oc:item xsi:type="xs:long">2</oc:item></p>`),
 		Entry("position", `{"latitude":52.5,"longitude":13.4,"altitude":34}`, "geoCoordinates", `<p xmlns="http://example.org/ns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:oc="http://owncloud.org/ns" xsi:type="oc:geoCoordinates"><oc:latitude>52.5</oc:latitude><oc:longitude>13.4</oc:longitude><oc:altitude>34</oc:altitude></p>`),
 	)
