@@ -334,6 +334,8 @@ config = {
             "openSearch": True,
         },
         "sharingNg": {
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiReshare",
                 "apiSharingNg1",
@@ -342,12 +344,16 @@ config = {
             "skip": False,
         },
         "shareInvite": {
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgShareInvitation",
             ],
             "skip": False,
         },
         "linkShare": {
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgLinkSharePermission",
                 "apiSharingNgLinkShareRoot",
@@ -355,6 +361,8 @@ config = {
             "skip": False,
         },
         "shareRole": {
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgAdditionalShareRole",
             ],
@@ -444,6 +452,8 @@ config = {
             },
         },
         "wopi": {
+            # mostly the collaboration service, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiCollaboration",
             ],
