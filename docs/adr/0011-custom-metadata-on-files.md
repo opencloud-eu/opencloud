@@ -144,7 +144,7 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 | C | **C1** | The server does nothing with the type of an undefined value but return it, so it only has to keep what a reader cannot tell otherwise: whether `5` is a number or a string. Whoever writes a date can check it before writing. Types can be added later, never removed. |
 | D | **D1** | The web client uses the Graph API, the desktop and mobile clients and most third party tools use WebDAV. With two stores a status set in the web is invisible to a sync client, and each new consumer needs a second implementation. With one store whatever writes a value, also the mapping of extracted metadata, is readable over both without further code. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
-| F | **F2** | An installation can show a value from its documents without writing a definition first, and add the definition when it wants to search it. Open. |
+| F | **F2** | An installation can show a value from its documents without writing a definition first, and add the definition when it wants to search it. |
 
 B and C exist only because of A2. With A1 typed storage ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)) is not needed and open extensions ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312)) are dropped, because the type of a value is stored for whoever has no definition to look it up in:
 
