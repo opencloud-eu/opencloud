@@ -42,6 +42,11 @@ type PropertyXML struct {
 	// namespace declarations within the scope of the XML document,
 	// even including the DAV: namespace.
 	InnerXML []byte `xml:",innerxml"`
+
+	Attrs []xml.Attr `xml:",any,attr"`
+
+	// Namespaces are the declarations in scope of a property read from a PROPPATCH body.
+	Namespaces map[string]string `xml:"-"`
 }
 
 func xmlEscaped(val string) []byte {

@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
@@ -39,6 +40,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/logsafe"
 	rstatus "github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/rs/zerolog"
 )
 
@@ -81,10 +83,15 @@ func (s *svc) handlePathProppatch(w http.ResponseWriter, r *http.Request, ns str
 		return rstatus.HTTPStatusFromCode(rpcStatus.Code), errtypes.NewErrtypeFromStatus(statRes.Status)
 	}
 
-	acceptedProps, removedProps, ok := s.handleProppatch(ctx, w, r, spacelookup.MakeRelativeReference(space, fn, false), pp, sublog)
-	if !ok {
-		// handleProppatch handles responses in error cases so return 0
-		return 0, nil
+	var acceptedProps, removedProps []xml.Name
+	invalidProps := invalidTypedProps(pp)
+	if len(invalidProps) == 0 {
+		var ok bool
+		acceptedProps, removedProps, ok = s.handleProppatch(ctx, w, r, spacelookup.MakeRelativeReference(space, fn, false), pp, sublog)
+		if !ok {
+			// handleProppatch handles responses in error cases so return 0
+			return 0, nil
+		}
 	}
 
 	nRef := strings.TrimPrefix(fn, ns)
@@ -93,7 +100,7 @@ func (s *svc) handlePathProppatch(w http.ResponseWriter, r *http.Request, ns str
 		nRef += "/"
 	}
 
-	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, nRef, sublog)
+	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, pp, invalidProps, nRef, sublog)
 	return 0, nil
 }
 
@@ -113,16 +120,21 @@ func (s *svc) handleSpacesProppatch(w http.ResponseWriter, r *http.Request, spac
 		return http.StatusBadRequest, err
 	}
 
-	acceptedProps, removedProps, ok := s.handleProppatch(ctx, w, r, &ref, pp, sublog)
-	if !ok {
-		// handleProppatch handles responses in error cases so return 0
-		return 0, nil
+	var acceptedProps, removedProps []xml.Name
+	invalidProps := invalidTypedProps(pp)
+	if len(invalidProps) == 0 {
+		var ok bool
+		acceptedProps, removedProps, ok = s.handleProppatch(ctx, w, r, &ref, pp, sublog)
+		if !ok {
+			// handleProppatch handles responses in error cases so return 0
+			return 0, nil
+		}
 	}
 
 	nRef := path.Join(spaceID, r.URL.Path)
 	nRef = path.Join(ctx.Value(net.CtxKeyBaseURI).(string), nRef)
 
-	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, nRef, sublog)
+	s.handleProppatchResponse(ctx, w, r, acceptedProps, removedProps, pp, invalidProps, nRef, sublog)
 	return 0, nil
 }
 
@@ -221,6 +233,14 @@ func (s *svc) handleProppatch(ctx context.Context, w http.ResponseWriter, r *htt
 				}
 				removedProps = append(removedProps, propNameXML)
 			} else {
+				typedValue, valueType, _ := prop.MetadataValue(patches[i].Props[j])
+				if valueType != "" {
+					value = typedValue
+				}
+				sreq.Opaque = nil
+				if valueType != "" {
+					sreq.Opaque = typedmetadata.AppendTypesToOpaque(nil, map[string]string{key: valueType})
+				}
 				sreq.ArbitraryMetadata.Metadata[key] = value
 				res, err := client.SetArbitraryMetadata(ctx, sreq)
 				if err != nil {
@@ -273,8 +293,8 @@ func (s *svc) handleProppatch(ctx context.Context, w http.ResponseWriter, r *htt
 	return acceptedProps, removedProps, true
 }
 
-func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, acceptedProps, removedProps []xml.Name, path string, log zerolog.Logger) {
-	propRes, err := s.formatProppatchResponse(ctx, acceptedProps, removedProps, path)
+func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter, r *http.Request, acceptedProps, removedProps []xml.Name, patches []Proppatch, invalidProps []xml.Name, path string, log zerolog.Logger) {
+	propRes, err := s.formatProppatchResponse(ctx, acceptedProps, removedProps, patches, invalidProps, path)
 	if err != nil {
 		log.Error().Err(err).Msg("error formatting proppatch response")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -288,17 +308,64 @@ func (s *svc) handleProppatchResponse(ctx context.Context, w http.ResponseWriter
 	}
 }
 
-func (s *svc) formatProppatchResponse(ctx context.Context, acceptedProps []xml.Name, removedProps []xml.Name, ref string) ([]byte, error) {
+func invalidTypedProps(patches []Proppatch) []xml.Name {
+	var invalid []xml.Name
+	for i := range patches {
+		if patches[i].Remove {
+			continue
+		}
+		for j := range patches[i].Props {
+			if _, _, err := prop.MetadataValue(patches[i].Props[j]); err != nil {
+				invalid = append(invalid, patches[i].Props[j].XMLName)
+			}
+		}
+	}
+	return invalid
+}
+
+func (s *svc) formatProppatchResponse(ctx context.Context, acceptedProps []xml.Name, removedProps []xml.Name, patches []Proppatch, invalidProps []xml.Name, ref string) ([]byte, error) {
 	responses := make([]propfind.ResponseXML, 0, 1)
 	response := propfind.ResponseXML{
 		Href:     net.EncodePath(ref),
 		Propstat: []propfind.PropstatXML{},
 	}
 
+	// RFC 4316: a value that does not fit its type fails the request, nothing is written
+	if len(invalidProps) > 0 {
+		invalid := make([]prop.PropertyXML, 0, len(invalidProps))
+		for i := range invalidProps {
+			invalid = append(invalid, prop.EscapedNS(invalidProps[i].Space, invalidProps[i].Local, ""))
+		}
+		var dependent []prop.PropertyXML
+		for i := range patches {
+			for j := range patches[i].Props {
+				if name := patches[i].Props[j].XMLName; !slices.Contains(invalidProps, name) {
+					dependent = append(dependent, prop.EscapedNS(name.Space, name.Local, ""))
+				}
+			}
+		}
+		response.Propstat = append(response.Propstat, propfind.PropstatXML{Status: "HTTP/1.1 422 Unprocessable Entity", Prop: invalid})
+		if len(dependent) > 0 {
+			response.Propstat = append(response.Propstat, propfind.PropstatXML{Status: "HTTP/1.1 424 Failed Dependency", Prop: dependent})
+		}
+	}
+
+	valueTypes := map[xml.Name]string{}
+	for i := range patches {
+		if patches[i].Remove {
+			continue
+		}
+		for j := range patches[i].Props {
+			_, valueTypes[patches[i].Props[j].XMLName], _ = prop.MetadataValue(patches[i].Props[j])
+		}
+	}
+
 	if len(acceptedProps) > 0 {
 		propstatBody := make([]prop.PropertyXML, 0, len(acceptedProps))
 		for i := range acceptedProps {
-			propstatBody = append(propstatBody, prop.EscapedNS(acceptedProps[i].Space, acceptedProps[i].Local, ""))
+			accepted := prop.EscapedNS(acceptedProps[i].Space, acceptedProps[i].Local, "")
+			accepted.Attrs = prop.TypeAttrs(valueTypes[acceptedProps[i]])
+			propstatBody = append(propstatBody, accepted)
 		}
 		response.Propstat = append(response.Propstat, propfind.PropstatXML{
 			Status: "HTTP/1.1 200 OK",
@@ -415,8 +482,16 @@ type propertyupdate struct {
 }
 
 func readProppatch(r io.Reader) (patches []Proppatch, status int, err error) {
+	body, err := io.ReadAll(r)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
 	var pu propertyupdate
-	if err = xml.NewDecoder(r).Decode(&pu); err != nil {
+	if err = xml.NewDecoder(bytes.NewReader(body)).Decode(&pu); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	namespaces, err := prop.Namespaces(body)
+	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
 	for _, op := range pu.SetRemove {
@@ -433,6 +508,12 @@ func readProppatch(r io.Reader) (patches []Proppatch, status int, err error) {
 			remove = true
 		default:
 			return nil, http.StatusBadRequest, errors.ErrInvalidProppatch
+		}
+		for i := range op.Prop {
+			if len(namespaces) == 0 {
+				return nil, http.StatusBadRequest, errors.ErrInvalidProppatch
+			}
+			op.Prop[i].Namespaces, namespaces = namespaces[0], namespaces[1:]
 		}
 		patches = append(patches, Proppatch{Remove: remove, Props: op.Prop})
 	}

@@ -54,6 +54,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/router"
 	"github.com/opencloud-eu/opencloud/reva/pkg/signedurl"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
@@ -1777,7 +1778,8 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 				} else if amd := k.GetMetadata(); amd == nil {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				} else if v, ok := amd[metadataKeyOf(&pf.Prop[i])]; ok && v != "" {
-					appendToOK(prop.EscapedNS(pf.Prop[i].Space, pf.Prop[i].Local, v))
+					t := typedmetadata.TypesFromOpaque(md.GetOpaque())[metadataKeyOf(&pf.Prop[i])]
+					appendToOK(prop.TypedNS(pf.Prop[i].Space, pf.Prop[i].Local, v, t))
 				} else {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				}
