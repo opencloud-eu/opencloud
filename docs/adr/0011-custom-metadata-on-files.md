@@ -65,11 +65,19 @@ JSON only has strings, numbers and booleans. For a date or a 64 bit integer the 
 
 An idea, not built anywhere. The search service sends every file to Apache Tika, which returns its metadata as keys and values. The facets use a fixed handful of those keys. Tika returns many more: the custom document properties of an office file, the keywords of a PDF, the XMP fields of an image. A configuration could map such a key to a custom property, so that an installation makes the metadata of its own documents visible and searchable without a change to the code.
 
-A Word document with the custom property `ProjectNumber` comes back from Tika with the key `custom:ProjectNumber` and the value `4711`. A mapping entry could look like this, the format is not decided here:
+A Word document with the custom property `ProjectNumber` comes back from Tika with the key `custom:ProjectNumber` and the value `4711`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. The format is not decided here, it could look like this:
 
 ```yaml
-- key: "custom:ProjectNumber"
-  property: contoso_project.number
+- source: "custom:ProjectNumber"
+  target: "http://opencloud.eu/ns/extensions/contoso_project/number"
+```
+
+Naming an extension and a property instead would only be a shorter way to write the same key:
+
+```yaml
+- source: "custom:ProjectNumber"
+  extension: contoso_project
+  property: number
 ```
 
 ### The problem
@@ -221,14 +229,14 @@ A defined property has a known name and type. It gets a field in the search inde
 #### G1: Defined properties only
 
 - Good: the type comes from the definition, and the value is searchable.
-- Bad: an administrator writes a definition and a mapping.
+- Bad: an administrator writes a definition and a mapping, also for a value that only has to be shown.
 
-#### G2: Any property
+#### G2: Any metadata key
 
-A mapping entry names a property and a type.
+A mapping entry names the full key. When the key belongs to a schema extension, the type comes from its definition and the value is searchable. For any other key the entry names the type, and the value is stored like one a client wrote: it shows up as an open extension when the key is in the extensions namespace, and as a custom WebDAV property in any case.
 
-- Good: one file to configure.
-- Bad: the value is not searchable (F1).
+- Good: the most flexible. One mechanism covers defined and undefined targets, and nothing new is needed to read the values.
+- Bad: for an undefined target the type has to be stored with the value (group B), because the services that read it do not have the mapping.
 
 ## Decision Outcome
 
@@ -242,7 +250,7 @@ Proposed, to be decided in the review of this record:
 | D | **D1**: the same data | It is the point of the whole exercise. |
 | E | **E1**: every writing service reads the definitions | Keeps the storage unaware. The prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) already does this. |
 | F | **F1**: only schema extensions are indexed | Follows from ADR 0005. |
-| G | **G1**: defined properties only | Mapped metadata is wanted for search. Open. |
+| G | **G2**: any metadata key | The same store serves both: a defined target is searchable, an undefined one is shown. Open. |
 
 B and C only matter because of A2. With A1 the type of every value is in a definition, typed storage is not needed, and open extensions are dropped:
 
@@ -250,7 +258,7 @@ B and C only matter because of A2. With A1 the type of every value is in a defin
 |---|---|
 | Open extensions | Yes, for everything. |
 | Typed custom WebDAV properties on their own | Yes. The server does nothing with the type but check the value and return it. |
-| Mapped extracted metadata | With G2, so that the services that read the value know its type without the mapping. With G1 no. |
+| Mapped extracted metadata | For a target without a definition, so that the services that read the value know its type without the mapping. For a defined target no. |
 | Schema extensions | No. The definition has the type. A stored type only spares a reader the lookup. |
 
 With these decisions the three ways are layers of one store and not three features:
