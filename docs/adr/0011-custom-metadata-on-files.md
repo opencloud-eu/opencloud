@@ -114,6 +114,8 @@ Only relevant with A2.
 | **B2: One JSON object per extension** as the value of one attribute. | No change to the storage. | WebDAV sees one property with JSON text. To handle single values it has to learn that format, and then needs the same parsing and checking as B1. Lost updates: today two clients that write two different properties both succeed, with one object the last writer wins. |
 | **B3: A prefix in the value**, `n:5`. | No change to the storage. | A reader that does not know the encoding shows the prefix. An existing value that starts with `n:` cannot be told from an encoded one. |
 
+B1 is the only one of the three that is strictly backwards compatible. A value stored today keeps its meaning, and a client that knows nothing about types reads a typed value as the plain text it always got. B2 and B3 change what is stored as the value, so a client that does not know the format reads something else than the value. That is harmless only as long as typed values are confined to a namespace nobody has used yet, such as the one proposed for extensions (D1). The custom properties that clients already use could then never get a type.
+
 ### C to G
 
 | Question | Options |
@@ -135,7 +137,7 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 | | Proposal | Why |
 |---|---|---|
 | A | **A2** | An app that attaches a status to a file should not need an administrator first. |
-| B | **B1** | The only option with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
+| B | **B1** | The only option that is backwards compatible for every custom property, and the only one with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
 | C | **C3** | Types can be added, not removed. Open: the prototype implements C2. |
 | D | **D1** | It is the point of the exercise. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
