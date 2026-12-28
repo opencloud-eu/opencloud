@@ -3463,6 +3463,53 @@ class GraphContext implements Context {
 	}
 
 	/**
+	 * Sends POST .../children below /graph/v1beta1/drives/{driveID}. The table
+	 * rows space and type (folder|file) are required. Optional rows: name,
+	 * parent (an existing item that is addressed by its id instead of the drive
+	 * root), path (a colon path below the parent), conflictBehavior and
+	 * missingParentsBehavior.
+	 *
+	 * @param string $user
+	 * @param TableNode $table
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user creates the following drive item using the Graph API:')]
+	public function userCreatesTheFollowingDriveItemUsingTheGraphApi(string $user, TableNode $table): void {
+		$rows = $table->getRowsHash();
+		$driveId = $this->spacesContext->getSpaceIdByName($user, $rows['space']);
+
+		$parent = 'root';
+		if (isset($rows['parent'])) {
+			$parent = 'items/' . $this->spacesContext->getResourceId($user, $rows['space'], $rows['parent']);
+		}
+		if (isset($rows['path'])) {
+			$parent .= ':/' . $this->encodeColonPathSegment($rows['path']) . ':';
+		}
+		$url = "/graph/v1beta1/drives/$driveId/$parent/children";
+
+		$query = [];
+		foreach (['conflictBehavior', 'missingParentsBehavior'] as $parameter) {
+			if (isset($rows[$parameter])) {
+				$query["@libre.graph.$parameter"] = $rows[$parameter];
+			}
+		}
+		if ($query) {
+			$url .= '?' . \http_build_query($query);
+		}
+
+		$body = [$rows['type'] => new stdClass()];
+		if (isset($rows['name'])) {
+			$body['name'] = $rows['name'];
+		}
+
+		$this->featureContext->setResponse(
+			$this->featureContext->sendingToWithDirectUrl($user, "POST", $url, \json_encode($body))
+		);
+	}
+
+	/**
 	 * @param string $user
 	 * @param string $resource
 	 * @param string $spaceName
