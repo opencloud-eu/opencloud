@@ -121,7 +121,10 @@ func (t Tika) Extract(ctx context.Context, ri *provider.ResourceInfo) (Document,
 	metas, err := t.tika.MetaRecursiveType(attemptCtx, input, handler)
 	if err != nil {
 		err = t.attemptError(ctx, attemptCtx, ri, unreachable(err))
-		if oversized && !errors.Is(err, ErrUnreachable) {
+		// tika 4 answers a task that timed out or ran out of memory with 503,
+		// the same file fails the same way again
+		err = t.answeredServerError(ctx, err)
+		if oversized && !errors.Is(err, ErrUnreachable) && !isTikaServerError(err) {
 			// a failure on the cut says nothing about the file, a retry would fail the same way
 			t.logger.Info().Err(err).Interface("ResourceID", ri.GetId()).Str("Name", ri.GetName()).Msg("no metadata from the head of a file over the content extraction size limit")
 			return doc, nil
@@ -197,6 +200,29 @@ func (t Tika) Probe(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	return nil
+}
+
+// answeredServerError counts a server error tika answers with while it still
+// answers its version as a failure of the file, like attemptError does for an
+// attempt that ran out of time
+func (t Tika) answeredServerError(ctx context.Context, err error) error {
+	if !errors.Is(err, ErrUnreachable) || !isTikaServerError(err) {
+		return err
+	}
+	if t.Probe(ctx) != nil {
+		return err
+	}
+	if tikaErr, ok := errors.AsType[tika.ClientError](err); ok {
+		return tikaErr
+	}
+	return err
+}
+
+// isTikaServerError tells a server error tika answered with, too many
+// requests is not one, it means tika is busy
+func isTikaServerError(err error) bool {
+	tikaErr, ok := errors.AsType[tika.ClientError](err)
+	return ok && tikaErr.StatusCode >= http.StatusInternalServerError
 }
 
 // attemptError turns an attempt that ran out of time into a failure of the file:
