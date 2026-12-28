@@ -181,7 +181,7 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 
 ## Appendix: one property over both protocols
 
-What follows is prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) and [#4312](https://github.com/opencloud-eu/opencloud/pull/4312) for open extensions. The part on schema extensions is proposed and differs from the prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) where noted.
+What follows is prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) and [#4312](https://github.com/opencloud-eu/opencloud/pull/4312) for open extensions. The part on schema extensions is proposed.
 
 A WebDAV client sets a priority:
 
@@ -247,7 +247,7 @@ A date, a large integer or bytes are strings, and the writer is responsible for 
 
 - The definition names the type. Both protocols check a write against it.
 - A write that names no type is read as the defined type: `<p:priority>5</p:priority>` and `"priority": 5` both store the integer 5.
-- A write that names another type than the defined one is refused. (The prototype takes the type from the definition and ignores the one in the request.)
+- A write that names another type than the defined one is refused.
 - A property the definition does not have is refused.
 - The value is stored as for an open extension, with the nearest type of the table above. When a definition is removed, its values stay readable.
 
