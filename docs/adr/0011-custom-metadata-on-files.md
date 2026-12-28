@@ -97,177 +97,84 @@ The prototypes store their values in different ways, and each had to solve the s
 
 ### A. May a typed value be stored without a definition?
 
-#### A1: No, only defined properties
+This is the question the others depend on.
 
-Every custom property belongs to a schema extension.
-
-- Good: the type is in the definition. Nothing has to be stored but the value, and the storage stays as it is.
-- Good: every property is known to the server, so it can be validated, indexed and documented.
-- Bad: an app cannot store a typed value before an administrator has added a definition. A web extension that only wants to attach a status to a file needs a change to the server configuration.
-- Bad: a definition is hard to change once it is in use. Each of its properties is a field of the search index, and the index has no migrations: a property cannot change its type without a rebuild of the index, and a removed property leaves its field and its values behind.
-- Bad: no open extensions.
-
-#### A2: Yes
-
-An app, or a WebDAV client, writes a property nobody defined, with a type. Schema extensions exist next to it for what has to be validated and searched.
-
-- Good: an app works on any installation.
-- Good: lightweight. A property that is not indexed can be added, retyped and removed at any time, the only state is the value on the file.
-- Bad: the type has to be stored with the value (group B). Even the smallest form of an open extension, a JSON number, string or boolean, has to tell `5` from `"5"` when it is read back.
-- Bad: nothing checks the names. Two apps can use the same extension name.
+| | Good | Bad |
+|---|---|---|
+| **A1: No.** Every custom property belongs to a schema extension. | The type is in the definition, the storage stays as it is. Everything can be validated and indexed. | An app needs a change to the server configuration before it can store anything. A definition is hard to change once in use (see Consequences). No open extensions. |
+| **A2: Yes.** A client writes a property nobody defined, with a type. Schema extensions exist next to it. | An app works on any installation. Such a property can be added, retyped and removed at any time. | The type has to be stored with the value (B). Nothing checks the names. |
 
 ### B. Where does the type of a value live?
 
 Only relevant with A2.
 
-#### B1: In a second attribute next to the value
+| | Good | Bad |
+|---|---|---|
+| **B1: In a second attribute.** The value stays in `user.oc.md.<key>`, a new `user.oc.mt.<key>` holds the name of its type. No type attribute means string. | Existing data is unchanged. The storage only stores a name and needs no change for a new type. It is how the storage works already: facets are one attribute per value, and the kind of an attribute is told by its prefix. No change to the CS3 APIs: the types travel in the `Opaque` field of the existing messages. | Two attributes per value, which the storage driver has to write under its metadata lock of the file. The interface of the storage drivers gets a parameter. |
+| **B2: One JSON object per extension** as the value of one attribute. | No change to the storage. | WebDAV sees one property with JSON text. To handle single values it has to learn that format, and then needs the same parsing and checking as B1. Lost updates: today two clients that write two different properties both succeed, with one object the last writer wins. |
+| **B3: A prefix in the value**, `n:5`. | No change to the storage. | A reader that does not know the encoding shows the prefix. An existing value that starts with `n:` cannot be told from an encoded one. |
 
-The value stays where it is, `user.oc.md.<key>`. A new attribute `user.oc.mt.<key>` holds the name of its type, for example `int64`. No type attribute means string.
+### C to G
 
-- Good: existing data is unchanged and needs no migration.
-- Good: the storage does not have to know the types, it stores a name. A new type needs no change to the storage.
-- Good: it is how the storage works already. Facets are one attribute per value, and the drivers already tell kinds of attributes apart by a prefix (`user.oc.md.` for metadata, `user.oc.grant.` for a grant).
-- Good: no change to the CS3 APIs. The types travel as a map from key to type name in the `Opaque` field of the `SetArbitraryMetadataRequest` and of the `ResourceInfo` a `Stat` returns.
-- Bad: a value and its type are two attributes. The storage driver has to write them under its metadata lock of the file, so that two writers cannot leave the value of one with the type of the other.
-- Bad: the interface of the storage drivers gets a parameter for the types.
-
-#### B2: One JSON object per extension
-
-The whole extension is the value of one attribute: `{"priority": 5, "due": "2026-10-01"}`.
-
-- Good: no change to the storage or to the CS3 messages.
-- Bad: WebDAV sees one property that holds JSON text. To read or write a single value, the WebDAV service has to learn that format, and then it needs the same code for parsing and checking typed values as B1.
-- Bad: lost updates. The storage drivers merge a write into the existing metadata per attribute, so two clients that write two different properties at the same time both succeed today. With one object each client reads it, changes it and writes it back, and the last one wins.
-- Bad: JSON has no integer, date or binary type, so the object needs type annotations of its own for anything but number, string and boolean.
-
-#### B3: A prefix in the value
-
-The value carries its type: `n:5`.
-
-- Good: no change to the storage or to the CS3 messages.
-- Bad: every reader has to know the encoding. One that does not, an existing WebDAV client for example, shows the prefix as part of the value.
-- Bad: an existing value that happens to start with `n:` cannot be told from an encoded one.
-
-### C. Which types?
-
-Only relevant with A2. A type name that was stored once has to be understood forever, so types can be added later and not removed.
-
-#### C1: What JSON has
-
-String, number, boolean, as the examples of Microsoft show for open extensions.
-
-- Good: three types, no annotation needed in the Graph API.
-- Bad: a date, an integer above 2^53, a decimal and bytes are strings or lose precision.
-
-#### C2: Every type that XML Schema and OData share
-
-`boolean`, `int64`, `int32`, `int16`, `int8`, `uint8`, `double`, `float`, `decimal`, `dateTime`, `date`, `time`, `duration`, `binary`, lists of them, and a position (`geoCoordinates`).
-
-- Good: WebDAV names its types with XML Schema (`xs:long`), the Graph API with OData (`Edm.Int64`). A type both have keeps its meaning whichever protocol reads or writes it.
-- Bad: fourteen names to support forever, several without a known use.
-
-#### C3: A core of C2
-
-`boolean`, `int64`, `double`, `decimal`, `dateTime`, `date`, `binary`, lists of them, and `geoCoordinates`.
-
-- Good: covers the uses we know. The narrow number types, `time` and `duration` can follow when somebody needs them.
-- Bad: a client that wants an `int32` gets an `int64`.
-
-### D. Are a custom WebDAV property and an open extension the same data?
-
-#### D1: Yes
-
-An extension is a WebDAV namespace. The property `priority` of the extension `com.example.project` is the WebDAV property `priority` in the namespace `http://opencloud.eu/ns/extensions/com.example.project`. Both protocols read and write the same attribute.
-
-- Good: one store, and no code that converts between two.
-- Bad: the Graph API shows only properties of that namespace. A WebDAV property in another namespace is not an extension.
-
-#### D2: No
-
-Extensions are stored where WebDAV does not show them.
-
-- Good: each protocol can change without regard for the other.
-- Bad: a desktop or mobile client that speaks WebDAV cannot read what a web app wrote over the Graph API.
-
-### E. Who checks a write to a schema extension?
-
-A definition is only worth something if nothing can store a value that breaks it.
-
-#### E1: Every service that writes reads the definitions
-
-The Graph service and the frontend service, which serves WebDAV, read the same configuration files and check a write against them.
-
-- Good: the storage stays unaware of the definitions.
-- Bad: the same files have to reach several services, also when they run on different machines.
-
-#### E2: The storage provider checks
-
-- Good: one place checks every write, whoever sends it.
-- Bad: reva has to know the definitions, and the storage is no longer unaware of the types.
-
-#### E3: WebDAV cannot write a defined property
-
-- Good: one service checks, no shared files.
-- Bad: against the first decision driver.
-
-### F. What is indexed?
-
-#### F1: Only schema extensions
-
-A defined property has a known name and type. It gets a field in the search index and a key in the query language (KQL), for example `contoso_project.priority>2`.
-
-- Good: the index only has fields an administrator chose.
-- Bad: a value of an open extension cannot be searched.
-
-#### F2: Every custom property
-
-- Good: everything can be searched.
-- Bad: every name anybody writes becomes an index field. The field mapping of the index grows without limit, and the same name with a number on one file and a date on another cannot be one field.
-
-### G. What can extracted metadata be mapped to?
-
-#### G1: Defined properties only
-
-- Good: the type comes from the definition, and the value is searchable.
-- Bad: an administrator writes a definition and a mapping, also for a value that only has to be shown.
-
-#### G2: Any metadata key
-
-A mapping entry names the full key. When the key belongs to a schema extension, the type comes from its definition and the value is searchable. For any other key the entry names the type, and the value is stored like one a client wrote: it shows up as an open extension when the key is in the extensions namespace, and as a custom WebDAV property in any case.
-
-- Good: the most flexible. One mechanism covers defined and undefined targets, and nothing new is needed to read the values.
-- Bad: for an undefined target the type has to be stored with the value (group B), because the services that read it do not have the mapping.
+| Question | Options |
+|---|---|
+| **C. Which types?** A name that was stored once has to be understood forever. | **C1:** what JSON has (string, number, boolean). No dates, no exact large numbers. **C2:** every type XML Schema and OData share, fourteen names. **C3:** a core of them: `boolean`, `int64`, `double`, `decimal`, `dateTime`, `date`, `binary`, lists, `geoCoordinates`. More can follow, none can be removed. |
+| **D. Are a custom WebDAV property and an open extension the same data?** | **D1:** yes, an extension is a WebDAV namespace and both protocols use the same attribute. **D2:** no, each protocol has its own. Simpler, and a WebDAV client cannot read what a web app wrote. |
+| **E. Who checks a write to a schema extension?** | **E1:** every service that writes reads the definitions. The same files have to reach several services. **E2:** the storage provider. One place, but reva has to know the definitions. **E3:** WebDAV cannot write a defined property. |
+| **F. What is indexed?** | **F1:** only schema extensions, with a field and a KQL key per property (`contoso_project.priority>2`). **F2:** every custom property. Every name anybody writes becomes an index field. |
+| **G. What can extracted metadata be mapped to?** | **G1:** defined properties only. **G2:** any metadata key. A defined target is typed by its definition and searchable. For any other the mapping entry names the type, and the value is stored like one a client wrote. |
 
 ## Decision Outcome
 
-Proposed, to be decided in the review of this record:
-
-| | Proposal | Why |
-|---|---|---|
-| A | **A2**: typed values without a definition are allowed | An app that attaches a status to a file should not need an administrator first. Schema extensions stay for what has to be validated and searched. |
-| B | **B1**: the type is stored in a second attribute | The only option that gives both protocols single typed values without a format one of them has to learn, and without lost updates. |
-| C | **C3**: a core of the shared types | Types can be added, not removed. Open: the prototype [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) implements C2. |
-| D | **D1**: the same data | It is the point of the whole exercise. |
-| E | **E1**: every writing service reads the definitions | Keeps the storage unaware. The prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) already does this. |
-| F | **F1**: only schema extensions are indexed | Follows from ADR 0005. |
-| G | **G2**: any metadata key | The same store serves both: a defined target is searchable, an undefined one is shown. Open. |
-
-B and C only matter because of A2. With A1 the type of every value is in a definition, typed storage is not needed, and open extensions are dropped:
-
-| Use | Does it need the type in the storage? |
-|---|---|
-| Open extensions | Yes, for everything. |
-| Typed custom WebDAV properties on their own | Yes. The server does nothing with the type but check the value and return it. |
-| Mapped extracted metadata | For a target without a definition, so that the services that read the value know its type without the mapping. For a defined target no. |
-| Schema extensions | No. The definition has the type. A stored type only spares a reader the lookup. |
-
-With these decisions the three ways are layers of one store and not three features:
+Proposed, to be decided in the review of this record: have all three, as layers of one store.
 
 - A **custom WebDAV property** is a value with an optional type.
 - An **open extension** is how the Graph API shows the properties of one WebDAV namespace.
 - A **schema extension** is an open extension whose names and types are defined, checked on every write, and indexed.
 
-### One property over both protocols
+| | Proposal | Why |
+|---|---|---|
+| A | **A2** | An app that attaches a status to a file should not need an administrator first. |
+| B | **B1** | The only option with single typed values in both protocols, no format one of them has to learn, and no lost updates. |
+| C | **C3** | Types can be added, not removed. Open: the prototype implements C2. |
+| D | **D1** | It is the point of the exercise. |
+| E | **E1** | Keeps the storage unaware of the definitions. |
+| F | **F1** | Names that anybody can choose must not become index fields. |
+| G | **G2** | One store serves both: a defined target is searchable, any other is shown. Open. |
+
+B and C exist only because of A2. With A1 typed storage ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)) is not needed and open extensions ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312)) are dropped, because the type of a value is stored for whoever has no definition to look it up in:
+
+- open extensions and typed custom WebDAV properties: always
+- mapped metadata: when the target has no definition
+- schema extensions: never
+
+### Consequences
+
+- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them and no types beyond those of JSON. Updating and deleting an extension, `@odata.type` on a property, and schema extensions on a driveItem are our own use of the pattern.
+- A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
+- A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
+- A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
+- Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
+
+### Not decided here
+
+- Who may write an extension. Today everybody who may upload to a file may set its arbitrary metadata, and the values are shared by all users of the file. The prototypes keep that.
+- Limits: how many extensions and properties per file, and how large a value. Microsoft Graph has 100 extensions per item, five per app and 50 KB per extension.
+- What happens to custom metadata when a file is copied, when a version is restored, and in the trash bin. Today a version does not carry arbitrary metadata and a WebDAV `COPY` does not copy it.
+- Which value wins when a user changes a mapped property and the file is extracted again.
+- Whether the facets should become schema extensions.
+
+### Implementation Steps
+
+1. Typed arbitrary metadata in the storage and typed custom properties in WebDAV ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)).
+2. Open extensions in the Graph API ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312), specification in [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35)).
+3. Store custom WebDAV properties without a type unescaped.
+4. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
+5. Index fields and KQL keys for schema extensions.
+6. A configurable mapping of extracted metadata to custom properties.
+7. Custom properties in search hits.
+
+## Appendix: one property over both protocols
 
 What follows is prototyped in [#4493](https://github.com/opencloud-eu/opencloud/pull/4493) and [#4312](https://github.com/opencloud-eu/opencloud/pull/4312) for open extensions. The part on schema extensions is proposed and differs from the prototype [#4316](https://github.com/opencloud-eu/opencloud/pull/4316) where noted.
 
@@ -299,7 +206,7 @@ GET /graph/v1beta1/drives/{drive-id}/items/{item-id}/extensions/com.example.proj
 
 A `PATCH` of that extension over the Graph API changes the same two attributes, and the next `PROPFIND` returns the new value with `xsi:type="xs:long"`.
 
-**Names.**
+### Names
 
 | | WebDAV | Graph API |
 |---|---|---|
@@ -309,7 +216,9 @@ A `PATCH` of that extension over the Graph API changes the same two attributes, 
 
 The name of an open extension is a reversed domain name (`com.example.project`), the id of a schema extension has no dot (`contoso_project`), so the two cannot collide. A property name is letters and digits. A WebDAV property in the extensions namespace whose name does not fit these rules is stored, and the Graph API leaves it out.
 
-**Types**, for C3.
+### Types
+
+For C3.
 
 | Stored type name | WebDAV `xsi:type` | Graph API `@odata.type` | JSON value |
 |---|---|---|---|
@@ -326,14 +235,14 @@ The name of an open extension is a reversed domain name (`com.example.project`),
 
 RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordinates` are new elements of the OpenCloud namespace.
 
-**Rules for an open extension.**
+### Rules for an open extension
 
 - The writer names the type. The server checks the value against it and stores both, or refuses the write.
 - What one protocol wrote, the other returns with the same type.
 - A write that names no type stores a string and removes a type stored before.
 - A stored value that does not fit its stored type, or whose type the server does not know, is returned as a string by both protocols.
 
-**Rules for a schema extension.**
+### Rules for a schema extension
 
 - The definition names the type. Both protocols check a write against it.
 - A write that names no type is read as the defined type: `<p:priority>5</p:priority>` and `"priority": 5` both store the integer 5.
@@ -341,33 +250,9 @@ RFC 4316 has no lists and no positions. `oc:list`, `oc:item` and `oc:geoCoordina
 - A property the definition does not have is refused.
 - The type is stored as for an open extension. When a definition is removed, its values stay readable.
 
-**Errors.** A `PROPPATCH` with an invalid property answers 422 for it and 424 (failed dependency) for the other properties of the request, and writes nothing. The Graph API refuses the request with 400.
+### Errors
 
-### Consequences
-
-- Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them and no types beyond those of JSON. Updating and deleting an extension, `@odata.type` on a property, and schema extensions on a driveItem are our own use of the pattern.
-- A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
-- A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
-- A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
-- Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
-
-### Not decided here
-
-- Who may write an extension. Today everybody who may upload to a file may set its arbitrary metadata, and the values are shared by all users of the file. The prototypes keep that.
-- Limits: how many extensions and properties per file, and how large a value. Microsoft Graph has 100 extensions per item, five per app and 50 KB per extension.
-- What happens to custom metadata when a file is copied, when a version is restored, and in the trash bin. Today a version does not carry arbitrary metadata and a WebDAV `COPY` does not copy it.
-- Which value wins when a user changes a mapped property and the file is extracted again.
-- Whether the facets should become schema extensions.
-
-### Implementation Steps
-
-1. Typed arbitrary metadata in the storage and typed custom properties in WebDAV ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)).
-2. Open extensions in the Graph API ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312), specification in [libre-graph-api#35](https://github.com/opencloud-eu/libre-graph-api/pull/35)).
-3. Store custom WebDAV properties without a type unescaped.
-4. Schema extensions from configuration files, checked by every writing service ([#4316](https://github.com/opencloud-eu/opencloud/pull/4316), specification in [libre-graph-api#93](https://github.com/opencloud-eu/libre-graph-api/pull/93)).
-5. Index fields and KQL keys for schema extensions.
-6. A configurable mapping of extracted metadata to custom properties.
-7. Custom properties in search hits.
+A `PROPPATCH` with an invalid property answers 422 for it and 424 (failed dependency) for the other properties of the request, and writes nothing. The Graph API refuses the request with 400.
 
 ## References
 
