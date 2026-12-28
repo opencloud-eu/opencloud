@@ -1777,7 +1777,8 @@ func mdToPropResponse(ctx context.Context, pf *XML, md *provider.ResourceInfo, p
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
 				} else if amd := k.GetMetadata(); amd == nil {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))
-				} else if v, t := amd[metadataKeyOf(&pf.Prop[i])], typedmetadata.TypesFromOpaque(md.GetOpaque())[metadataKeyOf(&pf.Prop[i])]; v != "" || t != "" {
+				} else if v, ok := amd[metadataKeyOf(&pf.Prop[i])]; ok && v != "" {
+					t := typedmetadata.TypesFromOpaque(md.GetOpaque())[metadataKeyOf(&pf.Prop[i])]
 					appendToOK(prop.TypedNS(pf.Prop[i].Space, pf.Prop[i].Local, v, t))
 				} else {
 					appendToNotFound(prop.NotFoundNS(pf.Prop[i].Space, pf.Prop[i].Local))

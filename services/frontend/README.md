@@ -38,29 +38,20 @@ Setting `FRONTEND_OCS_RESOURCE_INFO_CACHE_TTL=60` (deprecated) would cache the s
 
 The WebDAV endpoints store custom properties set with `PROPPATCH` as strings. A client can declare the type of a value with the `xsi:type` attribute as described in [RFC 4316](https://www.rfc-editor.org/rfc/rfc4316). The type is stored with the value, the response to the `PROPPATCH` echoes it and a `PROPFIND` returns it. A property without `xsi:type` is a string.
 
-| `xsi:type`                                                | Value                                                                              |
-|-----------------------------------------------------------|------------------------------------------------------------------------------------|
-| `xs:string`                                               | Text, the same as no type.                                                         |
-| `xs:boolean`                                              | `true` or `false`.                                                                 |
-| `xs:long`, `xs:int`, `xs:short`, `xs:byte`                | A whole number of 64, 32, 16 or 8 bits.                                            |
-| `xs:unsignedByte`                                         | A whole number from 0 to 255.                                                      |
-| `xs:double`, `xs:float`                                   | A number, also `INF`, `-INF` and `NaN`.                                            |
-| `xs:decimal`                                              | A number with any number of digits, without an exponent.                           |
-| `xs:dateTime`                                             | A date and time with a time zone, for example `2026-12-28T10:00:00Z`.              |
-| `xs:date`                                                 | A date without a time zone, for example `2026-12-28`.                              |
-| `xs:time`                                                 | A time of the day without a time zone, for example `10:00:00`.                     |
-| `xs:duration`                                             | A duration in days, hours, minutes and seconds, for example `P1DT2H`.              |
-| `xs:base64Binary`                                         | Bytes in base64.                                                                   |
-| `oc:list`                                                 | One `oc:item` element for each value.                                              |
-| `oc:geoCoordinates`                                       | An `oc:latitude`, an `oc:longitude` and an optional `oc:altitude` element.         |
+| `xsi:type`  | Value                                                    |
+|--------------|----------------------------------------------------------|
+| `xs:string`  | Text, the same as no type.                               |
+| `xs:boolean` | `true` or `false`.                                       |
+| `xs:double`  | A number. `INF`, `-INF` and `NaN` are not accepted.      |
+| `oc:list`    | One `oc:item` element for each value.                    |
 
-These are the types of [XML Schema](https://www.w3.org/TR/xmlschema-2/#built-in-datatypes) that OData has as well, so that a value keeps its type in every API. A value comes back with the type it was written with. Whole numbers, floating point numbers, booleans and bytes come back in one spelling: `+5` is returned as `5`, `1E3` as `1000`, the boolean `1` as `true`. A decimal keeps its digits after the point, a date and time its time zone.
+These are the types JSON has, so that a value keeps its type in every API. Anything else, a date for example, is stored as text, and its form is up to the client. A boolean and a number come back in one spelling: the boolean `1` is returned as `true`, `+5` as `5`, `1E3` as `1000`.
 
-Any other type is rejected. Only `oc:list` and `oc:geoCoordinates` have elements in their value.
+Any other type is rejected. Only `oc:list` has elements in its value.
 
 `xs` is the namespace `http://www.w3.org/2001/XMLSchema`, `xsi` is `http://www.w3.org/2001/XMLSchema-instance` and `oc` is `http://owncloud.org/ns`. Any prefix can be bound to them.
 
-The items of a list are strings, or they carry one of the `xs` types in an `xsi:type` attribute of their own. All items of a list have the same type, a list can't hold lists or positions. The latitude of a position is between -90 and 90, its longitude between -180 and 180.
+The items of a list are strings, or they carry `xs:boolean` or `xs:double` in an `xsi:type` attribute of their own. All items of a list have the same type, and a list can't hold lists.
 
 ```xml
 <d:propertyupdate xmlns:d="DAV:" xmlns:x="https://example.org/ns"
@@ -69,15 +60,11 @@ The items of a list are strings, or they carry one of the `xs` types in an `xsi:
     xmlns:oc="http://owncloud.org/ns">
   <d:set>
     <d:prop>
-      <x:priority xsi:type="xs:long">5</x:priority>
+      <x:priority xsi:type="xs:double">5</x:priority>
       <x:scores xsi:type="oc:list">
-        <oc:item xsi:type="xs:long">1</oc:item>
-        <oc:item xsi:type="xs:long">2</oc:item>
+        <oc:item xsi:type="xs:double">1</oc:item>
+        <oc:item xsi:type="xs:double">2</oc:item>
       </x:scores>
-      <x:place xsi:type="oc:geoCoordinates">
-        <oc:latitude>52.5</oc:latitude>
-        <oc:longitude>13.4</oc:longitude>
-      </x:place>
     </d:prop>
   </d:set>
 </d:propertyupdate>

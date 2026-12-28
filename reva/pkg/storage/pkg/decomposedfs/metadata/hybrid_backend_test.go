@@ -206,7 +206,7 @@ var _ = Describe("HybridBackend", func() {
 			Expect(err).ToNot(HaveOccurred())
 			err = backend.SetMultiple(context.Background(), n, map[string][]byte{
 				valueKey: []byte("5"),
-				typeKey:  []byte("int64"),
+				typeKey:  []byte("double"),
 			})
 			Expect(err).ToNot(HaveOccurred())
 
@@ -218,7 +218,7 @@ var _ = Describe("HybridBackend", func() {
 			attribs := map[string][]byte{}
 			Expect(msgpack.Unmarshal(msgBytes, &attribs)).To(Succeed())
 			Expect(attribs[valueKey]).To(Equal([]byte("5")))
-			Expect(attribs[typeKey]).To(Equal([]byte("int64")))
+			Expect(attribs[typeKey]).To(Equal([]byte("double")))
 
 			Expect(backend.Remove(context.Background(), n, typeKey)).To(Succeed())
 			all, err := backend.All(context.Background(), n)

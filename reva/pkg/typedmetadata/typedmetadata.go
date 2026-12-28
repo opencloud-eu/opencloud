@@ -1,14 +1,12 @@
 package typedmetadata
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -31,79 +29,19 @@ func AppendTypesToOpaque(o *types.Opaque, t map[string]string) *types.Opaque {
 	return utils.AppendJSONToOpaque(o, OpaqueKey, t)
 }
 
+// The types are the ones JSON has. Anything else is a string, and its form is up to whoever writes it.
 const (
-	String         = "string"
-	Boolean        = "boolean"
-	Int64          = "int64"
-	Int32          = "int32"
-	Int16          = "int16"
-	Int8           = "int8"
-	Uint8          = "uint8"
-	Double         = "double"
-	Float          = "float"
-	Decimal        = "decimal"
-	DateTime       = "dateTime"
-	Date           = "date"
-	Time           = "time"
-	Duration       = "duration"
-	Binary         = "binary"
-	GeoCoordinates = "geoCoordinates"
+	String  = "string"
+	Boolean = "boolean"
+	Double  = "double"
 
 	listSuffix = "[]"
 )
 
-type Kind int
-
-const (
-	KindString Kind = iota
-	KindNumber
-	KindBoolean
-)
-
-type scalar struct {
-	kind      Kind
-	canonical func(string) (string, bool)
-}
-
-// The scalar types are the ones that XML Schema and OData both have, so that a value keeps its type
-// whichever API reads or writes it.
-var scalars = map[string]scalar{
-	String:   {KindString, func(s string) (string, bool) { return s, true }},
-	Boolean:  {KindBoolean, boolean},
-	Int64:    {KindNumber, whole(64, true)},
-	Int32:    {KindNumber, whole(32, true)},
-	Int16:    {KindNumber, whole(16, true)},
-	Int8:     {KindNumber, whole(8, true)},
-	Uint8:    {KindNumber, whole(8, false)},
-	Double:   {KindNumber, floating(64)},
-	Float:    {KindNumber, floating(32)},
-	Decimal:  {KindNumber, decimal},
-	DateTime: {KindString, as(moment(dateTimePattern, time.RFC3339Nano))},
-	Date:     {KindString, as(moment(datePattern, time.DateOnly))},
-	Time:     {KindString, as(moment(timePattern, time.TimeOnly))},
-	Duration: {KindString, as(duration)},
-	Binary:   {KindString, binary},
-}
-
-func as(valid func(string) bool) func(string) (string, bool) {
-	return func(s string) (string, bool) { return s, valid(s) }
-}
-
-var (
-	dateTimePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-](0\d|1[0-3]):[0-5]\d|[+-]14:00)$`)
-	datePattern     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	timePattern     = regexp.MustCompile(`^\d{2}:\d{2}:\d{2}(\.\d+)?$`)
-)
-
-// time.Parse alone takes more than XML Schema and OData do, a comma before the fraction for one.
-func moment(pattern *regexp.Regexp, layout string) func(string) bool {
-	return func(s string) bool {
-		if !pattern.MatchString(s) {
-			return false
-		}
-		_, err := time.Parse(layout, s)
-		return err == nil
-	}
+var scalars = map[string]func(string) (string, bool){
+	String:  func(s string) (string, bool) { return s, true },
+	Boolean: boolean,
+	Double:  double,
 }
 
 func boolean(s string) (string, bool) {
@@ -116,92 +54,20 @@ func boolean(s string) (string, bool) {
 	return "", false
 }
 
-var wholePattern = regexp.MustCompile(`^[+-]?\d+$`)
+var doublePattern = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
 
-func whole(bits int, signed bool) func(string) (string, bool) {
-	return func(s string) (string, bool) {
-		if !wholePattern.MatchString(s) {
-			return "", false
-		}
-		if !signed {
-			u, err := strconv.ParseUint(strings.TrimPrefix(s, "+"), 10, bits)
-			return strconv.FormatUint(u, 10), err == nil
-		}
-		i, err := strconv.ParseInt(s, 10, bits)
-		return strconv.FormatInt(i, 10), err == nil
-	}
-}
-
-var floatingPattern = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
-
-func floating(bits int) func(string) (string, bool) {
-	return func(s string) (string, bool) {
-		switch s {
-		case "INF", "-INF", "NaN":
-			return s, true
-		case "+INF":
-			return "INF", true
-		}
-		if !floatingPattern.MatchString(s) {
-			return "", false
-		}
-		f, err := strconv.ParseFloat(s, bits)
-		return formatFloat(f, bits), err == nil
-	}
-}
-
-var decimalPattern = regexp.MustCompile(`^([+-]?)(\d*)(?:\.(\d*))?$`)
-
-func decimal(s string) (string, bool) {
-	m := decimalPattern.FindStringSubmatch(s)
-	if m == nil || m[2]+m[3] == "" {
+func double(s string) (string, bool) {
+	if !doublePattern.MatchString(s) {
 		return "", false
 	}
-	out := strings.TrimLeft(m[2], "0")
-	if out == "" {
-		out = "0"
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return "", false
 	}
-	if m[3] != "" {
-		out += "." + m[3]
+	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		return strconv.FormatFloat(f, 'e', -1, 64), true
 	}
-	if m[1] == "-" && strings.Trim(out, "0.") != "" {
-		out = "-" + out
-	}
-	return out, true
-}
-
-var durationPattern = regexp.MustCompile(`^-?P(\d+D)?(T(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$`)
-
-func duration(s string) bool {
-	return durationPattern.MatchString(s) && !strings.HasSuffix(s, "P") && !strings.HasSuffix(s, "T")
-}
-
-func binary(s string) (string, bool) {
-	b, ok := Bytes(s)
-	return base64.RawURLEncoding.EncodeToString(b), ok
-}
-
-// Bytes reads a binary value in either alphabet of base64, with or without padding.
-func Bytes(s string) ([]byte, bool) {
-	s = strings.Join(strings.Fields(s), "")
-	encoding := base64.RawURLEncoding
-	if strings.ContainsAny(s, "+/") {
-		encoding = base64.RawStdEncoding
-	}
-	if strings.HasSuffix(s, "=") {
-		if len(s)%4 != 0 {
-			return nil, false
-		}
-		s = strings.TrimRight(s, "=")
-	}
-	b, err := encoding.Strict().DecodeString(s)
-	return b, err == nil
-}
-
-type Geo struct {
-	Latitude  float64  `json:"latitude"`
-	Longitude float64  `json:"longitude"`
-	Altitude  *float64 `json:"altitude,omitempty"`
+	return strconv.FormatFloat(f, 'f', -1, 64), true
 }
 
 func Normalize(name string) string {
@@ -211,26 +77,14 @@ func Normalize(name string) string {
 	return name
 }
 
-func IsScalar(name string) bool {
-	_, ok := scalars[name]
-	return ok
-}
-
 func ListOf(item string) string {
 	return item + listSuffix
 }
 
 func ItemType(name string) (string, bool) {
 	item, ok := strings.CutSuffix(name, listSuffix)
-	return item, ok && IsScalar(item)
-}
-
-// KindOf says what a value of a scalar type or the items of a list become in JSON.
-func KindOf(name string) Kind {
-	if item, ok := ItemType(name); ok {
-		name = item
-	}
-	return scalars[name].kind
+	_, known := scalars[item]
+	return item, ok && known
 }
 
 // Canonical is the form a value of a type is stored in, and whether the value fits the type.
@@ -243,19 +97,11 @@ func Canonical(name, raw string) (string, bool) {
 		value, _, ok := EncodeList(item, items)
 		return value, ok
 	}
-	if name == GeoCoordinates {
-		geo, ok := ParseGeo(raw)
-		if !ok {
-			return "", false
-		}
-		value, _, ok := EncodeGeo(geo)
-		return value, ok
-	}
-	s, ok := scalars[name]
+	canonical, ok := scalars[name]
 	if !ok {
 		return "", false
 	}
-	return s.canonical(raw)
+	return canonical(raw)
 }
 
 // Valid reports whether a stored value fits its type. A value that does not is to be read as the string it is,
@@ -276,7 +122,7 @@ func Items(name, raw string) ([]string, bool) {
 		return nil, false
 	}
 	for i := range items {
-		if items[i], ok = scalars[item].canonical(items[i]); !ok {
+		if items[i], ok = scalars[item](items[i]); !ok {
 			return nil, false
 		}
 	}
@@ -293,22 +139,21 @@ func listItems(item, raw string) ([]string, bool) {
 	if _, err := d.Token(); err != io.EOF {
 		return nil, false
 	}
-	kind := scalars[item].kind
 	items := make([]string, 0, len(values))
 	for _, value := range values {
 		switch v := value.(type) {
 		case string:
-			if kind == KindBoolean {
+			if item != String {
 				return nil, false
 			}
 			items = append(items, v)
 		case json.Number:
-			if kind != KindNumber {
+			if item != Double {
 				return nil, false
 			}
 			items = append(items, v.String())
 		case bool:
-			if kind != KindBoolean {
+			if item != Boolean {
 				return nil, false
 			}
 			items = append(items, strconv.FormatBool(v))
@@ -319,10 +164,9 @@ func listItems(item, raw string) ([]string, bool) {
 	return items, true
 }
 
-// EncodeList stores a list as a JSON array: numbers and booleans as they are in JSON, any other value
-// as a string, and so the numbers JSON cannot hold (INF, -INF, NaN).
+// EncodeList stores a list as a JSON array.
 func EncodeList(item string, items []string) (raw string, name string, ok bool) {
-	s, ok := scalars[item]
+	canonical, ok := scalars[item]
 	if !ok {
 		return "", "", false
 	}
@@ -331,14 +175,14 @@ func EncodeList(item string, items []string) (raw string, name string, ok bool) 
 	quote.SetEscapeHTML(false)
 	out.WriteByte('[')
 	for i, value := range items {
-		c, ok := s.canonical(value)
+		c, ok := canonical(value)
 		if !ok {
 			return "", "", false
 		}
 		if i > 0 {
 			out.WriteByte(',')
 		}
-		if s.kind == KindBoolean || s.kind == KindNumber && json.Valid([]byte(c)) {
+		if item != String {
 			out.WriteString(c)
 			continue
 		}
@@ -349,44 +193,4 @@ func EncodeList(item string, items []string) (raw string, name string, ok bool) 
 	out.WriteByte(']')
 	// the encoder ends every value with a line break
 	return strings.ReplaceAll(out.String(), "\n", ""), ListOf(item), true
-}
-
-func ParseGeo(raw string) (Geo, bool) {
-	var position struct {
-		Latitude  *float64 `json:"latitude"`
-		Longitude *float64 `json:"longitude"`
-		Altitude  *float64 `json:"altitude"`
-	}
-	d := json.NewDecoder(strings.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&position); err != nil || d.More() || position.Latitude == nil || position.Longitude == nil {
-		return Geo{}, false
-	}
-	geo := Geo{Latitude: *position.Latitude, Longitude: *position.Longitude, Altitude: position.Altitude}
-	return geo, geo.valid()
-}
-
-func (g Geo) valid() bool {
-	finite := func(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-	return finite(g.Latitude) && finite(g.Longitude) && (g.Altitude == nil || finite(*g.Altitude)) &&
-		g.Latitude >= -90 && g.Latitude <= 90 && g.Longitude >= -180 && g.Longitude <= 180
-}
-
-func EncodeGeo(g Geo) (raw string, name string, ok bool) {
-	if !g.valid() {
-		return "", "", false
-	}
-	b, err := json.Marshal(g)
-	return string(b), GeoCoordinates, err == nil
-}
-
-func FormatFloat(f float64) string {
-	return formatFloat(f, 64)
-}
-
-func formatFloat(f float64, bits int) string {
-	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
-		return strconv.FormatFloat(f, 'e', -1, bits)
-	}
-	return strconv.FormatFloat(f, 'f', -1, bits)
 }

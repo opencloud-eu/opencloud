@@ -211,7 +211,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("stores the type next to the unchanged value", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"priority": "5", "note": "5"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 
 			n, err := env.Lookup.NodeFromResource(env.Ctx, ref)
@@ -219,18 +219,18 @@ var _ = Describe("SetArbitraryMetadata", func() {
 			raw, err := n.XattrString(env.Ctx, prefixes.MetadataPrefix+"priority")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(raw).To(Equal("5"))
-			Expect(typeAttr("priority")).To(Equal("int64"))
+			Expect(typeAttr("priority")).To(Equal("double"))
 			_, err = typeAttr("note")
 			Expect(err).To(HaveOccurred())
 
 			md, types := stat()
 			Expect(md).To(HaveKeyWithValue("priority", "5"))
 			Expect(md).To(HaveKeyWithValue("note", "5"))
-			Expect(types).To(Equal(map[string]string{"priority": "int64"}))
+			Expect(types).To(Equal(map[string]string{"priority": "double"}))
 		})
 
 		It("keeps a value and its type together when two writers race", func() {
-			writers := map[string]string{"5": "int64", "high": ""}
+			writers := map[string]string{"5": "double", "high": ""}
 			for round := 0; round < 20; round++ {
 				wg := sync.WaitGroup{}
 				for value, typeName := range writers {
@@ -287,7 +287,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("drops the type when the value is written again without one", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"priority": "5"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 
 			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
@@ -311,15 +311,15 @@ var _ = Describe("SetArbitraryMetadata", func() {
 
 			result, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"priority": "5"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.ChangedKeys).To(ConsistOf("priority"))
 			_, types := stat()
-			Expect(types).To(Equal(map[string]string{"priority": "int64"}))
+			Expect(types).To(Equal(map[string]string{"priority": "double"}))
 
 			result, err = env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"priority": "5"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.ChangedKeys).To(BeEmpty())
 
@@ -335,7 +335,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("removes the type with the value", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"priority": "5"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 
 			result, err := env.Fs.UnsetArbitraryMetadata(env.Ctx, ref, []string{"priority"})
@@ -352,7 +352,7 @@ var _ = Describe("SetArbitraryMetadata", func() {
 		It("ignores a type without a value", func() {
 			_, err := env.Fs.SetArbitraryMetadata(env.Ctx, ref, &provider.ArbitraryMetadata{
 				Metadata: map[string]string{"note": "hello"},
-			}, map[string]string{"priority": "int64"})
+			}, map[string]string{"priority": "double"})
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = typeAttr("priority")

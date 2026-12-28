@@ -548,7 +548,7 @@ var _ = Describe("storage providers", func() {
 		It("keeps the type of a metadata value", func() {
 			subdirRef := ref(provider, subdirPath)
 			samRes, err := providerClient.SetArbitraryMetadata(ctx, &storagep.SetArbitraryMetadataRequest{
-				Opaque:            typedmetadata.AppendTypesToOpaque(nil, map[string]string{"priority": "int64"}),
+				Opaque:            typedmetadata.AppendTypesToOpaque(nil, map[string]string{"priority": "double"}),
 				Ref:               subdirRef,
 				ArbitraryMetadata: &storagep.ArbitraryMetadata{Metadata: map[string]string{"priority": "5", "note": "5"}},
 			})
@@ -560,7 +560,7 @@ var _ = Describe("storage providers", func() {
 			Expect(statRes.Status.Code).To(Equal(rpcv1beta1.Code_CODE_OK))
 			Expect(statRes.Info.ArbitraryMetadata.Metadata).To(HaveKeyWithValue("priority", "5"))
 			Expect(statRes.Info.ArbitraryMetadata.Metadata).To(HaveKeyWithValue("note", "5"))
-			Expect(typedmetadata.TypesFromOpaque(statRes.Info.Opaque)).To(Equal(map[string]string{"priority": "int64"}))
+			Expect(typedmetadata.TypesFromOpaque(statRes.Info.Opaque)).To(Equal(map[string]string{"priority": "double"}))
 
 			By("writing the value again without a type")
 			samRes, err = providerClient.SetArbitraryMetadata(ctx, &storagep.SetArbitraryMetadataRequest{

@@ -2,13 +2,11 @@ package prop
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"strconv"
 	"strings"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
@@ -82,36 +80,13 @@ func declaredType(attrs []xml.Attr, namespaces map[string]string) (xml.Name, boo
 	return xml.Name{}, false
 }
 
-// The types of XML Schema that OData has as well, and the names they are stored under.
-var xsTypes = map[string]string{
-	"string":       typedmetadata.String,
-	"boolean":      typedmetadata.Boolean,
-	"long":         typedmetadata.Int64,
-	"int":          typedmetadata.Int32,
-	"short":        typedmetadata.Int16,
-	"byte":         typedmetadata.Int8,
-	"unsignedByte": typedmetadata.Uint8,
-	"double":       typedmetadata.Double,
-	"float":        typedmetadata.Float,
-	"decimal":      typedmetadata.Decimal,
-	"dateTime":     typedmetadata.DateTime,
-	"date":         typedmetadata.Date,
-	"time":         typedmetadata.Time,
-	"duration":     typedmetadata.Duration,
-	"base64Binary": typedmetadata.Binary,
-}
-
-var xsNames = func() map[string]string {
-	names := map[string]string{}
-	for xs, name := range xsTypes {
-		names[name] = xs
-	}
-	return names
-}()
-
+// the types have the names of their XML Schema types
 func scalarType(name xml.Name) (string, error) {
-	if t, ok := xsTypes[name.Local]; ok && name.Space == nsXS {
-		return t, nil
+	switch name.Local {
+	case typedmetadata.String, typedmetadata.Boolean, typedmetadata.Double:
+		if name.Space == nsXS {
+			return name.Local, nil
+		}
 	}
 	return "", fmt.Errorf("unknown type {%s}%s", name.Space, name.Local)
 }
@@ -123,13 +98,8 @@ func MetadataValue(p PropertyXML) (value string, name string, err error) {
 	if !ok {
 		return string(p.InnerXML), "", nil
 	}
-	if declared.Space == nsOC {
-		switch declared.Local {
-		case listType:
-			return listValue(p)
-		case typedmetadata.GeoCoordinates:
-			return geoValue(p)
-		}
+	if declared.Space == nsOC && declared.Local == listType {
+		return listValue(p)
 	}
 	name, err = scalarType(declared)
 	if err != nil {
@@ -246,39 +216,6 @@ func listValue(p PropertyXML) (string, string, error) {
 	return value, name, nil
 }
 
-func geoValue(p PropertyXML) (string, string, error) {
-	parts, err := members(p)
-	if err != nil {
-		return "", "", err
-	}
-	numbers := map[string]float64{}
-	for _, part := range parts {
-		if part.name.Space != nsOC || (part.name.Local != "latitude" && part.name.Local != "longitude" && part.name.Local != "altitude") {
-			return "", "", fmt.Errorf("a position has no %s", part.name.Local)
-		}
-		if _, ok := numbers[part.name.Local]; ok {
-			return "", "", fmt.Errorf("a position has one %s", part.name.Local)
-		}
-		if numbers[part.name.Local], err = strconv.ParseFloat(strings.TrimSpace(part.text), 64); err != nil {
-			return "", "", fmt.Errorf("%q is no number", part.text)
-		}
-	}
-	lat, hasLat := numbers["latitude"]
-	lon, hasLon := numbers["longitude"]
-	if !hasLat || !hasLon {
-		return "", "", errors.New("a position needs a latitude and a longitude")
-	}
-	geo := typedmetadata.Geo{Latitude: lat, Longitude: lon}
-	if alt, ok := numbers["altitude"]; ok {
-		geo.Altitude = &alt
-	}
-	value, name, ok := typedmetadata.EncodeGeo(geo)
-	if !ok {
-		return "", "", errors.New("a position has a latitude between -90 and 90 and a longitude between -180 and 180")
-	}
-	return value, name, nil
-}
-
 func declare(xsiType string, prefixes ...string) []xml.Attr {
 	namespaces := map[string]string{"xsi": nsXSI, "xs": nsXS, "oc": nsOC}
 	attrs := make([]xml.Attr, 0, len(prefixes)+2)
@@ -293,11 +230,8 @@ func TypeAttrs(name string) []xml.Attr {
 	if _, ok := typedmetadata.ItemType(name); ok {
 		return declare("oc:"+listType, "xs", "oc")
 	}
-	switch {
-	case name == typedmetadata.GeoCoordinates:
-		return declare("oc:"+name, "oc")
-	case name != typedmetadata.String && xsNames[name] != "":
-		return declare("xs:"+xsNames[name], "xs")
+	if name == typedmetadata.Boolean || name == typedmetadata.Double {
+		return declare("xs:"+name, "xs")
 	}
 	return nil
 }
@@ -323,22 +257,12 @@ func text(inner []byte) (string, error) {
 	}
 }
 
-// written is a stored value in the form XML Schema writes it in
-func written(name, value string) string {
-	if name == typedmetadata.Binary {
-		if b, ok := typedmetadata.Bytes(value); ok {
-			return base64.StdEncoding.EncodeToString(b)
-		}
-	}
-	return value
-}
-
 // TypedNS renders a stored value with its type. A value that does not fit its type is rendered as the string it is.
 func TypedNS(namespace, local, val, name string) PropertyXML {
 	if !typedmetadata.Valid(name, val) {
 		return EscapedNS(namespace, local, val)
 	}
-	p := EscapedNS(namespace, local, written(name, val))
+	p := EscapedNS(namespace, local, val)
 	p.Attrs = TypeAttrs(name)
 	if items, ok := typedmetadata.Items(name, val); ok {
 		item, _ := typedmetadata.ItemType(name)
@@ -346,20 +270,13 @@ func TypedNS(namespace, local, val, name string) PropertyXML {
 		for _, i := range items {
 			inner.WriteString("<oc:item")
 			if item != typedmetadata.String {
-				inner.WriteString(` xsi:type="xs:` + xsNames[item] + `"`)
+				inner.WriteString(` xsi:type="xs:` + item + `"`)
 			}
 			inner.WriteString(">")
-			_ = xml.EscapeText(&inner, []byte(written(item, i)))
+			_ = xml.EscapeText(&inner, []byte(i))
 			inner.WriteString("</oc:item>")
 		}
 		p.InnerXML = inner.Bytes()
-	}
-	if geo, ok := typedmetadata.ParseGeo(val); ok && name == typedmetadata.GeoCoordinates {
-		inner := "<oc:latitude>" + typedmetadata.FormatFloat(geo.Latitude) + "</oc:latitude><oc:longitude>" + typedmetadata.FormatFloat(geo.Longitude) + "</oc:longitude>"
-		if geo.Altitude != nil {
-			inner += "<oc:altitude>" + typedmetadata.FormatFloat(*geo.Altitude) + "</oc:altitude>"
-		}
-		p.InnerXML = []byte(inner)
 	}
 	return p
 }

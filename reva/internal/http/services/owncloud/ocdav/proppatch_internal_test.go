@@ -30,19 +30,19 @@ var _ = Describe("the PROPPATCH response for typed properties", func() {
 	}
 
 	It("echoes the type it understood", func() {
-		priority, note := typed("priority", "xs:long", "5"), typed("note", "", "5")
+		priority, note := typed("priority", "xs:double", "5"), typed("note", "", "5")
 		patches := []Proppatch{{Props: []prop.PropertyXML{priority, note}}}
 		Expect(invalidTypedProps(patches)).To(BeEmpty())
 
 		body, err := (&svc{}).formatProppatchResponse(context.Background(), names(priority, note), nil, patches, nil, "/f")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(string(body)).To(ContainSubstring(`<priority xmlns="http://example.org/ns" xmlns:xsi="` + xsi + `" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:long"></priority>`))
+		Expect(string(body)).To(ContainSubstring(`<priority xmlns="http://example.org/ns" xmlns:xsi="` + xsi + `" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:double"></priority>`))
 		Expect(string(body)).To(ContainSubstring(`<note xmlns="http://example.org/ns"></note>`))
 		Expect(string(body)).To(ContainSubstring("HTTP/1.1 200 OK"))
 	})
 
 	It("fails the whole request when a value does not fit its type", func() {
-		priority, note := typed("priority", "xs:long", "high"), typed("note", "", "5")
+		priority, note := typed("priority", "xs:double", "high"), typed("note", "", "5")
 		patches := []Proppatch{{Props: []prop.PropertyXML{priority, note}}}
 		invalid := invalidTypedProps(patches)
 		Expect(invalid).To(Equal(names(priority)))
@@ -57,7 +57,7 @@ var _ = Describe("the PROPPATCH response for typed properties", func() {
 	It("resolves the prefix of a type with the declarations in scope of the property", func() {
 		patches, _, err := readProppatch(strings.NewReader(`<d:propertyupdate xmlns:d="DAV:" xmlns:x="http://example.org/ns" xmlns:xsi="` + xsi + `" xmlns:t="http://www.w3.org/2001/XMLSchema">
 			<d:set><d:prop>
-				<x:a xsi:type="t:long">1</x:a>
+				<x:a xsi:type="t:double">1</x:a>
 				<x:b xmlns:t="http://example.org/other" xsi:type="t:integer">2</x:b>
 			</d:prop></d:set>
 			<d:remove><d:prop><x:c/></d:prop></d:remove>
@@ -68,7 +68,7 @@ var _ = Describe("the PROPPATCH response for typed properties", func() {
 
 		_, name, err := prop.MetadataValue(patches[0].Props[0])
 		Expect(err).ToNot(HaveOccurred())
-		Expect(name).To(Equal("int64"))
+		Expect(name).To(Equal("double"))
 		_, _, err = prop.MetadataValue(patches[0].Props[1])
 		Expect(err).To(HaveOccurred())
 		_, name, err = prop.MetadataValue(patches[2].Props[0])
@@ -78,6 +78,6 @@ var _ = Describe("the PROPPATCH response for typed properties", func() {
 	})
 
 	It("does not check the value of a property it removes", func() {
-		Expect(invalidTypedProps([]Proppatch{{Remove: true, Props: []prop.PropertyXML{typed("priority", "xs:long", "")}}})).To(BeEmpty())
+		Expect(invalidTypedProps([]Proppatch{{Remove: true, Props: []prop.PropertyXML{typed("priority", "xs:double", "")}}})).To(BeEmpty())
 	})
 })
