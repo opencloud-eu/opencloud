@@ -120,15 +120,14 @@ Only relevant with A2.
 
 B1 is the only one of the three that is strictly backwards compatible. A value stored today keeps its meaning, and a client that knows nothing about types reads a typed value as the plain text it always got. B2 and B3 change what is stored as the value, so a client that does not know the format reads something else than the value. That is harmless only as long as typed values are confined to a namespace nobody has used yet, such as the one proposed for extensions (D1). The custom properties that clients already use could then never get a type.
 
-### C to G
+### C to F
 
 | Question | Options |
 |---|---|
 | **C. Which types can a value without a definition have?** A name that was stored once has to be understood forever. | **C1:** what JSON has: string, number, boolean, and lists of them. It is what Microsoft Graph has for open extensions. A date is a string. **C2:** every type XML Schema and OData share, fourteen names, and a position. In the Graph API a type JSON cannot express needs an OData annotation next to the property (`"due@odata.type": "#Date"`), which Microsoft Graph does not have for open extensions. **C3:** a core of C2: 64 bit integers, decimals, dates, bytes. |
 | **D. Are a custom WebDAV property and an open extension the same data?** | **D1:** yes, an extension is a WebDAV namespace and both protocols use the same attribute. **D2:** no, each protocol has its own. Simpler, and a WebDAV client cannot read what a web app wrote over the Graph API. |
 | **E. Who checks a write to a schema extension?** | **E1:** every service that writes reads the definitions. The same files have to reach several services. **E2:** the storage provider. One place, but reva has to know the definitions. **E3:** WebDAV cannot write a defined property. |
-| **F. What is indexed?** | **F1:** only schema extensions, with a field and a KQL key per property (`contoso_project.priority>2`). **F2:** every custom property. Every name anybody writes becomes an index field. |
-| **G. What can extracted metadata be mapped to?** | **G1:** defined properties only. **G2:** any metadata key. A defined target is typed by its definition and searchable. For any other the mapping entry names the type, and the value is stored like one a client wrote. |
+| **F. What can extracted metadata be mapped to?** | **F1:** defined properties only. **F2:** any metadata key. A defined target is typed by its definition and searchable. For any other the mapping entry names the type, and the value is stored like one a client wrote. |
 
 ## Decision Outcome
 
@@ -145,8 +144,7 @@ Proposed, to be decided in the review of this record: have all three, as layers 
 | C | **C1** | The server does nothing with the type of an undefined value but return it, so it only has to keep what a reader cannot tell otherwise: whether `5` is a number or a string. Whoever writes a date can check it before writing. Types can be added later, never removed. The prototype implements C2 and would shrink. |
 | D | **D1** | It is the point of the exercise. |
 | E | **E1** | Keeps the storage unaware of the definitions. |
-| F | **F1** | Names that anybody can choose must not become index fields. |
-| G | **G2** | One store serves both: a defined target is searchable, any other is shown. Open. |
+| F | **F2** | One store serves both: a defined target is searchable, any other is shown. Open. |
 
 B and C exist only because of A2. With A1 typed storage ([#4493](https://github.com/opencloud-eu/opencloud/pull/4493)) is not needed and open extensions ([#4312](https://github.com/opencloud-eu/opencloud/pull/4312)) are dropped, because the type of a value is stored for whoever has no definition to look it up in:
 
@@ -159,6 +157,7 @@ B and C exist only because of A2. With A1 typed storage ([#4493](https://github.
 - Open extensions on a driveItem follow the beta version of Microsoft Graph, which has no update or delete for them. Updating and deleting an extension, and schema extensions on a driveItem, are our own use of the pattern.
 - A custom WebDAV property without a type is stored with its XML escaping today: `a & b` is stored as `a &amp; b`. The Graph API would return that text. For a string to be the same over both protocols the storage has to hold the unescaped text, and that changes what existing WebDAV clients get back. It needs a pull request of its own.
 - A schema extension is a commitment and an open extension is not. A defined property adds a field to the search index, which has no migrations: the definition can get new properties, but the type of an existing one cannot change without a rebuild of the index, and removing one leaves its field and values in place. An open extension has no state but the values on the files. So what an app tries out, or only needs to store and show, belongs in an open extension, and a definition is for what an installation wants to search and keep. Microsoft Graph has the same rule for its schema extensions: "Any updates to a schema extension should always only be additive and non-breaking."
+- Only schema extensions are indexed: each defined property gets a field in the search index and a key in KQL (`contoso_project.priority>2`). A value nobody defined is never indexed. This is not up for decision, it follows from the decision drivers: a field per name that anybody can write would grow the index without limit.
 - A value in the search index is a copy. It has to follow every change of the property. An event for a change of arbitrary metadata does not exist yet.
 - Returning custom properties with search hits needs either one field in the index that is stored and not indexed, or one request to the storage per hit.
 
