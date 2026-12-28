@@ -10,7 +10,7 @@ Reference: [#4493](https://github.com/opencloud-eu/opencloud/pull/4493), [#4312]
 
 ## Context and Problem Statement
 
-Apps and users want to attach their own metadata to a file: a status, a priority, a due date, a project number, a place. There are three ways to offer this, each with a draft pull request, and so far they were treated as competing. This record proposes how they fit together.
+Apps and users want to attach their own metadata to a file: a status, a priority, a due date, a customer, a place. There are three ways to offer this, each with a draft pull request, and so far they were treated as competing. This record proposes how they fit together.
 
 ### What exists today
 
@@ -65,19 +65,19 @@ JSON only has strings, numbers and booleans. For a date or a 64 bit integer the 
 
 An idea, not built anywhere. The search service sends every file to Apache Tika, which returns its metadata as keys and values. The facets use a fixed handful of those keys. Tika returns many more: the custom document properties of an office file, the keywords of a PDF, the XMP fields of an image. A configuration could map such a key to a custom property, so that an installation makes the metadata of its own documents visible and searchable without a change to the code.
 
-A Word document with the custom property `ProjectNumber` comes back from Tika with the key `custom:ProjectNumber` and the value `4711`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. The format is not decided here, it could look like this:
+A Word document with the custom property `Customer` comes back from Tika with the key `custom:Customer` and the value `Miller`. A mapping entry names the key of Tika and the metadata key to store the value under, in full, so that any custom property can be a target. The format is not decided here, it could look like this:
 
 ```yaml
-- source: "custom:ProjectNumber"
-  target: "http://opencloud.eu/ns/extensions/contoso_project/number"
+- source: "custom:Customer"
+  target: "http://opencloud.eu/ns/extensions/contoso_project/customer"
 ```
 
 Naming an extension and a property instead would only be a shorter way to write the same key:
 
 ```yaml
-- source: "custom:ProjectNumber"
+- source: "custom:Customer"
   extension: contoso_project
-  property: number
+  property: customer
 ```
 
 ### The problem
