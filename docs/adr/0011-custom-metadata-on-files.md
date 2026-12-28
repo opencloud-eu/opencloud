@@ -53,7 +53,7 @@ PATCH /graph/v1beta1/drives/{drive-id}/items/{item-id}
 {"contoso_project": {"priority": 5}}
 ```
 
-Microsoft Graph has open extensions on a driveItem only in its beta version, which it does not support for production use: an extension can be created and read, with at most 100 extensions per item, five per app and 50 KB per extension. Its v1.0 has none. Schema extensions exist in both versions, but only for directory, mail and calendar resources (users, groups, devices, contacts, events, messages, posts and a few more), not for a driveItem. The properties of an open extension are described as untyped, their values as "primitive types, or arrays of primitive types", and the examples show strings and booleans.
+Microsoft Graph has open extensions on a driveItem only in its beta version, which it does not support for production use: an extension can be created, read, updated and deleted, with at most 100 extensions per item, five per app and 50 KB per extension. Its v1.0 has none. Schema extensions exist in both versions, but only for directory, mail and calendar resources (users, groups, devices, contacts, events, messages, posts and a few more), not for a driveItem. The properties of an open extension are described as untyped, their values as "primitive types, or arrays of primitive types", and the examples show strings and booleans.
 
 | | Who defines the property | Where its type comes from | Searchable |
 |---|---|---|---|
