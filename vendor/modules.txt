@@ -435,9 +435,6 @@ github.com/gabriel-vasile/mimetype/internal/scan
 # github.com/gdexlab/go-render v1.0.1
 ## explicit
 github.com/gdexlab/go-render/render
-# github.com/gen2brain/jxl v0.2.3
-## explicit; go 1.24
-github.com/gen2brain/jxl
 # github.com/ggwhite/go-masker v1.1.0
 ## explicit; go 1.17
 github.com/ggwhite/go-masker
@@ -611,7 +608,7 @@ github.com/go-task/slim-sprig
 github.com/go-task/slim-sprig/v3
 # github.com/go-test/deep v1.1.0
 ## explicit; go 1.16
-# github.com/go-viper/mapstructure/v2 v2.5.0
+# github.com/go-viper/mapstructure/v2 v2.6.0
 ## explicit; go 1.18
 github.com/go-viper/mapstructure/v2
 github.com/go-viper/mapstructure/v2/internal/errors
@@ -691,7 +688,7 @@ github.com/google/go-tika/tika
 github.com/google/go-tpm/legacy/tpm2
 github.com/google/go-tpm/tpmutil
 github.com/google/go-tpm/tpmutil/tbs
-# github.com/google/pprof v0.0.0-20261211224611-a146631e369a
+# github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
 ## explicit; go 1.26.0
 github.com/google/pprof/profile
 # github.com/google/renameio/v2 v2.0.2
@@ -830,11 +827,12 @@ github.com/kovidgoyal/go-parallel
 # github.com/kovidgoyal/go-shm v1.0.0
 ## explicit; go 1.24.0
 github.com/kovidgoyal/go-shm
-# github.com/kovidgoyal/imaging v1.10.0
+# github.com/kovidgoyal/imaging v1.11.0
 ## explicit; go 1.26.0
 github.com/kovidgoyal/imaging
 github.com/kovidgoyal/imaging/apng
 github.com/kovidgoyal/imaging/colorconv
+github.com/kovidgoyal/imaging/exif
 github.com/kovidgoyal/imaging/jpeg
 github.com/kovidgoyal/imaging/magick
 github.com/kovidgoyal/imaging/netpbm
@@ -853,6 +851,9 @@ github.com/kovidgoyal/imaging/prism/meta/webpmeta
 github.com/kovidgoyal/imaging/streams
 github.com/kovidgoyal/imaging/types
 github.com/kovidgoyal/imaging/webp
+# github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12
+## explicit; go 1.24
+github.com/kovidgoyal/jxl
 # github.com/kylelemons/godebug v1.1.0
 ## explicit; go 1.11
 github.com/kylelemons/godebug/diff
@@ -1187,7 +1188,7 @@ github.com/onsi/ginkgo/reporters/stenographer
 github.com/onsi/ginkgo/reporters/stenographer/support/go-colorable
 github.com/onsi/ginkgo/reporters/stenographer/support/go-isatty
 github.com/onsi/ginkgo/types
-# github.com/onsi/ginkgo/v2 v2.39.0
+# github.com/onsi/ginkgo/v2 v2.40.2
 ## explicit; go 1.26.7
 github.com/onsi/ginkgo/v2
 github.com/onsi/ginkgo/v2/config
@@ -1198,6 +1199,7 @@ github.com/onsi/ginkgo/v2/ginkgo/build
 github.com/onsi/ginkgo/v2/ginkgo/command
 github.com/onsi/ginkgo/v2/ginkgo/generators
 github.com/onsi/ginkgo/v2/ginkgo/internal
+github.com/onsi/ginkgo/v2/ginkgo/internal/planfile
 github.com/onsi/ginkgo/v2/ginkgo/labels
 github.com/onsi/ginkgo/v2/ginkgo/outline
 github.com/onsi/ginkgo/v2/ginkgo/run
@@ -1208,11 +1210,13 @@ github.com/onsi/ginkgo/v2/internal/focusfailures
 github.com/onsi/ginkgo/v2/internal/global
 github.com/onsi/ginkgo/v2/internal/interrupt_handler
 github.com/onsi/ginkgo/v2/internal/parallel_support
+github.com/onsi/ginkgo/v2/internal/planlayers
+github.com/onsi/ginkgo/v2/internal/planreport
 github.com/onsi/ginkgo/v2/internal/reporters
 github.com/onsi/ginkgo/v2/internal/testingtproxy
 github.com/onsi/ginkgo/v2/reporters
 github.com/onsi/ginkgo/v2/types
-# github.com/onsi/gomega v1.47.0
+# github.com/onsi/gomega v1.47.2
 ## explicit; go 1.26.7
 github.com/onsi/gomega
 github.com/onsi/gomega/format
@@ -1412,7 +1416,7 @@ github.com/prometheus/client_golang/prometheus/testutil/promlint/validations
 # github.com/prometheus/client_model v0.6.3
 ## explicit; go 1.23
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.74.0
+# github.com/prometheus/common v0.75.0
 ## explicit; go 1.26.0
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/model
@@ -1456,10 +1460,6 @@ github.com/russellhaering/goxmldsig/types
 # github.com/russross/blackfriday/v2 v2.1.0
 ## explicit
 github.com/russross/blackfriday/v2
-# github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd
-## explicit
-github.com/rwcarlsen/goexif/exif
-github.com/rwcarlsen/goexif/tiff
 # github.com/sagikazarmark/locafero v0.11.0
 ## explicit; go 1.23.0
 github.com/sagikazarmark/locafero
@@ -1573,8 +1573,8 @@ github.com/sourcegraph/conc/pool
 # github.com/spacewander/go-suffix-tree v0.0.0-20191010040751-0865e368c784
 ## explicit
 github.com/spacewander/go-suffix-tree
-# github.com/spf13/afero v1.15.0
-## explicit; go 1.23.0
+# github.com/spf13/afero v1.16.0
+## explicit; go 1.26.0
 github.com/spf13/afero
 github.com/spf13/afero/internal/common
 github.com/spf13/afero/mem
@@ -1634,13 +1634,13 @@ github.com/testcontainers/testcontainers-go/modules/opensearch
 # github.com/thejerf/suture/v4 v4.0.6
 ## explicit; go 1.9
 github.com/thejerf/suture/v4
-# github.com/tidwall/gjson v1.21.3
+# github.com/tidwall/gjson v1.22.1
 ## explicit; go 1.23
 github.com/tidwall/gjson
-# github.com/tidwall/match v1.2.0
+# github.com/tidwall/match v1.2.2
 ## explicit; go 1.15
 github.com/tidwall/match
-# github.com/tidwall/pretty v1.3.1
+# github.com/tidwall/pretty v1.3.2
 ## explicit; go 1.16
 github.com/tidwall/pretty
 # github.com/tidwall/sjson v1.2.12

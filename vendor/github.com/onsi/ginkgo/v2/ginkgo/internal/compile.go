@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,11 +15,16 @@ import (
 )
 
 func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
+	return compileSuite(context.Background(), suite, goFlagsConfig, preserveSymbols, compilerOutput)
+}
+
+func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
 	if suite.PathToCompiledTest != "" {
 		return suite
 	}
 
 	suite.CompilationError = nil
+	suite.CompileInterrupted = false
 
 	path, err := filepath.Abs(filepath.Join(suite.Path, suite.PackageName+".test"))
 	if err != nil {
@@ -48,9 +55,9 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 		return suite
 	}
 	if suite.IsGinkgo {
-		suite.GoTestEntrypoint = FindGoTestEntrypoint(suite.Path, goFlagsConfig)
+		suite.GoTestEntrypoint = findGoTestEntrypoint(ctx, suite.Path, goFlagsConfig)
 		if suite.GoTestEntrypoint != "" {
-			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(suite.Path) })
+			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(ctx, suite.Path) })
 		}
 	}
 	args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
@@ -64,10 +71,12 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 	if goBinary == "" {
 		goBinary = "go"
 	}
-	cmd := exec.Command(goBinary, args...)
+	cmd := exec.CommandContext(ctx, goBinary, args...)
 	cmd.Dir = suite.Path
-	output, err := cmd.CombinedOutput()
+	output, err := childOutput(cmd, true)
 	if err != nil {
+		var exitErr *exec.ExitError
+		suite.CompileInterrupted = ctx.Err() != nil || errors.As(err, &exitErr) && !exitErr.Exited()
 		if len(output) > 0 {
 			suite.State = TestSuiteStateFailedToCompile
 			suite.CompilationError = fmt.Errorf("Failed to compile %s:\n\n%s", suite.PackageName, output)
@@ -122,6 +131,13 @@ type OrderedParallelCompiler struct {
 	idx                int
 	numSuites          int
 	completionChannels []chan TestSuite
+
+	cancel       context.CancelFunc
+	cancelAll    context.CancelFunc
+	done         chan struct{}
+	interrupted  bool
+	stopOn       <-chan any
+	keepBinaries bool
 }
 
 func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
@@ -136,22 +152,39 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 	opc.idx = 0
 	opc.numSuites = len(suites)
 	opc.completionChannels = make([]chan TestSuite, opc.numSuites)
+	opc.keepBinaries = goFlagsConfig.BinaryMustBePreserved()
 
+	if compilesInBatches(goFlagsConfig) {
+		opc.startBatchCompiling(suites, goFlagsConfig, preserveSymbols, compilerOutput)
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	opc.mutex.Lock()
+	opc.cancelAll = cancel
+	opc.mutex.Unlock()
+	finished := make(chan struct{})
+	opc.watchStopOn(finished)
 	toCompile := make(chan parallelSuiteBundle, opc.numCompilers)
+	wg := &sync.WaitGroup{}
 	for compiler := 0; compiler < opc.numCompilers; compiler++ {
-		go func() {
+		wg.Go(func() {
 			for bundle := range toCompile {
 				c, suite := bundle.compiled, bundle.suite
-				opc.mutex.Lock()
-				stopped := opc.stopped
-				opc.mutex.Unlock()
-				if !stopped {
-					suite = CompileSuite(suite, goFlagsConfig, preserveSymbols, compilerOutput)
+				if !opc.isStopped() {
+					suite = compileSuite(ctx, suite, goFlagsConfig, preserveSymbols, compilerOutput)
+				} else if suite.PathToCompiledTest == "" {
+					opc.failIfInterrupted(&suite)
 				}
 				c <- suite
 			}
-		}()
+		})
 	}
+	go func() {
+		wg.Wait()
+		close(finished)
+		cancel()
+	}()
 
 	for idx, suite := range suites {
 		opc.completionChannels[idx] = make(chan TestSuite, 1)
@@ -172,13 +205,83 @@ func (opc *OrderedParallelCompiler) Next() (int, TestSuite) {
 
 	idx := opc.idx
 	suite := <-opc.completionChannels[idx]
+	opc.mutex.Lock()
 	opc.idx = opc.idx + 1
+	opc.mutex.Unlock()
 
 	return idx, suite
 }
 
-func (opc *OrderedParallelCompiler) StopAndDrain() {
+// StopAndDrain stops compilation, waits for it to end and removes the binaries the run did not take.  It returns, by
+// index, the suites the run did not take that failed to compile, such as those an interrupt kept from compiling.
+func (opc *OrderedParallelCompiler) StopAndDrain() map[int]TestSuite {
+	opc.stop()
+	if opc.done == nil {
+		return nil
+	}
+	<-opc.done
+	failed := map[int]TestSuite{}
+	for idx := opc.idx; idx < opc.numSuites; idx++ {
+		suite := <-opc.completionChannels[idx]
+		// a profiling run keeps every binary it compiled, those it did not run included, as Cleanup does: they are what its profiles are read with
+		if suite.State.Is(TestSuiteStateCompiled) && !suite.Precompiled && !opc.keepBinaries {
+			os.Remove(suite.PathToCompiledTest)
+		}
+		if suite.State.Is(TestSuiteStateFailedToCompile) {
+			failed[idx] = suite
+		}
+		opc.completionChannels[idx] <- suite
+	}
+	return failed
+}
+
+// Stop stops compilation without waiting for it.  Next still delivers every suite, compiled or not, so it may be called
+// while Next waits.
+func (opc *OrderedParallelCompiler) Stop() {
+	opc.stop()
+}
+
+func (opc *OrderedParallelCompiler) stop() {
 	opc.mutex.Lock()
 	opc.stopped = true
+	cancel := opc.cancel
 	opc.mutex.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// StopOnClose has the next StartCompiling stop compilation, killing the compiles it finds running, when c closes before compilation is
+// over.  A c that is closed already stops it as it starts.  Batched compilation fails the suites it did not compile.
+func (opc *OrderedParallelCompiler) StopOnClose(c <-chan any) {
+	opc.stopOn = c
+}
+
+func (opc *OrderedParallelCompiler) watchStopOn(finished <-chan struct{}) {
+	c := opc.stopOn
+	if c == nil {
+		return
+	}
+	select {
+	case <-c:
+		opc.interrupt()
+		return
+	default:
+	}
+	go func() {
+		select {
+		case <-c:
+			opc.interrupt()
+		case <-finished:
+		}
+	}()
+}
+
+func (opc *OrderedParallelCompiler) interrupt() {
+	opc.mutex.Lock()
+	opc.interrupted = true
+	cancelAll := opc.cancelAll
+	opc.mutex.Unlock()
+	opc.stop()
+	cancelAll()
 }

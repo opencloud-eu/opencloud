@@ -28,7 +28,7 @@ import (
 
 var gomegaType = reflect.TypeOf((*Gomega)(nil)).Elem()
 
-const GOMEGA_VERSION = "1.47.0"
+const GOMEGA_VERSION = "1.47.2"
 
 const nilGomegaPanic = `You are trying to make an assertion, but haven't registered Gomega's fail handler.
 If you're using Ginkgo then you probably forgot to put your assertion in an It().

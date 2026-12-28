@@ -6,6 +6,16 @@
 
 ### Maintenance
 
+## 1.47.2
+
+### Fixes
+- `gleak` ignores the goroutine that Ginkgo's CLI-launched suite processes use to read the lifeline from the CLI, so `HaveLeaked()` no longer reports it as a leak.
+
+## 1.47.1
+
+### Fixes
+- `HaveHTTPStatus`, `HaveHTTPBody`, `HaveHTTPHeaderWithValue`, `gbytes.Say`, `gexec.Exit` and the `gleak` goroutine matchers (`IgnoringTopFunction`, `IgnoringInBacktrace`, `IgnoringGoroutines`, `IgnoringCreator`) return their usual wrong-type error instead of panicking when ACTUAL is a typed nil, such as the `*http.Response` of a failed request.  Thanks @Mohanad49! (#952, #953)
+
 ## 1.47.0
 
 ### Behaviour change
