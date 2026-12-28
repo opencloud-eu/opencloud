@@ -1,10 +1,10 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-27
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-28
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jhoppenstedt, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @kukanggg89, @majkshkurti, @maki5, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jhoppenstedt, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @kukanggg89, @majkshkurti, @maki5, @micbar, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -14,6 +14,15 @@
 
 - feat: support SSE-C encryption for S3 storage [[#3829](https://github.com/opencloud-eu/opencloud/pull/3829)]
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
+
+### ✅ Tests
+
+- test: harden the SSE-C tests of the S3 blobstore and the thumbnail cache [[#4492](https://github.com/opencloud-eu/opencloud/pull/4492)]
+- test: audit record of a request with an invalid token [[#4440](https://github.com/opencloud-eu/opencloud/pull/4440)]
+- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
+- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
+- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
+- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 🐛 Bug Fixes
 
@@ -58,14 +67,6 @@
 - fix(proxy): keep the host of the client in the TUS Location of the data gateway [[#4289](https://github.com/opencloud-eu/opencloud/pull/4289)]
 - fix(graph): reject tag assignments that exceed the maximum [[#3910](https://github.com/opencloud-eu/opencloud/pull/3910)]
 - fix(graph): hash the token in the token middleware [[#4196](https://github.com/opencloud-eu/opencloud/pull/4196)]
-
-### ✅ Tests
-
-- test: audit record of a request with an invalid token [[#4440](https://github.com/opencloud-eu/opencloud/pull/4440)]
-- test: make the acceptance bootstrap work with phpunit 13.4+ [[#4363](https://github.com/opencloud-eu/opencloud/pull/4363)]
-- test(auth-app): create a folder with an app token before the first login [[#4308](https://github.com/opencloud-eu/opencloud/pull/4308)]
-- test: audit log records of created folders [[#4310](https://github.com/opencloud-eu/opencloud/pull/4310)]
-- test: audit log records of uploads and deletions [[#4296](https://github.com/opencloud-eu/opencloud/pull/4296)]
 
 ### 📈 Enhancement
 
