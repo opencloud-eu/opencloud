@@ -34,6 +34,23 @@ func TestMetadataPrefixReachesAllDrivers(t *testing.T) {
 	}
 }
 
+func TestSpacesMaxQuotaReachesAllDrivers(t *testing.T) {
+	t.Setenv("OC_SPACES_MAX_QUOTA", "50")
+	cfg := defaults.FullDefaultConfig()
+	cfg.Commons = &shared.Commons{GRPCClientTLS: &shared.GRPCClientTLS{}}
+	require.NoError(t, envdecode.Decode(cfg))
+
+	for name, driver := range map[string]map[string]any{
+		"posix":                  Posix(cfg, false, false),
+		"decomposed":             Decomposed(cfg),
+		"decomposed no events":   DecomposedNoEvents(cfg),
+		"decomposeds3":           DecomposedS3(cfg),
+		"decomposeds3 no events": DecomposedS3NoEvents(cfg),
+	} {
+		require.Equal(t, uint64(50), driver["max_quota"], name)
+	}
+}
+
 func TestSSECKeyReachesS3Drivers(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{42}, 32))
 	t.Setenv("STORAGE_USERS_DECOMPOSEDS3_SSE_C_KEY", key)
