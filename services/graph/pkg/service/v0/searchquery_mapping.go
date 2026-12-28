@@ -15,6 +15,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/filtertoken"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/mapping"
+	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 )
 
 var bucketSortBy = map[string]searchsvc.BucketSortBy{
@@ -140,11 +141,7 @@ func searchAggregationsToLibregraph(in []*searchsvc.AggregationResult, defs []li
 		}
 		agg := libregraph.SearchAggregation{Field: libregraph.PtrString(def.Field)}
 		if md := def.LibreGraphMetricDefinition; md != nil {
-			agg.LibreGraphMetric = &libregraph.SearchMetric{Kind: libregraph.PtrString(md.Kind)}
-			// a metric without a single value has no value
-			if m := in[i].GetMetric(); m != nil {
-				agg.LibreGraphMetric.Value = m.Value
-			}
+			agg.LibreGraphMetric = searchMetricToLibregraph(in[i].GetMetric(), md.Kind, def.Field)
 			out = append(out, agg)
 			continue
 		}
@@ -159,6 +156,20 @@ func searchAggregationsToLibregraph(in []*searchsvc.AggregationResult, defs []li
 			})
 		}
 		out = append(out, agg)
+	}
+	return out
+}
+
+func searchMetricToLibregraph(in *searchsvc.Metric, kind, field string) *libregraph.SearchMetric {
+	out := &libregraph.SearchMetric{Kind: libregraph.PtrString(kind)}
+	// a metric without a single value has no value
+	if in == nil || in.Value == nil {
+		return out
+	}
+	if search.FieldType(indexField(field)) == mapping.TypeDatetime {
+		out.ValueDateTime = libregraph.PtrTime(aggregation.ValueDate(in.GetValue()))
+	} else {
+		out.Value = in.Value
 	}
 	return out
 }

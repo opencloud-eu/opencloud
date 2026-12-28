@@ -52,6 +52,14 @@ func (l *aggLevel) numericTerms() bool {
 	return l.kind == aggregation.KindTerms && l.fieldType == mapping.TypeNumeric
 }
 
+// a date is indexed as nanoseconds, a number as the sortable form of a float
+func (l *aggLevel) metricValue(raw int64) float64 {
+	if l.fieldType == mapping.TypeDatetime {
+		return aggregation.DateValue(time.Unix(0, raw))
+	}
+	return numeric.Int64ToFloat64(raw)
+}
+
 func newAggLevel(opt *searchService.AggregationOption) (*aggLevel, error) {
 	l := &aggLevel{opt: opt, kind: aggregation.KindOf(opt), fieldType: search.FieldType(opt.GetField()), field: opt.GetField()}
 	if l.kind == aggregation.KindGeohash {
@@ -221,7 +229,7 @@ func (c *aggCollector) fold(a *bucketAcc, l *aggLevel) {
 		}
 	case aggregation.KindMetric:
 		for _, raw := range fv.numbers {
-			aggregation.Observe(a.metric, numeric.Int64ToFloat64(raw))
+			aggregation.Observe(a.metric, l.metricValue(raw))
 		}
 	case aggregation.KindTerms:
 		if l.numericTerms() {

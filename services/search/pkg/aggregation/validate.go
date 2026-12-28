@@ -42,8 +42,8 @@ func validateOptions(opts []*searchsvc.AggregationOption, fieldType func(string)
 		}
 		switch KindOf(opt) {
 		case KindMetric:
-			if t != mapping.TypeNumeric {
-				return fmt.Errorf("metric aggregation needs a numeric field, %q is none", field)
+			if err := validateMetricField(field, t, opt.GetMetricDefinition().GetKind()); err != nil {
+				return err
 			}
 			if len(opt.GetSubAggregations()) > 0 {
 				return fmt.Errorf("metric aggregation on %q has no buckets to nest sub-aggregations in", field)
@@ -73,6 +73,21 @@ func validateOptions(opts []*searchsvc.AggregationOption, fieldType func(string)
 		}
 	}
 	return nil
+}
+
+// validateMetricField allows no sum and no avg of dates: only their order
+// means something.
+func validateMetricField(field, fieldType string, kind searchsvc.MetricKind) error {
+	switch fieldType {
+	case mapping.TypeNumeric:
+		return nil
+	case mapping.TypeDatetime:
+		if kind == searchsvc.MetricKind_METRIC_KIND_MIN || kind == searchsvc.MetricKind_METRIC_KIND_MAX {
+			return nil
+		}
+		return fmt.Errorf("metric aggregation on date field %q supports only min and max", field)
+	}
+	return fmt.Errorf("metric aggregation needs a numeric or date field, %q is none", field)
 }
 
 // validateTermsField allows the types whose values are buckets as they are.

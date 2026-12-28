@@ -28,6 +28,9 @@ var _ = Describe("ValidateOptions", func() {
 	numeric := &searchsvc.BucketDefinition{Ranges: []*searchsvc.BucketRange{{From: "1980", To: "1990"}}}
 	dates := &searchsvc.BucketDefinition{Ranges: []*searchsvc.BucketRange{{From: "2018-08-11T00:00:00Z"}}}
 	sum := &searchsvc.MetricDefinition{Kind: searchsvc.MetricKind_METRIC_KIND_SUM}
+	avg := &searchsvc.MetricDefinition{Kind: searchsvc.MetricKind_METRIC_KIND_AVG}
+	first := &searchsvc.MetricDefinition{Kind: searchsvc.MetricKind_METRIC_KIND_MIN}
+	last := &searchsvc.MetricDefinition{Kind: searchsvc.MetricKind_METRIC_KIND_MAX}
 
 	DescribeTable("accepts an aggregation that fits its field",
 		func(opt *searchsvc.AggregationOption) {
@@ -39,6 +42,8 @@ var _ = Describe("ValidateOptions", func() {
 		Entry("numeric ranges on a number", &searchsvc.AggregationOption{Field: "audio.year", BucketDefinition: numeric}),
 		Entry("date ranges on a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", BucketDefinition: dates}),
 		Entry("a metric on a number", &searchsvc.AggregationOption{Field: "audio.year", MetricDefinition: sum}),
+		Entry("the min of a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", MetricDefinition: first}),
+		Entry("the max of a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", MetricDefinition: last}),
 		Entry("geohash cells on a geopoint", &searchsvc.AggregationOption{Field: "location", GeohashDefinition: &searchsvc.GeohashDefinition{Precision: 5}}),
 		Entry("a tree of them", &searchsvc.AggregationOption{Field: "audio.artist", SubAggregations: []*searchsvc.AggregationOption{
 			{Field: "audio.year", BucketDefinition: numeric, SubAggregations: []*searchsvc.AggregationOption{
@@ -61,7 +66,8 @@ var _ = Describe("ValidateOptions", func() {
 		Entry("a geohash precision of 0", &searchsvc.AggregationOption{Field: "location", GeohashDefinition: &searchsvc.GeohashDefinition{}}),
 		Entry("a geohash precision beyond 12", &searchsvc.AggregationOption{Field: "location", GeohashDefinition: &searchsvc.GeohashDefinition{Precision: 13}}),
 		Entry("a metric on a keyword", &searchsvc.AggregationOption{Field: "audio.artist", MetricDefinition: sum}),
-		Entry("a metric on a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", MetricDefinition: sum}),
+		Entry("the sum of a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", MetricDefinition: sum}),
+		Entry("the avg of a date", &searchsvc.AggregationOption{Field: "photo.takenDateTime", MetricDefinition: avg}),
 		Entry("a metric with sub-aggregations", &searchsvc.AggregationOption{Field: "audio.year", MetricDefinition: sum,
 			SubAggregations: []*searchsvc.AggregationOption{{Field: "audio.artist"}}}),
 		Entry("numeric ranges on a keyword", &searchsvc.AggregationOption{Field: "audio.artist", BucketDefinition: numeric}),
