@@ -181,36 +181,58 @@ event = {
     },
 }
 
-OPENCLOUD_STORAGES = ["posix", "decomposed"]
-API_TEST_NIGHTLY_CI_MATRIX = {
-    "posix": [
-        {
-            "withRemotePhp": False,
-            "enableWatchFs": True,
-        },
-        {
-            "withRemotePhp": True,
-            "enableWatchFs": False,
-        },
-    ],
-    "decomposed": [
-        {
-            "withRemotePhp": False,
-            "enableWatchFs": False,
-        },
-        {
-            "withRemotePhp": True,
-            "enableWatchFs": False,
-        },
-    ],
-    # only the core API tests run on decomposeds3, see coreApiTestPipeline
-    "decomposeds3": [
-        {
-            "withRemotePhp": False,
-            "enableWatchFs": False,
-        },
-    ],
+# The storages the tests run on, see testStorages and testOptions:
+#   - pull request: DEFAULT_STORAGE without options ("plain")
+#   - [decomposed], [decomposeds3] in the title: these storages with their options
+#   - nightly run: all storages with their options, minus what the pull requests run
+#   - [full-ci] in the title: both, but no NIGHTLY_ONLY_OPTIONS
+#
+#   label: prefix of the pipeline names
+#   apiOptions, e2eOptions: options (API_TEST_OPTIONS) of the API and the e2e tests,
+#                           e2e only "watchfs", no e2e tests for []
+#   allSuites: whether the storageIndependent suites run on the storage too
+STORAGES = {
+    "posix": {
+        "label": "posix",
+        "apiOptions": ["watchfs", "remotephp"],
+        "e2eOptions": ["watchfs"],
+        "allSuites": True,
+    },
+    "decomposed": {
+        "label": "decomp",
+        "apiOptions": ["plain"],
+        "e2eOptions": [],
+        "allSuites": False,
+    },
+    # decomposed with the blobs in S3 (cephService)
+    "decomposeds3": {
+        "label": "s3",
+        "apiOptions": ["plain"],
+        "e2eOptions": [],
+        "allSuites": False,
+    },
 }
+DEFAULT_STORAGE = "posix"
+
+# watchfs: posix watches the file system, remotephp: WebDAV URLs with remote.php
+API_TEST_OPTIONS = {
+    "plain": {
+        "withRemotePhp": False,
+        "enableWatchFs": False,
+    },
+    "watchfs": {
+        "withRemotePhp": False,
+        "enableWatchFs": True,
+    },
+    "remotephp": {
+        "withRemotePhp": True,
+        "enableWatchFs": False,
+    },
+}
+
+# only in the nightly run: watchfs has many known failures, and remotephp would make [full-ci]
+# so big that GitHub drops some of the commit statuses of its workflows
+NIGHTLY_ONLY_OPTIONS = ["watchfs", "remotephp"]
 
 # configuration
 config = {
@@ -240,6 +262,7 @@ config = {
             "skip": False,
         },
         "settings": {
+            "storageIndependent": True,
             "suites": [
                 "apiSettings",
             ],
@@ -261,6 +284,7 @@ config = {
             },
         },
         "graph": {
+            "storageIndependent": True,
             "suites": [
                 "apiGraph",
                 "apiServiceAvailability",
@@ -271,6 +295,7 @@ config = {
             "withRemotePhp": False,
         },
         "graphUserGroup": {
+            "storageIndependent": True,
             "suites": [
                 "apiGraphUserGroup",
             ],
@@ -289,13 +314,14 @@ config = {
             ],
             "skip": False,
         },
-        "spacesDavOperation": {
+        "spacesDav": {
             "suites": [
                 "apiSpacesDavOperation",
             ],
             "skip": False,
         },
         "search1": {
+            "storageIndependent": True,
             "suites": [
                 "apiSearch1",
             ],
@@ -303,6 +329,7 @@ config = {
             "openSearch": True,
         },
         "search2": {
+            "storageIndependent": True,
             "suites": [
                 "apiSearch2",
             ],
@@ -310,6 +337,9 @@ config = {
             "openSearch": True,
         },
         "sharingNg": {
+            "storageIndependent": True,
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiReshare",
                 "apiSharingNg1",
@@ -317,26 +347,35 @@ config = {
             ],
             "skip": False,
         },
-        "sharingNgShareInvitation": {
+        "shareInvite": {
+            "storageIndependent": True,
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgShareInvitation",
             ],
             "skip": False,
         },
-        "sharingNgLinkShare": {
+        "linkShare": {
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgLinkSharePermission",
                 "apiSharingNgLinkShareRoot",
             ],
             "skip": False,
         },
-        "sharingNgAdditionalShareRole": {
+        "shareRole": {
+            "storageIndependent": True,
+            # mostly Graph API, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiSharingNgAdditionalShareRole",
             ],
             "skip": False,
         },
         "notification": {
+            "storageIndependent": True,
             "suites": [
                 "apiNotification",
                 "apiGuestLink",
@@ -374,6 +413,7 @@ config = {
             },
         },
         "audit": {
+            "storageIndependent": True,
             "suites": [
                 "apiAudit",
             ],
@@ -418,6 +458,9 @@ config = {
             },
         },
         "wopi": {
+            "storageIndependent": True,
+            # mostly the collaboration service, remote.php only changes the WebDAV URLs
+            "withRemotePhp": False,
             "suites": [
                 "apiCollaboration",
             ],
@@ -428,6 +471,7 @@ config = {
             },
         },
         "authApp": {
+            "storageIndependent": True,
             "suites": [
                 "apiAuthApp",
             ],
@@ -435,7 +479,9 @@ config = {
             "withRemotePhp": False,
             "enableWatchFs": False,
         },
-        "cliCommands": {
+        "cli": {
+            # the posix scan and consistency scenarios need it off
+            "enableWatchFs": False,
             "suites": [
                 "cliCommands",
             ],
@@ -452,6 +498,7 @@ config = {
             },
         },
         "multiTenancy": {
+            "storageIndependent": True,
             "suites": [
                 "apiTenancy",
             ],
@@ -490,7 +537,6 @@ config = {
         "numberOfParts": 8,
         "skip": False,
         "skipExceptParts": [],
-        "storages": ["posix"],
     },
     "e2eTests": {
         "1": {
@@ -811,25 +857,22 @@ def testOpencloudAndUploadResults(ctx):
 def testPipelines(ctx):
     pipelines = []
 
-    if config["litmus"]:
-        pipelines += litmus(ctx, "decomposed")
-
-    storage = "posix"
-    if "[decomposed]" in ctx.build.title.lower():
-        storage = "decomposed"
-
-    if "skip" not in config["cs3ApiTests"] or not config["cs3ApiTests"]["skip"]:
-        pipelines += cs3ApiTests(ctx, storage)
-    if "skip" not in config["wopiValidatorTests"] or not config["wopiValidatorTests"]["skip"]:
-        pipelines += wopiValidatorTests(ctx, storage, "builtin")
-        pipelines += wopiValidatorTests(ctx, storage, "cs3")
+    # these tests have no options
+    for storage in [storage for storage in testStorages(ctx) if "plain" in testOptions(ctx, storage, "api")]:
+        if config["litmus"]:
+            pipelines += litmus(ctx, storage)
+        if "skip" not in config["cs3ApiTests"] or not config["cs3ApiTests"]["skip"]:
+            pipelines += cs3ApiTests(ctx, storage)
+        if "skip" not in config["wopiValidatorTests"] or not config["wopiValidatorTests"]["skip"]:
+            pipelines += wopiValidatorTests(ctx, storage, "builtin")
+            pipelines += wopiValidatorTests(ctx, storage, "cs3")
 
     pipelines += localApiTestPipeline(ctx)
     pipelines += coreApiTestPipeline(ctx)
     pipelines += e2eTestPipeline(ctx)
     pipelines += multiServiceE2ePipeline(ctx)
 
-    return pipelines
+    return sorted(pipelines, key = storageOrder)
 
 def getGoBinForTesting(ctx):
     pipeline = {
@@ -1448,12 +1491,109 @@ def codestyle(ctx):
 
     return pipelines
 
+def isFullRun(ctx):
+    """isFullRun returns whether this is the nightly run or a pull request with [full-ci]"""
+    return ctx.build.event == "cron" or "full-ci" in ctx.build.title.lower()
+
+def storagesFromTitle(ctx):
+    """storagesFromTitle returns the storages named in the title, e.g. [decomposeds3]"""
+    title = ctx.build.title.lower()
+    return [storage for storage in STORAGES if "[%s]" % storage in title]
+
+def testStorages(ctx, storage_independent = False):
+    """testStorages returns the storages that a test runs on, see STORAGES"""
+    if isFullRun(ctx):
+        storages = list(STORAGES.keys())
+    else:
+        storages = storagesFromTitle(ctx) or [DEFAULT_STORAGE]
+    if storage_independent:
+        storages = [storage for storage in storages if STORAGES[storage]["allSuites"]] or [DEFAULT_STORAGE]
+    return storages
+
+def testOptions(ctx, storage, kind):
+    """testOptions returns the options of the "api" or "e2e" tests on the storage"""
+    options = []
+
+    # not repeated in the nightly run
+    if ctx.build.event != "cron" and storage == DEFAULT_STORAGE:
+        options.append("plain")
+
+    if isFullRun(ctx) or storage in storagesFromTitle(ctx):
+        options += [option for option in STORAGES[storage][kind + "Options"] if option not in options]
+    if ctx.build.event != "cron":
+        options = [option for option in options if option not in NIGHTLY_ONLY_OPTIONS]
+    return options
+
+def e2eStorages(ctx):
+    """e2eStorages returns the storages that the e2e tests run on
+
+    The e2e tests test web, not the storage: on DEFAULT_STORAGE when the storages of the run
+    have no e2eOptions, e.g. for [decomposeds3] in the title.
+    """
+    return [storage for storage in testStorages(ctx) if STORAGES[storage]["e2eOptions"]] or [DEFAULT_STORAGE]
+
+def e2eWatchFs(ctx, storage, in_pull_requests = True):
+    """e2eWatchFs returns the values of STORAGE_USERS_POSIX_WATCH_FS for the e2e tests
+
+    in_pull_requests: False for tests that the pull requests don't run
+    """
+    options = testOptions(ctx, storage, "e2e")
+    watch_fs = []
+    if "plain" in options or not in_pull_requests:
+        watch_fs.append(False)
+    if "watchfs" in options:
+        watch_fs.append(True)
+    return watch_fs
+
+def testPipelineName(storage, name, matrix = {}):
+    """testPipelineName returns e.g. "s3-api-spaces": the storage first, so that cut names show it"""
+    parts = [STORAGES[storage]["label"]]
+    if matrix.get("openSearch", False):
+        parts.append("opensearch")
+    elif matrix.get("enableWatchFs", False):
+        parts.append("watchfs")
+    elif matrix.get("withRemotePhp", False):
+        parts.append("rphp")
+    parts.append(name)
+    return "-".join(parts)
+
+def storageOrder(pipeline):
+    """storageOrder returns the position of the storage of the pipeline in STORAGES"""
+    for i, storage in enumerate(STORAGES):
+        if pipeline["name"].startswith(STORAGES[storage]["label"] + "-"):
+            return i
+    return len(STORAGES)
+
+def scenariosStorage(storage):
+    """scenariosStorage returns the storage whose skip tags and expected failures apply"""
+    return "decomposed" if storage == "decomposeds3" else storage
+
+def storageServices(storage):
+    """storageServices returns the services that the storage needs"""
+    return cephService() if storage == "decomposeds3" else []
+
+def waitForStorage(storage):
+    """waitForStorage returns the steps that wait for the services of storageServices"""
+    return waitForServices("ceph", ["ceph:8080"]) if storage == "decomposeds3" else []
+
+def decomposedS3Environment():
+    """decomposedS3Environment returns the settings of decomposeds3 for cephService()"""
+    return {
+        "STORAGE_USERS_DECOMPOSEDS3_ENDPOINT": "http://ceph:8080",
+        "STORAGE_USERS_DECOMPOSEDS3_REGION": "default",
+        "STORAGE_USERS_DECOMPOSEDS3_ACCESS_KEY": "test",
+        "STORAGE_USERS_DECOMPOSEDS3_SECRET_KEY": "test",
+        "STORAGE_USERS_DECOMPOSEDS3_BUCKET": "test",
+    }
+
 def cs3ApiTests(ctx, storage):
     pipeline = {
-        "name": "test-cs3-API-%s" % storage,
+        "name": testPipelineName(storage, "cs3api"),
         "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
-                 opencloudServer(storage, deploy_type = "cs3api_validator") +
+                 waitForStorage(storage) +
+                 # the validator reads a file right after uploading it, which fails while postprocessing is still running
+                 opencloudServer(storage, deploy_type = "cs3api_validator", extra_server_environment = {"OC_ASYNC_UPLOADS": False}) +
                  [
                      {
                          "name": "cs3ApiTests",
@@ -1466,6 +1606,7 @@ def cs3ApiTests(ctx, storage):
                          ],
                      },
                  ],
+        "services": storageServices(storage),
         "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
         "when": [
             event["base"],
@@ -1502,7 +1643,9 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
     ]
 
     validatorTests = []
-    extra_server_environment = {}
+
+    # the validator reads a file right after writing it, which fails while postprocessing is still running
+    extra_server_environment = {"OC_ASYNC_UPLOADS": False}
 
     if wopiServerType == "cs3":
         wopiServer = [
@@ -1518,9 +1661,7 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
             },
         ]
     else:
-        extra_server_environment = {
-            "OC_EXCLUDE_RUN_SERVICES": "app-provider",
-        }
+        extra_server_environment["OC_EXCLUDE_RUN_SERVICES"] = "app-provider"
 
         wopiServer = wopiCollaborationService("fakeoffice")
 
@@ -1557,11 +1698,12 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
             })
 
     pipeline = {
-        "name": "test-wopi-validator-%s-%s" % (wopiServerType, storage),
-        "services": fakeOffice(),
+        "name": testPipelineName(storage, "wopi-%s" % wopiServerType),
+        "services": fakeOffice() + storageServices(storage),
         "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
                  waitForServices("fake-office", ["fakeoffice:8080"]) +
+                 waitForStorage(storage) +
                  opencloudServer(storage, deploy_type = "wopi_validator", extra_server_environment = extra_server_environment) +
                  wopiServer +
                  waitForServices("wopi-fakeoffice", ["wopi-fakeoffice:9300"]) +
@@ -1604,74 +1746,35 @@ def wopiValidatorTests(ctx, storage, wopiServerType):
     ])
     return [pipeline]
 
-def build_api_test_workflow_matrix(ctx, storage, suite_cfg, default_cfg):
+def build_api_test_workflow_matrix(ctx, storage, suite_cfg):
+    """build_api_test_workflow_matrix returns the options of the API tests of a suite on the storage
+
+    A suite that sets withRemotePhp or enableWatchFs skips the options that set it differently,
+    a storageIndependent suite skips "watchfs". So a suite may get none in the nightly run,
+    which doesn't repeat "plain": the pull requests run it.
     """
-    Generates a matrix of feature combinations to run API tests with.
+    overrides = {}
+    for setting in ["withRemotePhp", "enableWatchFs"]:
+        if setting in suite_cfg:
+            overrides[setting] = suite_cfg[setting]
 
-    Args:
-        ctx: woodpecker context
-        storage: opencloud storage type
-        suite_cfg: suite config. E.g.: config["localApiTests"]["spaces"]
-        default_cfg: default suite config values
+    options = testOptions(ctx, storage, "api")
+    workflow_matrices = []
+    for name in options:
+        if name == "watchfs" and suite_cfg.get("storageIndependent", False):
+            continue
+        option = dict(API_TEST_OPTIONS[name])
+        if dict(option, **overrides) == option:
+            workflow_matrices.append(dict(option, openSearch = False))
 
-    Returns:
-        A matrix to run API tests with. E.g.:
-        [
-            {
-                "withRemotePhp": False,
-                "enableWatchFs": False,
-            },
-            {
-                "withRemotePhp": True,
-                "enableWatchFs": False,
-            },
-        ]
-    """
-
-    # default for PRs and commit push events
-    matrices = [{
-        "withRemotePhp": default_cfg["withRemotePhp"],
-        "enableWatchFs": default_cfg["enableWatchFs"],
-    }]
-    if ctx.build.event == "cron":
-        matrices = API_TEST_NIGHTLY_CI_MATRIX[storage]
-
-    override_with_remote_php = None
-    override_enable_watch_fs = None
-    if "withRemotePhp" in suite_cfg:
-        override_with_remote_php = suite_cfg["withRemotePhp"]
-    if "enableWatchFs" in suite_cfg:
-        override_enable_watch_fs = suite_cfg["enableWatchFs"]
-
-    workflow_metrices = []
-    for m in matrices:
-        matrix = {
-            "withRemotePhp": m["withRemotePhp"],
-            "enableWatchFs": m["enableWatchFs"],
-            "openSearch": False,
-        }
-        if override_with_remote_php != None:
-            matrix["withRemotePhp"] = override_with_remote_php
-        if override_enable_watch_fs != None:
-            matrix["enableWatchFs"] = override_enable_watch_fs
-
-        base = {
-            "withRemotePhp": matrix["withRemotePhp"],
-            "enableWatchFs": matrix["enableWatchFs"],
-        }
-        if matrix not in workflow_metrices and base in matrices:
-            workflow_metrices.append(matrix)
-
-    # Add an OpenSearch search-engine variant for the search test suites.
-    if storage == "posix" and suite_cfg.get("openSearch", False):
-        os_matrix = {
+    # OpenSearch doesn't depend on the storage: only in the pull requests
+    if storage == DEFAULT_STORAGE and "plain" in options and suite_cfg.get("openSearch", False):
+        workflow_matrices.append({
             "withRemotePhp": False,
             "enableWatchFs": False,
             "openSearch": True,
-        }
-        if os_matrix not in workflow_metrices:
-            workflow_metrices.append(os_matrix)
-    return workflow_metrices
+        })
+    return workflow_matrices
 
 def localApiTestPipeline(ctx):
     pipelines = []
@@ -1681,7 +1784,7 @@ def localApiTestPipeline(ctx):
         "skip": False,
         "extraTestEnvironment": {},
         "extraServerEnvironment": {},
-        "storages": ["posix"],
+        "storageIndependent": False,
         "emailNeeded": False,
         "antivirusNeeded": False,
         "tikaNeeded": False,
@@ -1701,35 +1804,14 @@ def localApiTestPipeline(ctx):
                 for item in defaults:
                     params[item] = matrix[item] if item in matrix else defaults[item]
 
-                if ctx.build.event == "cron":
-                    params["storages"] = OPENCLOUD_STORAGES
-
-                    # run CLI tests only with decomposed storage in the nightly
-                    if name.startswith("cli"):
-                        params["storages"] = ["decomposed"]
-
-                # use decomposed storage if specified in the PR title
-                if "[decomposed]" in ctx.build.title.lower():
-                    params["storages"] = ["decomposed"]
-
-                for storage in params["storages"]:
-                    matrices = build_api_test_workflow_matrix(ctx, storage, matrix, defaults)
+                for storage in testStorages(ctx, params["storageIndependent"]):
+                    matrices = build_api_test_workflow_matrix(ctx, storage, matrix)
                     for m in matrices:
                         run_with_remote_php = m["withRemotePhp"]
                         run_with_watch_fs = m["enableWatchFs"]
                         run_with_open_search = m["openSearch"]
 
-                        pipeline_name = "test-API"
-                        if name.startswith("cli"):
-                            pipeline_name = "test-CLI"
-                        pipeline_name += "-%s" % name
-                        pipeline_name += "-%s" % storage
-                        if run_with_remote_php:
-                            pipeline_name += "-withRemotePhp"
-                        if run_with_watch_fs:
-                            pipeline_name = "watchfs-" + pipeline_name
-                        if run_with_open_search:
-                            pipeline_name += "-opensearch"
+                        pipeline_name = testPipelineName(storage, name if name.startswith("cli") else "api-%s" % name, m)
 
                         server_environment = dict(params["extraServerEnvironment"])
                         if run_with_open_search:
@@ -1746,6 +1828,7 @@ def localApiTestPipeline(ctx):
                                      (waitForEmailService() if params["emailNeeded"] else []) +
                                      (ldapService() if params["ldapNeeded"] else []) +
                                      (waitForLdapService() if params["ldapNeeded"] else []) +
+                                     waitForStorage(storage) +
                                      opencloudServer(
                                          storage,
                                          extra_server_environment = server_environment,
@@ -1762,7 +1845,8 @@ def localApiTestPipeline(ctx):
                             "services": (emailService() if params["emailNeeded"] else []) +
                                         (clamavService() if params["antivirusNeeded"] else []) +
                                         (openSearchService() if run_with_open_search else []) +
-                                        ((fakeOffice() + collaboraService() + onlyofficeService()) if params["collaborationServiceNeeded"] else []),
+                                        ((fakeOffice() + collaboraService() + onlyofficeService()) if params["collaborationServiceNeeded"] else []) +
+                                        storageServices(storage),
                             "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
                             "when": apiTestTrigger(ctx),
                         }
@@ -1775,7 +1859,7 @@ def localApiTestPipeline(ctx):
 
 def localApiTest(suites, storage = "decomposed", extra_environment = {}, with_remote_php = False):
     test_dir = "%s/tests/acceptance" % dirs["base"]
-    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, storage)
+    expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, scenariosStorage(storage))
 
     environment = {
         "TEST_SERVER_URL": OC_URL,
@@ -1783,7 +1867,7 @@ def localApiTest(suites, storage = "decomposed", extra_environment = {}, with_re
         "SEND_SCENARIO_LINE_REFERENCES": True,
         "STORAGE_DRIVER": storage,
         "BEHAT_SUITES": ",".join(suites),
-        "BEHAT_FILTER_TAGS": "~@skip&&~@skipOnOpencloud-%s-Storage" % storage,
+        "BEHAT_FILTER_TAGS": "~@skip&&~@skipOnOpencloud-%s-Storage" % scenariosStorage(storage),
         "EXPECTED_FAILURES_FILE": expected_failures_file,
         "UPLOAD_DELETE_WAIT_TIME": "1" if storage == "owncloud" else 0,
         "OC_WRAPPER_URL": "http://%s:5200" % OC_SERVER_NAME,
@@ -1819,7 +1903,6 @@ def coreApiTestPipeline(ctx):
     defaults = {
         "withRemotePhp": False,
         "enableWatchFs": False,
-        "storages": ["posix"],
         "numberOfParts": 7,
         "skipExceptParts": [],
         "skip": False,
@@ -1835,38 +1918,23 @@ def coreApiTestPipeline(ctx):
         for item in defaults:
             params[item] = matrix[item] if item in matrix else defaults[item]
 
-        if ctx.build.event == "cron":
-            # the nightly run is the only one that tests the decomposeds3 driver
-            params["storages"] = OPENCLOUD_STORAGES + ["decomposeds3"]
-
-        # use decomposed or decomposeds3 storage if specified in the PR title
-        if "[decomposed]" in ctx.build.title.lower():
-            params["storages"] = ["decomposed"]
-        if "[decomposeds3]" in ctx.build.title.lower():
-            params["storages"] = ["decomposeds3"]
-
         debugParts = params["skipExceptParts"]
         debugPartsEnabled = (len(debugParts) != 0)
 
-        for storage in params["storages"]:
+        for storage in testStorages(ctx):
             for runPart in range(1, params["numberOfParts"] + 1):
-                matrices = build_api_test_workflow_matrix(ctx, storage, matrix, defaults)
+                matrices = build_api_test_workflow_matrix(ctx, storage, matrix)
                 for m in matrices:
                     run_with_remote_php = m["withRemotePhp"]
                     run_with_watch_fs = m["enableWatchFs"]
                     if not debugPartsEnabled or (debugPartsEnabled and runPart in debugParts):
-                        pipeline_name = "test-Core-API-%s" % runPart
-                        pipeline_name += "-%s" % storage
-                        if run_with_remote_php:
-                            pipeline_name += "-withRemotePhp"
-                        if run_with_watch_fs:
-                            pipeline_name = "watchfs-" + pipeline_name
+                        pipeline_name = testPipelineName(storage, "core-%s" % runPart, m)
 
                         pipeline = {
                             "name": pipeline_name,
                             "steps": evaluateWorkflowStep(ctx) +
                                      restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
-                                     (waitForServices("ceph", ["ceph:8080"]) if storage == "decomposeds3" else []) +
+                                     waitForStorage(storage) +
                                      opencloudServer(
                                          storage,
                                          with_wrapper = True,
@@ -1880,7 +1948,7 @@ def coreApiTestPipeline(ctx):
                                          storage,
                                      ) +
                                      logRequests(),
-                            "services": cephService() if storage == "decomposeds3" else redisForOCStorage(storage),
+                            "services": storageServices(storage) + (redisForOCStorage(storage) or []),
                             "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + cachePhpDeps(ctx)),
                             "when": apiTestTrigger(ctx),
                         }
@@ -1892,9 +1960,7 @@ def coreApiTestPipeline(ctx):
     return pipelines
 
 def coreApiTest(part_number = 1, number_of_parts = 1, with_remote_php = False, storage = "posix"):
-    # decomposeds3 is decomposed with the blobs in S3: the same scenarios are skipped
-    # and expected to fail
-    scenarios_storage = "decomposed" if storage == "decomposeds3" else storage
+    scenarios_storage = scenariosStorage(storage)
     filter_tags = "~@skipOnOpencloud-%s-Storage" % scenarios_storage
     test_dir = "%s/tests/acceptance" % dirs["base"]
     expected_failures_file = "%s/expected-failures-%s-storage.md" % (test_dir, scenarios_storage)
@@ -1929,8 +1995,6 @@ def e2eTestPipeline(ctx):
         "suites": [],
         "tikaNeeded": False,
         "reportTracing": False,
-        "enableWatchFs": [False],
-        "storages": ["posix"],
         "openSearch": False,
     }
 
@@ -1971,32 +2035,23 @@ def e2eTestPipeline(ctx):
         for item in defaults:
             params[item] = suite[item] if item in suite else defaults[item]
 
-        if ctx.build.event == "cron":
-            params["enableWatchFs"] = [False, True]
-
-        if "[decomposed]" in ctx.build.title.lower():
-            params["storages"] = ["decomposed"]
-
         if "with-tracing" in ctx.build.title.lower():
             params["reportTracing"] = True
 
         e2e_args = " ".join(params["suites"]) if params["suites"] else ""
 
-        # OpenSearch search-engine suites run posix-only without the watchfs matrix.
+        # OpenSearch doesn't depend on the storage: only in the pull requests, without watchfs
         run_with_open_search = params["openSearch"]
+        storages = e2eStorages(ctx)
         if run_with_open_search:
-            params["storages"] = ["posix"]
-            params["enableWatchFs"] = [False]
+            storages = [DEFAULT_STORAGE] if "plain" in testOptions(ctx, DEFAULT_STORAGE, "e2e") else []
 
-        for storage in params["storages"]:
-            for watch_fs_enabled in params["enableWatchFs"]:
-                pipeline_name = "test-e2e-%s-%s%s" % (
-                    name,
-                    storage,
-                    "-opensearch" if run_with_open_search else "",
-                )
-                if watch_fs_enabled:
-                    pipeline_name = "watchfs-" + pipeline_name
+        for storage in storages:
+            for watch_fs_enabled in ([False] if run_with_open_search else e2eWatchFs(ctx, storage)):
+                pipeline_name = testPipelineName(storage, "e2e-%s" % name, {
+                    "openSearch": run_with_open_search,
+                    "enableWatchFs": watch_fs_enabled,
+                })
 
                 server_environment = dict(extra_server_environment)
                 if run_with_open_search:
@@ -2011,6 +2066,7 @@ def e2eTestPipeline(ctx):
                     restoreBrowsersCache() + \
                     (tikaService() if params["tikaNeeded"] else []) + \
                     (waitForOpenSearch() if run_with_open_search else []) + \
+                    waitForStorage(storage) + \
                     opencloudServer(
                         storage,
                         extra_server_environment = server_environment,
@@ -2039,7 +2095,7 @@ def e2eTestPipeline(ctx):
                 pipeline = {
                     "name": pipeline_name,
                     "steps": steps,
-                    "services": openSearchService() if run_with_open_search else [],
+                    "services": (openSearchService() if run_with_open_search else []) + storageServices(storage),
                     "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + buildWebCache(ctx)),
                     "when": e2e_trigger,
                 }
@@ -2059,8 +2115,6 @@ def multiServiceE2ePipeline(ctx):
         "suites": [],
         "tikaNeeded": False,
         "reportTracing": False,
-        "enableWatchFs": [False],
-        "storages": ["posix"],
     }
 
     e2e_trigger = [
@@ -2111,27 +2165,6 @@ def multiServiceE2ePipeline(ctx):
         "MICRO_REGISTRY_ADDRESS": "%s:9233" % OC_SERVER_NAME,
         "OC_BASE_DATA_PATH": dirs["multiServiceOcBaseDataPath"],
     }
-    storage_users1_environment = {
-        "STORAGE_USERS_GRPC_ADDR": "storageusers1:9157",
-        "STORAGE_USERS_HTTP_ADDR": "storageusers1:9158",
-        "STORAGE_USERS_DEBUG_ADDR": "storageusers1:9159",
-        "STORAGE_USERS_DATA_SERVER_URL": "http://storageusers1:9158/data",
-    }
-    for item in storage_users_environment:
-        storage_users1_environment[item] = storage_users_environment[item]
-
-    storage_users2_environment = {
-        "STORAGE_USERS_GRPC_ADDR": "storageusers2:9157",
-        "STORAGE_USERS_HTTP_ADDR": "storageusers2:9158",
-        "STORAGE_USERS_DEBUG_ADDR": "storageusers2:9159",
-        "STORAGE_USERS_DATA_SERVER_URL": "http://storageusers2:9158/data",
-    }
-    for item in storage_users_environment:
-        storage_users2_environment[item] = storage_users_environment[item]
-
-    storage_users_services = startOpenCloudService("storage-users", "storageusers1", storage_users1_environment) + \
-                             startOpenCloudService("storage-users", "storageusers2", storage_users2_environment) + \
-                             openCloudHealthCheck("storage-users", ["storageusers1:9159", "storageusers2:9159"])
 
     for _, suite in config["e2eMultiService"].items():
         if "skip" in suite and suite["skip"]:
@@ -2141,22 +2174,16 @@ def multiServiceE2ePipeline(ctx):
         for item in defaults:
             params[item] = suite[item] if item in suite else defaults[item]
 
-        if ctx.build.event == "cron":
-            params["enableWatchFs"] = [False, True]
-
-        if "[decomposed]" in ctx.build.title.lower():
-            params["storages"] = ["decomposed"]
-
         e2e_args = " ".join(params["suites"]) if params["suites"] else ""
 
         if "with-tracing" in ctx.build.title.lower():
             params["reportTracing"] = True
 
-        for storage in params["storages"]:
-            for watch_fs_enabled in params["enableWatchFs"]:
-                pipeline_name = "test-e2e-multi-service"
+        # only in full runs
+        for storage in e2eStorages(ctx):
+            for watch_fs_enabled in e2eWatchFs(ctx, storage, in_pull_requests = False):
+                pipeline_name = testPipelineName(storage, "e2e-multi-service", {"enableWatchFs": watch_fs_enabled})
                 if watch_fs_enabled:
-                    pipeline_name = "watchfs-" + pipeline_name
                     extra_server_environment["STORAGE_USERS_POSIX_WATCH_FS"] = True
 
                 steps = \
@@ -2166,8 +2193,9 @@ def multiServiceE2ePipeline(ctx):
                     restoreWebPnpmCache() + \
                     restoreBrowsersCache() + \
                     tikaService() + \
+                    waitForStorage(storage) + \
                     opencloudServer(storage, extra_server_environment = extra_server_environment, tika_enabled = params["tikaNeeded"]) + \
-                    storage_users_services + \
+                    multiServiceStorageUsers(storage, storage_users_environment) + \
                     [{
                         "name": "e2e-tests",
                         "image": OC_CI_NODEJS,
@@ -2187,6 +2215,7 @@ def multiServiceE2ePipeline(ctx):
                 pipeline = {
                     "name": pipeline_name,
                     "steps": steps,
+                    "services": storageServices(storage),
                     "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx) + buildWebCache(ctx)),
                     "when": e2e_trigger,
                 }
@@ -2196,6 +2225,26 @@ def multiServiceE2ePipeline(ctx):
                 ])
                 pipelines.append(pipeline)
     return pipelines
+
+def multiServiceStorageUsers(storage, storage_users_environment):
+    """multiServiceStorageUsers returns the steps that start two storage-users services on the storage"""
+    environment = dict(storage_users_environment)
+    environment["STORAGE_USERS_DRIVER"] = storage
+    if storage == "decomposeds3":
+        environment.update(decomposedS3Environment())
+
+    services = []
+    for name in ["storageusers1", "storageusers2"]:
+        service_environment = {
+            "STORAGE_USERS_GRPC_ADDR": "%s:9157" % name,
+            "STORAGE_USERS_HTTP_ADDR": "%s:9158" % name,
+            "STORAGE_USERS_DEBUG_ADDR": "%s:9159" % name,
+            "STORAGE_USERS_DATA_SERVER_URL": "http://%s:9158/data" % name,
+        }
+        service_environment.update(environment)
+        services += startOpenCloudService("storage-users", name, service_environment)
+
+    return services + openCloudHealthCheck("storage-users", ["storageusers1:9159", "storageusers2:9159"])
 
 def uploadTestArtifacts(ctx, pipeline_name):
     report = "$ARTIFACTS_BUCKET/web/artifacts/$CI_REPO_NAME/$CI_PIPELINE_NUMBER/%s/playwright-report.zip" % pipeline_name
@@ -2989,12 +3038,7 @@ def opencloudServer(storage = "decomposed", depends_on = [], deploy_type = "", e
         environment["STORAGE_USERS_ID_CACHE_STORE"] = "nats-js-kv"
 
     if storage == "decomposeds3":
-        # the user and the bucket of cephService()
-        environment["STORAGE_USERS_DECOMPOSEDS3_ENDPOINT"] = "http://ceph:8080"
-        environment["STORAGE_USERS_DECOMPOSEDS3_REGION"] = "default"
-        environment["STORAGE_USERS_DECOMPOSEDS3_ACCESS_KEY"] = "test"
-        environment["STORAGE_USERS_DECOMPOSEDS3_SECRET_KEY"] = "test"
-        environment["STORAGE_USERS_DECOMPOSEDS3_BUCKET"] = "test"
+        environment.update(decomposedS3Environment())
 
     if deploy_type == "":
         environment["FRONTEND_OCS_ENABLE_DENIALS"] = True
@@ -3461,9 +3505,10 @@ def litmus(ctx, storage):
     litmus_command = "/usr/local/bin/litmus-wrapper"
 
     pipeline = {
-        "name": "test-litmus",
+        "name": testPipelineName(storage, "litmus"),
         "steps": evaluateWorkflowStep(ctx) +
                  restoreBuildArtifactCache(ctx, dirs["opencloudBinArtifact"], dirs["opencloudBinPath"]) +
+                 waitForStorage(storage) +
                  # litmus does a GET right after a PUT, which fails with 425 Too Early while postprocessing is still running
                  opencloudServer(storage, extra_server_environment = {"OC_ASYNC_UPLOADS": False}) +
                  setupForLitmus() +
@@ -3533,7 +3578,7 @@ def litmus(ctx, storage):
                          ],
                      },
                  ],
-        "services": redisForOCStorage(storage),
+        "services": storageServices(storage) + (redisForOCStorage(storage) or []),
         "depends_on": getPipelineNames(buildOpencloudBinaryForTesting(ctx)),
         "when": [
             event["cron"],
