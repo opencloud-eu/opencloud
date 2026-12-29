@@ -321,6 +321,7 @@ config = {
             "skip": False,
         },
         "search1": {
+            "storageIndependent": True,
             "suites": [
                 "apiSearch1",
             ],
@@ -328,6 +329,7 @@ config = {
             "openSearch": True,
         },
         "search2": {
+            "storageIndependent": True,
             "suites": [
                 "apiSearch2",
             ],
@@ -335,6 +337,7 @@ config = {
             "openSearch": True,
         },
         "sharingNg": {
+            "storageIndependent": True,
             # mostly Graph API, remote.php only changes the WebDAV URLs
             "withRemotePhp": False,
             "suites": [
@@ -345,6 +348,7 @@ config = {
             "skip": False,
         },
         "shareInvite": {
+            "storageIndependent": True,
             # mostly Graph API, remote.php only changes the WebDAV URLs
             "withRemotePhp": False,
             "suites": [
@@ -362,6 +366,7 @@ config = {
             "skip": False,
         },
         "shareRole": {
+            "storageIndependent": True,
             # mostly Graph API, remote.php only changes the WebDAV URLs
             "withRemotePhp": False,
             "suites": [
@@ -453,6 +458,7 @@ config = {
             },
         },
         "wopi": {
+            "storageIndependent": True,
             # mostly the collaboration service, remote.php only changes the WebDAV URLs
             "withRemotePhp": False,
             "suites": [
@@ -492,6 +498,7 @@ config = {
             },
         },
         "multiTenancy": {
+            "storageIndependent": True,
             "suites": [
                 "apiTenancy",
             ],
