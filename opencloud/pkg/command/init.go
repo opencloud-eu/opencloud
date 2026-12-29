@@ -18,8 +18,33 @@ import (
 // InitCommand is the entrypoint for the init command
 func InitCommand(_ *config.Config) *cobra.Command {
 	initCmd := &cobra.Command{
-		Use:     "init",
-		Short:   "initialise an OpenCloud config",
+		Use:   "init",
+		Short: "initialise an OpenCloud config",
+		Long: `Create the configuration file opencloud.yaml in the config path, with newly
+generated IDs, passwords and secrets.
+
+If the file already exists, the command fails unless one of these flags is set:
+  --diff             keep the existing file and write its difference to a new
+                     config, which reuses the existing IDs, passwords and
+                     secrets, to opencloud.config.patch
+  --force-overwrite  back up the existing file as opencloud.yaml.<time>.backup
+                     and replace it with a new one
+
+--force-overwrite takes nothing over from the existing file. Among others, these
+values change:
+  - the passwords of the internal service users (idm, idp and reva)
+  - the user ID of the admin, and the admin password unless it is set again with
+    --admin-password
+  - the service account, the JWT secret and the other secrets and API keys that
+    the services share
+
+Only the configuration is replaced, not the data of an instance that has already
+been started. The built-in IDM stores the passwords of the service users and the
+ID and password of the admin in its database on the first start and does not
+update them from the configuration afterwards. With the new configuration the
+services can't connect to the IDM, so logins fail, also with the new admin
+password. Use --force-overwrite only before the first start or when the data is
+discarded as well. To undo it, restore the backup and restart OpenCloud.`,
 		GroupID: CommandGroupServer,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			insecureFlag := viper.GetString("insecure")
