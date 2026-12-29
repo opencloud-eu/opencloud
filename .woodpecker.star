@@ -230,8 +230,9 @@ API_TEST_OPTIONS = {
     },
 }
 
-# options with many known failures: only in the nightly run
-NIGHTLY_ONLY_OPTIONS = ["watchfs"]
+# only in the nightly run: watchfs has many known failures, and remotephp would make [full-ci]
+# so big that GitHub drops some of the commit statuses of its workflows
+NIGHTLY_ONLY_OPTIONS = ["watchfs", "remotephp"]
 
 # configuration
 config = {
