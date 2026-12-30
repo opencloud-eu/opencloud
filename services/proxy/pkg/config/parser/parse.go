@@ -7,6 +7,7 @@ import (
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
@@ -74,6 +75,12 @@ func Validate(cfg *config.Config) error {
 		return fmt.Errorf("invalid PROXY_TRUSTED_PROXIES in service %s: %w", cfg.Service.Name, err)
 	}
 
+	for _, claim := range ClaimSettings(cfg) {
+		if _, _, err := oidc.ClaimExpression(claim.Value); err != nil {
+			return fmt.Errorf("invalid claim setting '%s' for %s in service %s: %w", claim.Value, claim.EnvVar, cfg.Service.Name, err)
+		}
+	}
+
 	if cfg.ServiceAccount.ServiceAccountID == "" {
 		return shared.MissingServiceAccountID(cfg.Service.Name)
 	}
@@ -87,4 +94,39 @@ func Validate(cfg *config.Config) error {
 	}
 
 	return nil
+}
+
+// ClaimSetting is an OIDC claim setting of the proxy.
+type ClaimSetting struct {
+	EnvVar string
+	Value  string
+}
+
+// ClaimSettings returns the OIDC claim settings that the proxy evaluates with cfg.
+// Optional settings are left out when they are empty.
+func ClaimSettings(cfg *config.Config) []ClaimSetting {
+	var settings []ClaimSetting
+	if cfg.UserOIDCClaim != "" {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: cfg.UserOIDCClaim})
+	}
+	if cfg.RoleAssignment.Driver == "oidc" {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", Value: cfg.RoleAssignment.OIDCRoleMapper.RoleClaim})
+	}
+	if cfg.TenantOIDCClaim != "" {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_TENANT_OIDC_CLAIM", Value: cfg.TenantOIDCClaim})
+	}
+	if cfg.AutoprovisionAccounts {
+		claims := cfg.AutoProvisionClaims
+		settings = append(settings,
+			ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", Value: claims.Username},
+			ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", Value: claims.DisplayName},
+		)
+		if claims.Email != "" {
+			settings = append(settings, ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_EMAIL", Value: claims.Email})
+		}
+		if claims.Groups != "" {
+			settings = append(settings, ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: claims.Groups})
+		}
+	}
+	return settings
 }

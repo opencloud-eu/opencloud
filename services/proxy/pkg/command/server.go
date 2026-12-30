@@ -89,6 +89,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			)
 
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)
+			logLegacyClaimSettings(logger, cfg)
 			traceProvider, err := tracing.GetTraceProvider(cmd.Context(), cfg.Commons.TracesExporter, cfg.Service.Name)
 			if err != nil {
 				return err
@@ -310,6 +311,36 @@ func newLogoutMarkers(cfg *config.Config) *bcl.LogoutMarkers {
 		store.TLSInsecure(cache.TLSInsecure),
 		store.TLSRootCA(cache.TLSRootCACertificate),
 	), retention)
+}
+
+// logLegacyClaimSettings warns about claim settings in the deprecated claim path syntax
+// and logs the JMESPath expression that replaces them.
+func logLegacyClaimSettings(logger log.Logger, cfg *config.Config) {
+	for _, claim := range parser.ClaimSettings(cfg) {
+		expression, legacy, err := oidc.ClaimExpression(claim.Value)
+		if err != nil || !legacy {
+			continue
+		}
+		if len(oidc.ClaimPath(claim.Value)) == 1 {
+			logger.Warn().
+				Str("setting", claim.EnvVar).
+				Str("value", claim.Value).
+				Str("expression", expression).
+				Msg("The claim setting uses the deprecated claim path syntax. Replace it with the JMESPath expression, the old syntax will be removed in a future release.")
+			continue
+		}
+		// The old syntax also found a claim named like the whole setting, e.g. https://example.com/roles.
+		claimNameExpression, err := oidc.ClaimNameExpression(claim.Value)
+		if err != nil {
+			continue
+		}
+		logger.Warn().
+			Str("setting", claim.EnvVar).
+			Str("value", claim.Value).
+			Str("expression", expression).
+			Str("claimNameExpression", claimNameExpression).
+			Msg("The claim setting uses the deprecated claim path syntax. Replace it with the JMESPath expression for the nested claim, or with claimNameExpression if the token has a claim with exactly this name. The old syntax will be removed in a future release.")
+	}
 }
 
 func newOIDCAuthenticator(logger log.Logger, cfg *config.Config, userInfoCache microstore.Store, logoutMarkers *bcl.LogoutMarkers, httpClient *http.Client, auditEmitter audit.Emitter) (*middleware.OIDCAuthenticator, error) {
