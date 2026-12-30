@@ -11,7 +11,7 @@ import (
 	sprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 
 	searchMessage "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
@@ -312,7 +312,7 @@ func matrixFixtures(group string) string {
 		lines = append(lines, line)
 	}
 
-	if listed := len(lines) - 2; listed > 12 {
+	if listed := len(lines) - 2; listed > 20 {
 		lines = append(lines[:12], fmt.Sprintf("- ... and %d more of the same", listed-10))
 	}
 
@@ -336,7 +336,10 @@ func fixtureFields(f search.Resource, withID bool) string {
 		add("MimeType = %s", f.MimeType)
 	}
 
-	if f.Path != "./"+f.Name {
+	switch {
+	case f.Path == "":
+		add("no Path")
+	case f.Path != "./"+f.Name:
 		add("Path = %s", f.Path)
 	}
 
@@ -362,6 +365,10 @@ func fixtureFields(f search.Resource, withID bool) string {
 
 	if f.Mtime == nil || f.Mtime.Format("2006-01-02") != fixtureNow.Format("2006-01-02") {
 		add("Mtime = %s", f.Mtime.Format(time.RFC3339))
+	}
+
+	if f.Audio != nil && f.Audio.Artist != nil {
+		add("audio.artist = %q", *f.Audio.Artist)
 	}
 
 	if f.Audio != nil && f.Audio.Duration != nil {
@@ -397,6 +404,10 @@ func matrixScope(ref *searchMessage.Reference) string {
 		SpaceId:   ref.GetResourceId().GetSpaceId(),
 		OpaqueId:  ref.GetResourceId().GetOpaqueId(),
 	})
+
+	if space == "" {
+		space = "a space without an ID"
+	}
 
 	if path := ref.GetPath(); path != "" {
 		return "in " + space + " under " + path

@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	"github.com/spf13/cobra"
 	"go-micro.dev/v4/selector"
 	microstore "go-micro.dev/v4/store"
@@ -78,10 +78,11 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			ticker := time.NewTicker(cfg.CS3Api.APPRegistrationInterval)
 			defer ticker.Stop()
+			discoveryClient := helpers.NewDiscoveryClient(cfg.App.Insecure)
 			go func() {
 				for ; true; <-ticker.C {
 					// fetch and store the app URLs
-					v, err := helpers.GetAppURLs(cfg, logger)
+					v, err := helpers.GetAppURLs(discoveryClient, cfg, logger)
 					if err != nil {
 						logger.Warn().Err(err).Msg("Failed to get app URLs")
 						// empty map to clear previous URLs

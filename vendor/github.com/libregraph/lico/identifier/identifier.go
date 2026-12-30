@@ -29,8 +29,8 @@ import (
 	"time"
 
 	mapset "github.com/deckarep/golang-set"
-	"github.com/go-jose/go-jose/v3"
-	"github.com/go-jose/go-jose/v3/jwt"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/gorilla/mux"
 	"github.com/longsleep/rndm"
 	"github.com/sirupsen/logrus"
@@ -44,6 +44,7 @@ import (
 	"github.com/libregraph/lico/identity"
 	"github.com/libregraph/lico/identity/authorities"
 	"github.com/libregraph/lico/identity/clients"
+	"github.com/libregraph/lico/identity/resources"
 	"github.com/libregraph/lico/managers"
 	"github.com/libregraph/lico/utils"
 )
@@ -77,11 +78,13 @@ type Identifier struct {
 	signedOutEndpointURI     *url.URL
 	oauth2CbEndpointURI      *url.URL
 
-	encrypter   jose.Encrypter
-	recipient   *jose.Recipient
-	backend     backends.Backend
-	clients     *clients.Registry
-	authorities *authorities.Registry
+	encrypter         jose.Encrypter
+	recipient         *jose.Recipient
+	contentEncryption jose.ContentEncryption
+	backend           backends.Backend
+	clients           *clients.Registry
+	authorities       *authorities.Registry
+	resources         *resources.Registry
 
 	meta *meta.Meta
 
@@ -94,6 +97,31 @@ type Identifier struct {
 	logger logrus.FieldLogger
 
 	router *mux.Router
+}
+
+// backgroundImageName is the file a deployment drops into the webapp's static
+// folder to take the sign-in page's background over. It is looked for once, at
+// startup, because the answer is substituted into the document: the webapp has
+// to know before it paints anything, or it shows its own background until the
+// image arrives and then replaces it.
+const backgroundImageName = "background.png"
+
+// substituteWebappIndexHTML fills in the placeholders the built document
+// carries. The background preload is a comment in the source so that it stays
+// invisible when nothing substitutes it, which is what the dev server does.
+func substituteWebappIndexHTML(document []byte, pathPrefix string, hasBackgroundImage bool) []byte {
+	background := ""
+	preload := ""
+	if hasBackgroundImage {
+		background = backgroundImageName
+		preload = fmt.Sprintf(`<link rel="preload" as="image" href="./static/%s">`, backgroundImageName)
+	}
+
+	document = bytes.Replace(document, []byte("__PATH_PREFIX__"), []byte(pathPrefix), 1)
+	document = bytes.Replace(document, []byte("__BACKGROUND_IMAGE__"), []byte(background), 1)
+	document = bytes.Replace(document, []byte("<!--__BACKGROUND_PRELOAD__-->"), []byte(preload), 1)
+
+	return document
 }
 
 // NewIdentifier returns a new Identifier.
@@ -110,7 +138,9 @@ func NewIdentifier(c *Config) (*Identifier, error) {
 		if readErr != nil {
 			return nil, fmt.Errorf("identifier failed to read client index.html: %w", readErr)
 		}
-		webappIndexHTML = bytes.Replace(readData, []byte("__PATH_PREFIX__"), []byte(c.PathPrefix), 1)
+
+		_, bgErr := os.Stat(staticFolder + "/static/" + backgroundImageName)
+		webappIndexHTML = substituteWebappIndexHTML(readData, c.PathPrefix, bgErr == nil)
 	}
 
 	oauth2CbEndpointURI, _ := url.Parse(c.BaseURI.String())
@@ -169,6 +199,10 @@ func NewIdentifier(c *Config) (*Identifier, error) {
 func (i *Identifier) RegisterManagers(mgrs *managers.Managers) error {
 	i.clients = mgrs.Must("clients").(*clients.Registry)
 	i.authorities = mgrs.Must("authorities").(*authorities.Registry)
+	// Optional, it only names the resource a consent is for.
+	if resourceRegistry, _ := mgrs.Get("resources"); resourceRegistry != nil {
+		i.resources = resourceRegistry.(*resources.Registry)
+	}
 
 	if service, ok := i.backend.(managers.ServiceUsesManagers); ok {
 		err := service.RegisterManagers(mgrs)
@@ -185,14 +219,12 @@ func (i *Identifier) RegisterManagers(mgrs *managers.Managers) error {
 func (i *Identifier) AddRoutes(ctx context.Context, router *mux.Router) {
 	r := router.PathPrefix(i.pathPrefix).Subrouter()
 
-	r.PathPrefix("/static/").Handler(i.staticHandler(http.StripPrefix(i.pathPrefix, http.FileServer(http.Dir(i.staticFolder))), true))
-	r.Handle("/service-worker.js", i.staticHandler(http.StripPrefix(i.pathPrefix, http.FileServer(http.Dir(i.staticFolder))), false))
+	r.PathPrefix("/static/").Handler(i.staticHandler(http.StripPrefix(i.pathPrefix, http.FileServer(http.Dir(i.staticFolder)))))
 	r.Handle("/identifier", http.HandlerFunc(i.handleIdentifier)).Methods(http.MethodGet).Name("index")
 	r.Handle("/chooseaccount", i).Methods(http.MethodGet).Name("chooseaccount")
 	r.Handle("/consent", i).Methods(http.MethodGet).Name("consent")
 	r.Handle("/welcome", i).Methods(http.MethodGet).Name("welcome")
 	r.Handle("/goodbye", i).Methods(http.MethodGet).Name("goodbye")
-	r.Handle("/index.html", i).Methods(http.MethodGet) // For service worker.
 	r.Handle("/identifier/_/logon", i.secureHandler(http.HandlerFunc(i.handleLogon))).Methods(http.MethodPost)
 	r.Handle("/identifier/_/logoff", i.secureHandler(http.HandlerFunc(i.handleLogoff))).Methods(http.MethodPost)
 	r.Handle("/identifier/_/hello", i.secureHandler(http.HandlerFunc(i.handleHello))).Methods(http.MethodPost)
@@ -261,7 +293,18 @@ func (i *Identifier) SetKey(key []byte) error {
 
 	i.encrypter = encrypter
 	i.recipient = &recipient
+	i.contentEncryption = ce
 	return nil
+}
+
+// parseEncrypted parses a token which was encrypted by the associated
+// identifier. Only the key and content encryption algorithms set up with
+// SetKey are accepted.
+func (i *Identifier) parseEncrypted(raw string) (*jwt.JSONWebToken, error) {
+	return jwt.ParseEncrypted(raw,
+		[]jose.KeyAlgorithm{i.recipient.Algorithm},
+		[]jose.ContentEncryption{i.contentEncryption},
+	)
 }
 
 // ErrorPage writes a HTML error page to the provided ResponseWriter.
@@ -303,7 +346,7 @@ func (i *Identifier) WriteLogonCookie(rw http.ResponseWriter, user *IdentifiedUs
 		userClaims[LockedScopesClaim] = strings.Join(lockedScopes, " ")
 	}
 
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(claims).Claims(userClaims).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(claims).Claims(userClaims).Serialize()
 	if err != nil {
 		return err
 	}
@@ -381,6 +424,11 @@ func (i *Identifier) EndSession(ctx context.Context, user *IdentifiedUser, rw ht
 		if err != nil {
 			return nil, err
 		}
+		if uri == nil {
+			// The authority has nothing to redirect to, so the session ends
+			// here.
+			return nil, nil
+		}
 		sd.Extra = extra
 		if postRedirectURI != nil && postRedirectURI.String() != "" {
 			sd.RawQuery = postRedirectURI.String()
@@ -436,7 +484,7 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 	}
 
 	// Decrypt and parse cookie value.
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +503,7 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 		Issuer: i.backend.Name(),
 		// Ignore cookie, when audience marker does not match. This happens
 		// for cookies from an older version of konnect. Users need to sign in again.
-		Audience: jwt.Audience{audienceMarker[0]},
+		AnyAudience: audienceMarker,
 	}); claimsErr != nil {
 		i.logger.WithError(claimsErr).Debugln("logon token claims validation failed")
 		return nil, nil
@@ -503,7 +551,16 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 			user.sessionRef = &sessionRef
 			// Ensure the session is still valid, by refreshing it.
 			if refreshSession {
-				err = i.backend.RefreshSession(ctx, user.Subject(), &sessionRef, userClaims)
+				refreshCtx := ctx
+				if record, ok := FromRecordContext(ctx); ok {
+					// Tell the backend when the user logged on. The user goes
+					// into a copy of the record, as it is not yet known to be
+					// the user of the request.
+					userRecord := *record
+					userRecord.IdentifiedUser = user
+					refreshCtx = NewRecordContext(ctx, &userRecord)
+				}
+				err = i.backend.RefreshSession(refreshCtx, user.Subject(), &sessionRef, userClaims)
 				if err != nil {
 					// Ignore logons which fail session refresh.
 					return nil, nil
@@ -583,13 +640,22 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 
 // GetUserFromID looks up the user identified by the provided userID by
 // requesting the associated backend.
-func (i *Identifier) GetUserFromID(ctx context.Context, userID string, sessionRef *string, requestedScopes map[string]bool) (*IdentifiedUser, error) {
-	user, err := i.backend.GetUser(ctx, userID, sessionRef, requestedScopes)
+func (i *Identifier) GetUserFromID(ctx context.Context, userID string, sessionRef *string, requestedScopes map[string]bool, lookup *identity.LookupContext) (*IdentifiedUser, error) {
+	user, err := i.backend.GetUser(ctx, userID, sessionRef, requestedScopes, lookup)
 	if err != nil {
 		return nil, err
 	}
 	if user == nil {
 		return nil, nil
+	}
+
+	// Prefer the session of the backend response over the one which was sent,
+	// as the backend can decide to hand out another session, for example when a
+	// new grant is created or when the sent session is no longer valid.
+	if userWithSessionRef, ok := user.(backends.UserFromBackendWithSessionRef); ok {
+		if backendSessionRef := userWithSessionRef.SessionRef(); backendSessionRef != nil {
+			sessionRef = backendSessionRef
+		}
 	}
 
 	// XXX(longsleep): This is quite crappy. Move IdentifiedUser to a package
@@ -629,7 +695,7 @@ func (i *Identifier) GetUserFromID(ctx context.Context, userID string, sessionRe
 // SetConsentToConsentCookie serializses the provided Consent using the provided
 // ConsentRequest and sets it as cookie on the provided ReponseWriter.
 func (i *Identifier) SetConsentToConsentCookie(ctx context.Context, rw http.ResponseWriter, cr *ConsentRequest, consent *Consent) error {
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(consent).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(consent).Serialize()
 	if err != nil {
 		return err
 	}
@@ -663,7 +729,7 @@ func (i *Identifier) GetConsentFromConsentCookie(ctx context.Context, rw http.Re
 	// Directly remove the cookie again after we used it.
 	i.removeConsentCookie(rw, req, cr)
 
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +745,7 @@ func (i *Identifier) GetConsentFromConsentCookie(ctx context.Context, rw http.Re
 // SetStateToStateCookie serializses the provided StateRequest and sets it
 // as cookie on the provided ReponseWriter.
 func (i *Identifier) SetStateToStateCookie(ctx context.Context, rw http.ResponseWriter, scope string, sd *StateData) error {
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(sd).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(sd).Serialize()
 	if err != nil {
 		return err
 	}
@@ -705,7 +771,7 @@ func (i *Identifier) GetStateFromStateCookie(ctx context.Context, rw http.Respon
 	// Directly remove the cookie again after we used it.
 	i.removeStateCookie(rw, req, scope, state)
 
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}

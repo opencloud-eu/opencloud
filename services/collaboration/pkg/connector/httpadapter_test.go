@@ -474,7 +474,7 @@ var _ = Describe("HttpAdapter", func() {
 
 			w := httptest.NewRecorder()
 
-			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123").Times(1).Return(nil, errors.New("Something happened"))
+			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123", "").Times(1).Return(nil, errors.New("Something happened"))
 
 			httpAdapter.PutFile(w, req)
 			resp := w.Result()
@@ -491,7 +491,7 @@ var _ = Describe("HttpAdapter", func() {
 
 			w := httptest.NewRecorder()
 
-			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123").Times(1).Return(nil, connector.NewConnectorError(500, "Something happened"))
+			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123", "").Times(1).Return(nil, connector.NewConnectorError(500, "Something happened"))
 
 			httpAdapter.PutFile(w, req)
 			resp := w.Result()
@@ -508,7 +508,7 @@ var _ = Describe("HttpAdapter", func() {
 
 			w := httptest.NewRecorder()
 
-			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123").Times(1).Return(
+			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123", "").Times(1).Return(
 				connector.NewResponseLockConflict("zzz111", "Lock Conflict"), nil)
 
 			httpAdapter.PutFile(w, req)
@@ -518,6 +518,27 @@ var _ = Describe("HttpAdapter", func() {
 			Expect(resp.Header.Get(connector.HeaderWopiLockFailureReason)).To(Equal("Lock Conflict"))
 		})
 
+		It("Document changed in storage", func() {
+			contentBody := "this is the new fake content"
+			req := httptest.NewRequest("GET", "/wopi/files/abcdef/contents", strings.NewReader(contentBody))
+			req.Header.Set(connector.HeaderWopiLock, "abc123")
+			req.Header.Set("X-COOL-WOPI-Timestamp", "2020-01-01T00:00:00.0000000Z")
+
+			w := httptest.NewRecorder()
+
+			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123", "2020-01-01T00:00:00.0000000Z").Times(1).Return(
+				connector.NewResponseDocumentChanged(), nil)
+
+			httpAdapter.PutFile(w, req)
+			resp := w.Result()
+			Expect(resp.StatusCode).To(Equal(409))
+			Expect(resp.Header.Get(connector.HeaderContentType)).To(Equal("application/json"))
+			Expect(resp.Header.Values(connector.HeaderWopiLock)).To(BeEmpty())
+
+			content, _ := io.ReadAll(resp.Body)
+			Expect(content).To(MatchJSON(`{"COOLStatusCode":1010}`))
+		})
+
 		It("Success", func() {
 			contentBody := "this is the new fake content"
 			req := httptest.NewRequest("GET", "/wopi/files/abcdef/contents", strings.NewReader(contentBody))
@@ -525,7 +546,7 @@ var _ = Describe("HttpAdapter", func() {
 
 			w := httptest.NewRecorder()
 
-			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123").Times(1).Return(
+			cc.On("PutFile", mock.Anything, mock.Anything, int64(len(contentBody)), "abc123", "").Times(1).Return(
 				connector.NewResponseWithVersionAndLock(
 					200,
 					&typesv1beta1.Timestamp{Seconds: uint64(1234), Nanos: uint32(567)},

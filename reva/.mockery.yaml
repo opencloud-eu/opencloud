@@ -1,0 +1,48 @@
+# one file per interface, in a mocks package next to it
+dir: "{{.InterfaceDir}}/mocks"
+structname: "{{.InterfaceName}}"
+filename: "{{.InterfaceName}}.go"
+pkgname: mocks
+
+template: testify
+template-data:
+  boilerplate-file: .templates/mockery.go.tmpl
+  unroll-variadic: false
+packages:
+  github.com/opencloud-eu/opencloud/reva/pkg/events/raw:
+    interfaces:
+      Stream: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/publicshare:
+    interfaces:
+      Manager: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/share:
+    interfaces:
+      Manager: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup:
+    interfaces:
+      IDCache: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/tree:
+    interfaces:
+      IDResolver: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata:
+    interfaces:
+      Backend: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node:
+    interfaces:
+      Blobstore: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/permissions:
+    interfaces:
+      CS3PermissionsClient: {}
+      PermissionsChecker: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/registry/spaces:
+    interfaces:
+      StorageProviderClient: {}
+  github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/metadata:
+    interfaces:
+      Storage: {}
+  github.com/opencloud-eu/opencloud/reva/tests/cs3mocks:
+    interfaces:
+      CollaborationAPIClient: {}
+      GatewayAPIClient: {}
+      SpacesAPIClient: {}
+      StorageRegistryAPIClient: {}

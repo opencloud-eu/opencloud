@@ -80,6 +80,10 @@ Class | Method | HTTP request | Description
 *DriveItemApi* | [**GetDriveItemChildren**](docs/DriveItemApi.md#getdriveitemchildren) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/children | List children of a DriveItem
 *DriveItemApi* | [**GetDriveItemContent**](docs/DriveItemApi.md#getdriveitemcontent) | **Get** /v1beta1/drives/{drive-id}/items/{item-id}/content | Download the content of a DriveItem
 *DriveItemApi* | [**GetDriveItemV1**](docs/DriveItemApi.md#getdriveitemv1) | **Get** /v1.0/drives/{drive-id}/items/{item-id} | Get a DriveItem.
+*DriveItemApi* | [**GetDriveItemVersion**](docs/DriveItemApi.md#getdriveitemversion) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id} | Get a version of a DriveItem
+*DriveItemApi* | [**GetDriveItemVersionContent**](docs/DriveItemApi.md#getdriveitemversioncontent) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id}/content | Download the content of a DriveItem version
+*DriveItemApi* | [**ListDriveItemVersions**](docs/DriveItemApi.md#listdriveitemversions) | **Get** /v1.0/drives/{drive-id}/items/{item-id}/versions | List versions of a DriveItem
+*DriveItemApi* | [**RestoreDriveItemVersion**](docs/DriveItemApi.md#restoredriveitemversion) | **Post** /v1.0/drives/{drive-id}/items/{item-id}/versions/{version-id}/restoreVersion | Restore a version of a DriveItem
 *DriveItemApi* | [**UpdateDriveItem**](docs/DriveItemApi.md#updatedriveitem) | **Patch** /v1beta1/drives/{drive-id}/items/{item-id} | Update a DriveItem.
 *DrivesApi* | [**CreateDrive**](docs/DrivesApi.md#createdrive) | **Post** /v1.0/drives | Create a new drive of a specific type
 *DrivesApi* | [**CreateDriveBeta**](docs/DrivesApi.md#createdrivebeta) | **Post** /v1beta1/drives | Alias for creating a drive with &#39;/v1.0/drives&#39;, but the new drive is returned in the v1beta1 format, with grantedToV2 and unified role IDs in its permissions
@@ -178,6 +182,7 @@ Class | Method | HTTP request | Description
 *UserAppRoleAssignmentApi* | [**UserCreateAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#usercreateapproleassignments) | **Post** /v1.0/users/{user-id}/appRoleAssignments | Grant an appRoleAssignment to a user
 *UserAppRoleAssignmentApi* | [**UserDeleteAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#userdeleteapproleassignments) | **Delete** /v1.0/users/{user-id}/appRoleAssignments/{appRoleAssignment-id} | Delete the appRoleAssignment from a user
 *UserAppRoleAssignmentApi* | [**UserListAppRoleAssignments**](docs/UserAppRoleAssignmentApi.md#userlistapproleassignments) | **Get** /v1.0/users/{user-id}/appRoleAssignments | Get appRoleAssignments from a user
+*UserDriveApi* | [**GetUserDrive**](docs/UserDriveApi.md#getuserdrive) | **Get** /v1.0/users/{user-id}/drive | Get a user&#39;s drive.
 *UserPhotoApi* | [**GetUserPhoto**](docs/UserPhotoApi.md#getuserphoto) | **Get** /v1.0/users/{user-id}/photo/$value | Get the photo of a user
 *UserTeamworkApi* | [**SendActivityNotification**](docs/UserTeamworkApi.md#sendactivitynotification) | **Post** /v1.0/users/{user-id}/teamwork/sendActivityNotification | Send an activity notification to a user
 *UsersApi* | [**CreateUser**](docs/UsersApi.md#createuser) | **Post** /v1.0/users | Add new entity to users
@@ -205,6 +210,7 @@ Class | Method | HTTP request | Description
  - [CollectionOfAppRoleAssignments](docs/CollectionOfAppRoleAssignments.md)
  - [CollectionOfApplications](docs/CollectionOfApplications.md)
  - [CollectionOfClass](docs/CollectionOfClass.md)
+ - [CollectionOfDriveItemVersions](docs/CollectionOfDriveItemVersions.md)
  - [CollectionOfDriveItems](docs/CollectionOfDriveItems.md)
  - [CollectionOfDriveItems1](docs/CollectionOfDriveItems1.md)
  - [CollectionOfDrives](docs/CollectionOfDrives.md)
@@ -224,6 +230,7 @@ Class | Method | HTTP request | Description
  - [DriveItem](docs/DriveItem.md)
  - [DriveItemCreateLink](docs/DriveItemCreateLink.md)
  - [DriveItemInvite](docs/DriveItemInvite.md)
+ - [DriveItemVersion](docs/DriveItemVersion.md)
  - [DriveRecipient](docs/DriveRecipient.md)
  - [DriveUpdate](docs/DriveUpdate.md)
  - [EducationClass](docs/EducationClass.md)
@@ -240,6 +247,7 @@ Class | Method | HTTP request | Description
  - [Group](docs/Group.md)
  - [GuestLinkError](docs/GuestLinkError.md)
  - [GuestLinkRenewRequest](docs/GuestLinkRenewRequest.md)
+ - [GuestLinkRenewResponse](docs/GuestLinkRenewResponse.md)
  - [GuestLinkSessionResponse](docs/GuestLinkSessionResponse.md)
  - [GuestLinkVerifyPinRequest](docs/GuestLinkVerifyPinRequest.md)
  - [GuestLinkVerifyTokenRequest](docs/GuestLinkVerifyTokenRequest.md)

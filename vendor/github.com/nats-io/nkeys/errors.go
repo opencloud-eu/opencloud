@@ -1,4 +1,4 @@
-// Copyright 2022 The NATS Authors
+// Copyright 2022-2026 The NATS Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -41,6 +41,14 @@ const (
 	ErrInvalidNKeyOperation     = nkeysError("nkeys: only curve key can seal/open")
 	ErrCannotOpen               = nkeysError("nkeys: cannot open no private curve key available")
 	ErrCannotSeal               = nkeysError("nkeys: cannot seal no private curve key available")
+	ErrInvalidAlgorithm         = nkeysError("nkeys: invalid algorithm")
+	ErrInvalidID                = nkeysError("nkeys: invalid key ID")
+	ErrKeyIDMismatch            = nkeysError("nkeys: public key does not match ID")
+	ErrKeyIDNotPublicKey        = nkeysError("nkeys: key ID is not a public key")
+	ErrCustomEntropyFIPS        = nkeysError("nkeys: custom entropy reader is not allowed in FIPS 140-3 only mode")
+	ErrCustomEntropyUnsupported = nkeysError("nkeys: custom entropy reader is not supported for this operation")
+	ErrInvalidContext           = nkeysError("nkeys: invalid signature context")
+	ErrContextNotSupported      = nkeysError("nkeys: signature context is not supported for this algorithm")
 )
 
 type nkeysError string

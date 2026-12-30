@@ -19,8 +19,8 @@ import (
 	ohttp "github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	activityloghttp "github.com/opencloud-eu/opencloud/services/activitylog/pkg/service/http"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"go-micro.dev/v4"
 	"google.golang.org/grpc/metadata"
 )

@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-chi/render"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	revaCtx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	revaCtx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	merrors "go-micro.dev/v4/errors"
 	"go-micro.dev/v4/metadata"
 

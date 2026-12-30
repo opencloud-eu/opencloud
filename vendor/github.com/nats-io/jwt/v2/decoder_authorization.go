@@ -17,9 +17,13 @@ package jwt
 
 import (
 	"encoding/json"
+	"fmt"
 )
 
 func loadAuthorizationRequest(data []byte, version int) (*AuthorizationRequestClaims, error) {
+	if version != libVersion {
+		return nil, fmt.Errorf("authorization request claims require version %d - received %d", libVersion, version)
+	}
 	var ac AuthorizationRequestClaims
 	if err := json.Unmarshal(data, &ac); err != nil {
 		return nil, err
@@ -28,6 +32,9 @@ func loadAuthorizationRequest(data []byte, version int) (*AuthorizationRequestCl
 }
 
 func loadAuthorizationResponse(data []byte, version int) (*AuthorizationResponseClaims, error) {
+	if version != libVersion {
+		return nil, fmt.Errorf("authorization response claims require version %d - received %d", libVersion, version)
+	}
 	var ac AuthorizationResponseClaims
 	if err := json.Unmarshal(data, &ac); err != nil {
 		return nil, err

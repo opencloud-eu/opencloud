@@ -127,6 +127,13 @@ type responseWriter struct {
 }
 
 func (rw *responseWriter) WriteHeader(code int) {
+	// An informational response (1xx), e.g. 100 Continue from the backend,
+	// goes out right away: the final status follows. 101 Switching Protocols
+	// is a final status. See https://github.com/opencloud-eu/opencloud/issues/4284
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		rw.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !rw.wroteHeader {
 		rw.statusCode = code
 		rw.wroteHeader = true

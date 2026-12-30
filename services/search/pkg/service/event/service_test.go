@@ -17,12 +17,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	rawMocks "github.com/opencloud-eu/opencloud/reva/pkg/events/raw/mocks"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/search"
 	searchMocks "github.com/opencloud-eu/opencloud/services/search/pkg/search/mocks"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/service/event"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
-	rawMocks "github.com/opencloud-eu/reva/v3/pkg/events/raw/mocks"
 	"github.com/stretchr/testify/mock"
 )
 

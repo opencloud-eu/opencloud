@@ -3,10 +3,9 @@ package service
 import (
 	"context"
 
-	"github.com/opencloud-eu/opencloud/services/notifications/pkg/channels"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/notifications/pkg/email"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 func (s eventsNotifier) handleScienceMeshInviteTokenGenerated(e events.ScienceMeshInviteTokenGenerated) {
@@ -79,5 +78,5 @@ func (s eventsNotifier) handleScienceMeshInviteTokenGenerated(e events.ScienceMe
 	msg.Sender = owner.GetDisplayName()
 	msg.Recipient = []string{e.RecipientMail}
 
-	s.send(ctx, []*channels.Message{msg})
+	s.sendMessage(ctx, logger, msg)
 }

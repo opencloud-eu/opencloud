@@ -33,6 +33,16 @@ func FieldIsGeopoint(field string) bool {
 	return FieldType(field) == mapping.TypeGeopoint
 }
 
+// FieldIsText reports whether a field holds text, so it takes any value as it
+// is written.
+func FieldIsText(field string) bool {
+	switch FieldType(field) {
+	case mapping.TypeKeyword, mapping.TypeFulltext, mapping.TypePath, mapping.TypeWildcard:
+		return true
+	}
+	return false
+}
+
 // aliases are KQL spellings the derived index can't produce (fields are plural).
 var aliases = map[string]string{
 	"tag":      "Tags",
