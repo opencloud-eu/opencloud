@@ -3,7 +3,7 @@ package claimsmapper
 import (
 	"testing"
 
-	"github.com/test-go/testify/require"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMapClaims(t *testing.T) {
@@ -64,7 +64,8 @@ func TestMapClaims(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		cm := NewClaimsMapper(tc.regexp, tc.mapping)
+		cm, err := NewClaimsMapper(tc.regexp, tc.mapping)
+		require.NoError(t, err)
 		for _, c := range tc.cases {
 			match, spaceID, role := cm.Exec(c.input)
 			require.Equal(t, !c.expectedNoMatch, match, c.input)

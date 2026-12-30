@@ -15,29 +15,33 @@ import (
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/jellydator/ttlcache/v3"
-	"github.com/opencloud-eu/opencloud/pkg/claimsmapper"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/claimsmapper"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 const spaceReconciliationTTL = 5 * time.Minute
 
 // SpaceManager return a middleware that manages space memberships
-func SpaceManager(cfg config.ClaimSpaceManagement, opts ...Option) func(next http.Handler) http.Handler {
+func SpaceManager(cfg config.ClaimSpaceManagement, opts ...Option) (func(next http.Handler) http.Handler, error) {
 	options := newOptions(opts...)
 	logger := options.Logger
 
 	var cm claimsmapper.ClaimsMapper
 	var reconciled *ttlcache.Cache[string, string]
 	if cfg.Enabled {
-		cm = claimsmapper.NewClaimsMapper(cfg.Regexp, cfg.Mapping)
+		var err error
+		if cm, err = claimsmapper.NewClaimsMapper(cfg.Regexp, cfg.Mapping); err != nil {
+			return nil, err
+		}
 		reconciled = ttlcache.New(
 			ttlcache.WithTTL[string, string](spaceReconciliationTTL),
 			ttlcache.WithDisableTouchOnHit[string, string](),
@@ -57,7 +61,7 @@ func SpaceManager(cfg config.ClaimSpaceManagement, opts ...Option) func(next htt
 			enabled:              cfg.Enabled,
 			reconciled:           reconciled,
 		}
-	}
+	}, nil
 }
 
 type claimSpaceManager struct {
@@ -95,14 +99,15 @@ func (csm *claimSpaceManager) ServeHTTP(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	//nolint:dogsled // the outcome is kept in the cache
 	_, _, _ = csm.inflight.Do(userid+"\x00"+state, func() (any, error) {
 		if csm.isReconciled(userid, state) {
-			return nil, nil
+			return struct{}{}, nil
 		}
 		if csm.reconcile(userid, spaceAssignments) {
 			csm.reconciled.Set(userid, state, ttlcache.DefaultTTL)
 		}
-		return nil, nil
+		return struct{}{}, nil
 	})
 }
 
@@ -144,6 +149,7 @@ func (csm *claimSpaceManager) reconcile(userid string, spaceAssignments map[stri
 		hasAccess, actualPerms, err := getSpaceMemberStatus(s, userid)
 		if err != nil {
 			csm.logger.Error().Err(err).Msg("error extracting space member")
+			ok = false
 			continue
 		}
 
@@ -204,7 +210,7 @@ func (csm *claimSpaceManager) getCtx() (context.Context, gateway.GatewayAPIClien
 		csm.logger.Error().Err(err).Msg("could not get gateway client")
 		return nil, nil, err
 	}
-	ctx, err := utils.GetServiceUserContext(csm.serviceAccountID, gwc, csm.serviceAccountSecret)
+	ctx, err := utils.GetServiceUserContextWithContext(context.Background(), gwc, csm.serviceAccountID, csm.serviceAccountSecret)
 	return ctx, gwc, err
 }
 
@@ -254,25 +260,24 @@ func (csm *claimSpaceManager) getSpaceAssignments(ctx context.Context) map[strin
 	return assignments
 }
 
-// will return the role with the highest permissions.
+// chooseRole returns the role that grants more permissions. The name decides between roles that grant
+// equally many, so the result doesn't depend on the order of the values in the claim.
 func chooseRole(roleA, roleB string) string {
-	if roleA == "" {
-		return roleB
-	}
-
-	if roleB == "" {
+	a, b := countPermissions(roleA), countPermissions(roleB)
+	if a > b || (a == b && roleA > roleB) {
 		return roleA
 	}
-
-	permsA := conversions.RoleFromName(roleA).CS3ResourcePermissions()
-	permsB := conversions.RoleFromName(roleB).CS3ResourcePermissions()
-
-	if conversions.SufficientCS3Permissions(permsA, permsB) {
-		return roleA
-	}
-	// Note: This could be an issue if roleB does not contain roleA
 	return roleB
+}
 
+func countPermissions(role string) int {
+	n := 0
+	// Range only visits fields that are set, so it counts the granted permissions
+	conversions.RoleFromName(role).CS3ResourcePermissions().ProtoReflect().Range(func(protoreflect.FieldDescriptor, protoreflect.Value) bool {
+		n++
+		return true
+	})
+	return n
 }
 
 func getSpaceMemberStatus(space *storageprovider.StorageSpace, userid string) (bool, *storageprovider.ResourcePermissions, error) {

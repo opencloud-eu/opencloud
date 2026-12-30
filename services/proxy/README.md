@@ -308,7 +308,7 @@ The following settings say how to read the claim:
 - `PROXY_CLAIM_MANAGED_SPACES_REGEXP`: a regular expression with exactly two capture groups. The first one extracts the space ID, the second one the role. The space ID is the part of the drive ID after the `$`. Values that don't match are ignored.
 - `PROXY_CLAIM_MANAGED_SPACES_MAPPING`: an optional mapping of the role names in the claim to OpenCloud space roles, for example `read:spaceviewer,write:spaceeditor,admin:manager`. Without a mapping, the claim must contain OpenCloud role names such as `spaceviewer`, `spaceeditor` or `manager`. With a mapping, values with a role that isn't in the mapping are ignored.
 
-The proxy checks these settings at startup and doesn't start if they are invalid. See the following `proxy.yaml` snippet for an example:
+The proxy checks these settings at startup and doesn't start if they are invalid. Claim managed spaces don't support multi-tenancy: the proxy doesn't start if `OC_MULTI_TENANT_ENABLED` is set as well. See the following `proxy.yaml` snippet for an example:
 
 ```yaml
 claim_space_management:
@@ -329,7 +329,7 @@ When a user who signed in with OpenID Connect sends a request, the proxy compare
 - changes the role of the user in a space if it differs from the claim, and
 - removes the user from each project space that the claim doesn't name.
 
-If the claim names a space more than once, the role with the most permissions is used. A missing claim counts as empty, so the user is removed from all project spaces. If the claim is neither an array nor a string, the memberships don't change.
+If the claim names a space more than once, the role with the most permissions is used, whatever the order of the values. Between roles with equally many permissions, the one whose name comes last in the alphabet is used. A missing claim counts as empty, so the user is removed from all project spaces. If the claim is neither an array nor a string, the memberships don't change.
 
 The result is kept for 5 minutes per user. A change of the claim takes effect with the next request of the user. A change of a membership made in another way is reverted within 5 minutes, with the next request of the user. If a request to the gateway fails, the next request of the user tries again.
 

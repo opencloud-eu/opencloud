@@ -161,6 +161,19 @@ func TestGuestLinkAuthConfig(t *testing.T) {
 	})
 }
 
+func TestValidateClaimSpaceManagementMultiTenancy(t *testing.T) {
+	cfg := validProxyConfig()
+	cfg.Commons.MultiTenantEnabled = true
+	require.NoError(t, parser.Validate(cfg))
+
+	cfg.ClaimSpaceManagement = config.ClaimSpaceManagement{
+		Enabled: true,
+		Claim:   "entitlements",
+		Regexp:  "^spaces:([a-z0-9-]+):([a-z]+)$",
+	}
+	require.ErrorContains(t, parser.Validate(cfg), "OC_MULTI_TENANT_ENABLED")
+}
+
 func TestValidateClaimSpaceManagement(t *testing.T) {
 	valid := config.ClaimSpaceManagement{
 		Enabled: true,

@@ -25,6 +25,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )
 
@@ -106,13 +107,14 @@ func smHandler(t *testing.T, cfg config.ClaimSpaceManagement) (http.Handler, *at
 	selectorName := "SpaceManagerSelector" + t.Name()
 	calls := &atomic.Int32{}
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) })
-	h := SpaceManager(
+	mw, err := SpaceManager(
 		cfg,
 		Logger(log.NopLogger()),
 		WithRevaGatewaySelector(pool.GetSelector[gateway.GatewayAPIClient](selectorName, "eu.opencloud.api.gateway", nil)),
 		ServiceAccount(config.ServiceAccount{ServiceAccountID: "service-account", ServiceAccountSecret: "secret"}),
-	)(next)
-	return h, calls
+	)
+	require.NoError(t, err)
+	return mw(next), calls
 }
 
 func TestSpaceManagerSkipsReconciliation(t *testing.T) {
@@ -321,6 +323,35 @@ func TestSpaceManagerRetriesAfterFailure(t *testing.T) {
 				h.ServeHTTP(httptest.NewRecorder(), smRequest(smUserID, smClaims("spaces:a:spaceeditor")))
 			}
 			assert.EqualValues(t, 3, calls.Load())
+		})
+	}
+}
+
+func TestSpaceManagerRetriesUnreadableGrants(t *testing.T) {
+	broken := smSpace("a", nil)
+	broken.Opaque.Map["grants"].Value = []byte("{")
+
+	gwc := smGateway(t)
+	smExpectAuthenticate(gwc)
+	smExpectListSpaces(gwc, broken).Twice()
+
+	h, calls := smHandler(t, smConfig)
+	for range 2 {
+		h.ServeHTTP(httptest.NewRecorder(), smRequest(smUserID, smClaims("spaces:a:spaceeditor")))
+	}
+	assert.EqualValues(t, 2, calls.Load())
+}
+
+func TestChooseRole(t *testing.T) {
+	for _, tt := range []struct{ name, a, b, want string }{
+		{"superset wins", conversions.RoleManager, conversions.RoleSpaceViewer, conversions.RoleManager},
+		{"only one role", "", conversions.RoleSpaceViewer, conversions.RoleSpaceViewer},
+		{"unknown role loses", "nope", conversions.RoleSpaceViewer, conversions.RoleSpaceViewer},
+		{"neither contains the other", conversions.RoleUploader, conversions.RoleSpaceViewer, conversions.RoleSpaceViewer},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, chooseRole(tt.a, tt.b))
+			assert.Equal(t, tt.want, chooseRole(tt.b, tt.a))
 		})
 	}
 }
