@@ -503,6 +503,23 @@ func TestCreateGroupAddsAdditionalObjectClasses(t *testing.T) {
 	assert.Equal(t, []string{"groupOfNames", "top", "posixGroup", "extensibleObject", "openCloudObject"}, attrs["objectClass"])
 }
 
+func TestCreateGroupDeduplicatesObjectClasses(t *testing.T) {
+	ldapConfig := lconfig
+	ldapConfig.GroupAdditionalObjectClasses = []string{"TOP", "groupofnames", "posixGroup", "posixgroup", "OpenCloudObject", "openCloudEducationClass"}
+	i, err := getMockedBackend(&mocks.Client{}, ldapConfig, &logger)
+	require.NoError(t, err)
+
+	attrs, err := i.groupToLDAPAttrValues(*libregraph.NewGroup())
+	require.NoError(t, err)
+	want := []string{"groupOfNames", "top", "posixGroup", "OpenCloudObject", "openCloudEducationClass"}
+	assert.Equal(t, want, attrs["objectClass"])
+
+	i.educationConfig = defaultEducationConfig()
+	attrs, err = i.educationClassToLDAPAttrValues(*libregraph.NewEducationClassWithDefaults(), attrs)
+	require.NoError(t, err)
+	assert.Equal(t, want, attrs["objectClass"])
+}
+
 func TestCreateLDAPGroupByDNAddsAdditionalObjectClasses(t *testing.T) {
 	ldapConfig := lconfig
 	ldapConfig.GroupAdditionalObjectClasses = []string{"posixGroup"}

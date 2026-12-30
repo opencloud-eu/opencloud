@@ -289,7 +289,7 @@ func (i *LDAP) educationClassToLDAPAttrValues(class libregraph.EducationClass, a
 	if classification, ok := class.GetClassificationOk(); ok {
 		attrs[i.educationConfig.classAttributeMap.classification] = []string{*classification}
 	}
-	attrs["objectClass"] = append(attrs["objectClass"], i.educationConfig.classObjectClass)
+	attrs["objectClass"] = addObjectClasses(attrs["objectClass"], i.educationConfig.classObjectClass)
 	return attrs, nil
 }
 

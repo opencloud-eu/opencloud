@@ -464,7 +464,18 @@ func (i *LDAP) getGroupCreateLDAPDN(group libregraph.Group) string {
 
 // groupObjectClasses returns the object classes set on newly created groups
 func (i *LDAP) groupObjectClasses() []string {
-	return slices.Concat([]string{i.groupObjectClass, topObjectClass}, i.groupAdditionalObjectClasses)
+	return addObjectClasses([]string{i.groupObjectClass}, append([]string{topObjectClass}, i.groupAdditionalObjectClasses...)...)
+}
+
+// addObjectClasses adds the object classes that aren't in classes yet. LDAP compares them
+// case-insensitively and rejects duplicates.
+func addObjectClasses(classes []string, add ...string) []string {
+	for _, class := range add {
+		if !slices.ContainsFunc(classes, func(c string) bool { return strings.EqualFold(c, class) }) {
+			classes = append(classes, class)
+		}
+	}
+	return classes
 }
 
 func (i *LDAP) groupToLDAPAttrValues(group libregraph.Group) (map[string][]string, error) {
@@ -483,7 +494,7 @@ func (i *LDAP) groupToLDAPAttrValues(group libregraph.Group) (map[string][]strin
 
 	if !i.useServerUUID {
 		attrs["openCloudUUID"] = []string{uuid.NewString()}
-		attrs[objectClassAttribute] = append(attrs[objectClassAttribute], "openCloudObject")
+		attrs[objectClassAttribute] = addObjectClasses(attrs[objectClassAttribute], "openCloudObject")
 	}
 	return attrs, nil
 }
