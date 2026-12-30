@@ -75,6 +75,7 @@ require (
 	github.com/jellydator/ttlcache/v2 v2.11.1
 	github.com/jellydator/ttlcache/v3 v3.4.1
 	github.com/jinzhu/now v1.1.5
+	github.com/jmespath-community/go-jmespath v1.1.1
 	github.com/juliangruber/go-intersect v1.1.0
 	github.com/justinas/alice v1.2.0
 	github.com/klauspost/compress v1.21.0
@@ -95,7 +96,7 @@ require (
 	github.com/onsi/gomega v1.47.0
 	github.com/open-policy-agent/opa v1.23.3
 	github.com/opencloud-eu/icap-client v0.0.0-20250930132611-28a2afe62d89
-	github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261119152805-1a7a500a264e
+	github.com/opencloud-eu/libre-graph-api-go v1.0.9-0.20261228104529-0b483fb44a08
 	github.com/opensearch-project/opensearch-go/v4 v4.8.3
 	github.com/orcaman/concurrent-map v1.0.0
 	github.com/pablodz/inotifywaitgo v0.0.12

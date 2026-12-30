@@ -13,7 +13,6 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	"github.com/opencloud-eu/opencloud/pkg/config/parser"
 	decomposedbs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed/blobstore"
-	decomposeds3bs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3/blobstore"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 
@@ -54,14 +53,7 @@ func PurgeRevisionsCommand(cfg *config.Config) *cobra.Command {
 			blobstoreFlag, _ := cmd.Flags().GetString("blobstore")
 			switch blobstoreFlag {
 			case "decomposeds3":
-				bs, err = decomposeds3bs.New(
-					cfg.StorageUsers.Drivers.DecomposedS3.Endpoint,
-					cfg.StorageUsers.Drivers.DecomposedS3.Region,
-					cfg.StorageUsers.Drivers.DecomposedS3.Bucket,
-					cfg.StorageUsers.Drivers.DecomposedS3.AccessKey,
-					cfg.StorageUsers.Drivers.DecomposedS3.SecretKey,
-					decomposeds3bs.Options{},
-				)
+				bs, err = newDecomposedS3Blobstore(cfg)
 			case "decomposed":
 				bs, err = decomposedbs.New(basePath)
 			case "none":

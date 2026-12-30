@@ -10,6 +10,7 @@ use Behat\Behat\Context\Context;
 use Behat\Behat\Hook\Scope\BeforeScenarioScope;
 use Behat\Gherkin\Node\PyStringNode;
 use Behat\Gherkin\Node\TableNode;
+use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use PHPUnit\Framework\Assert;
 use Psr\Http\Message\ResponseInterface;
@@ -3563,5 +3564,36 @@ class GraphContext implements Context {
 			. "\nExpected no activity of resource '$resource' for user '$user', but some activities were found\n"
 			. print_r(json_decode($responseBody, true), true)
 		);
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $spaceName
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('/^user "([^"]*)" downloads file "([^"]*)" of space "([^"]*)" via the content redirect of the Graph API$/')]
+	public function userDownloadsFileOfSpaceViaContentRedirect(string $user, string $file, string $spaceName): void {
+		$driveId = $this->spacesContext->getSpaceIdByName($user, $spaceName);
+		$itemId = $this->spacesContext->getFileId($user, $spaceName, $file);
+		$url = $this->featureContext->getBaseUrl() . "/graph/v1beta1/drives/$driveId/items/$itemId/content";
+		$password = $this->featureContext->getPasswordForUser($user);
+
+		$anonymous = ['verify' => false, 'http_errors' => false, 'allow_redirects' => false];
+		$authenticated = $anonymous;
+		if (TokenHelper::useBearerToken()) {
+			$token = TokenHelper::getTokens($user, $password, $url)['access_token'];
+			$authenticated['headers'] = ['Authorization' => "Bearer $token"];
+		} else {
+			$authenticated['auth'] = [$user, $password];
+		}
+		$redirect = (new Client($authenticated))->get($url);
+		Assert::assertSame(302, $redirect->getStatusCode(), "Expected the content endpoint to redirect");
+
+		// the signature in the URL authenticates the request, so no credentials are sent
+		$response = (new Client($anonymous))->get($redirect->getHeaderLine('Location'));
+		$this->featureContext->setResponse($response);
 	}
 }

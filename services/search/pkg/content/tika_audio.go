@@ -4,7 +4,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 )
@@ -116,13 +115,10 @@ func (t Tika) getAudio(meta map[string][]string) *libregraph.Audio {
 		}
 	}
 
-	if v, err := getFirstValue(meta, "xmpDM:releaseDate"); err == nil {
-		if i, err := strconv.ParseInt(v, 10, 32); err == nil {
+	if v, err := getFirstValue(meta, "xmpDM:releaseDate"); err == nil && len(v) >= 4 {
+		if i, err := strconv.ParseInt(v[:4], 10, 32); err == nil {
 			initAudio()
 			audio.SetYear(int32(i))
-		} else if d, err := time.Parse(time.DateOnly, v); err == nil {
-			initAudio()
-			audio.SetYear(int32(d.Year()))
 		}
 	}
 

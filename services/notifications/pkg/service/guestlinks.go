@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	ocevents "github.com/opencloud-eu/opencloud/pkg/events"
-	"github.com/opencloud-eu/opencloud/services/notifications/pkg/channels"
 	"github.com/opencloud-eu/opencloud/services/notifications/pkg/email"
 )
 
@@ -113,5 +112,6 @@ func (s eventsNotifier) sendGuestLinkMail(logger zerolog.Logger, template email.
 	msg.Sender = owner.GetDisplayName()
 	msg.Recipient = []string{granteeEmail}
 
-	s.send(ctx, []*channels.Message{msg})
+	// Guests have no account, so there is no recipient to look up.
+	s.sendMessage(ctx, logger, msg)
 }

@@ -15,4 +15,5 @@ var _ = DescribeTable("reading the profile picture claim", func(claim string, in
 	Entry("returns empty when claim is missing", "picture", map[string]any{"other": "value"}, ""),
 	Entry("returns empty when claim value is empty", "picture", map[string]any{"picture": ""}, ""),
 	Entry("supports custom claim name", "avatar_url", map[string]any{"avatar_url": "https://cdn.example.com/img.png"}, "https://cdn.example.com/img.png"),
+	Entry("selects a profile picture with JMESPath", "photos[0].url", map[string]any{"photos": []any{map[string]any{"url": "https://example.com/avatar.png"}}}, "https://example.com/avatar.png"),
 )

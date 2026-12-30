@@ -23,6 +23,8 @@ use Behat\Behat\Context\Context;
 use Behat\Gherkin\Node\TableNode;
 use PHPUnit\Framework\Assert;
 use TestHelpers\CliHelper;
+use TestHelpers\OcHelper;
+use TestHelpers\StorageDriver;
 use TestHelpers\OcConfigHelper;
 use TestHelpers\BehatHelper;
 use Psr\Http\Message\ResponseInterface;
@@ -199,6 +201,10 @@ class CliContext implements Context {
 	public function theAdministratorChecksTheBackupConsistencyUsingTheCli(): void {
 		$path = $this->featureContext->getStorageUsersRoot();
 		$command = "backup consistency -p $path";
+		if (OcHelper::getStorageDriver() === StorageDriver::DECOMPOSEDS3) {
+			// the blobs aren't in the storage path but in S3
+			$command .= " -b decomposeds3";
+		}
 		$body = [
 		  "command" => $command
 		];

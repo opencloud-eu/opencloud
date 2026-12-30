@@ -17,6 +17,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 	"github.com/opencloud-eu/opencloud/reva/pkg/bytesize"
+	"github.com/opencloud-eu/opencloud/reva/pkg/signedurl"
 	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
@@ -114,6 +115,11 @@ type Service interface { //nolint:interfacebloat
 	GetRootDriveChildren(w http.ResponseWriter, r *http.Request)
 	GetDriveItem(w http.ResponseWriter, r *http.Request)
 	GetDriveItemChildren(w http.ResponseWriter, r *http.Request)
+	GetDriveItemContent(w http.ResponseWriter, r *http.Request)
+	ListDriveItemVersions(w http.ResponseWriter, r *http.Request)
+	GetDriveItemVersion(w http.ResponseWriter, r *http.Request)
+	GetDriveItemVersionContent(w http.ResponseWriter, r *http.Request)
+	RestoreDriveItemVersion(w http.ResponseWriter, r *http.Request)
 
 	CreateUploadSession(w http.ResponseWriter, r *http.Request)
 
@@ -158,6 +164,16 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 		return Graph{}, fmt.Errorf("could not parse graph.spaces.webdav_base: %w", err)
 	}
 
+	var downloadSigner signedurl.Signer
+	if options.Config.Commons != nil && options.Config.Commons.URLSigningSecret != "" {
+		downloadSigner, err = signedurl.NewJWTSignedURL(signedurl.WithSecret(options.Config.Commons.URLSigningSecret))
+		if err != nil {
+			return Graph{}, fmt.Errorf("could not create download url signer: %w", err)
+		}
+	} else {
+		options.Logger.Warn().Msg("no url signing secret configured, driveItem download urls are disabled")
+	}
+
 	baseGraphService := BaseGraphService{
 		logger:          &options.Logger,
 		identityCache:   identityCache,
@@ -165,6 +181,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 		config:          options.Config,
 		availableRoles:  unifiedrole.GetRoles(unifiedrole.RoleFilterIDs(options.Config.UnifiedRoles.AvailableRoles...)),
 		publicBaseURL:   publicBaseURL,
+		downloadSigner:  downloadSigner,
 	}
 
 	drivesDriveItemService, err := NewDrivesDriveItemService(options.Logger, options.GatewaySelector)
@@ -298,6 +315,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 						r.Get("/", drivesDriveItemApi.GetDriveItem)
 						r.Patch("/", drivesDriveItemApi.UpdateDriveItem)
 						r.Delete("/", drivesDriveItemApi.DeleteDriveItem)
+						r.Get("/content", svc.GetDriveItemContent)
 						r.Post("/invite", driveItemPermissionsApi.Invite)
 						r.Post("/createLink", driveItemPermissionsApi.CreateLink)
 						r.Route("/permissions", func(r chi.Router) {
@@ -412,6 +430,14 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 						r.Get("/", svc.GetDriveItem)
 						r.Get("/children", svc.GetDriveItemChildren)
 						r.Post("/createUploadSession", svc.CreateUploadSession)
+						r.Route("/versions", func(r chi.Router) {
+							r.Get("/", svc.ListDriveItemVersions)
+							r.Route("/{versionID}", func(r chi.Router) {
+								r.Get("/", svc.GetDriveItemVersion)
+								r.Get("/content", svc.GetDriveItemVersionContent)
+								r.Post("/restoreVersion", svc.RestoreDriveItemVersion)
+							})
+						})
 					})
 				})
 			})

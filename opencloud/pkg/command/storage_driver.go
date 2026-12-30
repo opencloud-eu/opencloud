@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/opencloud-eu/opencloud/pkg/config"
+	decomposeds3bs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3/blobstore"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
 )
 
@@ -43,4 +45,13 @@ func layoutName(posix bool) string {
 		return "posix"
 	}
 	return "decomposed"
+}
+
+// newDecomposedS3Blobstore opens the S3 blobstore of the decomposeds3 driver
+// with the settings of the storage-users service, including its SSE-C key.
+// The maintenance commands only list and delete blobs, which needs no key,
+// but they validate it the same way the service does.
+func newDecomposedS3Blobstore(cfg *config.Config) (*decomposeds3bs.Blobstore, error) {
+	s3 := cfg.StorageUsers.Drivers.DecomposedS3
+	return decomposeds3bs.New(s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKey, s3.SecretKey, s3.SSECKey, decomposeds3bs.Options{})
 }

@@ -60,14 +60,20 @@ var _ = Describe("getAudio", func() {
 		})).To(BeNil())
 	})
 
-	It("takes the year from a full release date", func() {
-		audio := Tika{}.getAudio(map[string][]string{
-			"Content-Type":      {"audio/mpeg"},
-			"xmpDM:releaseDate": {"2004-06-01"},
-		})
-		Expect(audio).ToNot(BeNil())
-		Expect(audio.Year).To(Equal(libregraph.PtrInt32(2004)))
-	})
+	DescribeTable("takes the year from a release date of any precision",
+		func(releaseDate string) {
+			audio := Tika{}.getAudio(map[string][]string{
+				"Content-Type":      {"audio/mpeg"},
+				"xmpDM:releaseDate": {releaseDate},
+			})
+			Expect(audio).ToNot(BeNil())
+			Expect(audio.Year).To(Equal(libregraph.PtrInt32(2004)))
+		},
+		Entry("year", "2004"),
+		Entry("month", "2004-06"),
+		Entry("day", "2004-06-01"),
+		Entry("timestamp", "2004-06-01T07:00:00Z"),
+	)
 
 	It("rounds the bitrate to the nearest kbps", func() {
 		audio := Tika{}.getAudio(map[string][]string{

@@ -137,6 +137,103 @@ func TestValidateOIDCAudiences(t *testing.T) {
 	}
 }
 
+func TestValidateDefaults(t *testing.T) {
+	require.NoError(t, parser.Validate(validProxyConfig()))
+}
+
+func TestValidateClaimExpressions(t *testing.T) {
+	settings := []struct {
+		envVar   string
+		required bool
+		set      func(cfg *config.Config, expr string)
+	}{
+		{envVar: "PROXY_USER_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.UserOIDCClaim = expr }},
+		{envVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", required: true, set: func(cfg *config.Config, expr string) {
+			cfg.RoleAssignment.Driver = "oidc"
+			cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = expr
+		}},
+		{envVar: "PROXY_TENANT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.TenantOIDCClaim = expr }},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", required: true, set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Username = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", required: true, set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.DisplayName = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_EMAIL", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Email = expr
+		}},
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", set: func(cfg *config.Config, expr string) {
+			cfg.AutoprovisionAccounts = true
+			cfg.AutoProvisionClaims.Groups = expr
+		}},
+	}
+	// all of them are accepted: valid JMESPath, or the claim path syntax used before
+	valid := []string{
+		"roles",
+		"realm_access.roles",
+		`"sub.roles"`,
+		`resource_access."opencloud-web".roles`,
+		`items(organization)[?[0] == 'school-a'] | [0][1].roles`,
+		`sub\.roles`,
+		"cognito:groups",
+		"https://example.com/roles",
+		"x-roles",
+		"resource_access.opencloud-web.roles",
+	}
+	for _, s := range settings {
+		for _, expr := range valid {
+			t.Run(s.envVar+"/"+expr, func(t *testing.T) {
+				cfg := validProxyConfig()
+				s.set(cfg, expr)
+				require.NoError(t, parser.Validate(cfg))
+			})
+		}
+		t.Run(s.envVar+"/empty", func(t *testing.T) {
+			cfg := validProxyConfig()
+			s.set(cfg, "")
+			err := parser.Validate(cfg)
+			if s.required {
+				require.ErrorContains(t, err, s.envVar)
+				require.ErrorContains(t, err, cfg.Service.Name)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestClaimSettings(t *testing.T) {
+	cfg := validProxyConfig()
+	cfg.UserOIDCClaim = "sub"
+	cfg.RoleAssignment.Driver = "default"
+	cfg.TenantOIDCClaim = ""
+	cfg.OIDC.PictureClaim = ""
+	cfg.AutoprovisionAccounts = false
+	require.Equal(t, []parser.ClaimSetting{{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"}}, parser.ClaimSettings(cfg))
+
+	cfg.RoleAssignment.Driver = "oidc"
+	cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = "roles"
+	cfg.TenantOIDCClaim = "tenant"
+	cfg.OIDC.PictureClaim = "profile.avatar"
+	cfg.AutoprovisionAccounts = true
+	cfg.AutoProvisionClaims.Username = "preferred_username"
+	cfg.AutoProvisionClaims.DisplayName = "name"
+	cfg.AutoProvisionClaims.Email = ""
+	cfg.AutoProvisionClaims.Groups = "groups"
+	require.Equal(t, []parser.ClaimSetting{
+		{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"},
+		{EnvVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", Value: "roles"},
+		{EnvVar: "PROXY_TENANT_OIDC_CLAIM", Value: "tenant"},
+		{EnvVar: "PROXY_OIDC_PICTURE_CLAIM", Value: "profile.avatar"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", Value: "preferred_username"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", Value: "name"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: "groups"},
+	}, parser.ClaimSettings(cfg))
+}
+
 func validProxyConfig() *config.Config {
 	cfg := defaults.FullDefaultConfig()
 	cfg.MachineAuthAPIKey = "test-machine-key"
