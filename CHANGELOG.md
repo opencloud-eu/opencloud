@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-29
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-30
 
 ### ❤️ Thanks to all contributors! ❤️
 
@@ -12,6 +12,7 @@
 
 ### ✨ Features
 
+- feat(proxy): use JMESPath for the OIDC claim settings [[#2558](https://github.com/opencloud-eu/opencloud/pull/2558)]
 - feat: support SSE-C encryption for S3 storage [[#3829](https://github.com/opencloud-eu/opencloud/pull/3829)]
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
 
