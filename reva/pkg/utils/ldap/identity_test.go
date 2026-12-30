@@ -1,6 +1,7 @@
 package ldap
 
 import (
+	"context"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -363,5 +364,43 @@ func TestFilterEscapeBinaryUUID(t *testing.T) {
 				t.Errorf("filterEscapeBinaryUUID() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// searchClient records the search request and answers it with entries
+type searchClient struct {
+	ldap.Client
+	req     *ldap.SearchRequest
+	entries []*ldap.Entry
+}
+
+func (c *searchClient) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	c.req = req
+	return &ldap.SearchResult{Entries: c.entries}, nil
+}
+
+func TestIsLDAPUserInDisabledGroup(t *testing.T) {
+	const groupDN = "cn=DisabledUsersGroup,ou=groups,dc=example,dc=com"
+	i := New()
+	i.User.DisableMechanism = "group"
+	i.Group.LocalDisabledDN = groupDN
+	i.Group.Objectclass = "groupOfUniqueNames"
+	i.Group.Schema.Member = "uniqueMember"
+	user := &ldap.Entry{DN: "uid=alice,ou=users,dc=example,dc=com"}
+
+	lc := &searchClient{entries: []*ldap.Entry{{DN: groupDN}}}
+	if !i.IsLDAPUserInDisabledGroup(context.Background(), lc, user) {
+		t.Error("want the member of the group to be disabled")
+	}
+	if lc.req.BaseDN != groupDN {
+		t.Errorf("want a search in %q, got %q", groupDN, lc.req.BaseDN)
+	}
+	if want := "(uniqueMember=uid=alice,ou=users,dc=example,dc=com)"; lc.req.Filter != want {
+		t.Errorf("want the filter %q, got %q", want, lc.req.Filter)
+	}
+
+	lc.entries = nil
+	if i.IsLDAPUserInDisabledGroup(context.Background(), lc, user) {
+		t.Error("want a user outside of the group to be enabled")
 	}
 }
