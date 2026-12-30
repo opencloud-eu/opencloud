@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

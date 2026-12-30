@@ -17,6 +17,17 @@ func TestWildcardQuery(t *testing.T) {
 			Want: nil,
 		},
 		{
+			Name: "empty value",
+			Got:  osu.NewWildcardQuery("name").Value(""),
+			Want: map[string]any{
+				"wildcard": map[string]any{
+					"name": map[string]any{
+						"value": "",
+					},
+				},
+			},
+		},
+		{
 			Name: "wildcard",
 			Got: osu.NewWildcardQuery("name").Params(&osu.WildcardQueryParams{
 				Boost:           1.0,

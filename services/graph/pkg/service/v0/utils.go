@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"reflect"
 	"sync/atomic"
 	"time"
@@ -17,8 +18,8 @@ import (
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	storageprovider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -663,10 +664,11 @@ func cs3ReceivedOCMSharesToDriveItems(ctx context.Context,
 			var err error // redeclare
 
 			// for OCM shares the opaqueID is the '/' for shared directories and '/filename' for
-			// file shares
+			// file shares. The name comes from the remote instance, the received storage cleans
+			// the paths it builds its ids from, so we have to clean it the same way.
 			resOpaqueID := "/"
 			if receivedShares[0].GetResourceType() == storageprovider.ResourceType_RESOURCE_TYPE_FILE {
-				resOpaqueID += receivedShares[0].GetName()
+				resOpaqueID = path.Join(resOpaqueID, receivedShares[0].GetName())
 			}
 
 			shareStat, err := gatewayClient.Stat(ctx, &storageprovider.StatRequest{

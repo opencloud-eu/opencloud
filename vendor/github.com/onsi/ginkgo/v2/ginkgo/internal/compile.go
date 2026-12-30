@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
-func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool) TestSuite {
+func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
 	if suite.PathToCompiledTest != "" {
 		return suite
 	}
@@ -46,6 +47,12 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 		suite.CompilationError = fmt.Errorf("Failed to get relative path from package to the current working directory:\n%s", err.Error())
 		return suite
 	}
+	if suite.IsGinkgo {
+		suite.GoTestEntrypoint = FindGoTestEntrypoint(suite.Path, goFlagsConfig)
+		if suite.GoTestEntrypoint != "" {
+			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(suite.Path) })
+		}
+	}
 	args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
 	if err != nil {
 		suite.State = TestSuiteStateFailedToCompile
@@ -53,7 +60,11 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 		return suite
 	}
 
-	cmd := exec.Command("go", args...)
+	goBinary := os.Getenv("GINKGO_GOBINARY")
+	if goBinary == "" {
+		goBinary = "go"
+	}
+	cmd := exec.Command(goBinary, args...)
 	cmd.Dir = suite.Path
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -73,7 +84,7 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 	}
 
 	if len(output) > 0 {
-		fmt.Println(string(output))
+		fmt.Fprintln(compilerOutput, string(output))
 	}
 
 	if !FileExists(path) {
@@ -120,7 +131,7 @@ func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
 	}
 }
 
-func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool) {
+func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) {
 	opc.stopped = false
 	opc.idx = 0
 	opc.numSuites = len(suites)
@@ -135,7 +146,7 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 				stopped := opc.stopped
 				opc.mutex.Unlock()
 				if !stopped {
-					suite = CompileSuite(suite, goFlagsConfig, preserveSymbols)
+					suite = CompileSuite(suite, goFlagsConfig, preserveSymbols, compilerOutput)
 				}
 				c <- suite
 			}

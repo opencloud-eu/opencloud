@@ -170,6 +170,9 @@ func (im *IdentifierIdentityManager) Authenticate(ctx context.Context, rw http.R
 		return im.authenticateSignedLogin(ctx, rw, req, ar)
 	}
 
+	record := identifier.NewRecord(req, im.identifier.Config.Config)
+	ctx = identifier.NewRecordContext(ctx, record)
+
 	u, _ := im.identifier.GetUserFromLogonCookie(ctx, req, ar.MaxAge, true)
 
 	if u != nil {
@@ -239,9 +242,7 @@ func (im *IdentifierIdentityManager) Authenticate(ctx context.Context, rw http.R
 		}
 
 		if user != nil {
-			record := identifier.NewRecord(req, im.identifier.Config.Config)
 			record.IdentifiedUser = user.IdentifiedUser
-			ctx = identifier.NewRecordContext(ctx, record)
 
 			// Inject required scopes into request.
 			for scope, ok := range user.RequiredScopes() {
@@ -253,10 +254,13 @@ func (im *IdentifierIdentityManager) Authenticate(ctx context.Context, rw http.R
 			var found bool
 			// NOTE(longsleep): The new grant signal uses the requested scopes, as
 			// approval happens after this lookup and no other backend request is
-			// made for the grant.
+			// made for the grant. The client is only looked up by Authorize, which
+			// runs after this, so it is checked here for the lookup.
+			_, clientErr := im.clients.Lookup(req.Context(), ar.ClientID, "", ar.RedirectURI, "", true)
 			auth, found, err = im.Fetch(ctx, user.Raw(), user.SessionRef(), nil, nil, ar.Scopes, &identity.LookupContext{
-				Audience: ar.ClientID,
-				NewGrant: ar.Scopes[oidc.ScopeOfflineAccess],
+				Audience:          ar.ClientID,
+				AudienceValidated: clientErr == nil,
+				NewGrant:          ar.Scopes[oidc.ScopeOfflineAccess],
 			})
 			if !found {
 				err = konnectoidc.NewOAuth2Error(oidc.ErrorCodeOAuth2ServerError, "user not found")
@@ -521,9 +525,13 @@ func (im *IdentifierIdentityManager) authenticateSignedLogin(ctx context.Context
 
 	// Look up user from the scoped backend. This is the only backend request
 	// made for the grant, so the new grant signal uses the requested scopes.
+	// The client is only looked up by Authorize, which runs after this, so it is
+	// checked here for the lookup.
+	_, clientErr := im.clients.Lookup(req.Context(), ar.ClientID, "", ar.RedirectURI, "", true)
 	u, err := im.identifier.GetUserFromID(ctx, loginHint, nil, ar.Scopes, &identity.LookupContext{
-		Audience: ar.ClientID,
-		NewGrant: ar.Scopes[oidc.ScopeOfflineAccess],
+		Audience:          ar.ClientID,
+		AudienceValidated: clientErr == nil,
+		NewGrant:          ar.Scopes[oidc.ScopeOfflineAccess],
 	})
 	if err != nil {
 		im.logger.WithError(err).Errorln("IdentifierIdentityManager: signed login backend error")

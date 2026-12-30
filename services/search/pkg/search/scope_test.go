@@ -54,12 +54,16 @@ var _ = DescribeTable("ExtractScope rejects a scope that is negated or joined wi
 	Entry("joined with OR in the middle", `name:x AND scope:1$2!3 OR tag:y`),
 )
 
-var _ = Describe("ExtractScope", func() {
-	It("rejects a second scope", func() {
-		_, _, err := search.ExtractScope(parse(`scope:1$2!3 AND name:x AND scope:1$2!4`).Nodes)
+var _ = DescribeTable("ExtractScope rejects a second scope",
+	func(query string) {
+		_, _, err := search.ExtractScope(parse(query).Nodes)
 		Expect(err).To(MatchError(search.ErrRepeatedScope))
-	})
-})
+	},
+	Entry("joined with AND", `scope:1$2!3 AND name:x AND scope:1$2!4`),
+	Entry("joined implicitly", `scope:1$2!3 scope:1$2!4`),
+	Entry("joined implicitly before another restriction", `scope:1$2!3 scope:1$2!4 name:x`),
+	Entry("joined implicitly around another restriction", `scope:1$2!3 name:x scope:1$2!4`),
+)
 
 var _ = DescribeTable("ExpandFavorites",
 	func(query, want string) {

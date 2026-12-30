@@ -4,7 +4,34 @@
 
 
 
-## v0.69.0 (2026-10-14)
+## v0.70.0 (2026-12-17)
+
+- Add an optional second factor to the identifier logon
+- Bump github.com/google/go-querystring from 1.1.0 to 1.2.0
+- Send unvalidated libregraph backend headers as X-Requested-*
+- Give GetUserFromLogonCookie RefreshSession the request record
+- Move to go-jose v4
+- Bump github.com/prometheus/client_golang from 1.23.2 to 1.25.0
+- Bump github.com/golang-jwt/jwt/v5 from 5.3.1 to 5.4.0
+- Bump golang.org/x/crypto from 0.58.0 to 0.60.0
+- Bump github.com/spf13/cobra from 1.8.1 to 1.10.2
+- Bump cross-spawn from 7.0.6 to 7.1.1 in bun.lock
+- Bump the identifier group across 1 directory with 13 updates
+- Set continue-on-error on bun audit except in scheduled runs
+- Bump golang.org/x/net from 0.61.0 to 0.62.0
+- Bump github.com/crewjam/saml from 0.5.1 to 0.6.3
+- Stop panicking on OIDC authority endpoints which are not set
+- Bump golang.org/x/oauth2 from 0.35.0 to 0.38.0
+- Bump the identifier group across 1 directory with 12 updates
+- Skip package.json without name in js-license-ranger
+- Bump undici, decode-uri-component and vitest in bun.lock
+- Bump golang.org/x/net from 0.55.0 to 0.61.0
+- Bump github.com/crewjam/saml from 0.4.14 to 0.5.1
+- Bump github.com/gabriel-vasile/mimetype from 1.4.2 to 1.4.15
+- Bump gettext-parser from 5.1.2 to 9.1.1 in /identifier
+
+
+## v0.69.0 (2026-10-16)
 
 - Name the hello resource and unverified client host in Consent
 - Add --client-id-metadata-document-host for Client ID Metadata Documents

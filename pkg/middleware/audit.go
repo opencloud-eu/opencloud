@@ -3,7 +3,7 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 )
 
 // AuditContext reads the audit request context the proxy sets in the

@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/blobstore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/ignore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/posix/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	storageUsersConfig "github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/blobstore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/ignore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/posix/lookup"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
 	"github.com/pkg/xattr"
 	"github.com/shamaton/msgpack/v2"
 )

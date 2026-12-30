@@ -34,6 +34,14 @@ type LookupContext struct {
 	// Audience is the client ID this lookup is made for.
 	Audience string
 
+	// AudienceValidated is true when the client of Audience was looked up and
+	// found valid before this lookup. Otherwise Audience is only requested.
+	AudienceValidated bool
+
+	// ScopesAuthorized is true when the scopes of this lookup are the ones
+	// authorized for the client. Otherwise they are only requested.
+	ScopesAuthorized bool
+
 	// NewGrant is true when the lookup belongs to an authorization which
 	// creates a new grant, which means that a refresh token was requested.
 	// Backends can use this to hand out a new session per grant.

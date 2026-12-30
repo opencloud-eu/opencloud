@@ -2,19 +2,30 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package agent implements the ssh-agent protocol, and provides both
+// Package agent implements the ssh-agent protocol ([RFC 9987]), and provides both
 // a client and a server. The client can talk to a standard ssh-agent
 // that uses UNIX sockets, and one could implement an alternative
 // ssh-agent process using the sample server.
 //
-// References:
+// # Security Considerations
 //
-//	[PROTOCOL.agent]: https://tools.ietf.org/html/draft-miller-ssh-agent-00
+// The agent protocol has no transport security, authentication,
+// or operation-level access control. Any client which can reach a
+// connection served by [ServeAgent] can access any methods of the [Agent],
+// including adding or removing keys or signing arbitrary data.
+//
+// [ServeAgent] and [NewKeyring] do not disclose private key material to clients.
+//
+// Denial of service attacks are not in the threat model of this package.
+// A crash or excessive resource consumption in the ssh-agent client or server
+// caused by a malicious or misbehaving peer may be a bug, but is not considered
+// a security bug.
+//
+// [RFC 9987]: https://www.rfc-editor.org/info/rfc9987/
 package agent
 
 import (
 	"bytes"
-	"crypto/dsa"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -103,9 +114,9 @@ type ConstraintExtension struct {
 
 // AddedKey describes an SSH key to be added to an Agent.
 type AddedKey struct {
-	// PrivateKey must be a *rsa.PrivateKey, *dsa.PrivateKey,
-	// ed25519.PrivateKey or *ecdsa.PrivateKey, which will be inserted into the
-	// agent.
+	// PrivateKey must be a *rsa.PrivateKey, ed25519.PrivateKey,
+	// *ecdsa.PrivateKey or *ssh.CompositePrivateKey, which will be inserted
+	// into the agent.
 	PrivateKey interface{}
 	// Certificate, if not nil, is communicated to the agent and will be
 	// stored with the key.
@@ -551,17 +562,6 @@ type rsaKeyMsg struct {
 	Constraints []byte `ssh:"rest"`
 }
 
-type dsaKeyMsg struct {
-	Type        string `sshtype:"17|25"`
-	P           *big.Int
-	Q           *big.Int
-	G           *big.Int
-	Y           *big.Int
-	X           *big.Int
-	Comments    string
-	Constraints []byte `ssh:"rest"`
-}
-
 type ecdsaKeyMsg struct {
 	Type        string `sshtype:"17|25"`
 	Curve       string
@@ -596,17 +596,6 @@ func (c *client) insertKey(s interface{}, comment string, constraints []byte) er
 			Iqmp:        k.Precomputed.Qinv,
 			P:           k.Primes[0],
 			Q:           k.Primes[1],
-			Comments:    comment,
-			Constraints: constraints,
-		})
-	case *dsa.PrivateKey:
-		req = ssh.Marshal(dsaKeyMsg{
-			Type:        ssh.InsecureKeyAlgoDSA,
-			P:           k.P,
-			Q:           k.Q,
-			G:           k.G,
-			Y:           k.Y,
-			X:           k.X,
 			Comments:    comment,
 			Constraints: constraints,
 		})
@@ -645,6 +634,11 @@ func (c *client) insertKey(s interface{}, comment string, constraints []byte) er
 			Comments:    comment,
 			Constraints: constraints,
 		})
+	case *ssh.CompositePrivateKey:
+		var err error
+		if req, err = marshalCompositeKey(k, comment, constraints); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("agent: unsupported key type %T", s)
 	}
@@ -671,14 +665,6 @@ type rsaCertMsg struct {
 	Iqmp        *big.Int // IQMP = Inverse Q Mod P
 	P           *big.Int
 	Q           *big.Int
-	Comments    string
-	Constraints []byte `ssh:"rest"`
-}
-
-type dsaCertMsg struct {
-	Type        string `sshtype:"17|25"`
-	CertBytes   []byte
-	X           *big.Int
 	Comments    string
 	Constraints []byte `ssh:"rest"`
 }
@@ -745,14 +731,6 @@ func (c *client) insertCert(s interface{}, cert *ssh.Certificate, comment string
 			Comments:    comment,
 			Constraints: constraints,
 		})
-	case *dsa.PrivateKey:
-		req = ssh.Marshal(dsaCertMsg{
-			Type:        cert.Type(),
-			CertBytes:   cert.Marshal(),
-			X:           k.X,
-			Comments:    comment,
-			Constraints: constraints,
-		})
 	case *ecdsa.PrivateKey:
 		req = ssh.Marshal(ecdsaCertMsg{
 			Type:        cert.Type(),
@@ -788,6 +766,11 @@ func (c *client) insertCert(s interface{}, cert *ssh.Certificate, comment string
 			Comments:    comment,
 			Constraints: constraints,
 		})
+	case *ssh.CompositePrivateKey:
+		var err error
+		if req, err = marshalCompositeCert(k, cert, comment, constraints); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("agent: unsupported key type %T", s)
 	}
@@ -871,7 +854,6 @@ var certKeyAlgoNames = map[string]string{
 	ssh.CertAlgoRSAv01:         ssh.KeyAlgoRSA,
 	ssh.CertAlgoRSASHA256v01:   ssh.KeyAlgoRSASHA256,
 	ssh.CertAlgoRSASHA512v01:   ssh.KeyAlgoRSASHA512,
-	ssh.InsecureCertAlgoDSAv01: ssh.InsecureKeyAlgoDSA,
 	ssh.CertAlgoECDSA256v01:    ssh.KeyAlgoECDSA256,
 	ssh.CertAlgoECDSA384v01:    ssh.KeyAlgoECDSA384,
 	ssh.CertAlgoECDSA521v01:    ssh.KeyAlgoECDSA521,
@@ -881,6 +863,7 @@ var certKeyAlgoNames = map[string]string{
 	ssh.CertAlgoMLDSA44v01Go:   ssh.KeyAlgoMLDSA44,
 	ssh.CertAlgoMLDSA65v01Go:   ssh.KeyAlgoMLDSA65,
 	ssh.CertAlgoMLDSA87v01Go:   ssh.KeyAlgoMLDSA87,
+	ssh.CertAlgoMLDSA44Ed25519: ssh.KeyAlgoMLDSA44Ed25519,
 }
 
 // underlyingAlgo returns the signature algorithm associated with algo (which is

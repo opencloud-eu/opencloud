@@ -379,14 +379,19 @@ func (b *LibreGraphIdentifierBackend) Logon(ctx context.Context, audience, usern
 	if record != nil {
 		// Inject HTTP headers.
 		if record.HelloRequest != nil {
+			// The hello request comes from the browser, so its values are only
+			// passed on as requested.
+			if audience == "" && record.HelloRequest.ClientID != "" {
+				req.Header.Set("X-Requested-Audience", record.HelloRequest.ClientID)
+			}
 			if record.HelloRequest.Flow != "" {
-				req.Header.Set("X-Flow", record.HelloRequest.Flow)
+				req.Header.Set("X-Requested-Flow", record.HelloRequest.Flow)
 			}
 			if record.HelloRequest.RawScope != "" {
-				req.Header.Set("X-Scope", record.HelloRequest.RawScope)
+				req.Header.Set("X-Requested-Scope", record.HelloRequest.RawScope)
 			}
 			if record.HelloRequest.RawPrompt != "" {
-				req.Header.Set("X-Prompt", record.HelloRequest.RawPrompt)
+				req.Header.Set("X-Requested-Prompt", record.HelloRequest.RawPrompt)
 			}
 		}
 		if record.RealIP != "" {
@@ -453,6 +458,8 @@ func (b *LibreGraphIdentifierBackend) Logon(ctx context.Context, audience, usern
 // for the user specified by the userID. Requests are bound to the provided
 // context.
 func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID string, sessionRef *string, requestedScopes map[string]bool, lookup *identity.LookupContext) (backends.UserFromBackend, error) {
+	// Scopes from the hello request of the record are never authorized.
+	scopesAuthorized := requestedScopes != nil && lookup != nil && lookup.ScopesAuthorized
 	record, _ := identifier.FromRecordContext(ctx)
 	if record != nil {
 		if record.BackendUser != nil {
@@ -474,7 +481,8 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 		return nil, fmt.Errorf("libregraph identifier backend get user request error: %w", err)
 	}
 
-	// Inject HTTP headers.
+	// Inject HTTP headers. Values which were not validated are only passed on
+	// as requested.
 	if requestedScopes != nil {
 		rawRequestedScopes := make([]string, 0)
 		for scope, enabled := range requestedScopes {
@@ -482,7 +490,11 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 				rawRequestedScopes = append(rawRequestedScopes, scope)
 			}
 		}
-		req.Header.Set("X-Scope", strings.Join(rawRequestedScopes, " "))
+		if scopesAuthorized {
+			req.Header.Set("X-Scope", strings.Join(rawRequestedScopes, " "))
+		} else {
+			req.Header.Set("X-Requested-Scope", strings.Join(rawRequestedScopes, " "))
+		}
 	}
 	if sessionRef != nil {
 		sessionID := *sessionRef
@@ -495,7 +507,11 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 		// Tell the backend about the request which triggered this lookup, so it
 		// can decide how to treat its own session.
 		if lookup.Audience != "" {
-			req.Header.Set("X-Audience", lookup.Audience)
+			if lookup.AudienceValidated {
+				req.Header.Set("X-Audience", lookup.Audience)
+			} else {
+				req.Header.Set("X-Requested-Audience", lookup.Audience)
+			}
 		}
 		if lookup.NewGrant {
 			req.Header.Set("X-New-Grant", "1")

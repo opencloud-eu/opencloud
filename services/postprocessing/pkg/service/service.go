@@ -12,14 +12,14 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/generators"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/postprocessing/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/postprocessing/pkg/metrics"
 	"github.com/opencloud-eu/opencloud/services/postprocessing/pkg/postprocessing"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"go-micro.dev/v4/store"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -237,6 +237,12 @@ func (pps *PostprocessingService) processEvent(e raw.Event) error {
 			// unacked. A missing or broken record would come back the same way every time.
 			ackEvent = !errors.Is(err, ErrStoreRead)
 			return fmt.Errorf("%w: cannot get upload", ErrEvent)
+		}
+		if pp.Finished {
+			// The storage finished the upload already, e.g. a step reported
+			// a file a second time. Like a resume, this doesn't continue it.
+			pps.log.Debug().Str("UploadID", ev.UploadID).Str("step", string(ev.FinishedStep)).Msg("ignoring a step of a finished upload")
+			return nil
 		}
 		next = pp.NextStep(ev)
 

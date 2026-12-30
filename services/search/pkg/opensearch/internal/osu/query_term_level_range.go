@@ -9,10 +9,10 @@ import (
 // RangeQuery matches documents whose field value lies inside the bounds.
 type RangeQuery[T time.Time | string | float64] struct {
 	field  string
-	gt     T
-	gte    T
-	lt     T
-	lte    T
+	gt     *T
+	gte    *T
+	lt     *T
+	lte    *T
 	params *RangeQueryParams
 }
 
@@ -34,31 +34,31 @@ func (q *RangeQuery[T]) Params(v *RangeQueryParams) *RangeQuery[T] {
 }
 
 func (q *RangeQuery[T]) Gt(v T) *RangeQuery[T] {
-	q.gt = v
+	q.gt = &v
 	return q
 }
 
 func (q *RangeQuery[T]) Gte(v T) *RangeQuery[T] {
-	q.gte = v
+	q.gte = &v
 	return q
 }
 
 func (q *RangeQuery[T]) Lt(v T) *RangeQuery[T] {
-	q.lt = v
+	q.lt = &v
 	return q
 }
 
 func (q *RangeQuery[T]) Lte(v T) *RangeQuery[T] {
-	q.lte = v
+	q.lte = &v
 	return q
 }
 
 func (q *RangeQuery[T]) Map() (map[string]any, error) {
-	if !isEmpty(q.gt) && !isEmpty(q.gte) {
+	if q.gt != nil && q.gte != nil {
 		return nil, errors.New("cannot set both gt and gte in RangeQuery")
 	}
 
-	if !isEmpty(q.lt) && !isEmpty(q.lte) {
+	if q.lt != nil && q.lte != nil {
 		return nil, errors.New("cannot set both lt and lte in RangeQuery")
 	}
 
@@ -67,12 +67,11 @@ func (q *RangeQuery[T]) Map() (map[string]any, error) {
 		return nil, err
 	}
 
-	applyValues(base, map[string]T{
-		"gt":  q.gt,
-		"gte": q.gte,
-		"lt":  q.lt,
-		"lte": q.lte,
-	})
+	for key, bound := range map[string]*T{"gt": q.gt, "gte": q.gte, "lt": q.lt, "lte": q.lte} {
+		if bound != nil {
+			base[key] = *bound
+		}
+	}
 
 	if isEmpty(base) {
 		return nil, nil

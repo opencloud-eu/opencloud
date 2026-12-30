@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +145,7 @@ type internal struct {
 	inboxPre       string
 	remoteStatsSub *subscription
 	lastStatsz     time.Time
+	altServerIDs   map[string][]*subscription
 }
 
 // ServerStatsMsg is sent periodically with stats updates.
@@ -240,6 +242,8 @@ type ServerID struct {
 	Name string `json:"name"`
 	Host string `json:"host"`
 	ID   string `json:"id"`
+	// AltIDs are the other server IDs that sign auth callout requests, which address this server too.
+	AltIDs []string `json:"alt_ids,omitempty"`
 }
 
 // Type for our server capabilities.
@@ -432,6 +436,8 @@ type pubMsg struct {
 	oct  compressionType
 	echo bool
 	last bool
+	// Only send to this outbound gateway, skipping local interest.
+	gw *client
 }
 
 var pubMsgPool sync.Pool
@@ -449,7 +455,7 @@ func newPubMsg(c *client, sub, rply string, si *ServerInfo, hdr []byte,
 	// When getting something from a pool it is critical that all fields are
 	// initialized. Doing this way guarantees that if someone adds a field to
 	// the structure, the compiler will fail the build if this line is not updated.
-	(*m) = pubMsg{c, sub, rply, si, hdr, msg, oct, echo, last}
+	(*m) = pubMsg{c, sub, rply, si, hdr, msg, oct, echo, last, nil}
 	return m
 }
 
@@ -457,7 +463,7 @@ func (pm *pubMsg) returnToPool() {
 	if pm == nil {
 		return
 	}
-	pm.c, pm.sub, pm.rply, pm.si, pm.hdr, pm.msg = nil, _EMPTY_, _EMPTY_, nil, nil, nil
+	pm.c, pm.sub, pm.rply, pm.si, pm.hdr, pm.msg, pm.gw = nil, _EMPTY_, _EMPTY_, nil, nil, nil, nil
 	pubMsgPool.Put(pm)
 }
 
@@ -640,8 +646,12 @@ RESET:
 					c.traceMsg(b)
 				}
 
-				// Process like a normal inbound msg.
-				c.processInboundClientMsg(b)
+				if pm.gw != nil {
+					c.sendMsgToGatewaysVia(c.acc, b, c.pa.subject, c.pa.reply, nil, false, pm.gw)
+				} else {
+					// Process like a normal inbound msg.
+					c.processInboundClientMsg(b)
+				}
 
 				// Put echo back if needed.
 				if replaceEcho {
@@ -756,6 +766,20 @@ func (s *Server) sendInternalMsgLocked(subj, rply string, si *ServerInfo, msg an
 	s.mu.RLock()
 	s.sendInternalMsg(subj, rply, si, msg)
 	s.mu.RUnlock()
+}
+
+// This will queue up a message to be sent to one remote cluster only.
+// A queue group then gets the message in that cluster, even if it has local members.
+// Lock should not be held.
+func (s *Server) sendInternalGatewayMsgLocked(gw *client, subj, rply string, msg any) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.sys == nil || s.sys.sendq == nil {
+		return
+	}
+	pm := newPubMsg(nil, subj, rply, nil, nil, msg, noCompression, false, false)
+	pm.gw = gw
+	s.sys.sendq.push(pm)
 }
 
 // This will queue up a message to be sent.
@@ -1278,92 +1302,9 @@ func (s *Server) initEventTracking() {
 		s.Errorf("Error setting up internal tracking: %v", err)
 		return
 	}
-	monSrvc := map[string]sysMsgHandler{
-		"IDZ":    s.idzReq,
-		"STATSZ": s.statszReq,
-		"VARZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &VarzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Varz(&optz.VarzOptions) })
-		},
-		"SUBSZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &SubszEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Subsz(&optz.SubszOptions) })
-		},
-		"CONNZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &ConnzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Connz(&optz.ConnzOptions) })
-		},
-		"ROUTEZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &RoutezEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Routez(&optz.RoutezOptions) })
-		},
-		"GATEWAYZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &GatewayzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Gatewayz(&optz.GatewayzOptions) })
-		},
-		"LEAFZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &LeafzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Leafz(&optz.LeafzOptions) })
-		},
-		"ACCOUNTZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &AccountzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Accountz(&optz.AccountzOptions) })
-		},
-		"JSZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &JszEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Jsz(&optz.JSzOptions) })
-		},
-		"HEALTHZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &HealthzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.healthz(&optz.HealthzOptions), nil })
-		},
-		"PROFILEZ": nil, // Special case, see below
-		"EXPVARZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &ExpvarzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.expvarz(optz), nil })
-		},
-		"IPQUEUESZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &IpqueueszEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Ipqueuesz(&optz.IpqueueszOptions), nil })
-		},
-		"RAFTZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
-			optz := &RaftzEventOptions{}
-			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Raftz(&optz.RaftzOptions), nil })
-		},
-	}
-	profilez := func(_ *subscription, c *client, _ *Account, _, rply string, rmsg []byte) {
-		hdr, msg := c.msgParts(rmsg)
-		// Need to copy since we are passing those to the go routine below.
-		hdr, msg = copyBytes(hdr), copyBytes(msg)
-		// Execute in its own go routine because CPU profiling, for instance,
-		// could take several seconds to complete.
-		go func() {
-			optz := &ProfilezEventOptions{}
-			s.zReq(c, rply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) {
-				return s.profilez(&optz.ProfilezOptions), nil
-			})
-		}()
-	}
-	for name, req := range monSrvc {
-		var h msgHandler
-		switch name {
-		case "PROFILEZ":
-			h = profilez
-		case "STATSZ":
-			h = s.noInlineCallbackStatsz(req)
-		default:
-			h = s.noInlineCallback(req)
-		}
-		subject = fmt.Sprintf(serverDirectReqSubj, s.info.ID, name)
-		if _, err := s.sysSubscribe(subject, h); err != nil {
-			s.Errorf("Error setting up internal tracking: %v", err)
-			return
-		}
-		subject = fmt.Sprintf(serverPingReqSubj, name)
-		if _, err := s.sysSubscribe(subject, h); err != nil {
-			s.Errorf("Error setting up internal tracking: %v", err)
-			return
-		}
+	if _, err := s.subscribeServerDirectHandlers(s.info.ID, true); err != nil {
+		s.Errorf("Error setting up %v", err)
+		return
 	}
 	extractAccount := func(subject string) (string, error) {
 		if tk := strings.Split(subject, tsep); len(tk) != accReqTokens {
@@ -1502,25 +1443,185 @@ func (s *Server) initEventTracking() {
 		s.Errorf("Error setting up internal debug service for subscribers: %v", err)
 		return
 	}
+}
 
-	// Listen for requests to reload the server configuration.
-	subject = fmt.Sprintf(serverReloadReqSubj, s.info.ID)
-	if _, err := s.sysSubscribe(subject, s.noInlineCallback(s.reloadConfig)); err != nil {
-		s.Errorf("Error setting up server reload handler: %v", err)
-		return
+// subscribeServerDirectHandlers returns the subscriptions it made, or none if one of them failed.
+func (s *Server) subscribeServerDirectHandlers(serverID string, includePing bool) (subs []*subscription, err error) {
+	defer func() {
+		if err != nil {
+			for _, sub := range subs {
+				s.sysUnsubscribe(sub)
+			}
+			subs = nil
+		}
+	}()
+	subscribe := func(subject string, cb msgHandler) error {
+		sub, err := s.sysSubscribe(subject, cb)
+		if err == nil {
+			subs = append(subs, sub)
+		}
+		return err
 	}
-
+	monSrvc := map[string]sysMsgHandler{
+		"IDZ":    s.idzReq,
+		"STATSZ": s.statszReq,
+		"VARZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &VarzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Varz(&optz.VarzOptions) })
+		},
+		"SUBSZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &SubszEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Subsz(&optz.SubszOptions) })
+		},
+		"CONNZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &ConnzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Connz(&optz.ConnzOptions) })
+		},
+		"ROUTEZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &RoutezEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Routez(&optz.RoutezOptions) })
+		},
+		"GATEWAYZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &GatewayzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Gatewayz(&optz.GatewayzOptions) })
+		},
+		"LEAFZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &LeafzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Leafz(&optz.LeafzOptions) })
+		},
+		"ACCOUNTZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &AccountzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Accountz(&optz.AccountzOptions) })
+		},
+		"JSZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &JszEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Jsz(&optz.JSzOptions) })
+		},
+		"HEALTHZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &HealthzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.healthz(&optz.HealthzOptions), nil })
+		},
+		"PROFILEZ": nil, // Special case, see below
+		"EXPVARZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &ExpvarzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.expvarz(optz), nil })
+		},
+		"IPQUEUESZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &IpqueueszEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Ipqueuesz(&optz.IpqueueszOptions), nil })
+		},
+		"RAFTZ": func(sub *subscription, c *client, _ *Account, subject, reply string, hdr, msg []byte) {
+			optz := &RaftzEventOptions{}
+			s.zReq(c, reply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) { return s.Raftz(&optz.RaftzOptions), nil })
+		},
+	}
+	profilez := func(_ *subscription, c *client, _ *Account, _, rply string, rmsg []byte) {
+		hdr, msg := c.msgParts(rmsg)
+		// Need to copy since we are passing those to the go routine below.
+		hdr, msg = copyBytes(hdr), copyBytes(msg)
+		// Execute in its own go routine because CPU profiling, for instance,
+		// could take several seconds to complete.
+		go func() {
+			optz := &ProfilezEventOptions{}
+			s.zReq(c, rply, hdr, msg, &optz.EventFilterOptions, optz, func() (any, error) {
+				return s.profilez(&optz.ProfilezOptions), nil
+			})
+		}()
+	}
+	for name, req := range monSrvc {
+		var h msgHandler
+		switch name {
+		case "PROFILEZ":
+			h = profilez
+		case "STATSZ":
+			h = s.noInlineCallbackStatsz(req)
+		default:
+			h = s.noInlineCallback(req)
+		}
+		subject := fmt.Sprintf(serverDirectReqSubj, serverID, name)
+		if err := subscribe(subject, h); err != nil {
+			return subs, fmt.Errorf("internal tracking: %w", err)
+		}
+		if includePing {
+			subject = fmt.Sprintf(serverPingReqSubj, name)
+			if err := subscribe(subject, h); err != nil {
+				return subs, fmt.Errorf("internal tracking: %w", err)
+			}
+		}
+	}
+	// Listen for requests to reload the server configuration.
+	if err := subscribe(fmt.Sprintf(serverReloadReqSubj, serverID), s.noInlineCallback(s.reloadConfig)); err != nil {
+		return subs, fmt.Errorf("server reload handler: %w", err)
+	}
 	// Client connection kick
-	subject = fmt.Sprintf(clientKickReqSubj, s.info.ID)
-	if _, err := s.sysSubscribe(subject, s.noInlineCallback(s.kickClient)); err != nil {
-		s.Errorf("Error setting up client kick service: %v", err)
-		return
+	if err := subscribe(fmt.Sprintf(clientKickReqSubj, serverID), s.noInlineCallback(s.kickClient)); err != nil {
+		return subs, fmt.Errorf("client kick service: %w", err)
 	}
 	// Client connection LDM
-	subject = fmt.Sprintf(clientLDMReqSubj, s.info.ID)
-	if _, err := s.sysSubscribe(subject, s.noInlineCallback(s.ldmClient)); err != nil {
-		s.Errorf("Error setting up client LDM service: %v", err)
+	if err := subscribe(fmt.Sprintf(clientLDMReqSubj, serverID), s.noInlineCallback(s.ldmClient)); err != nil {
+		return subs, fmt.Errorf("client LDM service: %w", err)
+	}
+	return subs, nil
+}
+
+// ensureAltServerIDSubscribed registers $SYS.REQ.SERVER.<altID>.* aliases for an
+// auxiliary auth-callout signing server ID so callout services that receive
+// req.Server.ID can address this server (KICK, LDM, VARZ, CONNZ, etc.).
+func (s *Server) ensureAltServerIDSubscribed(altID string) {
+	if altID == _EMPTY_ {
 		return
+	}
+	s.mu.Lock()
+	// A caller may still hold a key that was replaced since, its ID is no longer subscribed.
+	if altID == s.info.ID || s.sys == nil || (altID != s.legacyPub && altID != s.pqPub) {
+		s.mu.Unlock()
+		return
+	}
+	if s.sys.altServerIDs == nil {
+		s.sys.altServerIDs = make(map[string][]*subscription)
+	}
+	if _, ok := s.sys.altServerIDs[altID]; ok {
+		s.mu.Unlock()
+		return
+	}
+	// Reserved before subscribing, so concurrent callers don't subscribe it twice.
+	s.sys.altServerIDs[altID] = nil
+	s.mu.Unlock()
+
+	subs, err := s.subscribeServerDirectHandlers(altID, false)
+	var reserved bool
+	s.mu.Lock()
+	if s.sys != nil {
+		_, reserved = s.sys.altServerIDs[altID]
+		if err != nil {
+			delete(s.sys.altServerIDs, altID)
+		} else if reserved {
+			s.sys.altServerIDs[altID] = subs
+		}
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.Errorf("Error subscribing to requests for auth callout server ID %s: %v", altID, err)
+	} else if !reserved {
+		// Dropped while subscribing.
+		for _, sub := range subs {
+			s.sysUnsubscribe(sub)
+		}
+	}
+}
+
+// dropAltServerID removes the $SYS.REQ.SERVER.<altID>.* aliases of an auth-callout signing server ID
+// that is no longer used.
+func (s *Server) dropAltServerID(altID string) {
+	var subs []*subscription
+	s.mu.Lock()
+	if s.sys != nil {
+		subs = s.sys.altServerIDs[altID]
+		delete(s.sys.altServerIDs, altID)
+	}
+	s.mu.Unlock()
+	for _, sub := range subs {
+		s.sysUnsubscribe(sub)
 	}
 }
 
@@ -1667,7 +1768,7 @@ func (s *Server) accountClaimUpdate(sub *subscription, c *client, _ *Account, su
 	if len(msg) == 0 {
 		err := errors.New("request body is empty")
 		respondToUpdate(s, resp, pubKey, "jwt update error", err)
-	} else if claim, err := jwt.DecodeAccountClaims(string(msg)); err != nil {
+	} else if claim, _, err := s.verifyAccountClaims(string(msg)); err != nil {
 		respondToUpdate(s, resp, pubKey, "jwt update resulted in error", err)
 	} else if claim.Subject != pubKey {
 		err := errors.New("subject does not match jwt content")
@@ -2279,6 +2380,12 @@ func (s *Server) idzReq(sub *subscription, c *client, _ *Account, subject, reply
 		Host: s.info.Host,
 		ID:   s.info.ID,
 	}
+	if s.sys != nil {
+		for altID := range s.sys.altServerIDs {
+			id.AltIDs = append(id.AltIDs, altID)
+		}
+		slices.Sort(id.AltIDs)
+	}
 	s.sendInternalMsg(reply, _EMPTY_, nil, &id)
 }
 
@@ -2458,7 +2565,7 @@ func (s *Server) sendLeafNodeConnectMsg(accName string) {
 
 // sendAccConnsUpdate is called to send out our information on the
 // account's local connections.
-// Lock should be held on entry.
+// Server lock should be held on entry (read or write, it is not modified).
 func (s *Server) sendAccConnsUpdate(a *Account, subj ...string) {
 	if !s.eventsEnabled() || a == nil {
 		return
@@ -2559,8 +2666,14 @@ func (a *Account) statz() *AccountStat {
 // number of active connections, or during a heartbeat.
 // We will not send for $G.
 func (s *Server) accConnsUpdate(a *Account) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// A read lock is enough: this only reads s.sys (to check that events are
+	// enabled and to get the send queue) and s.gacc (to skip $G). The account's
+	// own state is guarded by a.mu, event ids by eventIdsMu, and the queue by
+	// its own lock.
+	// This is called for every client added to or removed from an account, so
+	// holding the server lock exclusively here made concurrent connects queue up.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if !s.eventsEnabled() || a == nil || a == s.gacc {
 		return
 	}

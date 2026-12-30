@@ -65,7 +65,10 @@ func ToInt(in any) (int, error) { return ToIntWith(in) }
 //	ToIntWithFunc(val, mathutil.WithNilAsFail, mathutil.WithUserConvFn(func(in any) (int, error) {
 //	})
 func ToIntWith(in any, optFns ...ConvOptionFn[int]) (iVal int, err error) {
-	if len(optFns) == 0 && in == nil {
+	if in == nil || (reflect.ValueOf(in).Kind() == reflect.Ptr && reflect.ValueOf(in).IsNil()) {
+		if NewConvOption(optFns...).NilAsFail {
+			return 0, comdef.ErrConvType
+		}
 		return 0, nil
 	}
 
@@ -130,8 +133,14 @@ func ToIntWith(in any, optFns ...ConvOptionFn[int]) (iVal int, err error) {
 			iVal = int(tVal)
 		}
 	case float32:
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
 		iVal = int(tVal)
 	case float64:
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
 		iVal = int(tVal)
 	case time.Duration:
 		if tVal > math.MaxInt32 {
@@ -163,6 +172,7 @@ func ToIntWith(in any, optFns ...ConvOptionFn[int]) (iVal int, err error) {
 					return ToIntWith(rv.Interface(), optFns...)
 				}
 			}
+			err = comdef.ErrConvType
 		} else {
 			err = comdef.ErrConvType
 		}
@@ -215,7 +225,10 @@ func Int64OrErr(in any) (int64, error) { return ToInt64With(in) }
 
 // ToInt64With try to convert value to int64. can with some option func, more see ConvOption.
 func ToInt64With(in any, optFns ...ConvOptionFn[int64]) (i64 int64, err error) {
-	if len(optFns) == 0 && in == nil {
+	if in == nil || (reflect.ValueOf(in).Kind() == reflect.Ptr && reflect.ValueOf(in).IsNil()) {
+		if NewConvOption(optFns...).NilAsFail {
+			return 0, comdef.ErrConvType
+		}
 		return 0, nil
 	}
 
@@ -253,7 +266,11 @@ func ToInt64With(in any, optFns ...ConvOptionFn[int64]) (i64 int64, err error) {
 	case *int64: // default support int64 ptr type
 		i64 = *tVal
 	case uint:
-		i64 = int64(tVal)
+		if uint64(tVal) > math.MaxInt64 {
+			err = fmt.Errorf("value overflow int64. input: %v", tVal)
+		} else {
+			i64 = int64(tVal)
+		}
 	case uint8:
 		i64 = int64(tVal)
 	case uint16:
@@ -261,7 +278,11 @@ func ToInt64With(in any, optFns ...ConvOptionFn[int64]) (i64 int64, err error) {
 	case uint32:
 		i64 = int64(tVal)
 	case uint64:
-		i64 = int64(tVal)
+		if tVal > math.MaxInt64 {
+			err = fmt.Errorf("value overflow int64. input: %v", tVal)
+		} else {
+			i64 = int64(tVal)
+		}
 	case float32:
 		// in strict mode, cannot convert float to int
 		if opt != nil && opt.StrictMode {
@@ -299,6 +320,7 @@ func ToInt64With(in any, optFns ...ConvOptionFn[int64]) (i64 int64, err error) {
 					return ToInt64With(rv.Interface(), optFns...)
 				}
 			}
+			err = comdef.ErrConvType
 		} else {
 			err = comdef.ErrConvType
 		}
@@ -351,7 +373,10 @@ func ToUint(in any) (u64 uint, err error) { return ToUintWith(in) }
 
 // ToUintWith try to convert value to uint. can with some option func, more see ConvOption.
 func ToUintWith(in any, optFns ...ConvOptionFn[uint]) (uVal uint, err error) {
-	if len(optFns) == 0 && in == nil {
+	if in == nil || (reflect.ValueOf(in).Kind() == reflect.Ptr && reflect.ValueOf(in).IsNil()) {
+		if NewConvOption(optFns...).NilAsFail {
+			return 0, comdef.ErrConvType
+		}
 		return 0, nil
 	}
 
@@ -381,15 +406,15 @@ func ToUintWith(in any, optFns ...ConvOptionFn[uint]) (uVal uint, err error) {
 
 	switch tVal := in.(type) {
 	case int:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case int8:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case int16:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case int32:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case int64:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case uint:
 		uVal = tVal
 	case *uint: // default support uint ptr type
@@ -403,15 +428,22 @@ func ToUintWith(in any, optFns ...ConvOptionFn[uint]) (uVal uint, err error) {
 	case uint64:
 		uVal = uint(tVal)
 	case float32:
-		uVal = uint(tVal)
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
+		uVal, err = signedToUnsigned[uint](tVal)
 	case float64:
-		uVal = uint(tVal)
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
+		uVal, err = signedToUnsigned[uint](tVal)
 	case time.Duration:
-		uVal = uint(tVal)
+		uVal, err = signedToUnsigned[uint](tVal)
 	case comdef.Int64able: // eg: json.Number
 		var i64 int64
-		i64, err = tVal.Int64()
-		uVal = uint(i64)
+		if i64, err = tVal.Int64(); err == nil {
+			uVal, err = signedToUnsigned[uint](i64)
+		}
 	default:
 		if opt == nil {
 			err = comdef.ErrConvType
@@ -427,11 +459,21 @@ func ToUintWith(in any, optFns ...ConvOptionFn[uint]) (uVal uint, err error) {
 					return ToUintWith(rv.Interface(), optFns...)
 				}
 			}
+			err = comdef.ErrConvType
 		} else {
 			err = comdef.ErrConvType
 		}
 	}
 	return
+}
+
+// signedToUnsigned converts a signed integer or float to an unsigned type,
+// returning an error for negative values instead of wrapping around.
+func signedToUnsigned[T uint | uint64, S ~int | ~int8 | ~int16 | ~int32 | ~int64 | ~float32 | ~float64](v S) (T, error) {
+	if v < 0 {
+		return 0, fmt.Errorf("value is negative, cannot convert to unsigned. input: %v", v)
+	}
+	return T(v), nil
 }
 
 /*************************************************************
@@ -479,7 +521,10 @@ func ToUint64(in any) (uint64, error) { return ToUint64With(in) }
 
 // ToUint64With try to convert value to uint64. can with some option func, more see ConvOption.
 func ToUint64With(in any, optFns ...ConvOptionFn[uint64]) (u64 uint64, err error) {
-	if len(optFns) == 0 && in == nil {
+	if in == nil || (reflect.ValueOf(in).Kind() == reflect.Ptr && reflect.ValueOf(in).IsNil()) {
+		if NewConvOption(optFns...).NilAsFail {
+			return 0, comdef.ErrConvType
+		}
 		return 0, nil
 	}
 
@@ -505,15 +550,15 @@ func ToUint64With(in any, optFns ...ConvOptionFn[uint64]) (u64 uint64, err error
 
 	switch tVal := in.(type) {
 	case int:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case int8:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case int16:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case int32:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case int64:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case uint:
 		u64 = uint64(tVal)
 	case uint8:
@@ -527,15 +572,22 @@ func ToUint64With(in any, optFns ...ConvOptionFn[uint64]) (u64 uint64, err error
 	case *uint64: // default support uint64 ptr type
 		u64 = *tVal
 	case float32:
-		u64 = uint64(tVal)
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
+		u64, err = signedToUnsigned[uint64](tVal)
 	case float64:
-		u64 = uint64(tVal)
+		if opt != nil && opt.StrictMode {
+			return 0, comdef.ErrConvType
+		}
+		u64, err = signedToUnsigned[uint64](tVal)
 	case time.Duration:
-		u64 = uint64(tVal)
+		u64, err = signedToUnsigned[uint64](tVal)
 	case comdef.Int64able: // eg: json.Number
 		var i64 int64
-		i64, err = tVal.Int64()
-		u64 = uint64(i64)
+		if i64, err = tVal.Int64(); err == nil {
+			u64, err = signedToUnsigned[uint64](i64)
+		}
 	default:
 		if opt == nil {
 			err = comdef.ErrConvType
@@ -551,6 +603,7 @@ func ToUint64With(in any, optFns ...ConvOptionFn[uint64]) (u64 uint64, err error
 					return ToUint64With(rv.Interface(), optFns...)
 				}
 			}
+			err = comdef.ErrConvType
 		} else {
 			err = comdef.ErrConvType
 		}
@@ -579,8 +632,8 @@ func StrIntOr(s string, defVal int) int {
 
 // TryStrInt convert string to int, return error on failed.
 //
-//  - empty string will return 0.
-//  - allow float string.
+//   - empty string will return 0.
+//   - allow float string.
 func TryStrInt(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -603,8 +656,8 @@ func TryStrInt(s string) (int, error) {
 
 // TryStrInt64 convert string to int64, return error on failed.
 //
-//  - empty string will return 0.
-//  - allow float string.
+//   - empty string will return 0.
+//   - allow float string.
 func TryStrInt64(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -625,8 +678,8 @@ func TryStrInt64(s string) (int64, error) {
 
 // TryStrUint64 try to convert string to uint64, return error on failed
 //
-//  - empty string will return 0.
-//  - allow float string.
+//   - empty string will return 0.
+//   - allow float string.
 func TryStrUint64(s string) (uint64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {

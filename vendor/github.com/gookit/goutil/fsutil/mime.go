@@ -17,6 +17,7 @@ func MimeType(path string) (mime string) {
 	if err != nil {
 		return
 	}
+	defer file.Close()
 	return ReaderMimeType(file)
 }
 

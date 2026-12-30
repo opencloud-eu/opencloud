@@ -29,11 +29,7 @@ func (q *IDsQuery) Map() (map[string]any, error) {
 		return nil, err
 	}
 
-	applyValue(base, "values", q.values)
-
-	if isEmpty(base) {
-		return nil, nil
-	}
+	base["values"] = append([]string{}, q.values...)
 
 	return map[string]any{
 		"ids": base,

@@ -64,6 +64,7 @@ OC_MODULES = \
 	services/web \
 	services/webdav\
 	services/webfinger\
+	reva \
 	opencloud \
 	pkg \
 	protogen
@@ -182,13 +183,17 @@ go-mod-tidy:
         $(MAKE) --no-print-directory -C $$mod go-mod-tidy || exit 1; \
     done
 
+# The tests of reva have targets of their own in reva/Makefile: they run with
+# the race detector, and the integration and benchmark tests need revad.
+TEST_PACKAGES = $$(go list ./... | grep -v '^github.com/opencloud-eu/opencloud/reva/')
+
 .PHONY: test
 test:
-	@go test -v -tags '$(TAGS)' -coverprofile coverage.out ./...
+	@go test -v -tags '$(TAGS)' -coverprofile coverage.out $(TEST_PACKAGES)
 
 .PHONY: test-with-race
 test-with-race:
-	@go test -race -v -tags '$(TAGS)' -coverprofile coverage.out ./...
+	@go test -race -v -tags '$(TAGS)' -coverprofile coverage.out $(TEST_PACKAGES)
 
 .PHONY: go-coverage
 go-coverage:

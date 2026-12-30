@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/kovidgoyal/imaging/prism/meta/icc"
 )
@@ -54,11 +55,20 @@ func (src CodingIndependentCodePoints) PipelineTo(dest CodingIndependentCodePoin
 	if tc.Name == "" {
 		return nil
 	}
-	to_linear := icc.NewUniformFunctionTransformer(tc.Name, icc.IfElse(src.VideoFullRange == SRGB.VideoFullRange, tc.EOTF, extend_over_full_range(tc.EOTF)))
+	var eotf func(float64) float64
+	if src.VideoFullRange == SRGB.VideoFullRange {
+		eotf = inputCurve(strconv.Itoa(int(src.TransferCharacteristics)), tc.EOTF)
+	} else {
+		eotf = extend_over_full_range(tc.EOTF)
+	}
+	to_linear := icc.NewUniformFunctionTransformer(tc.Name, eotf)
 	if tc.Name == "Identity" {
 		to_linear = nil
 	}
-	linear_to_xyz := p.CalculateRGBtoXYZMatrix()
+	linear_to_xyz, err := p.RGBToXYZ()
+	if err != nil {
+		return nil
+	}
 	p = primaries[int(dest.ColorPrimaries)]
 	if p.Name == "" {
 		return nil
@@ -67,24 +77,36 @@ func (src CodingIndependentCodePoints) PipelineTo(dest CodingIndependentCodePoin
 	if tc.Name == "" {
 		return nil
 	}
-	xyz_to_linear := p.CalculateRGBtoXYZMatrix()
-	xyz_to_linear, err := xyz_to_linear.Inverted()
-	if err != nil {
-		panic(err)
+	xyz_to_linear, err := p.RGBToXYZ()
+	if err == nil {
+		xyz_to_linear, err = xyz_to_linear.Inverted()
 	}
-	f := icc.IfElse(dest.VideoFullRange == SRGB.VideoFullRange, tc.OETF, extend_over_full_range(tc.OETF))
-	from_linear := icc.NewUniformFunctionTransformer(tc.Name, func(x float64) float64 {
-		// TODO: Gamut mapping for white point of dest, re-use code from colorconv
-		return max(0, min(f(x), 1))
-	})
+	if err != nil {
+		return nil
+	}
+	// TODO: Gamut mapping for white point of dest, re-use code from colorconv
+	var oetf func(float64) float64
+	if dest.VideoFullRange == SRGB.VideoFullRange {
+		oetf = outputCurve(strconv.Itoa(int(dest.TransferCharacteristics)), tc.OETF)
+	} else {
+		f := extend_over_full_range(tc.OETF)
+		oetf = func(x float64) float64 { return max(0, min(f(x), 1)) }
+	}
+	from_linear := icc.NewUniformFunctionTransformer(tc.Name, oetf)
 	if tc.Name == "Identity" {
 		from_linear = nil
 	}
 	ans := &icc.Pipeline{}
-	ans.Append(to_linear, &linear_to_xyz, &xyz_to_linear, from_linear)
+	ans.Append(to_linear)
+	if is_hdr(src.TransferCharacteristics) && !is_hdr(dest.TransferCharacteristics) {
+		ans.Append(newHDRToSDR(int(src.TransferCharacteristics), linear_to_xyz))
+	}
+	ans.Append(&linear_to_xyz, &xyz_to_linear, from_linear)
 	ans.Finalize(true)
 	return ans
 }
+
+func is_hdr(transfer uint8) bool { return transfer == 16 || transfer == 18 }
 
 func (c CodingIndependentCodePoints) PipelineToSRGB() *icc.Pipeline {
 	return c.PipelineTo(SRGB)
@@ -114,6 +136,21 @@ func xyToXYZ(p XY) [3]float64 {
 		1.0,
 		(1.0 - p.X - p.Y) / p.Y,
 	}
+}
+
+// RGBToXYZ is like CalculateRGBtoXYZMatrix() except that it returns an
+// error for degenerate primaries instead of panicking
+func (cs *Primaries) RGBToXYZ() (ans icc.Matrix3, err error) {
+	if cs.Name == "SMPTE ST 428-1" {
+		// The "primaries" are the CIE XYZ axes, blue has y == 0
+		return icc.Matrix3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("degenerate color primaries: %s: %v", cs.Name, r)
+		}
+	}()
+	return cs.CalculateRGBtoXYZMatrix(), nil
 }
 
 // CalculateRGBtoXYZMatrix computes the matrix to convert from a linear RGB color space to CIE XYZ.

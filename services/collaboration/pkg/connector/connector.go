@@ -6,6 +6,10 @@ import (
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 )
 
+// coolStatusDocChanged is the status code Collabora expects in the body of a
+// conflict response if the document was changed in storage
+const coolStatusDocChanged = 1010
+
 // ConnectorResponse represent a response from the FileConnectorService.
 // The ConnectorResponse is oriented to HTTP, so it has the Status, Headers
 // and Body that the actual HTTP response should have. This includes HTTP
@@ -52,6 +56,18 @@ func NewResponseLockConflict(lockID string, lockFailureReason string) *Connector
 		Headers: map[string]string{
 			HeaderWopiLock:              lockID,
 			HeaderWopiLockFailureReason: lockFailureReason,
+		},
+	}
+}
+
+// NewResponseDocumentChanged creates a new ConnectorResponse with the status 409
+// and a body with Collabora's status code for a document that was changed in
+// storage. There is no "X-WOPI-Lock" header, because it isn't a lock conflict.
+func NewResponseDocumentChanged() *ConnectorResponse {
+	return &ConnectorResponse{
+		Status: 409,
+		Body: map[string]any{
+			"COOLStatusCode": coolStatusDocChanged,
 		},
 	}
 }

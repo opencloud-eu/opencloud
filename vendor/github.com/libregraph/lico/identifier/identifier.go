@@ -29,8 +29,8 @@ import (
 	"time"
 
 	mapset "github.com/deckarep/golang-set"
-	"github.com/go-jose/go-jose/v3"
-	"github.com/go-jose/go-jose/v3/jwt"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/gorilla/mux"
 	"github.com/longsleep/rndm"
 	"github.com/sirupsen/logrus"
@@ -78,12 +78,13 @@ type Identifier struct {
 	signedOutEndpointURI     *url.URL
 	oauth2CbEndpointURI      *url.URL
 
-	encrypter   jose.Encrypter
-	recipient   *jose.Recipient
-	backend     backends.Backend
-	clients     *clients.Registry
-	authorities *authorities.Registry
-	resources   *resources.Registry
+	encrypter         jose.Encrypter
+	recipient         *jose.Recipient
+	contentEncryption jose.ContentEncryption
+	backend           backends.Backend
+	clients           *clients.Registry
+	authorities       *authorities.Registry
+	resources         *resources.Registry
 
 	meta *meta.Meta
 
@@ -292,7 +293,18 @@ func (i *Identifier) SetKey(key []byte) error {
 
 	i.encrypter = encrypter
 	i.recipient = &recipient
+	i.contentEncryption = ce
 	return nil
+}
+
+// parseEncrypted parses a token which was encrypted by the associated
+// identifier. Only the key and content encryption algorithms set up with
+// SetKey are accepted.
+func (i *Identifier) parseEncrypted(raw string) (*jwt.JSONWebToken, error) {
+	return jwt.ParseEncrypted(raw,
+		[]jose.KeyAlgorithm{i.recipient.Algorithm},
+		[]jose.ContentEncryption{i.contentEncryption},
+	)
 }
 
 // ErrorPage writes a HTML error page to the provided ResponseWriter.
@@ -334,7 +346,7 @@ func (i *Identifier) WriteLogonCookie(rw http.ResponseWriter, user *IdentifiedUs
 		userClaims[LockedScopesClaim] = strings.Join(lockedScopes, " ")
 	}
 
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(claims).Claims(userClaims).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(claims).Claims(userClaims).Serialize()
 	if err != nil {
 		return err
 	}
@@ -412,6 +424,11 @@ func (i *Identifier) EndSession(ctx context.Context, user *IdentifiedUser, rw ht
 		if err != nil {
 			return nil, err
 		}
+		if uri == nil {
+			// The authority has nothing to redirect to, so the session ends
+			// here.
+			return nil, nil
+		}
 		sd.Extra = extra
 		if postRedirectURI != nil && postRedirectURI.String() != "" {
 			sd.RawQuery = postRedirectURI.String()
@@ -467,7 +484,7 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 	}
 
 	// Decrypt and parse cookie value.
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +503,7 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 		Issuer: i.backend.Name(),
 		// Ignore cookie, when audience marker does not match. This happens
 		// for cookies from an older version of konnect. Users need to sign in again.
-		Audience: jwt.Audience{audienceMarker[0]},
+		AnyAudience: audienceMarker,
 	}); claimsErr != nil {
 		i.logger.WithError(claimsErr).Debugln("logon token claims validation failed")
 		return nil, nil
@@ -534,7 +551,16 @@ func (i *Identifier) GetUserFromLogonCookie(ctx context.Context, req *http.Reque
 			user.sessionRef = &sessionRef
 			// Ensure the session is still valid, by refreshing it.
 			if refreshSession {
-				err = i.backend.RefreshSession(ctx, user.Subject(), &sessionRef, userClaims)
+				refreshCtx := ctx
+				if record, ok := FromRecordContext(ctx); ok {
+					// Tell the backend when the user logged on. The user goes
+					// into a copy of the record, as it is not yet known to be
+					// the user of the request.
+					userRecord := *record
+					userRecord.IdentifiedUser = user
+					refreshCtx = NewRecordContext(ctx, &userRecord)
+				}
+				err = i.backend.RefreshSession(refreshCtx, user.Subject(), &sessionRef, userClaims)
 				if err != nil {
 					// Ignore logons which fail session refresh.
 					return nil, nil
@@ -669,7 +695,7 @@ func (i *Identifier) GetUserFromID(ctx context.Context, userID string, sessionRe
 // SetConsentToConsentCookie serializses the provided Consent using the provided
 // ConsentRequest and sets it as cookie on the provided ReponseWriter.
 func (i *Identifier) SetConsentToConsentCookie(ctx context.Context, rw http.ResponseWriter, cr *ConsentRequest, consent *Consent) error {
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(consent).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(consent).Serialize()
 	if err != nil {
 		return err
 	}
@@ -703,7 +729,7 @@ func (i *Identifier) GetConsentFromConsentCookie(ctx context.Context, rw http.Re
 	// Directly remove the cookie again after we used it.
 	i.removeConsentCookie(rw, req, cr)
 
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +745,7 @@ func (i *Identifier) GetConsentFromConsentCookie(ctx context.Context, rw http.Re
 // SetStateToStateCookie serializses the provided StateRequest and sets it
 // as cookie on the provided ReponseWriter.
 func (i *Identifier) SetStateToStateCookie(ctx context.Context, rw http.ResponseWriter, scope string, sd *StateData) error {
-	serialized, err := jwt.Encrypted(i.encrypter).Claims(sd).CompactSerialize()
+	serialized, err := jwt.Encrypted(i.encrypter).Claims(sd).Serialize()
 	if err != nil {
 		return err
 	}
@@ -745,7 +771,7 @@ func (i *Identifier) GetStateFromStateCookie(ctx context.Context, rw http.Respon
 	// Directly remove the cookie again after we used it.
 	i.removeStateCookie(rw, req, scope, state)
 
-	token, err := jwt.ParseEncrypted(cookie.Value)
+	token, err := i.parseEncrypted(cookie.Value)
 	if err != nil {
 		return nil, err
 	}

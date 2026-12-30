@@ -20,7 +20,7 @@ func photoGroup() queryGroup {
 			{id: 3, query: `photo.focalLength>30 AND photo.iso<=3200`, want: []string{"dark.jpg"}},
 			{id: 4, query: `photo.orientation>1`, want: []string{"dark.jpg"}},
 			{id: 5, query: `photo.iso<=100`, want: []string{"bright.jpg"}},
-			{id: 6, query: `photo.cameraMake>1`}, // a text field takes no range
+			{id: 6, query: `photo.cameraMake>1`, wantBadRequest: true}, // a text field takes no range
 			// the parts of a location are numbers next to the geopoint
 			{id: 7, query: `location.altitude>1000`, want: []string{"bright.jpg"}},
 			{id: 8, query: `location.latitude<49`},

@@ -236,7 +236,9 @@ func (p *Provider) makeIDToken(ctx context.Context, ar *payload.AuthenticationRe
 		authorizedScopes := auth.AuthorizedScopes()
 
 		freshAuth, found, fetchErr := auth.Manager().Fetch(ctx, userID, sessionRef, authorizedScopes, requestedClaimsMap, authorizedScopes, &identity.LookupContext{
-			Audience: ar.ClientID,
+			Audience:          ar.ClientID,
+			AudienceValidated: true,
+			ScopesAuthorized:  true,
 		})
 		if fetchErr != nil {
 			p.logger.WithFields(utils.ErrorAsFields(fetchErr)).Errorln("identity manager fetch failed")

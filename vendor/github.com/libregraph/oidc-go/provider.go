@@ -26,7 +26,7 @@ import (
 	"sync"
 
 	"github.com/desertbit/timer"
-	"github.com/go-jose/go-jose/v3"
+	"github.com/go-jose/go-jose/v4"
 )
 
 // Provider represents an OpenID Connect server's configuration.

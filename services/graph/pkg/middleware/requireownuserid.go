@@ -6,8 +6,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 )
 
 // RequireOwnUserID rejects requests whose URL parameter urlParam, the user id

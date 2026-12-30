@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	appproviderv1beta1 "github.com/cs3org/go-cs3apis/cs3/app/provider/v1beta1"
@@ -16,10 +17,12 @@ import (
 	providerv1beta1 "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/connector/fileinfo"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/middleware"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -36,7 +39,10 @@ type ContentConnectorService interface {
 	// locked beforehand, so the lockID needs to be provided.
 	// The current lockID will be returned ONLY if a conflict happens (the file is
 	// locked with a different lockID)
-	PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID string) (*ConnectorResponse, error)
+	// The timestamp is the last modified time of the version the content is based
+	// on, or empty if the client didn't send one. The file won't be overwritten if
+	// it has a different last modified time.
+	PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID, timestamp string) (*ConnectorResponse, error)
 }
 
 // ContentConnector implements the "File contents" endpoint.
@@ -210,8 +216,15 @@ func (c *ContentConnector) GetFile(ctx context.Context, w http.ResponseWriter) e
 // cases or if the method is successful, an empty string will be returned
 // (check for err != nil to know if something went wrong)
 //
+// The timestamp is the value of Collabora's X-COOL-WOPI-Timestamp header. If the
+// file in storage has a different mtime, it isn't the version the user edited.
+// The file is left as it is then, and the method returns a 409 response with
+// Collabora's status code for a changed document, so Collabora asks the user what
+// to do. It leaves the header out in order to overwrite the file anyway.
+// https://sdk.collaboraonline.com/docs/advanced_integration.html#detecting-external-document-change
+//
 // On success, the method will return the new mtime of the file
-func (c *ContentConnector) PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID string) (*ConnectorResponse, error) {
+func (c *ContentConnector) PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID, timestamp string) (*ConnectorResponse, error) {
 	wopiContext, err := middleware.WopiContextFromCtx(ctx)
 	if err != nil {
 		return nil, err
@@ -258,6 +271,14 @@ func (c *ContentConnector) PutFile(ctx context.Context, stream io.Reader, stream
 		return NewResponseLockConflict("", "Cannot PutFile on unlocked file"), nil
 	}
 
+	if documentChanged(timestamp, mtime) {
+		logger.Warn().
+			Str("RequestedTimestamp", timestamp).
+			Str("LastModifiedTime", collaboraLastModifiedTime(mtime)).
+			Msg("PutFile: the file in storage isn't the version that was edited")
+		return NewResponseDocumentChanged(), nil
+	}
+
 	// Prepare the data to initiate the upload
 	opaque := &types.Opaque{
 		Map: make(map[string]*types.OpaqueEntry),
@@ -290,7 +311,7 @@ func (c *ContentConnector) PutFile(ctx context.Context, stream io.Reader, stream
 	}
 
 	// if the content length is greater than 0, we need to upload the content to the
-	// target endpoint, otherwise we're done
+	// target endpoint, otherwise InitiateFileUpload has written the empty file already
 	if streamLength > 0 {
 
 		uploadEndpoint := ""
@@ -351,23 +372,48 @@ func (c *ContentConnector) PutFile(ctx context.Context, stream io.Reader, stream
 				Msg("UploadHelper: Put request to the upload endpoint failed with unexpected status")
 			return nil, NewConnectorError(500, fmt.Sprintf("unexpected status code %d from the upload endpoint", httpResp.StatusCode))
 		}
-		gwc, err = c.gws.Next()
-		if err != nil {
-			return nil, err
+	}
+
+	gwc, err = c.gws.Next()
+	if err != nil {
+		return nil, err
+	}
+	// We need a stat call on the target file after the upload to get the
+	// new mtime
+	statResAfter, err := gwc.Stat(ctx, &providerv1beta1.StatRequest{
+		Ref: wopiContext.FileReference,
+	})
+	if err := requestFailed(logger, statResAfter.GetStatus(), false, err, "PutFile: stat after upload failed"); err != nil {
+		return nil, err
+	}
+	mtime = statResAfter.GetInfo().GetMtime()
+
+	response := NewResponseWithVersion(mtime)
+	// Collabora sends this time in the X-COOL-WOPI-Timestamp header of the next save.
+	// Without it, it leaves the header out.
+	if mtime != nil && strings.ToLower(c.cfg.App.Product) == "collabora" {
+		response.Body = map[string]any{
+			fileinfo.KeyLastModifiedTime: collaboraLastModifiedTime(mtime),
 		}
-		// We need a stat call on the target file after the upload to get the
-		// new mtime
-		statResAfter, err := gwc.Stat(ctx, &providerv1beta1.StatRequest{
-			Ref: wopiContext.FileReference,
-		})
-		if err := requestFailed(logger, statResAfter.GetStatus(), false, err, "PutFile: stat after upload failed"); err != nil {
-			return nil, err
-		}
-		mtime = statResAfter.GetInfo().GetMtime()
 	}
 
 	logger.Debug().Msg("PutFile: success")
-	return NewResponseWithVersion(mtime), nil
+	return response, nil
+}
+
+// documentChanged checks if the file in storage is another version than the one
+// the client's timestamp stands for. A timestamp that can't be parsed doesn't
+// match any version. Without a timestamp, or without a file to overwrite, there
+// is nothing to compare.
+//
+// Only whole seconds are compared, because Collabora doesn't get more than that,
+// see collaboraLastModifiedTime.
+func documentChanged(timestamp string, mtime *types.Timestamp) bool {
+	if timestamp == "" || mtime == nil {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, timestamp)
+	return err != nil || t.Unix() != utils.TSToTime(mtime).Unix()
 }
 
 func requestFailed(logger zerolog.Logger, s *rpcv1beta1.Status, allowNotFound bool, err error, msg string) error {
