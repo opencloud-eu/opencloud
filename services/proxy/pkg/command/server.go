@@ -321,11 +321,25 @@ func logLegacyClaimSettings(logger log.Logger, cfg *config.Config) {
 		if err != nil || !legacy {
 			continue
 		}
+		if len(oidc.ClaimPath(claim.Value)) == 1 {
+			logger.Warn().
+				Str("setting", claim.EnvVar).
+				Str("value", claim.Value).
+				Str("expression", expression).
+				Msg("The claim setting uses the deprecated claim path syntax. Replace it with the JMESPath expression, the old syntax will be removed in a future release.")
+			continue
+		}
+		// The old syntax also found a claim named like the whole setting, e.g. https://example.com/roles.
+		claimNameExpression, err := oidc.ClaimNameExpression(claim.Value)
+		if err != nil {
+			continue
+		}
 		logger.Warn().
 			Str("setting", claim.EnvVar).
 			Str("value", claim.Value).
 			Str("expression", expression).
-			Msg("The claim setting uses the deprecated claim path syntax. Replace it with the JMESPath expression, the old syntax will be removed in a future release.")
+			Str("claimNameExpression", claimNameExpression).
+			Msg("The claim setting uses the deprecated claim path syntax. Replace it with the JMESPath expression for the nested claim, or with claimNameExpression if the token has a claim with exactly this name. The old syntax will be removed in a future release.")
 	}
 }
 

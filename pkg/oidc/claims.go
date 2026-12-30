@@ -44,7 +44,7 @@ func ClaimExpression(setting string) (expression string, legacy bool, err error)
 		return setting, false, nil
 	}
 
-	segments := splitWithEscaping(setting, ".", `\`)
+	segments := ClaimPath(setting)
 	for i, segment := range segments {
 		quoted, err := quoteIdentifier(segment)
 		if err != nil {
@@ -61,25 +61,44 @@ func ClaimExpression(setting string) (expression string, legacy bool, err error)
 
 // SearchClaim returns the value that a claim setting selects from the claims.
 //
-// A claim whose name equals the setting wins, as it did before JMESPath, so
-// that e.g. a claim named "identity.username" is still found by the setting
-// identity.username. Otherwise SearchClaim evaluates the expression returned
-// by ClaimExpression.
+// A claim whose name equals the setting wins, whatever its type, as it did for
+// the autoprovisioning claims before JMESPath. Otherwise SearchClaim returns
+// the result of EvaluateClaim.
 func SearchClaim(setting string, claims map[string]any) (any, error) {
 	if value, ok := claims[setting]; ok && value != nil && value != "" {
 		return value, nil
 	}
+	return EvaluateClaim(setting, claims)
+}
 
+// EvaluateClaim evaluates the expression of a claim setting, see ClaimExpression, against the claims.
+func EvaluateClaim(setting string, claims map[string]any) (result any, err error) {
 	expression, err := cachedClaimExpression(setting)
 	if err != nil {
 		return nil, err
 	}
+
+	// Some functions of the library panic on unexpected arguments, e.g. find_first with an offset beyond
+	// the end of the claim value. A claim value must not crash the request.
+	defer func() {
+		if r := recover(); r != nil {
+			result, err = nil, fmt.Errorf("evaluating the claim setting '%s' failed: %v", setting, r)
+		}
+	}()
 	return jmespath.Search(expression, claims)
 }
 
-// ReadStringClaim returns the non-empty string that a claim setting selects from the claims, see SearchClaim.
+// ReadStringClaim returns the non-empty string that a claim setting selects from the claims.
+//
+// A claim whose name equals the setting wins if its value is a non-empty string, as it did before
+// JMESPath, so that e.g. a claim named "identity.username" is still found by the setting
+// identity.username. Otherwise ReadStringClaim returns the result of EvaluateClaim.
 func ReadStringClaim(setting string, claims map[string]any) (string, error) {
-	result, err := SearchClaim(setting, claims)
+	if value, ok := claims[setting].(string); ok && value != "" {
+		return value, nil
+	}
+
+	result, err := EvaluateClaim(setting, claims)
 	if err != nil {
 		return "", err
 	}
@@ -116,6 +135,17 @@ func hasArithmetic(node parsing.ASTNode) bool {
 		}
 	}
 	return false
+}
+
+// ClaimPath returns the claim names of a setting in the deprecated claim path syntax: the setting split
+// at the dots that are not escaped with a backslash.
+func ClaimPath(setting string) []string {
+	return splitWithEscaping(setting, ".", `\`)
+}
+
+// ClaimNameExpression returns the JMESPath expression that selects the claim named exactly like name.
+func ClaimNameExpression(name string) (string, error) {
+	return quoteIdentifier(name)
 }
 
 // quoteIdentifier returns name as a JMESPath quoted identifier, which is a JSON string.

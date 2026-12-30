@@ -13,6 +13,7 @@ func TestReadStringClaim(t *testing.T) {
 		"profile":              map[string]any{"username": "alice", "user-name": "hyphen-alice"},
 		"identity":             map[string]any{"username": "nested-bob"},
 		"identity.username":    "literal-bob",
+		"profile.username":     float64(7),
 		"li.un":                "dotted-carol",
 		"cognito:username":     "colon-dave",
 		"https://example.com/": "url-erin",
@@ -37,6 +38,7 @@ func TestReadStringClaim(t *testing.T) {
 		{name: "unquoted hyphen", setting: "profile.user-name", want: "hyphen-alice"},
 		{name: "unquoted colon", setting: "cognito:username", want: "colon-dave"},
 		{name: "unquoted URL", setting: "https://example.com/", want: "url-erin"},
+		{name: "literal key that is no string does not win", setting: "profile.username", want: "alice"},
 		{name: "number", setting: "number", wantError: "not set or empty"},
 		{name: "missing claim", setting: "missing", wantError: "not set or empty"},
 		{name: "empty string", setting: "empty", wantError: "not set or empty"},
@@ -122,4 +124,10 @@ func TestClaimExpression(t *testing.T) {
 
 	_, _, err := oidc.ClaimExpression("")
 	require.Error(t, err)
+}
+
+func TestEvaluateClaimRecoversFromPanics(t *testing.T) {
+	// find_first slices the claim value with the offsets without checking them
+	_, err := oidc.EvaluateClaim("find_first(sub, 'x', `10`)", map[string]any{"sub": "abc"})
+	require.ErrorContains(t, err, "evaluating the claim setting")
 }

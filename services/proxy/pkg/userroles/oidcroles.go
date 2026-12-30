@@ -32,12 +32,18 @@ func NewOIDCRoleAssigner(opts ...Option) UserRoleAssigner {
 }
 
 func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}, error) {
-	result, err := oidc.SearchClaim(rolesClaim, claims)
+	claimRoles := map[string]struct{}{}
+	// a claim named like the setting wins if it holds a single role, as before JMESPath
+	if value, ok := claims[rolesClaim].(string); ok && value != "" {
+		claimRoles[value] = struct{}{}
+		return claimRoles, nil
+	}
+
+	result, err := oidc.EvaluateClaim(rolesClaim, claims)
 	if err != nil {
 		return nil, err
 	}
 
-	claimRoles := map[string]struct{}{}
 	switch v := result.(type) {
 	case []string:
 		for _, cr := range v {

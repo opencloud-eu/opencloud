@@ -141,6 +141,33 @@ func TestExtractRolesLegacyPaths(t *testing.T) {
 	}
 }
 
+func TestExtractRolesLiteralClaimPrecedence(t *testing.T) {
+	// as before JMESPath, a claim named like the setting only wins if it holds a single role
+	nested := map[string]any{"roles": []any{"nested"}}
+	tests := []struct {
+		name   string
+		claims map[string]any
+		want   string
+	}{
+		{name: "literal string wins", claims: map[string]any{"sub.roles": "literal", "sub": nested}, want: "literal"},
+		{name: "nested path wins over a literal array", claims: map[string]any{"sub.roles": []any{"literal"}, "sub": nested}, want: "nested"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			roles, err := extractRoles("sub.roles", tt.claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(roles) != 1 {
+				t.Fatalf("expected one role, got %v", roles)
+			}
+			if _, ok := roles[tt.want]; !ok {
+				t.Fatalf("must contain '%s', got %v", tt.want, roles)
+			}
+		})
+	}
+}
+
 func TestNoRoles(t *testing.T) {
 	byt := []byte(`{"sub":{"foo":"a"}}`)
 
