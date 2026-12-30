@@ -43,6 +43,32 @@ func TestChangeExpiration(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestReceivedPermissionsChangeOnceAcrossManagers(t *testing.T) {
+	conf := map[string]any{"file": filepath.Join(t.TempDir(), "shares.json")}
+	first, err := New(conf)
+	require.NoError(t, err)
+	alice := &userpb.UserId{OpaqueId: "alice"}
+	read := &ocm.SharePermissions{Permissions: &provider.ResourcePermissions{InitiateFileDownload: true}}
+	write := &ocm.SharePermissions{Permissions: &provider.ResourcePermissions{InitiateFileDownload: true, InitiateFileUpload: true}}
+	s, err := first.StoreReceivedShare(t.Context(), &ocm.ReceivedShare{
+		Grantee:   &provider.Grantee{Type: provider.GranteeType_GRANTEE_TYPE_USER, Id: &provider.Grantee_UserId{UserId: alice}},
+		Protocols: []*ocm.Protocol{share.NewWebDAVProtocol("https://peer.example/dav", "", read)},
+	})
+	require.NoError(t, err)
+	second, err := New(conf)
+	require.NoError(t, err)
+
+	changed, err := first.UpdateReceivedSharePermissions(t.Context(), alice, s.Id, write)
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = second.UpdateReceivedSharePermissions(t.Context(), alice, s.Id, write)
+	require.NoError(t, err)
+	require.False(t, changed)
+	changed, err = second.UpdateReceivedSharePermissions(t.Context(), alice, s.Id, read)
+	require.NoError(t, err)
+	require.True(t, changed)
+}
+
 func TestTwoManagersOnOneFile(t *testing.T) {
 	conf := map[string]any{"file": filepath.Join(t.TempDir(), "shares.json")}
 	var wg sync.WaitGroup

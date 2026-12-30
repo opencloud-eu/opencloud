@@ -48,11 +48,13 @@ func TestDiscoveryAnnouncesSigning(t *testing.T) {
 			w := get("/.well-known/jwks.json")
 			if tc.key == "" {
 				require.NotContains(t, d.Capabilities, "http-sig")
+				require.NotContains(t, d.Capabilities, "notifications")
 				require.Empty(t, d.JWKSURI)
 				require.Equal(t, http.StatusNotFound, w.Code)
 				return
 			}
 			require.Contains(t, d.Capabilities, "http-sig")
+			require.Contains(t, d.Capabilities, "notifications")
 			require.Equal(t, "https://cloud.example/.well-known/jwks.json", d.JWKSURI)
 			require.JSONEq(t, string(jwks), w.Body.String())
 		})

@@ -152,7 +152,7 @@ func (h *wkocmHandler) publishKey(c *OcmProviderConfig) error {
 	if h.data.JWKSURI, err = url.JoinPath(c.Endpoint, jwksPath); err != nil {
 		return err
 	}
-	h.data.Capabilities = append(h.data.Capabilities, "http-sig")
+	h.data.Capabilities = append(h.data.Capabilities, "http-sig", "notifications")
 	if c.HTTPSigMode == "strict" {
 		h.data.Criteria = []string{"must-use-http-sig"}
 	}

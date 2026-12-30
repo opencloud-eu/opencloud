@@ -135,6 +135,8 @@ func (c *Converter) ConvertEvent(eventid string, event any) (OC10Notification, e
 	// ocm share related
 	case events.OCMCoreShareCreated:
 		return c.ocmShareMessage(eventid, ocmShareCreatedTemplates, ev.Executant, ev.GranteeUserID, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
+	case events.OCMCoreShareUpdated:
+		return c.ocmShareMessage(eventid, ocmShareUpdatedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
 	case events.OCMCoreShareDelete:
 		return c.ocmShareMessage(eventid, ocmShareRemovedTemplates, ev.Executant, ev.Grantee, ev.ShareID, ev.ResourceName, utils.TSToTime(ev.CTime))
 

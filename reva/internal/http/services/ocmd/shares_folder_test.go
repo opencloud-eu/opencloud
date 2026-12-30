@@ -22,6 +22,7 @@ import (
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
@@ -82,6 +83,7 @@ func TestCreateShareAsksIfAFileIsAFolder(t *testing.T) {
 
 			require.NotNil(t, stored, rec.Body.String())
 			require.Equal(t, http.StatusCreated, rec.Code)
+			require.Equal(t, "file", utils.ReadPlainFromOpaque(stored.GetOpaque(), "resourceType"))
 			require.Equal(t, tc.folder, stored.GetResourceType() == provider.ResourceType_RESOURCE_TYPE_CONTAINER)
 			// a folder may be changed inside, a file not
 			require.Equal(t, tc.folder, stored.GetProtocols()[0].GetWebdavOptions().GetPermissions().GetPermissions().GetDelete())

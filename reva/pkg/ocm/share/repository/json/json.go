@@ -34,8 +34,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"google.golang.org/genproto/protobuf/field_mask"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/share/repository/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
@@ -585,6 +587,58 @@ func (m *mgr) GetReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.
 		}
 	}
 	return nil, errtypes.NotFound(ref.String())
+}
+
+func (m *mgr) GetReceivedShareBySender(_ context.Context, host, remoteShareID string) (*ocm.ReceivedShare, error) {
+	m.Lock()
+	defer m.Unlock()
+
+	if err := m.load(); err != nil {
+		return nil, err
+	}
+
+	for _, s := range m.model.ReceivedShares {
+		if s.GetRemoteShareId() != remoteShareID {
+			continue
+		}
+		if sender, err := peer.Host(s.GetCreator().GetIdp()); err == nil && sender == host {
+			return s, nil
+		}
+	}
+	return nil, share.ErrShareNotFound
+}
+
+func (m *mgr) UpdateReceivedSharePermissions(_ context.Context, grantee *userpb.UserId, id *ocm.ShareId, permissions *ocm.SharePermissions) (bool, error) {
+	if permissions == nil {
+		return false, nil
+	}
+	m.Lock()
+	defer m.Unlock()
+
+	if err := m.load(); err != nil {
+		return false, err
+	}
+	s := m.model.ReceivedShares[id.GetOpaqueId()]
+	if s.GetGrantee().GetType() != provider.GranteeType_GRANTEE_TYPE_USER || !utils.UserEqual(grantee, s.GetGrantee().GetUserId()) {
+		return false, share.ErrShareNotFound
+	}
+
+	// Another notification may have already applied this change since the sender lookup.
+	changed := false
+	for _, p := range s.GetProtocols() {
+		if wd := p.GetWebdavOptions(); wd != nil && !proto.Equal(wd.GetPermissions(), permissions) {
+			wd.Permissions = permissions
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	s.Mtime = utils.TSNow()
+	if err := m.save(); err != nil {
+		return false, errors.Wrap(err, "error saving model")
+	}
+	return true, nil
 }
 
 func (m *mgr) DeleteReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) error {

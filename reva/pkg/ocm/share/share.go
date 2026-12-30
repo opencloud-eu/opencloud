@@ -55,6 +55,12 @@ type Repository interface {
 	// GetReceivedShare returns the information for a received share the user has access.
 	GetReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) (*ocm.ReceivedShare, error)
 
+	// GetReceivedShareBySender returns the share that the server at host sent with the given id.
+	GetReceivedShareBySender(ctx context.Context, host, remoteShareID string) (*ocm.ReceivedShare, error)
+
+	// UpdateReceivedSharePermissions reports whether it saved a change to the WebDAV permissions.
+	UpdateReceivedSharePermissions(ctx context.Context, grantee *userpb.UserId, id *ocm.ShareId, permissions *ocm.SharePermissions) (bool, error)
+
 	// DeleteReceivedShare deletes the share pointed by ref.
 	DeleteReceivedShare(ctx context.Context, user *userpb.User, ref *ocm.ShareReference) error
 

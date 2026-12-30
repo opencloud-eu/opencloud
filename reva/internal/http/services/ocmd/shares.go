@@ -170,23 +170,23 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.ResourceType == "file" && h.isFolder(ctx, sender.Idp, req.Protocols) {
-		req.ResourceType = "folder"
+	// Notifications use the type the sender offered, even for a folder offered as a file.
+	resourceType := req.ResourceType
+	if resourceType == "file" && h.isFolder(ctx, sender.Idp, req.Protocols) {
+		resourceType = "folder"
 	}
 
-	o := &types.Opaque{}
-	utils.AppendPlainToOpaque(o, "resourceType", req.ResourceType)
-
 	createShareReq := &ocmcore.CreateOCMCoreShareRequest{
+		Opaque:       utils.AppendPlainToOpaque(nil, "resourceType", req.ResourceType),
 		Description:  req.Description,
 		Name:         req.Name,
 		ResourceId:   req.ProviderID,
 		Owner:        owner,
 		Sender:       sender,
 		ShareWith:    userRes.User.Id,
-		ResourceType: getResourceTypeFromOCMRequest(req.ResourceType),
+		ResourceType: getResourceTypeFromOCMRequest(resourceType),
 		ShareType:    getOCMShareType(req.ShareType),
-		Protocols:    getProtocols(req.Protocols, o),
+		Protocols:    getProtocols(req.Protocols, utils.AppendPlainToOpaque(nil, "resourceType", resourceType)),
 	}
 
 	if req.Expiration != 0 {
