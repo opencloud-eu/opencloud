@@ -94,41 +94,6 @@ type accountResolver struct {
 	auditEmitter    audit.Emitter
 }
 
-func readStringClaim(path string, claims map[string]any) (string, error) {
-	// happy path
-	value, _ := claims[path].(string)
-	if value != "" {
-		return value, nil
-	}
-
-	// try splitting path at .
-	segments := oidc.SplitWithEscaping(path, ".", "\\")
-	subclaims := claims
-	lastSegment := len(segments) - 1
-	for i := range segments {
-		if i < lastSegment {
-			if castedClaims, ok := subclaims[segments[i]].(map[string]any); ok {
-				subclaims = castedClaims
-			} else if castedClaims, ok := subclaims[segments[i]].(map[any]any); ok {
-				subclaims = make(map[string]any, len(castedClaims))
-				for k, v := range castedClaims {
-					if s, ok := k.(string); ok {
-						subclaims[s] = v
-					} else {
-						return "", fmt.Errorf("could not walk claims path, key '%v' is not a string", k)
-					}
-				}
-			}
-		} else {
-			if value, _ = subclaims[segments[i]].(string); value != "" {
-				return value, nil
-			}
-		}
-	}
-
-	return value, fmt.Errorf("claim path '%s' not set or empty", path)
-}
-
 // TODO do not use the context to store values: https://medium.com/@cep21/how-to-correctly-use-context-context-in-go-1-7-8f2c0fafdf39
 func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	ctx, span := m.tracer.Start(req.Context(), fmt.Sprintf("%s %s", req.Method, req.URL.Path), trace.WithSpanKind(trace.SpanKindServer))
@@ -144,7 +109,7 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if user == nil && claims != nil {
-		value, err := readStringClaim(m.userOIDCClaim, claims)
+		value, err := oidc.ReadStringClaim(m.userOIDCClaim, claims)
 		if err != nil {
 			m.logger.Error().Err(err).Msg("could not read user id claim")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -305,7 +270,7 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (m accountResolver) verifyTenantClaim(ctx context.Context, userTenantID string, claims map[string]any) error {
-	claimTenantID, err := readStringClaim(m.tenantOIDCClaim, claims)
+	claimTenantID, err := oidc.ReadStringClaim(m.tenantOIDCClaim, claims)
 	if err != nil {
 		return fmt.Errorf("could not read tenant claim: %w", err)
 	}

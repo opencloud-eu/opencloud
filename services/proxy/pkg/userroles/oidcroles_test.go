@@ -51,6 +51,17 @@ func TestExtractRolesString(t *testing.T) {
 	}
 }
 
+func TestExtractRolesEmptyString(t *testing.T) {
+	claims := map[string]any{"roles": ""}
+	roles, err := extractRoles("roles", claims)
+	if err == nil {
+		t.Fatal("expected an error for an empty role claim")
+	}
+	if len(roles) != 0 {
+		t.Fatalf("expected no roles for an empty role claim, got %v", roles)
+	}
+}
+
 func TestExtractRolesPathArray(t *testing.T) {
 	byt := []byte(`{"sub":{"roles":["a","b"]}}`)
 
@@ -99,12 +110,61 @@ func TestExtractEscapedRolesPathString(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	roles, err := extractRoles("sub\\.roles", claims)
+	// JMESPath uses quoted identifiers to access keys containing dots
+	roles, err := extractRoles(`"sub.roles"`, claims)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := roles["a"]; !ok {
 		t.Fatal("must contain 'a'")
+	}
+}
+
+func TestExtractRolesLegacyPaths(t *testing.T) {
+	claims := map[string]any{
+		"sub.roles":       "a",
+		"resource_access": map[string]any{"opencloud-web": map[string]any{"roles": []any{"b"}}},
+	}
+	// the claim path syntax used before JMESPath
+	for setting, want := range map[string]string{
+		`sub\.roles`:                          "a",
+		"sub.roles":                           "a",
+		"resource_access.opencloud-web.roles": "b",
+	} {
+		roles, err := extractRoles(setting, claims)
+		if err != nil {
+			t.Fatalf("%s: %v", setting, err)
+		}
+		if _, ok := roles[want]; !ok {
+			t.Fatalf("%s: must contain '%s', got %v", setting, want, roles)
+		}
+	}
+}
+
+func TestExtractRolesLiteralClaimPrecedence(t *testing.T) {
+	// as before JMESPath, a claim named like the setting only wins if it holds a single role
+	nested := map[string]any{"roles": []any{"nested"}}
+	tests := []struct {
+		name   string
+		claims map[string]any
+		want   string
+	}{
+		{name: "literal string wins", claims: map[string]any{"sub.roles": "literal", "sub": nested}, want: "literal"},
+		{name: "nested path wins over a literal array", claims: map[string]any{"sub.roles": []any{"literal"}, "sub": nested}, want: "nested"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			roles, err := extractRoles("sub.roles", tt.claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(roles) != 1 {
+				t.Fatalf("expected one role, got %v", roles)
+			}
+			if _, ok := roles[tt.want]; !ok {
+				t.Fatalf("must contain '%s', got %v", tt.want, roles)
+			}
+		})
 	}
 }
 
