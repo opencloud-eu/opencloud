@@ -270,35 +270,6 @@ role_assignment:
 This would assign the role `admin` to users with the value `myAdminRole` in the claim `opencloudRoles`.
 The role `user` to users with the values `myUserRole` in the claims `opencloudRoles` and so on.
 
-#### Wildcard/Regex Claim Matching
-
-The `claim_value` supports exact strings and regular expressions to map multiple claim values to a single role. Regexes are matched against the entire claim value (implicit start/end anchors).
-
-Examples:
-
-```yaml
-role_assignment:
-  driver: oidc
-  oidc_role_mapper:
-    role_claim: opencloudRoles
-    role_mapping:
-      # exact match
-      - role_name: user
-        claim_value: opencloudUser
-
-      # regex: match any value starting with "opencloud-user-"
-      - role_name: user-light
-        claim_value: opencloud-user-.*
-
-      # regex: single alphanumeric suffix
-      - role_name: guest
-        claim_value: opencloud-guest-[a-zA-Z0-9]
-```
-
-Note: Regex patterns are treated as full matches. Typically you don't need `^` or `$`.
-If a `claim_value` is an invalid regex, it only matches claim values that are exactly equal; otherwise it's ignored.
-Ordering still applies, and the first matching mapping wins.
-
 Claim values that are not mapped to a specific OpenCloud role will be ignored.
 
 Note: An OpenCloud user can only have a single role assigned. If the configured
@@ -311,6 +282,30 @@ appears before `user` in the above sample configuration).
 
 If a user's claim values don't match any of the configured role mappings an error will be logged and
 the user will not be able to login.
+
+#### Regular Expressions as Claim Values
+
+By default, a `claim_value` must be equal to a value of the claim. To map several claim values to one role, set
+`PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM_VALUE_REGEXP` (or `claim_value_regexp` in the configuration file) to `true`. Every
+`claim_value` is then a regular expression that must match the whole value of the claim, so `^` and `$` aren't needed.
+Characters with a special meaning, like the `.` in `admin.prod`, must be escaped to match literally. The proxy doesn't
+start if one of the expressions is invalid.
+
+```yaml
+role_assignment:
+    driver: oidc
+    oidc_role_mapper:
+        role_claim: opencloudRoles
+        claim_value_regexp: true
+        role_mapping:
+            - role_name: admin
+              claim_value: staff-admin
+            - role_name: user
+              claim_value: staff-.*
+```
+
+The first matching mapping wins here too: put specific values first and broad patterns last. If `staff-.*` came first
+in this example, users with the value `staff-admin` would get the role `user`.
 
 The default `role_claim` (or `PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`) is `roles`. The default `role_mapping` is:
 

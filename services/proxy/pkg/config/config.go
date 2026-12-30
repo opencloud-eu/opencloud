@@ -168,14 +168,15 @@ type RoleAssignment struct {
 
 // OIDCRoleMapper contains the configuration for the "oidc" role assignment driver
 type OIDCRoleMapper struct {
-	RoleClaim string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"The OIDC claim used to create the users role assignment." introductionVersion:"1.0.0"`
-	RolesMap  []RoleMapping `yaml:"role_mapping" desc:"A list of mappings of OpenCloud role names to PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM claim values. This setting can only be configured in the configuration file and not via environment variables."`
+	RoleClaim        string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"The OIDC claim used to create the users role assignment." introductionVersion:"1.0.0"`
+	ClaimValueRegexp bool          `yaml:"claim_value_regexp" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM_VALUE_REGEXP" desc:"Set to 'true' to treat the claim values of the role mappings as regular expressions that must match the whole claim value. The proxy does not start if one of them is invalid. If not set, claim values must match exactly." introductionVersion:"%%NEXT%%"`
+	RolesMap         []RoleMapping `yaml:"role_mapping" desc:"A list of mappings of OpenCloud role names to PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM claim values. This setting can only be configured in the configuration file and not via environment variables."`
 }
 
 // RoleMapping defines which OpenCloud role matches a specific claim value
 type RoleMapping struct {
 	RoleName   string `yaml:"role_name" desc:"The name of an OpenCloud role that this mapping should apply for."`
-	ClaimValue string `yaml:"claim_value" desc:"The value of the 'PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM' that matches the role defined in 'role_name'."`
+	ClaimValue string `yaml:"claim_value" desc:"The value of the 'PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM' that matches the role defined in 'role_name'. It is a regular expression if PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM_VALUE_REGEXP is set to 'true'."`
 }
 
 // AutoProvisionClaims defines which claims from the OIDC userinfo response should be used for auto-provisioning user accounts
