@@ -118,4 +118,11 @@ func TestGroupsFromClaimExpression(t *testing.T) {
 	// An evaluation error must end the sync before it uses the gateway.
 	backend.autoProvisionClaims.Groups = `keys(organization."user-groups")`
 	require.ErrorContains(t, backend.SyncGroupMemberships(context.Background(), nil, claims), "evaluating autoprovisioning claim expression")
+
+	// The groups setting used to be a claim name. A claim with a dot in its name must still be found,
+	// otherwise the sync would remove the user from all groups.
+	backend.autoProvisionClaims.Groups = "org.groups"
+	groups, err = backend.groupsFromClaims(map[string]any{"org.groups": []any{"staff"}})
+	require.NoError(t, err)
+	require.Equal(t, map[string]struct{}{"staff": {}}, groups)
 }

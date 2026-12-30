@@ -11,7 +11,6 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	cs3 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
-	jmespath "github.com/jmespath-community/go-jmespath"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
@@ -538,7 +537,7 @@ func searchAutoProvisionClaim(expression, field string, claims map[string]any) (
 	if expression == "" {
 		return nil, nil
 	}
-	result, err := jmespath.Search(expression, claims)
+	result, err := oidc.SearchClaim(expression, claims)
 	if err != nil {
 		return nil, fmt.Errorf("evaluating autoprovisioning claim expression %q for %s: %w", expression, field, err)
 	}

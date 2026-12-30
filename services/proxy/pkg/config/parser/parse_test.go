@@ -143,20 +143,21 @@ func TestValidateDefaults(t *testing.T) {
 
 func TestValidateClaimExpressions(t *testing.T) {
 	settings := []struct {
-		envVar string
-		set    func(cfg *config.Config, expr string)
+		envVar   string
+		required bool
+		set      func(cfg *config.Config, expr string)
 	}{
 		{envVar: "PROXY_USER_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.UserOIDCClaim = expr }},
-		{envVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) {
+		{envVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", required: true, set: func(cfg *config.Config, expr string) {
 			cfg.RoleAssignment.Driver = "oidc"
 			cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = expr
 		}},
 		{envVar: "PROXY_TENANT_OIDC_CLAIM", set: func(cfg *config.Config, expr string) { cfg.TenantOIDCClaim = expr }},
-		{envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", set: func(cfg *config.Config, expr string) {
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", required: true, set: func(cfg *config.Config, expr string) {
 			cfg.AutoprovisionAccounts = true
 			cfg.AutoProvisionClaims.Username = expr
 		}},
-		{envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", set: func(cfg *config.Config, expr string) {
+		{envVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", required: true, set: func(cfg *config.Config, expr string) {
 			cfg.AutoprovisionAccounts = true
 			cfg.AutoProvisionClaims.DisplayName = expr
 		}},
@@ -169,70 +170,65 @@ func TestValidateClaimExpressions(t *testing.T) {
 			cfg.AutoProvisionClaims.Groups = expr
 		}},
 	}
-	tests := []struct {
-		name      string
-		expr      string
-		wantError string
-	}{
-		{name: "plain", expr: "roles"},
-		{name: "nested", expr: "realm_access.roles"},
-		{name: "quoted", expr: `"sub.roles"`},
-		{name: "quoted with colon", expr: `"cognito:groups"`},
-		{name: "quoted with hyphen", expr: `"x-roles"`},
-		{name: "nested quoted key with hyphen", expr: `resource_access."opencloud-web".roles`},
-		{name: "hyphen in string literal", expr: `items(organization)[?[0] == 'school-a'] | [0][1].roles`},
-		{name: "negative index", expr: `roles[-1]`},
-		{name: "backslash-escaped dot", expr: `sub\.roles`, wantError: "SyntaxError"},
-		{name: "unquoted colon", expr: "cognito:groups", wantError: "SyntaxError"},
-		{name: "unquoted URL", expr: "https://example.com/roles", wantError: "SyntaxError"},
-		{name: "unquoted hyphen", expr: `x-roles`, wantError: "quote claim keys containing hyphens"},
-		{name: "nested unquoted key with hyphen", expr: `resource_access.opencloud-web.roles`, wantError: `resource_access."opencloud-web".roles`},
-		{name: "arithmetic in a function argument", expr: `to_string(a + b)`, wantError: "arithmetic is not supported"},
-		{name: "unary arithmetic", expr: `-value`, wantError: "arithmetic is not supported"},
+	// all of them are accepted: valid JMESPath, or the claim path syntax used before
+	valid := []string{
+		"roles",
+		"realm_access.roles",
+		`"sub.roles"`,
+		`resource_access."opencloud-web".roles`,
+		`items(organization)[?[0] == 'school-a'] | [0][1].roles`,
+		`sub\.roles`,
+		"cognito:groups",
+		"https://example.com/roles",
+		"x-roles",
+		"resource_access.opencloud-web.roles",
 	}
 	for _, s := range settings {
-		for _, tt := range tests {
-			t.Run(s.envVar+"/"+tt.name, func(t *testing.T) {
+		for _, expr := range valid {
+			t.Run(s.envVar+"/"+expr, func(t *testing.T) {
 				cfg := validProxyConfig()
-				s.set(cfg, tt.expr)
-				err := parser.Validate(cfg)
-				if tt.wantError != "" {
-					require.ErrorContains(t, err, s.envVar)
-					require.ErrorContains(t, err, cfg.Service.Name)
-					require.ErrorContains(t, err, tt.wantError)
-				} else {
-					require.NoError(t, err)
-				}
+				s.set(cfg, expr)
+				require.NoError(t, parser.Validate(cfg))
 			})
 		}
+		t.Run(s.envVar+"/empty", func(t *testing.T) {
+			cfg := validProxyConfig()
+			s.set(cfg, "")
+			err := parser.Validate(cfg)
+			if s.required {
+				require.ErrorContains(t, err, s.envVar)
+				require.ErrorContains(t, err, cfg.Service.Name)
+			} else {
+				require.NoError(t, err)
+			}
+		})
 	}
+}
 
-	t.Run("invalid role claim is ignored with the default driver", func(t *testing.T) {
-		cfg := validProxyConfig()
-		cfg.RoleAssignment.Driver = "default"
-		cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = `sub\.roles`
-		require.NoError(t, parser.Validate(cfg))
-	})
+func TestClaimSettings(t *testing.T) {
+	cfg := validProxyConfig()
+	cfg.UserOIDCClaim = "sub"
+	cfg.RoleAssignment.Driver = "default"
+	cfg.TenantOIDCClaim = ""
+	cfg.AutoprovisionAccounts = false
+	require.Equal(t, []parser.ClaimSetting{{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"}}, parser.ClaimSettings(cfg))
 
-	t.Run("empty tenant claim", func(t *testing.T) {
-		cfg := validProxyConfig()
-		cfg.TenantOIDCClaim = ""
-		require.NoError(t, parser.Validate(cfg))
-	})
-
-	t.Run("autoprovisioning settings are ignored when disabled", func(t *testing.T) {
-		cfg := validProxyConfig()
-		cfg.AutoProvisionClaims.Groups = `group\.names`
-		require.NoError(t, parser.Validate(cfg))
-	})
-
-	t.Run("empty optional autoprovisioning expressions", func(t *testing.T) {
-		cfg := validProxyConfig()
-		cfg.AutoprovisionAccounts = true
-		cfg.AutoProvisionClaims.Email = ""
-		cfg.AutoProvisionClaims.Groups = ""
-		require.NoError(t, parser.Validate(cfg))
-	})
+	cfg.RoleAssignment.Driver = "oidc"
+	cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = "roles"
+	cfg.TenantOIDCClaim = "tenant"
+	cfg.AutoprovisionAccounts = true
+	cfg.AutoProvisionClaims.Username = "preferred_username"
+	cfg.AutoProvisionClaims.DisplayName = "name"
+	cfg.AutoProvisionClaims.Email = ""
+	cfg.AutoProvisionClaims.Groups = "groups"
+	require.Equal(t, []parser.ClaimSetting{
+		{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"},
+		{EnvVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", Value: "roles"},
+		{EnvVar: "PROXY_TENANT_OIDC_CLAIM", Value: "tenant"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", Value: "preferred_username"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", Value: "name"},
+		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: "groups"},
+	}, parser.ClaimSettings(cfg))
 }
 
 func validProxyConfig() *config.Config {

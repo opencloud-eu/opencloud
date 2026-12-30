@@ -8,8 +8,8 @@ import (
 	"time"
 
 	cs3 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
-	jmespath "github.com/jmespath-community/go-jmespath"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"go-micro.dev/v4/metadata"
@@ -32,7 +32,7 @@ func NewOIDCRoleAssigner(opts ...Option) UserRoleAssigner {
 }
 
 func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}, error) {
-	result, err := jmespath.Search(rolesClaim, claims)
+	result, err := oidc.SearchClaim(rolesClaim, claims)
 	if err != nil {
 		return nil, err
 	}

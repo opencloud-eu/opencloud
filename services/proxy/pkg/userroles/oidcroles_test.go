@@ -120,6 +120,27 @@ func TestExtractEscapedRolesPathString(t *testing.T) {
 	}
 }
 
+func TestExtractRolesLegacyPaths(t *testing.T) {
+	claims := map[string]any{
+		"sub.roles":       "a",
+		"resource_access": map[string]any{"opencloud-web": map[string]any{"roles": []any{"b"}}},
+	}
+	// the claim path syntax used before JMESPath
+	for setting, want := range map[string]string{
+		`sub\.roles`:                          "a",
+		"sub.roles":                           "a",
+		"resource_access.opencloud-web.roles": "b",
+	} {
+		roles, err := extractRoles(setting, claims)
+		if err != nil {
+			t.Fatalf("%s: %v", setting, err)
+		}
+		if _, ok := roles[want]; !ok {
+			t.Fatalf("%s: must contain '%s', got %v", setting, want, roles)
+		}
+	}
+}
+
 func TestNoRoles(t *testing.T) {
 	byt := []byte(`{"sub":{"foo":"a"}}`)
 

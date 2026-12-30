@@ -112,15 +112,20 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 			wantToken: true,
 		},
 		{
-			// li.un is a nested path in JMESPath, there is no fallback to the literal key "li.un"
-			name:      "dotted path does not fall back to literal key",
+			// a claim whose name equals the setting wins, as before JMESPath
+			name:      "dotted path finds the literal key",
 			oidcClaim: "li.un",
-			wantToken: false,
+			wantToken: true,
 		},
 		{
-			// escaping the dot with a backslash is not valid JMESPath
-			name:      "backslash-escaped dot is not supported",
+			// the claim path syntax used before JMESPath still works
+			name:      "backslash-escaped dot is the literal key",
 			oidcClaim: "li\\.un",
+			wantToken: true,
+		},
+		{
+			name:      "missing claim",
+			oidcClaim: "li.missing",
 			wantToken: false,
 		},
 	}
@@ -147,6 +152,30 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 				assert.Empty(t, token)
 				assert.Equal(t, http.StatusInternalServerError, rw.Code)
 			}
+		})
+	}
+}
+
+// The basic authenticator stores the user id under the claim named like the setting.
+// The account resolver must find it there, also when the setting is a path.
+func TestBasicAuthClaimsWithUserIDLookup(t *testing.T) {
+	for _, userOIDCClaim := range []string{"uid", "identity.uid", "user-id"} {
+		t.Run(userOIDCClaim, func(t *testing.T) {
+			ub := mocks.UserBackend{}
+			ub.On("Authenticate", mock.Anything, "alice", "secret").Return(&userv1beta1.User{
+				Id:       &userv1beta1.UserId{Idp: testIdP, OpaqueId: "alice-id"},
+				Username: "alice",
+			}, "", nil)
+			authenticator := BasicAuthenticator{Logger: log.NopLogger(), UserProvider: &ub, UserCS3Claim: "userid", UserOIDCClaim: userOIDCClaim}
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/", http.NoBody)
+			req.SetBasicAuth("alice", "secret")
+			result := authenticator.Authenticate(req)
+			assert.Equal(t, AuthenticationSucceeded, result.State)
+
+			value, err := oidc.ReadStringClaim(userOIDCClaim, oidc.FromContext(result.Request.Context()))
+			assert.NoError(t, err)
+			assert.Equal(t, "alice-id", value)
 		})
 	}
 }
