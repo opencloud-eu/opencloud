@@ -28,6 +28,12 @@ func TestUserDN(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestBindPasswordSettingsIgnoresCase(t *testing.T) {
+	require.NotEmpty(t, bindPasswordSettings("reva"))
+	require.Equal(t, bindPasswordSettings("reva"), bindPasswordSettings("REVA"))
+	require.Empty(t, bindPasswordSettings("alice"))
+}
+
 func bootstrapTestDB(t *testing.T) (log.Logger, *config.Config) {
 	t.Helper()
 	// LogrusWrap can't map the disabled level of log.NopLogger
@@ -66,8 +72,10 @@ func TestResetPasswordServiceUser(t *testing.T) {
 	logger, cfg := bootstrapTestDB(t)
 	dn, err := userDN("reva", userTypeService)
 	require.NoError(t, err)
+	upperDN, err := userDN("REVA", userTypeService)
+	require.NoError(t, err)
 
-	err = resetPassword(context.Background(), logger, cfg, dn, func() (string, error) { return "new-secret", nil })
+	err = resetPassword(context.Background(), logger, cfg, upperDN, func() (string, error) { return "new-secret", nil })
 	require.NoError(t, err)
 
 	stored := storedPassword(t, logger, cfg, dn)

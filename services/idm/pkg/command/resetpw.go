@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -102,10 +103,16 @@ func userDN(userName, userType string) (string, error) {
 	return fmt.Sprintf("uid=%s,ou=%s,%s", userName, ou, idmBaseDN), nil
 }
 
+// bindPasswordSettings returns the settings that hold the password of a service user, nil for an unknown one
+func bindPasswordSettings(userName string) []string {
+	// uid is case-insensitive in LDAP, so the reset accepts any case
+	return serviceUserBindPasswords[strings.ToLower(userName)]
+}
+
 // printBindPasswordSettings names the settings to update, the services can't bind to idm until they have the new password
 func printBindPasswordSettings(userName string) {
-	settings, ok := serviceUserBindPasswords[userName]
-	if !ok {
+	settings := bindPasswordSettings(userName)
+	if len(settings) == 0 {
 		fmt.Println("Update the bind password of every service that binds as this user before starting OpenCloud again.")
 		return
 	}
