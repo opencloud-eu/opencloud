@@ -329,7 +329,7 @@ When a user who signed in with OpenID Connect sends a request, the proxy compare
 - changes the role of the user in a space if it differs from the claim, and
 - removes the user from each project space that the claim doesn't name.
 
-If the claim names a space more than once, the role with the most permissions is used, whatever the order of the values. Between roles with equally many permissions, the one whose name comes last in the alphabet is used. A missing claim counts as empty, so the user is removed from all project spaces. If the claim is neither an array nor a string, the memberships don't change.
+If the claim names a space more than once, the role with the most permissions is used, whatever the order of the values. Between roles with equally many permissions, the one whose name comes last in the alphabet is used. A missing claim counts as empty, so the user is removed from all project spaces and the proxy logs a warning. Make sure that the identity provider adds the claim to the tokens of all clients. If the claim is neither an array nor a string, the memberships don't change.
 
 The result is kept for 5 minutes per user. A change of the claim takes effect with the next request of the user. A change of a membership made in another way is reverted within 5 minutes, with the next request of the user. If a request to the gateway fails, the next request of the user tries again.
 

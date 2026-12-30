@@ -104,6 +104,10 @@ func (csm *claimSpaceManager) ServeHTTP(w http.ResponseWriter, req *http.Request
 		if csm.isReconciled(userid, state) {
 			return struct{}{}, nil
 		}
+		// logged here and not while reading the claim, so that the cache limits it
+		if oidc.FromContext(req.Context())[csm.claimName] == nil {
+			csm.logger.Warn().Str("claimname", csm.claimName).Str("userid", userid).Msg("configured claim is missing, removing the user from all project spaces")
+		}
 		if csm.reconcile(userid, spaceAssignments) {
 			csm.reconciled.Set(userid, state, ttlcache.DefaultTTL)
 		}
@@ -232,7 +236,7 @@ func (csm *claimSpaceManager) getSpaceAssignments(ctx context.Context) map[strin
 	var values []any
 	switch v := claims[csm.claimName].(type) {
 	case nil:
-		csm.logger.Debug().Str("claimname", csm.claimName).Msg("configured claim is missing, treating it as empty")
+		// the claim is the source of truth: without it the user has no assignments
 	case []any:
 		values = v
 	case string:
