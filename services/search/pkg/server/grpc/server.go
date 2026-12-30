@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"fmt"
 	"github.com/opencloud-eu/opencloud/pkg/service/grpc"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	searchsvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
@@ -27,8 +28,7 @@ func Server(opts ...Option) (grpc.Service, error) {
 		grpc.TraceProvider(options.TraceProvider),
 	)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("Error creating search service")
-		return grpc.Service{}, err
+		return grpc.Service{}, fmt.Errorf("error creating search service: %w", err)
 	}
 
 	handle, err := svc.NewHandler(

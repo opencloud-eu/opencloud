@@ -6,124 +6,112 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 )
 
-// connectNodes connects given nodes
-func connectNodes(c Connector, nodes ...ast.Node) []ast.Node {
-	var connectedNodes []ast.Node
+// connectValidNodes validates the nodes of one level as they were written and
+// joins them afterwards: joined, the restrictions on one property sit in a
+// group of their own, out of sight of the validation.
+func connectValidNodes(groupKey string, nodes []ast.Node) ([]ast.Node, error) {
+	if err := validateNodes(groupKey, nodes); err != nil {
+		return nil, err
+	}
 
-	for i := range nodes {
-		ri := len(nodes) - 1 - i
-		head := nodes[ri]
+	return connectNodes(nodes...), nil
+}
 
-		if connectionNodes := connectNode(c, head, connectedNodes...); len(connectionNodes) > 0 {
-			connectedNodes = append(connectionNodes, connectedNodes...)
+// connectNodes joins the nodes of one level that have no operator between
+// them. The implicit operator ranks below AND and OR: it joins its operands
+// with AND, and those that are a single restriction on the same property with
+// OR, wherever they stand.
+//
+//	author:"John Smith" filetype:docx author:"Jane Smith"
+//	(author:"John Smith" OR author:"Jane Smith") AND filetype:docx
+func connectNodes(nodes ...ast.Node) []ast.Node {
+	operands := implicitOperands(nodes)
+	if len(operands) <= 1 {
+		return nodes
+	}
+
+	var conjuncts [][]ast.Node
+	sameProperty := map[string]int{}
+	for _, operand := range operands {
+		property := restrictedProperty(operand)
+		if i, ok := sameProperty[property]; ok {
+			conjuncts[i] = append(append(conjuncts[i], implicitOperator(BoolOR)), operand...)
+			continue
 		}
-
-		connectedNodes = append([]ast.Node{head}, connectedNodes...)
-	}
-
-	return connectedNodes
-}
-
-// connectNode connects a tip node with the rest
-func connectNode(c Connector, headNode ast.Node, tailNodes ...ast.Node) []ast.Node {
-	var nearestNeighborNode ast.Node
-	var nearestNeighborOperators []*ast.OperatorNode
-
-l:
-	for _, tailNode := range tailNodes {
-		switch node := tailNode.(type) {
-		case *ast.OperatorNode:
-			nearestNeighborOperators = append(nearestNeighborOperators, node)
-		default:
-			nearestNeighborNode = node
-			break l
+		if property != "" {
+			sameProperty[property] = len(conjuncts)
 		}
+		conjuncts = append(conjuncts, operand)
+	}
+	if len(conjuncts) == 1 {
+		return conjuncts[0]
 	}
 
-	if nearestNeighborNode == nil {
-		return nil
+	var connected []ast.Node
+	for i, conjunct := range conjuncts {
+		if i > 0 {
+			connected = append(connected, implicitOperator(BoolAND))
+		}
+		if containsOR(conjunct) {
+			connected = append(connected, &ast.GroupNode{Base: implicitBase("implicit group"), Nodes: conjunct})
+			continue
+		}
+		connected = append(connected, conjunct...)
 	}
 
-	return c.Connect(headNode, nearestNeighborNode, nearestNeighborOperators)
+	return connected
 }
 
-// Connector is responsible to decide what node connections are needed
-type Connector interface {
-	Connect(head ast.Node, neighbor ast.Node, connections []*ast.OperatorNode) []ast.Node
+// implicitOperands splits the nodes wherever two operands follow each other
+// without AND or OR. A NOT belongs to the operand behind it.
+func implicitOperands(nodes []ast.Node) [][]ast.Node {
+	var operands [][]ast.Node
+	for _, node := range nodes {
+		operator, isOperator := node.(*ast.OperatorNode)
+		binary := isOperator && operator.Value != BoolNOT
+		last := len(operands) - 1
+		if last < 0 || (!binary && !endsWithOperator(operands[last])) {
+			operands = append(operands, nil)
+			last++
+		}
+		operands[last] = append(operands[last], node)
+	}
+
+	return operands
 }
 
-// DefaultConnector is the default node connector
-type DefaultConnector struct {
-	sameKeyOPValue string
+// restrictedProperty returns the property of an operand that is a single
+// restriction, brackets around it included.
+func restrictedProperty(operand []ast.Node) string {
+	if len(operand) != 1 {
+		return ""
+	}
+	if group, ok := operand[0].(*ast.GroupNode); ok && group.Key == "" {
+		return restrictedProperty(group.Nodes)
+	}
+
+	return strings.ToLower(ast.NodeKey(operand[0]))
 }
 
-// Connect implements the Connector interface and is used to connect the nodes using
-// the default logic defined by the kql spec.
-func (c DefaultConnector) Connect(head ast.Node, neighbor ast.Node, connections []*ast.OperatorNode) []ast.Node {
-	switch head.(type) {
-	case *ast.OperatorNode:
-		return nil
-	}
+func endsWithOperator(nodes []ast.Node) bool {
+	_, ok := nodes[len(nodes)-1].(*ast.OperatorNode)
+	return ok
+}
 
-	headKey := strings.ToLower(ast.NodeKey(head))
-	neighborKey := strings.ToLower(ast.NodeKey(neighbor))
-
-	connection := &ast.OperatorNode{
-		Base:  &ast.Base{Loc: &ast.Location{Source: &[]string{"implicitly operator"}[0]}},
-		Value: BoolAND,
-	}
-
-	// if the current node and the neighbor node have the same key
-	// the connection is of type OR
-	//
-	// spec: same
-	//		author:"John Smith" author:"Jane Smith"
-	//		author:"John Smith" OR author:"Jane Smith"
-	//
-	// if the nodes have NO key, the edge is a AND connection
-	//
-	// spec: same
-	//		cat dog
-	//		cat AND dog
-	// from the spec:
-	// 		To construct complex queries, you can combine multiple
-	// 		free-text expressions with KQL query operators.
-	// 		If there are multiple free-text expressions without any
-	// 		operators in between them, the query behavior is the same
-	// 		as using the AND operator.
-	//
-	// nodes inside of group node are handled differently,
-	// if no explicit operator given, it uses AND
-	//
-	// spec: same
-	// 		author:"John Smith" AND author:"Jane Smith"
-	// 		author:("John Smith" "Jane Smith")
-	if headKey == neighborKey && headKey != "" && neighborKey != "" {
-		connection.Value = c.sameKeyOPValue
-	}
-
-	// decisions based on nearest neighbor operators
-	for i, node := range connections {
-		// consider direct neighbor operator only
-		if i == 0 {
-			// no connection is necessary here because an `AND` or `OR` edge is already present
-			// exit
-			for _, skipValue := range []string{BoolOR, BoolAND} {
-				if node.Value == skipValue {
-					return nil
-				}
-			}
-
-			// if neighbor node negotiates, an AND edge is needed
-			//
-			// spec: same
-			// 		cat -dog
-			// 		cat AND NOT dog
-			if node.Value == BoolNOT {
-				connection.Value = BoolAND
-			}
+func containsOR(nodes []ast.Node) bool {
+	for _, node := range nodes {
+		if operator, ok := node.(*ast.OperatorNode); ok && operator.Value == BoolOR {
+			return true
 		}
 	}
 
-	return []ast.Node{connection}
+	return false
+}
+
+func implicitOperator(value string) *ast.OperatorNode {
+	return &ast.OperatorNode{Base: implicitBase("implicitly operator"), Value: value}
+}
+
+func implicitBase(source string) *ast.Base {
+	return &ast.Base{Loc: &ast.Location{Source: &source}}
 }

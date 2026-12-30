@@ -15,9 +15,9 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/middleware"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	cs3mocks "github.com/opencloud-eu/reva/v3/tests/cs3mocks/mocks"
 )
 
 const (

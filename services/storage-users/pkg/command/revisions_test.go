@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/revisioncleanup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
 	"github.com/test-go/testify/require"
 
 	"github.com/opencloud-eu/opencloud/pkg/shared"

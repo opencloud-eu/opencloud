@@ -56,7 +56,13 @@ func Utf8len(s string) int { return utf8.RuneCountInString(s) }
 //	RuneCount(str) = utf8.RuneCountInString(s) // 5 按字算
 func RuneCount(s string) int { return len([]rune(s)) }
 
-// RuneWidth of the rune.
+// RuneWidth of the rune: the number of terminal columns it occupies.
+//
+//   - East Asian Wide and Fullwidth runes take 2 columns.
+//   - Control characters, combining marks (Mn, Me) and format characters (Cf,
+//     e.g. zero width joiner) take 0 columns.
+//   - Everything else takes 1 column, including East Asian Ambiguous runes
+//     (é, Greek, Cyrillic, box drawing ─), as modern terminals render them.
 //
 // Example:
 //
@@ -64,15 +70,11 @@ func RuneCount(s string) int { return len([]rune(s)) }
 //	RuneWidth('a') // 1
 //	RuneWidth('\n') // 0
 func RuneWidth(r rune) int {
-	p := width.LookupRune(r)
-	k := p.Kind()
-
-	// eg: "\n"
-	if k == width.Neutral {
+	if unicode.IsControl(r) || unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
 		return 0
 	}
-
-	if k == width.EastAsianFullwidth || k == width.EastAsianWide || k == width.EastAsianAmbiguous {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianFullwidth, width.EastAsianWide:
 		return 2
 	}
 	return 1
@@ -142,40 +144,32 @@ func utf8Truncate(s string, sw, w int, tail string) string {
 func TextSplit(s string, w int) []string { return Utf8Split(s, w) }
 
 // Utf8Split split a string by width.
+//
+// A width below 1 cannot be split, so the whole string is returned as one item.
 func Utf8Split(s string, w int) []string {
 	sw := Utf8Width(s)
-	if sw <= w {
+	if w < 1 || sw <= w {
 		return []string{s}
 	}
 
 	tmpW := 0
-	tmpS := ""
+	var tmpS strings.Builder
 
 	ss := make([]string, 0, sw/w+1)
 	for _, r := range s {
 		rw := RuneWidth(r)
-		if tmpW+rw == w {
-			tmpS += string(r)
-			ss = append(ss, tmpS)
-
-			tmpW, tmpS = 0, "" // reset
-			continue
+		if rw > 0 && tmpW+rw > w && tmpS.Len() > 0 {
+			ss = append(ss, tmpS.String())
+			tmpW = 0
+			tmpS.Reset()
 		}
-
-		if tmpW+rw > w {
-			ss = append(ss, tmpS)
-
-			// append to next line.
-			tmpW, tmpS = rw, string(r)
-			continue
-		}
-
+		// Keep zero-width runes with the preceding base even at a full width.
 		tmpW += rw
-		tmpS += string(r)
+		tmpS.WriteRune(r)
 	}
 
-	if tmpW > 0 {
-		ss = append(ss, tmpS)
+	if tmpS.Len() > 0 {
+		ss = append(ss, tmpS.String())
 	}
 	return ss
 }
@@ -186,56 +180,67 @@ func TextWrap(s string, w int) string { return WidthWrap(s, w) }
 // WidthWrap a string by "\n"
 //
 // Example:
-//	s := "hello 你好, world 世界"
-//  s1 := strutil.TextWrap(s, 6) // "hello \n你好, \nworld \n世界"
+//
+//		s := "hello 你好, world 世界"
+//	 s1 := strutil.TextWrap(s, 6) // "hello \n你好, \nworld \n世界"
 func WidthWrap(s string, w int) string {
 	tmpW := 0
-	out := ""
+	var out strings.Builder
+	out.Grow(len(s))
 
 	for _, r := range s {
 		cw := RuneWidth(r)
 		if r == '\n' {
-			out += string(r)
+			out.WriteRune(r)
 			tmpW = 0
 			continue
 		}
 
 		if tmpW+cw > w {
-			out += "\n"
+			out.WriteByte('\n')
 			tmpW = 0
-			out += string(r)
+			out.WriteRune(r)
 			tmpW += cw
 			continue
 		}
 
-		out += string(r)
+		out.WriteRune(r)
 		tmpW += cw
 	}
-	return out
+	return out.String()
 }
 
 // WordWrap text string and limit width.
+// Spaces between words are retained within a line and count toward its width.
+// A separating space becomes a newline when the next word does not fit;
+// words longer than w are kept whole.
 func WordWrap(s string, w int) string {
 	tmpW := 0
-	out := ""
+	var out strings.Builder
+	out.Grow(len(s))
 
-	for _, sub := range strings.Split(s, " ") {
+	for i, sub := range strings.Split(s, " ") {
 		cw := TextWidth(sub)
-		if tmpW+cw > w {
-			if tmpW != 0 {
-				out += "\n"
+		separator := ""
+		if i > 0 {
+			separator = " "
+		}
+		if tmpW+len(separator)+cw > w {
+			if tmpW != 0 || (out.Len() > 0 && !strings.HasSuffix(out.String(), "\n")) {
+				out.WriteByte('\n')
 			}
 
 			tmpW = 0
-			out += sub
+			out.WriteString(sub)
 			tmpW += cw
 			continue
 		}
 
-		out += sub
-		tmpW += cw
+		out.WriteString(separator)
+		out.WriteString(sub)
+		tmpW += len(separator) + cw
 	}
-	return out
+	return out.String()
 }
 
 // Runes data slice

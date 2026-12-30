@@ -42,6 +42,14 @@ func Server(opts ...Option) (http.Service, error) {
 		return http.Service{}, fmt.Errorf("could not initialize http service: %w", err)
 	}
 
+	accountUUID, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return http.Service{}, err
+	}
+
 	middlewares := []func(stdhttp.Handler) stdhttp.Handler{
 		chimiddleware.RequestID,
 		middleware.Version(
@@ -51,10 +59,7 @@ func Server(opts ...Option) (http.Service, error) {
 		middleware.Logger(
 			options.Logger,
 		),
-		middleware.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret),
-		),
+		accountUUID,
 		middleware.Cors(
 			cors.Logger(options.Logger),
 			cors.AllowedOrigins(options.Config.HTTP.CORS.AllowedOrigins),

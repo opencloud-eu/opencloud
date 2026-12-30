@@ -11,7 +11,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: EMAIL\n"
-"POT-Creation-Date: 2026-12-07 23:15+0000\n"
+"POT-Creation-Date: 2026-12-11 23:15+0000\n"
 "PO-Revision-Date: 2025-01-27 10:17+0000\n"
 "Last-Translator: Daniel Nylander <po@danielnylander.se>, 2026\n"
 "Language-Team: Swedish (https://app.transifex.com/opencloud-eu/teams/204053/sv/)\n"
@@ -71,19 +71,19 @@ msgstr "Delning har löpt ut"
 
 #: pkg/service/templates.go:55
 msgid "Someone at {provider} shared {resource} with you"
-msgstr ""
+msgstr "Någon hos {provider} delade {resource} med dig"
 
 #: pkg/service/templates.go:61
 msgid "Someone at {provider} unshared {resource} with you"
-msgstr ""
+msgstr "Någon hos {provider} slutade dela {resource} med dig"
 
 #: pkg/service/templates.go:68
 msgid "Someone shared {resource} with you"
-msgstr ""
+msgstr "Någon delade {resource} med dig"
 
 #: pkg/service/templates.go:75
 msgid "Someone unshared {resource} with you"
-msgstr ""
+msgstr "Någon slutade dela {resource} med dig"
 
 #: pkg/service/templates.go:33
 msgid "Space deleted"

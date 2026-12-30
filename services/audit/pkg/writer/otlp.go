@@ -20,7 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
 )
 
 // OTLPSink sends every record as an OpenTelemetry log record, an event with

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
+	"sync/atomic"
 )
 
 type parserState int
@@ -52,6 +53,8 @@ type pubArg struct {
 	psi       []*serviceImport
 	trace     *msgTrace
 	delivered bool // Only used for service imports
+	jsReply   bool // Only used for service imports, the original reply was a JetStream subject
+	respGrant bool // Only used for service imports, only allowed as a response by allow_responses
 }
 
 // Parser constants
@@ -150,7 +153,7 @@ func (c *client) parse(buf []byte) error {
 	// proper CONNECT if needed.
 	authSet := c.awaitingAuth()
 	// Snapshot max control line as well.
-	s, mcl, trace := c.srv, c.mcl, c.trace
+	s, mcl, trace := c.srv, atomic.LoadInt32(&c.mcl), c.trace
 	c.mu.Unlock()
 
 	// Move to loop instead of range syntax to allow jumping of i
@@ -202,10 +205,12 @@ func (c *client) parse(buf []byte) error {
 							}
 						}
 					case LEAF:
-						// Compressed inbound leaf-node negotiation may require INFO
-						// before CONNECT. Without compression, leaf connections must
-						// still start with CONNECT.
-						ok = (b == 'I' || b == 'i') && needsCompression(s.getOpts().LeafNode.Compression.Mode)
+						// Allow only the compression negotiation INFO before CONNECT.
+						if (b == 'I' || b == 'i') && needsCompression(s.getOpts().LeafNode.Compression.Mode) {
+							c.mu.Lock()
+							ok = !c.flags.isSet(compressionNegotiated)
+							c.mu.Unlock()
+						}
 					}
 					if !ok {
 						goto authErr
@@ -540,7 +545,7 @@ func (c *client) parse(buf []byte) error {
 			c.pa.arg, c.pa.pacache, c.pa.origin, c.pa.account, c.pa.subject, c.pa.mapped = nil, nil, nil, nil, nil, nil
 			c.pa.reply, c.pa.hdr, c.pa.size, c.pa.szb, c.pa.hdb, c.pa.queues = nil, -1, 0, nil, nil, nil
 			c.pa.trace = nil
-			c.pa.delivered = false
+			c.pa.delivered, c.pa.jsReply, c.pa.respGrant = false, false, false
 			lmsg = false
 		case OP_A:
 			switch b {
@@ -959,7 +964,8 @@ func (c *client) parse(buf []byte) error {
 				} else {
 					arg = buf[c.as : i-c.drop]
 				}
-				if err := c.overMaxControlLineLimit(arg, mcl); err != nil {
+				mccl := atomic.LoadInt32(&c.mccl)
+				if err := c.overMaxConnectLineLimit(arg, mcl, mccl); err != nil {
 					return err
 				}
 				if trace {
@@ -1208,7 +1214,11 @@ func (c *client) parse(buf []byte) error {
 		// Check for violations of control line length here. Note that this is not
 		// exact at all but the performance hit is too great to be precise, and
 		// catching here should prevent memory exhaustion attacks.
-		if err := c.overMaxControlLineLimit(c.argBuf, mcl); err != nil {
+		if c.state == CONNECT_ARG {
+			if err := c.overMaxConnectLineLimit(c.argBuf, mcl, atomic.LoadInt32(&c.mccl)); err != nil {
+				return err
+			}
+		} else if err := c.overMaxControlLineLimit(c.argBuf, mcl); err != nil {
 			return err
 		}
 	}
@@ -1285,6 +1295,27 @@ func (c *client) overMaxControlLineLimit(arg []byte, mcl int32) error {
 	if int64(len(arg)) > effective {
 		err := NewErrorCtx(ErrMaxControlLine, "State %d, max_control_line %d, Buffer len %d (snip: %s...)",
 			c.state, int(mcl), len(c.argBuf), protoSnippet(0, MAX_CONTROL_LINE_SNIPPET_SIZE, arg))
+		c.sendErr(err.Error())
+		c.closeConnection(MaxControlLineExceeded)
+		return err
+	}
+	return nil
+}
+
+// Check if the length of a CONNECT buffer `arg` is over the max connect line limit `mccl`.
+// Unlike overMaxControlLineLimit, non-CLIENT kinds do not multiply mccl by 16 (which would
+// allow 1 MiB pre-auth frames); they use max(mcl*16, mccl).
+func (c *client) overMaxConnectLineLimit(arg []byte, mcl, mccl int32) error {
+	if mccl <= 0 {
+		mccl = mcl
+	}
+	effective := int64(mccl)
+	if c.kind != CLIENT {
+		effective = max(effective, int64(mcl)*16)
+	}
+	if int64(len(arg)) > effective {
+		err := NewErrorCtx(ErrMaxControlLine, "State %d, max_connect_line %d, Buffer len %d (snip: %s...)",
+			c.state, effective, len(arg), protoSnippet(0, MAX_CONTROL_LINE_SNIPPET_SIZE, arg))
 		c.sendErr(err.Error())
 		c.closeConnection(MaxControlLineExceeded)
 		return err

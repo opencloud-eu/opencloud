@@ -8,9 +8,9 @@ import (
 
 	. "github.com/onsi/gomega"
 	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/services/settings/pkg/config/defaults"
 	rdefaults "github.com/opencloud-eu/opencloud/services/settings/pkg/store/defaults"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 )
 
 const (
@@ -54,7 +54,11 @@ func NewMDC(s *Store) error {
 	case "unit":
 		mdc = &MockedMetadataClient{data: make(map[string][]byte)}
 	case "integration":
-		mdc = NewMetadataClient(defaults.DefaultConfig().Metadata)
+		var err error
+		mdc, err = NewMetadataClient(defaults.DefaultConfig().Metadata)
+		if err != nil {
+			return err
+		}
 	}
 	return s.initMetadataClient(mdc)
 }

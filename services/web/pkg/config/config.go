@@ -128,7 +128,7 @@ type Web struct {
 
 // App defines the individual app configuration.
 type App struct {
-	Disabled bool           `yaml:"disabled"`
+	Disabled *bool          `yaml:"disabled"`
 	Config   map[string]any `yaml:"config"`
 }
 

@@ -1,12 +1,13 @@
 package grpc
 
 import (
+	"fmt"
 	"github.com/opencloud-eu/opencloud/pkg/service/grpc"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 )
 
 // NewService initializes the grpc service and server.
-func NewService(opts ...Option) grpc.Service {
+func NewService(opts ...Option) (grpc.Service, error) {
 	options := newOptions(opts...)
 
 	service, err := grpc.NewServiceWithClient(
@@ -26,9 +27,8 @@ func NewService(opts ...Option) grpc.Service {
 		grpc.TraceProvider(options.TraceProvider),
 	)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("Error creating event history service")
-		return grpc.Service{}
+		return grpc.Service{}, fmt.Errorf("error creating event history service: %w", err)
 	}
 
-	return service
+	return service, nil
 }

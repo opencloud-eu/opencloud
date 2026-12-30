@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"github.com/libregraph/lico/identifier"
 	"github.com/libregraph/lico/identifier/backends"
 	"github.com/libregraph/lico/identifier/meta/scopes"
+	"github.com/libregraph/lico/identity"
 	identityClients "github.com/libregraph/lico/identity/clients"
 	"github.com/libregraph/lico/utils"
 )
@@ -65,6 +67,12 @@ var libreGraphSpportedScopes = []string{
 	konnect.ScopeUniqueUserID,
 	konnect.ScopeRawSubject,
 }
+
+// ErrUnauthorized is returned when the backend answered a request as
+// unauthorized. For user lookups this usually means that the session which was
+// sent along is no longer valid, for example because it was revoked. It is
+// deliberately not the same as an unknown user, which is no error at all.
+var ErrUnauthorized = errors.New("libregraph identifier backend request unauthorized")
 
 type LibreGraphIdentifierBackend struct {
 	config *config.Config
@@ -247,6 +255,14 @@ func (u *libreGraphUser) setRequiredScopes(selectedScope string, scopeMap *order
 	return requiredScopes
 }
 
+// SessionRef implements the backends.UserFromBackendWithSessionRef interface.
+func (u *libreGraphUser) SessionRef() *string {
+	if sessionID := u.sessionID(); sessionID != "" {
+		return &sessionID
+	}
+	return nil
+}
+
 func (u *libreGraphUser) sessionID() string {
 	if accessTokenClaims, ok := u.identityClaims[konnect.InternalExtraAccessTokenClaimsClaim].(map[string]interface{}); ok {
 		if sessionID, withSessionID := accessTokenClaims[oidc.SessionIDClaim].(string); withSessionID {
@@ -333,7 +349,7 @@ func (b *LibreGraphIdentifierBackend) RunWithContext(ctx context.Context) error 
 func (b *LibreGraphIdentifierBackend) Logon(ctx context.Context, audience, username, password string) (bool, *string, *string, backends.UserFromBackend, error) {
 	record, _ := identifier.FromRecordContext(ctx)
 	var requestedScopes map[string]bool
-	if record != nil {
+	if record != nil && record.HelloRequest != nil {
 		requestedScopes = record.HelloRequest.Scopes
 	}
 
@@ -353,20 +369,29 @@ func (b *LibreGraphIdentifierBackend) Logon(ctx context.Context, audience, usern
 	}
 	req.SetBasicAuth(username, password)
 
+	if audience != "" {
+		req.Header.Set("X-Audience", audience)
+	}
+
 	if record == nil {
 		record, _ = identifier.RecordFromRequestContext(ctx, b.config)
 	}
 	if record != nil {
 		// Inject HTTP headers.
 		if record.HelloRequest != nil {
+			// The hello request comes from the browser, so its values are only
+			// passed on as requested.
+			if audience == "" && record.HelloRequest.ClientID != "" {
+				req.Header.Set("X-Requested-Audience", record.HelloRequest.ClientID)
+			}
 			if record.HelloRequest.Flow != "" {
-				req.Header.Set("X-Flow", record.HelloRequest.Flow)
+				req.Header.Set("X-Requested-Flow", record.HelloRequest.Flow)
 			}
 			if record.HelloRequest.RawScope != "" {
-				req.Header.Set("X-Scope", record.HelloRequest.RawScope)
+				req.Header.Set("X-Requested-Scope", record.HelloRequest.RawScope)
 			}
 			if record.HelloRequest.RawPrompt != "" {
-				req.Header.Set("X-Prompt", record.HelloRequest.RawPrompt)
+				req.Header.Set("X-Requested-Prompt", record.HelloRequest.RawPrompt)
 			}
 		}
 		if record.RealIP != "" {
@@ -432,7 +457,9 @@ func (b *LibreGraphIdentifierBackend) Logon(ctx context.Context, audience, usern
 // GetUser implements the Backend interface, providing user meta data retrieval
 // for the user specified by the userID. Requests are bound to the provided
 // context.
-func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID string, sessionRef *string, requestedScopes map[string]bool) (backends.UserFromBackend, error) {
+func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID string, sessionRef *string, requestedScopes map[string]bool, lookup *identity.LookupContext) (backends.UserFromBackend, error) {
+	// Scopes from the hello request of the record are never authorized.
+	scopesAuthorized := requestedScopes != nil && lookup != nil && lookup.ScopesAuthorized
 	record, _ := identifier.FromRecordContext(ctx)
 	if record != nil {
 		if record.BackendUser != nil {
@@ -454,7 +481,8 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 		return nil, fmt.Errorf("libregraph identifier backend get user request error: %w", err)
 	}
 
-	// Inject HTTP headers.
+	// Inject HTTP headers. Values which were not validated are only passed on
+	// as requested.
 	if requestedScopes != nil {
 		rawRequestedScopes := make([]string, 0)
 		for scope, enabled := range requestedScopes {
@@ -462,13 +490,40 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 				rawRequestedScopes = append(rawRequestedScopes, scope)
 			}
 		}
-		req.Header.Set("X-Scope", strings.Join(rawRequestedScopes, " "))
+		if scopesAuthorized {
+			req.Header.Set("X-Scope", strings.Join(rawRequestedScopes, " "))
+		} else {
+			req.Header.Set("X-Requested-Scope", strings.Join(rawRequestedScopes, " "))
+		}
 	}
 	if sessionRef != nil {
 		sessionID := *sessionRef
-		if !strings.HasPrefix(sessionID, libreGraphIdentifierBackendName+":") {
-			// Only send the session ID if it is not a ref generated by lico.
+		if identity.IsBackendSessionRef(libreGraphIdentifierBackendName, sessionID) {
+			// Only send the session ID if the backend can resolve it.
 			req.Header.Set("X-SessionID", sessionID)
+		}
+	}
+	if lookup != nil {
+		// Tell the backend about the request which triggered this lookup, so it
+		// can decide how to treat its own session.
+		if lookup.Audience != "" {
+			if lookup.AudienceValidated {
+				req.Header.Set("X-Audience", lookup.Audience)
+			} else {
+				req.Header.Set("X-Requested-Audience", lookup.Audience)
+			}
+		}
+		if lookup.NewGrant {
+			req.Header.Set("X-New-Grant", "1")
+		}
+		if lookup.RefreshTokenID != "" {
+			req.Header.Set("X-Refresh-Token-ID", lookup.RefreshTokenID)
+		}
+		if lookup.NewAccessTokenID != "" {
+			req.Header.Set("X-New-Access-Token-ID", lookup.NewAccessTokenID)
+		}
+		if lookup.NewRefreshTokenID != "" {
+			req.Header.Set("X-New-Refresh-Token-ID", lookup.NewRefreshTokenID)
 		}
 	}
 
@@ -504,6 +559,11 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 		// breaks
 	case http.StatusNotFound:
 		return nil, nil
+	case http.StatusUnauthorized:
+		// The session which was sent with this lookup got rejected, for example
+		// because it was revoked. Keep this apart from an unknown user, so the
+		// two cases can be told apart.
+		return nil, ErrUnauthorized
 	default:
 		return nil, fmt.Errorf("libregraph identifier backend get user request unexpected response status: %d", response.StatusCode)
 	}
@@ -527,12 +587,12 @@ func (b *LibreGraphIdentifierBackend) GetUser(ctx context.Context, entryID strin
 func (b *LibreGraphIdentifierBackend) ResolveUserByUsername(ctx context.Context, username string) (backends.UserFromBackend, error) {
 	// Libregraph backend accept both user name and ID lookups, so this is
 	// the same as GetUser without a session.
-	return b.GetUser(ctx, username, nil, nil)
+	return b.GetUser(ctx, username, nil, nil, nil)
 }
 
 // RefreshSession implements the Backend interface.
 func (b *LibreGraphIdentifierBackend) RefreshSession(ctx context.Context, userID string, sessionRef *string, claims map[string]interface{}) error {
-	user, err := b.GetUser(ctx, userID, sessionRef, nil)
+	user, err := b.GetUser(ctx, userID, sessionRef, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -561,8 +621,8 @@ func (b *LibreGraphIdentifierBackend) DestroySession(ctx context.Context, sessio
 
 	if sessionRef != nil {
 		sessionID := *sessionRef
-		if !strings.HasPrefix(sessionID, libreGraphIdentifierBackendName+":") {
-			// Only send the session ID if it is not a ref generated by lico.
+		if identity.IsBackendSessionRef(libreGraphIdentifierBackendName, sessionID) {
+			// Only send the session ID if the backend can resolve it.
 			req.Header.Set("X-SessionID", sessionID)
 		}
 	}

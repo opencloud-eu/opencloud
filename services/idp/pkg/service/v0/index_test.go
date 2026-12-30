@@ -34,8 +34,11 @@ func TestIndexReplacesPlaceholders(t *testing.T) {
 		assets: http.Dir(assetDir),
 	}
 
+	index, err := idp.Index()
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+
 	rec := httptest.NewRecorder()
-	idp.Index().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/signin/v1/identifier", nil))
+	index.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/signin/v1/identifier", nil))
 
 	g.Expect(rec.Code).To(gomega.Equal(http.StatusOK))
 	body := rec.Body.String()

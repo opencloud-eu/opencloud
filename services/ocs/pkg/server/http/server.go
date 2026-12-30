@@ -8,8 +8,8 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	svc "github.com/opencloud-eu/opencloud/services/ocs/pkg/service/v0"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
 	"go-micro.dev/v4"
 	microstore "go-micro.dev/v4/store"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -49,7 +49,7 @@ func Server(opts ...Option) (http.Service, error) {
 		store.TLSRootCA(options.Config.SigningKeys.TLSRootCACertificate),
 	)
 
-	handle := svc.NewService(
+	handle, err := svc.NewService(
 		svc.Logger(options.Logger),
 		svc.Config(options.Config),
 		svc.Middleware(
@@ -72,6 +72,9 @@ func Server(opts ...Option) (http.Service, error) {
 		),
 		svc.Store(signingKeyStore),
 	)
+	if err != nil {
+		return http.Service{}, err
+	}
 
 	if err := micro.RegisterHandler(service.Server(), handle); err != nil {
 		return http.Service{}, err

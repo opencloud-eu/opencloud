@@ -13,10 +13,10 @@ import (
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	pkgmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
 )
@@ -98,9 +98,12 @@ func TestRewriteRemoteUserHeaderIsRouteLocal(t *testing.T) {
 		},
 	}}
 	selector := &config.PolicySelector{Static: &config.StaticSelectorConf{Policy: "default"}}
-	route := router.Middleware(nil, selector, policies, func(*http.Request) {
+	route, err := router.Middleware(nil, selector, policies, func(*http.Request) {
 		t.Error("routing failed")
 	}, log.NopLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		name      string

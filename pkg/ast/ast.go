@@ -62,6 +62,10 @@ type DateTimeNode struct {
 	Key      string
 	Operator *OperatorNode
 	Value    time.Time
+	// Until is the inclusive end of the span the value stands for: a date is
+	// its day, a date and time the precision it is written with. "<" and ">="
+	// compare with Value, "<=" and ">" with Until.
+	Until time.Time
 }
 
 // NumberNode represents a numeric value
@@ -128,6 +132,8 @@ func NodeKey(n Node) string {
 	case *DateTimeNode:
 		return node.Key
 	case *BooleanNode:
+		return node.Key
+	case *NumberNode:
 		return node.Key
 	case *GroupNode:
 		return node.Key

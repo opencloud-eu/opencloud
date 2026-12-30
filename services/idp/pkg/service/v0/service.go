@@ -17,6 +17,7 @@ import (
 	ldapBackendSupport "github.com/libregraph/lico/bootstrap/backends/ldap"
 	libreGraphBackendSupport "github.com/libregraph/lico/bootstrap/backends/libregraph"
 	licoconfig "github.com/libregraph/lico/config"
+	"github.com/libregraph/lico/identity/clients"
 	"github.com/libregraph/lico/server"
 	"github.com/opencloud-eu/opencloud/pkg/ldap"
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -37,7 +38,7 @@ type Service interface {
 }
 
 // NewService returns a service implementation for Service.
-func NewService(opts ...Option) Service {
+func NewService(opts ...Option) (Service, error) {
 	ctx := context.Background()
 	options := newOptions(opts...)
 	logger := options.Logger.Logger
@@ -46,7 +47,7 @@ func NewService(opts ...Option) Service {
 		assets.Config(options.Config),
 	)
 	if err != nil {
-		logger.Fatal().Err(err).Msg("could not open the asset directory")
+		return nil, fmt.Errorf("could not open the asset directory: %w", err)
 	}
 
 	if err := createTemporaryClientsConfig(
@@ -54,19 +55,19 @@ func NewService(opts ...Option) Service {
 		options.Config.Commons.OpenCloudURL,
 		options.Config.Clients,
 	); err != nil {
-		logger.Fatal().Err(err).Msg("could not create default config")
+		return nil, fmt.Errorf("could not create default config: %w", err)
 	}
 
 	switch options.Config.IDP.IdentityManager {
 	case "cs3":
 		cs3BackendSupport.MustRegister()
 		if err := initCS3EnvVars(options.Config.Reva.Address, options.Config.MachineAuthAPIKey); err != nil {
-			logger.Fatal().Err(err).Msg("could not initialize cs3 backend env vars")
+			return nil, fmt.Errorf("could not initialize cs3 backend env vars: %w", err)
 		}
 	case "ldap":
 
 		if err := ldap.WaitForCA(options.Logger, options.Config.IDP.Insecure, options.Config.Ldap.TLSCACert); err != nil {
-			logger.Fatal().Err(err).Msg("The configured LDAP CA cert does not exist")
+			return nil, fmt.Errorf("the configured LDAP CA cert does not exist: %w", err)
 		}
 		if options.Config.IDP.Insecure {
 			// force CACert to be empty to avoid lico try to load it
@@ -75,7 +76,7 @@ func NewService(opts ...Option) Service {
 
 		ldapBackendSupport.MustRegister()
 		if err := initLicoInternalLDAPEnvVars(&options.Config.Ldap); err != nil {
-			logger.Fatal().Err(err).Msg("could not initialize ldap env vars")
+			return nil, fmt.Errorf("could not initialize ldap env vars: %w", err)
 		}
 	default:
 		guestBackendSupport.MustRegister()
@@ -122,12 +123,13 @@ func NewService(opts ...Option) Service {
 		Logger: log.LogrusWrap(logger),
 	})
 	if err != nil {
-		logger.Fatal().Err(err).Msg("could not bootstrap idp")
+		return nil, fmt.Errorf("could not bootstrap idp: %w", err)
 	}
 
 	managers := bs.Managers()
 	routes := []server.WithRoutes{managers.Must("identity").(server.WithRoutes)}
 	handlers := managers.Must("handler").(http.Handler)
+	registry := managers.Must("clients").(*clients.Registry)
 
 	svc := IDP{
 		logger: options.Logger,
@@ -136,9 +138,11 @@ func NewService(opts ...Option) Service {
 		tp:     options.TraceProvider,
 	}
 
-	svc.initMux(ctx, routes, handlers, options)
+	if err := svc.initMux(ctx, routes, handlers, registry, options); err != nil {
+		return nil, err
+	}
 
-	return svc
+	return svc, nil
 }
 
 type temporaryClientConfig struct {
@@ -263,7 +267,7 @@ type IDP struct {
 }
 
 // initMux initializes the internal idp gorilla mux and mounts it in to an OpenCloud chi-router
-func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, options Options) {
+func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handler, registry *clients.Registry, options Options) error {
 	gm := mux.NewRouter()
 	for _, route := range r {
 		route.AddRoutes(ctx, gm)
@@ -293,16 +297,25 @@ func (idp *IDP) initMux(ctx context.Context, r []server.WithRoutes, h http.Handl
 	)
 
 	// handle / | index.html with a template that needs to have the BASE_PREFIX replaced
-	idp.mux.Get("/signin/v1/identifier", idp.Index())
-	idp.mux.Get("/signin/v1/identifier/", idp.Index())
-	idp.mux.Get("/signin/v1/identifier/index.html", idp.Index())
+	index, err := idp.Index()
+	if err != nil {
+		return err
+	}
+	idp.mux.Get("/signin/v1/identifier", index)
+	idp.mux.Get("/signin/v1/identifier/", index)
+	idp.mux.Get("/signin/v1/identifier/index.html", index)
 
-	idp.mux.Mount("/", gm)
+	// everything else is handled by the OpenID Connect provider
+	idp.mux.Group(func(r chi.Router) {
+		r.Use(middleware.ValidateRedirectURI(registry, options.Logger))
+		r.Mount("/", gm)
+	})
 
 	_ = chi.Walk(idp.mux, func(method string, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		options.Logger.Debug().Str("method", method).Str("route", route).Int("middlewares", len(middlewares)).Msg("serving endpoint")
 		return nil
 	})
+	return nil
 }
 
 // ServeHTTP implements the Service interface.
@@ -311,18 +324,18 @@ func (idp IDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Index renders the static html with templated variables.
-func (idp IDP) Index() http.HandlerFunc {
+func (idp IDP) Index() (http.HandlerFunc, error) {
 	f, err := idp.assets.Open("/identifier/index.html")
 	if err != nil {
-		idp.logger.Fatal().Err(err).Msg("Could not open index template")
+		return nil, fmt.Errorf("could not open index template: %w", err)
 	}
 
 	template, err := io.ReadAll(f)
 	if err != nil {
-		idp.logger.Fatal().Err(err).Msg("Could not read index template")
+		return nil, fmt.Errorf("could not read index template: %w", err)
 	}
 	if err = f.Close(); err != nil {
-		idp.logger.Fatal().Err(err).Msg("Could not close body")
+		return nil, fmt.Errorf("could not close index template: %w", err)
 	}
 
 	// TODO add environment variable to make the path prefix configurable
@@ -342,5 +355,5 @@ func (idp IDP) Index() http.HandlerFunc {
 		if _, err := w.Write(indexHTML); err != nil {
 			idp.logger.Error().Err(err).Msg("could not write to response writer")
 		}
-	})
+	}), nil
 }

@@ -144,7 +144,9 @@ func Posix(cfg *config.Config, enableFSScan, enableFSWatch bool) map[string]any 
 			"cache_tls_root_ca_certificate": cfg.FilemetadataCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -252,7 +254,9 @@ func Decomposed(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -349,6 +353,7 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 		"s3.secret_key":               cfg.Drivers.DecomposedS3.SecretKey,
 		"s3.endpoint":                 cfg.Drivers.DecomposedS3.Endpoint,
 		"s3.bucket":                   cfg.Drivers.DecomposedS3.Bucket,
+		"s3.sse_c_key":                cfg.Drivers.DecomposedS3.SSECKey,
 		"s3.disable_content_sha254":   cfg.Drivers.DecomposedS3.DisableContentSha256,
 		"s3.disable_multipart":        cfg.Drivers.DecomposedS3.DisableMultipart,
 		"s3.send_content_md5":         cfg.Drivers.DecomposedS3.SendContentMd5,
@@ -358,6 +363,7 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 		"max_acquire_lock_cycles":     cfg.Drivers.DecomposedS3.MaxAcquireLockCycles,
 		"lock_cycle_duration_factor":  cfg.Drivers.DecomposedS3.LockCycleDurationFactor,
 		"max_concurrency":             cfg.Drivers.DecomposedS3.MaxConcurrency,
+		"max_quota":                   cfg.Drivers.DecomposedS3.MaxQuota,
 		"disable_versioning":          cfg.Drivers.DecomposedS3.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 		"asyncfileuploads":            cfg.Drivers.DecomposedS3.AsyncUploads,
@@ -395,7 +401,9 @@ func DecomposedS3(cfg *config.Config) map[string]any {
 			"cache_tls_root_ca_certificate": cfg.IDCache.TLSRootCACertificate,
 		},
 		"events": map[string]any{
-			"numconsumers": cfg.Events.NumConsumers,
+			"numconsumers":         cfg.Events.NumConsumers,
+			"commit_max_retries":   cfg.Events.CommitMaxRetries,
+			"commit_retry_backoff": cfg.Events.CommitRetryBackoff,
 		},
 		"tokens": map[string]any{
 			"download_endpoint": cfg.DataServerURL,
@@ -429,8 +437,10 @@ func DecomposedS3NoEvents(cfg *config.Config) map[string]any {
 		"s3.secret_key":               cfg.Drivers.DecomposedS3.SecretKey,
 		"s3.endpoint":                 cfg.Drivers.DecomposedS3.Endpoint,
 		"s3.bucket":                   cfg.Drivers.DecomposedS3.Bucket,
+		"s3.sse_c_key":                cfg.Drivers.DecomposedS3.SSECKey,
 		"max_acquire_lock_cycles":     cfg.Drivers.DecomposedS3.MaxAcquireLockCycles,
 		"max_concurrency":             cfg.Drivers.DecomposedS3.MaxConcurrency,
+		"max_quota":                   cfg.Drivers.DecomposedS3.MaxQuota,
 		"disable_versioning":          cfg.Drivers.DecomposedS3.DisableVersioning,
 		"multi_tenant_enabled":        cfg.Commons.MultiTenantEnabled,
 		"lock_cycle_duration_factor":  cfg.Drivers.DecomposedS3.LockCycleDurationFactor,

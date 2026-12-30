@@ -37,7 +37,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				return err
 			}
 			cfg.GrpcClient, err = ogrpc.NewClient(
-				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithTraceProvider(traceProvider), ogrpc.WithLogger(logger))...,
+				append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithKeepaliveParams(cfg.GRPCClientOptions), ogrpc.WithTraceProvider(traceProvider), ogrpc.WithLogger(logger))...,
 			)
 			if err != nil {
 				return err
@@ -76,7 +76,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			gr.Add(runner.NewGoMicroHttpServerRunner(cfg.Service.Name+".http", httpServer))
 
 			// prepare a gRPC server and add it to the group run.
-			grpcServer := grpc.Server(
+			grpcServer, err := grpc.Server(
 				grpc.Name(cfg.Service.Name),
 				grpc.Logger(logger),
 				grpc.Context(ctx),
@@ -85,6 +85,9 @@ func Server(cfg *config.Config) *cobra.Command {
 				grpc.ServiceHandler(handle),
 				grpc.TraceProvider(traceProvider),
 			)
+			if err != nil {
+				return err
+			}
 			gr.Add(runner.NewGoMicroGrpcServerRunner(cfg.Service.Name+".grpc", grpcServer))
 
 			// prepare a debug server and add it to the group run.

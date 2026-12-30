@@ -11,8 +11,8 @@ if [ -z "$1" ]; then
 fi
 BINGO_DIR="$ROOT_PATH/.bingo"
 
-# generate hash of a .bingo folder
-BINGO_HASH=$(cat "$BINGO_DIR"/* | sha256sum | cut -d ' ' -f 1)
+# Match the restore step in .woodpecker.star and rebuild tools on Go upgrades.
+BINGO_HASH=$({ grep '^go ' "$ROOT_PATH/go.mod"; cat "$BINGO_DIR"/*; } | sha256sum | cut -d ' ' -f 1)
 
 URL="$CACHE_ENDPOINT/$CACHE_BUCKET/opencloud/go-bin/$BINGO_HASH/$2"
 

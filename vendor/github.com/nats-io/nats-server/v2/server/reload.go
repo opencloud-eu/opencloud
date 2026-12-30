@@ -18,6 +18,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -28,6 +29,7 @@ import (
 	"github.com/klauspost/compress/s2"
 
 	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nkeys"
 	"github.com/nats-io/nuid"
 )
 
@@ -53,6 +55,9 @@ type option interface {
 
 	// IsAuthChange indicates if this option requires reloading authorization.
 	IsAuthChange() bool
+
+	// IsAuthCalloutChange indicates if callout clients must authorize again.
+	IsAuthCalloutChange() bool
 
 	// IsTLSChange indicates if this option requires reloading TLS.
 	IsTLSChange() bool
@@ -85,6 +90,10 @@ func (n noopOption) IsTraceLevelChange() bool {
 }
 
 func (n noopOption) IsAuthChange() bool {
+	return false
+}
+
+func (n noopOption) IsAuthCalloutChange() bool {
 	return false
 }
 
@@ -241,9 +250,9 @@ func (t *tlsOption) Apply(server *Server) {
 	server.mu.Lock()
 	tlsRequired := t.newValue != nil
 	server.info.TLSRequired = tlsRequired && !server.getOpts().AllowNonTLS
+	server.info.TLSVerify = tlsRequired && (t.newValue.ClientAuth == tls.RequireAndVerifyClientCert)
 	message := "disabled"
 	if tlsRequired {
-		server.info.TLSVerify = (t.newValue.ClientAuth == tls.RequireAndVerifyClientCert)
 		message = "enabled"
 	}
 	server.mu.Unlock()
@@ -306,6 +315,18 @@ type authOption struct {
 }
 
 func (o authOption) IsAuthChange() bool {
+	return true
+}
+
+// authCalloutOption closes callout clients when authentication settings change.
+type authCalloutOption struct {
+	authOption
+}
+
+// Authorization is reloaded after all options have been applied.
+func (o *authCalloutOption) Apply(s *Server) {}
+
+func (o *authCalloutOption) IsAuthCalloutChange() bool {
 	return true
 }
 
@@ -379,6 +400,37 @@ func (u *metadataOption) Apply(server *Server) {
 }
 
 func (u *metadataOption) IsStatszChange() bool {
+	return true
+}
+
+// featureFlagsOption implements the option interface for the `feature_flags` setting.
+type featureFlagsOption struct {
+	noopOption  // No-op, flags are read from the reloaded options.
+	oldValue    map[string]bool
+	newValue    map[string]bool
+	unsupported []string
+}
+
+func (f *featureFlagsOption) Apply(server *Server) {
+	var logged bool
+	for _, k := range slices.Sorted(maps.Keys(f.newValue)) {
+		if v := f.newValue[k]; v != f.oldValue[k] {
+			server.Noticef("Reloaded: feature_flags %s = %v", k, v)
+			logged = true
+		}
+	}
+	// Ignored like on startup, logged so a misspelled flag is noticed.
+	if len(f.unsupported) > 0 {
+		server.Noticef("Reloaded: feature_flags, unsupported: %s", strings.Join(f.unsupported, ", "))
+		logged = true
+	}
+	// No effective value changed, e.g. a flag was set to its default.
+	if !logged {
+		server.Noticef("Reloaded: feature_flags")
+	}
+}
+
+func (f *featureFlagsOption) IsStatszChange() bool {
 	return true
 }
 
@@ -638,6 +690,455 @@ func (m *maxControlLineOption) Apply(server *Server) {
 	}
 	server.mu.Unlock()
 	server.Noticef("Reloaded: max_control_line = %d", mcl)
+}
+
+type maxConnectLineOption struct {
+	noopOption
+	newValue int32
+}
+
+func (m *maxConnectLineOption) Apply(server *Server) {
+	mccl := m.newValue
+	server.mu.Lock()
+	conns := make([]*client, 0, len(server.clients)+len(server.routes)+len(server.leafs))
+	for _, c := range server.clients {
+		conns = append(conns, c)
+	}
+	server.forEachRoute(func(r *client) {
+		conns = append(conns, r)
+	})
+	for _, c := range server.leafs {
+		conns = append(conns, c)
+	}
+	server.mu.Unlock()
+	if server.gateway.enabled {
+		server.getInboundGatewayConnections(&conns)
+		server.getOutboundGatewayConnections(&conns)
+	}
+	for _, c := range conns {
+		atomic.StoreInt32(&c.mccl, mccl)
+	}
+	server.Noticef("Reloaded: max_connect_line = %d", mccl)
+}
+
+type allowedAlgorithmsOption struct {
+	noopOption
+	newValue []string
+}
+
+func (a *allowedAlgorithmsOption) Apply(server *Server) {
+	server.mu.Lock()
+	expandedEd := server.setAllowedAlgorithmsLocked(a.newValue)
+	server.mu.Unlock()
+	if expandedEd {
+		server.Noticef("Expanded allowed_algorithms %q to also include %q", jwt.AlgorithmNkeyOld, jwt.AlgorithmNkey)
+	}
+	server.Noticef("Reloaded: allowed_algorithms = %v", a.newValue)
+}
+
+func (s *Server) isAccountAllowedByPolicy(acc *Account) bool {
+	if acc == nil || acc == s.gacc {
+		return true
+	}
+	acc.mu.RLock()
+	aIssuer := acc.Issuer
+	claimAlg := acc.claimAlg
+	claimJWT := acc.claimJWT
+	acc.mu.RUnlock()
+	if aIssuer != _EMPTY_ && !s.isTrustedIssuerIgnoringExpiry(aIssuer) {
+		return false
+	}
+	if claimAlg == _EMPTY_ && claimJWT != _EMPTY_ {
+		if ut, err := jwt.ParseUnverified(claimJWT); err == nil {
+			claimAlg = ut.Algorithm()
+		}
+	}
+	if claimAlg != _EMPTY_ && !s.isJWTAlgorithmAllowed(claimAlg) {
+		return false
+	}
+	return true
+}
+
+// enforceAllowedAlgorithmsAfterReload runs after trusted operators and
+// reloadAuthorization have settled so simultaneous SIGHUP updates to operator,
+// resolver_preload, and allowed_algorithms do not falsely evict valid sessions.
+func (s *Server) enforceAllowedAlgorithmsAfterReload() {
+	s.mu.Lock()
+	conns := make([]*client, 0, len(s.clients)+len(s.leafs))
+	for _, c := range s.clients {
+		conns = append(conns, c)
+	}
+	for _, c := range s.leafs {
+		conns = append(conns, c)
+	}
+	var loadedAccs []*Account
+	s.accounts.Range(func(_, v any) bool {
+		acc := v.(*Account)
+		if acc != s.gacc {
+			loadedAccs = append(loadedAccs, acc)
+		}
+		return true
+	})
+	s.mu.Unlock()
+
+	for _, acc := range loadedAccs {
+		if !s.isAccountAllowedByPolicy(acc) {
+			acc.expired.Store(true)
+		} else if acc.expired.Load() {
+			acc.mu.RLock()
+			claimJWT := acc.claimJWT
+			acc.mu.RUnlock()
+			if claimJWT != _EMPTY_ {
+				// Re-enabling a previously expired account still requires full verification
+				// (including an active non-expired operator), failing safe when expired.
+				if ac, _, err := s.verifyAccountClaims(claimJWT); err == nil && ac != nil {
+					// Skip if a newer claim update landed after our snapshot, checked under
+					// the claim-update lock so one can't land in between.
+					acc.cmu.Lock()
+					acc.mu.RLock()
+					unchanged := acc.claimJWT == claimJWT
+					acc.mu.RUnlock()
+					// An account the resolver deleted stays expired.
+					if unchanged && !acc.removed.Load() {
+						acc.checkExpiration(&ac.ClaimsData)
+					}
+					acc.cmu.Unlock()
+				}
+			}
+		}
+	}
+
+	for _, c := range conns {
+		c.mu.Lock()
+		if isInternalClient(c.kind) {
+			c.mu.Unlock()
+			continue
+		}
+		var jwtAlg, pubKey, proxyKey string
+		var isBearer bool
+		if c.user != nil {
+			jwtAlg = c.user.jwtAlg
+			isBearer = c.user.bearerToken
+		}
+		isAuthCallout := c.flags.isSet(authCallout)
+		if !isAuthCallout && !isBearer {
+			if c.pubKey != _EMPTY_ {
+				pubKey = c.pubKey
+			} else if c.opts.Nkey != _EMPTY_ {
+				pubKey = c.opts.Nkey
+			}
+		}
+		proxyKey = c.proxyKey
+		acc := c.acc
+		c.mu.Unlock()
+
+		disallowed := false
+		if jwtAlg != _EMPTY_ && !s.isJWTAlgorithmAllowed(jwtAlg) {
+			disallowed = true
+		}
+		if !disallowed && pubKey != _EMPTY_ {
+			if alg := nkeys.Algorithm(pubKey); alg != nkeys.AlgUnknown && !s.isKeyAlgorithmAllowed(alg) {
+				disallowed = true
+			}
+		}
+		if !disallowed && proxyKey != _EMPTY_ {
+			if alg := nkeys.Algorithm(proxyKey); alg != nkeys.AlgUnknown && !s.isKeyAlgorithmAllowed(alg) {
+				disallowed = true
+			}
+		}
+		if !disallowed && acc != nil && !s.isAccountAllowedByPolicy(acc) {
+			disallowed = true
+		}
+		if disallowed {
+			c.Debugf("Closing connection using disallowed algorithm after reload")
+			c.closeConnection(AuthenticationViolation)
+		}
+	}
+
+	// Revalidate all cross-account stream and service imports (both public and
+	// token-protected) against the updated trust and allowed_algorithms policies.
+	s.revalidateAllCrossAccountImports()
+}
+
+func (s *Server) revalidateAllCrossAccountImports() {
+	// Collect unique exporter accounts first, then acquire each exporter's cmu
+	// outside s.mu (matching locksordering.txt: Account.cmu -> Server -> Account.mu)
+	// so revalidation never observes an exporter's exports map mid-rebuild.
+	// Map each exporter to its importers, so only those are visited below.
+	exporters := map[*Account]map[*Account]struct{}{}
+	addImporter := func(expAcc, acc *Account) {
+		if exporters[expAcc] == nil {
+			exporters[expAcc] = map[*Account]struct{}{}
+		}
+		exporters[expAcc][acc] = struct{}{}
+	}
+	s.accounts.Range(func(_, v any) bool {
+		acc := v.(*Account)
+		acc.mu.RLock()
+		for im := range acc.allStreamImports() {
+			if im != nil && im.acc != nil && im.acc != acc {
+				addImporter(im.acc, acc)
+			}
+		}
+		for _, sis := range acc.imports.services {
+			for _, si := range sis {
+				if si != nil && si.acc != nil && si.acc != acc {
+					addImporter(si.acc, acc)
+				}
+			}
+		}
+		acc.mu.RUnlock()
+		return true
+	})
+
+	clients := map[*client]struct{}{}
+	awcsti := map[string]struct{}{}
+
+	for expAcc, importers := range exporters {
+		expAcc.cmu.Lock()
+		expAllowed := s.isAccountAllowedByPolicy(expAcc)
+		s.mu.Lock()
+		for acc := range importers {
+			acc.mu.Lock()
+			for im := range acc.allStreamImports() {
+				if im != nil && im.acc == expAcc {
+					var valid bool
+					if !expAllowed {
+						valid = false
+					} else {
+						valid = expAcc.checkStreamImportAuthorized(acc, im.from, im.claim)
+					}
+					if im.invalid != !valid {
+						im.invalid = !valid
+						awcsti[acc.Name] = struct{}{}
+						for c := range acc.clients {
+							clients[c] = struct{}{}
+						}
+					}
+				}
+			}
+			for _, sis := range acc.imports.services {
+				for _, si := range sis {
+					if si != nil && si.acc == expAcc {
+						if !expAllowed {
+							si.invalid = true
+						} else {
+							si.invalid = !expAcc.checkServiceImportAuthorized(acc, si.to, si.claim)
+						}
+					}
+				}
+			}
+			acc.mu.Unlock()
+		}
+		s.mu.Unlock()
+		expAcc.cmu.Unlock()
+	}
+
+	for c := range clients {
+		c.processSubsOnConfigReload(awcsti)
+	}
+}
+
+type trustedOperatorsOption struct {
+	noopOption
+}
+
+func (t *trustedOperatorsOption) Apply(server *Server) {
+	server.mu.Lock()
+	if !server.processTrustedKeys() {
+		server.mu.Unlock()
+		server.Errorf("Reloaded: failed to process trusted operator keys")
+		return
+	}
+	server.lastOpExpErr.Store(0)
+	opts := server.getOpts()
+	server.mu.Unlock()
+	for _, claim := range opts.TrustedOperators {
+		if claim.Expires > 0 {
+			server.Warnf("Trusted operator %q (%s) has an expiration at %s; renew and reload before expiry to avoid authentication outage",
+				claim.Name, claim.Subject, time.Unix(claim.Expires, 0).UTC().Format(time.RFC3339))
+		}
+	}
+	server.Noticef("Reloaded: trusted operators")
+}
+
+// enforceTrustedOperatorsAfterReload refreshes loaded accounts (strictness changes,
+// cold SYS bootstrap placeholder, issuer trust) after reloadAuthorization finishes.
+func (s *Server) enforceTrustedOperatorsAfterReload() {
+	s.mu.Lock()
+	conns := make([]*client, 0, len(s.clients)+len(s.leafs))
+	for _, c := range s.clients {
+		conns = append(conns, c)
+	}
+	for _, c := range s.leafs {
+		conns = append(conns, c)
+	}
+	var loadedAccs []*Account
+	s.accounts.Range(func(_, v any) bool {
+		acc := v.(*Account)
+		if acc != s.gacc {
+			loadedAccs = append(loadedAccs, acc)
+		}
+		return true
+	})
+	opts := s.getOpts()
+	allowColdSys := s.allowColdSysBootstrapKey(opts)
+	sysIssuer := getSystemAccountIssuer(opts.TrustedOperators, opts.SystemAccount)
+	s.mu.Unlock()
+
+	sysAcc := s.SystemAccount()
+	for _, acc := range loadedAccs {
+		acc.mu.RLock()
+		aIssuer := acc.Issuer
+		claimJWT := acc.claimJWT
+		acc.mu.RUnlock()
+		if claimJWT != _EMPTY_ {
+			if !s.isAccountAllowedByPolicy(acc) {
+				acc.expired.Store(true)
+			} else if aIssuer != _EMPTY_ && s.isTrustedIssuer(aIssuer) {
+				if ac, _, err := s.verifyAccountClaims(claimJWT); err == nil && ac != nil {
+					// Skipped if a newer claim update landed after our snapshot.
+					_ = s.updateAccountClaimsWithRefresh(acc, ac, claimJWT, false, true)
+				}
+			}
+		} else if acc == sysAcc {
+			acc.mu.Lock()
+			if sysIssuer != _EMPTY_ {
+				acc.Issuer = sysIssuer
+			}
+			var hadKeys bool
+			var sysClients []*client
+			if !allowColdSys {
+				hadKeys = len(acc.signingKeys) > 0
+				acc.signingKeys = nil
+				acc.signingKeyPubs = nil
+				if hadKeys {
+					acc.signerGen++
+				}
+				sysClients = acc.getClientsLocked()
+			}
+			acc.mu.Unlock()
+			if hadKeys {
+				for _, c := range sysClients {
+					c.mu.Lock()
+					internal := isInternalClient(c.kind)
+					c.mu.Unlock()
+					if internal {
+						continue
+					}
+					c.closeConnection(AuthenticationViolation)
+				}
+			}
+		}
+	}
+
+	for _, c := range conns {
+		c.mu.Lock()
+		if isInternalClient(c.kind) {
+			c.mu.Unlock()
+			continue
+		}
+		acc := c.acc
+		c.mu.Unlock()
+		if acc == nil {
+			continue
+		}
+		if !s.isAccountAllowedByPolicy(acc) {
+			c.Debugf("Closing connection whose account issuer is no longer trusted after operator reload")
+			c.closeConnection(AuthenticationViolation)
+		}
+	}
+
+	s.revalidateAllCrossAccountImports()
+}
+
+func findOperatorRawJWT(opts *Options, subject string) string {
+	if opts == nil || subject == _EMPTY_ {
+		return _EMPTY_
+	}
+	for _, raw := range opts.operatorJWT {
+		if raw == _EMPTY_ {
+			continue
+		}
+		if ut, err := jwt.ParseUnverified(raw); err == nil && ut.Subject() == subject {
+			return raw
+		}
+	}
+	return _EMPTY_
+}
+
+// validateTrustedOperatorsReload checks whether a TrustedOperators reload from
+// oldOpts to newOpts is allowed. Same-subject updates require identical
+// SystemAccount and a valid self-signed JWT verified against the active
+// operator's public key; changing operator subjects requires a restart.
+func validateTrustedOperatorsReload(oldOpts, newOpts *Options) error {
+	oldOps := oldOpts.TrustedOperators
+	newOps := newOpts.TrustedOperators
+	if len(oldOps) == 0 || len(oldOps) != len(newOps) {
+		return errors.New("operator count changed")
+	}
+
+	oldSeen := make(map[string]struct{}, len(oldOps))
+	for _, op := range oldOps {
+		if _, dup := oldSeen[op.Subject]; dup {
+			return fmt.Errorf("duplicate operator subject %q in current config", op.Subject)
+		}
+		oldSeen[op.Subject] = struct{}{}
+	}
+	newBySubj := make(map[string]*jwt.OperatorClaims, len(newOps))
+	for _, op := range newOps {
+		if _, dup := newBySubj[op.Subject]; dup {
+			return fmt.Errorf("duplicate operator subject %q in new config", op.Subject)
+		}
+		newBySubj[op.Subject] = op
+	}
+
+	expandedAlgs, _ := expandAllowedAlgorithms(newOpts.AllowedAlgorithms)
+	var verifyOpts []jwt.VerifyOption
+	if len(expandedAlgs) > 0 {
+		verifyOpts = []jwt.VerifyOption{jwt.WithAllowedAlgorithms(expandedAlgs...)}
+	}
+
+	matchedNew := make(map[string]struct{}, len(newOps))
+	for _, oldOp := range oldOps {
+		newOp, ok := newBySubj[oldOp.Subject]
+		if !ok {
+			return fmt.Errorf("operator subject change from %q requires a server restart", oldOp.Subject)
+		}
+		if canonicalKeyID(oldOp.SystemAccount) != canonicalKeyID(newOp.SystemAccount) {
+			return fmt.Errorf("system_account changed for operator %q", oldOp.Subject)
+		}
+		// Verify any changed same-subject operator directly against the active operator's public key.
+		if !reflect.DeepEqual(oldOp, newOp) {
+			if !newOp.IsSelfSigned() {
+				return fmt.Errorf("updated operator %q must be self-signed", newOp.Subject)
+			}
+			oldPub := oldOp.SubjectPublicKey()
+			if oldPub == _EMPTY_ {
+				return fmt.Errorf("missing active operator public key for %q", oldOp.Subject)
+			}
+			if newOp.SubjectPublicKey() != oldPub {
+				return fmt.Errorf("operator public key changed for %q", oldOp.Subject)
+			}
+			newRaw := findOperatorRawJWT(newOpts, newOp.Subject)
+			if newRaw == _EMPTY_ {
+				return fmt.Errorf("missing raw operator JWT for updated operator %q", newOp.Subject)
+			}
+			decoded, verr := jwt.DecodeWithKey(newRaw, oldPub, verifyOpts...)
+			if verr != nil {
+				return fmt.Errorf("updated operator %q failed verification against active key: %w", newOp.Subject, verr)
+			}
+			decodedOp, ok := decoded.(*jwt.OperatorClaims)
+			if !ok || !reflect.DeepEqual(decodedOp, newOp) {
+				return fmt.Errorf("updated operator %q claims do not match verified JWT", newOp.Subject)
+			}
+		}
+		matchedNew[newOp.Subject] = struct{}{}
+	}
+	if len(matchedNew) != len(newOps) {
+		return errors.New("unmatched operators in new config")
+	}
+	return nil
 }
 
 // maxPayloadOption implements the option interface for the `max_payload`
@@ -953,6 +1454,23 @@ func getLeafNodeOptionsChanges(s *Server, old, new *LeafNodeOpts) (*leafNodeOpti
 		remoteErrFormat = "remote %s: %s"
 		maxAttempts     = 20
 	)
+
+	// Without a running server, only check the remotes of both configs.
+	if s == nil {
+		added := slices.Clone(new.Remotes)
+		for _, orlo := range old.Remotes {
+			var rlo *RemoteLeafOpts
+			// Remotes that are not found are removed, which is supported.
+			if rlo, added = getRemoteLeafOpts(orlo.name(), added); rlo == nil {
+				continue
+			}
+			if err := validateRemoteLeafOpts(orlo, rlo); err != nil {
+				return nil, fmt.Errorf(remoteErrFormat, rlo.safeName(), err)
+			}
+		}
+		return nil, nil
+	}
+
 	var (
 		nlo *leafNodeOption
 		// Track whether any existing remote was not found (i.e. removed).
@@ -996,14 +1514,7 @@ forLoop:
 			}
 			// Now we need to make sure that there are no changes that we don't
 			// support for a RemoteLeafOpts.
-			err := checkConfigsEqual(lrc.RemoteLeafOpts, rlo, []string{
-				"Compression",
-				"Disabled",
-				"TLS",
-				"TLSHandshakeFirst",
-				"TLSConfig",
-			})
-			if err != nil {
+			if err := validateRemoteLeafOpts(lrc.RemoteLeafOpts, rlo); err != nil {
 				lrc.RUnlock()
 				s.mu.RUnlock()
 				return nil, fmt.Errorf(remoteErrFormat, rlo.safeName(), err)
@@ -1064,6 +1575,30 @@ forLoop:
 	}
 
 	return nlo, nil
+}
+
+// validateRemoteLeafOpts ensures the new RemoteLeafOpts does not change some of the
+// fields that do not support reload.
+func validateRemoteLeafOpts(old, new *RemoteLeafOpts) error {
+	err := checkConfigsEqual(old, new, []string{
+		"Compression",
+		"Disabled",
+		"TLS",
+		"TLSHandshakeFirst",
+		"TLSConfig",
+		"Proxy",
+	})
+	if err != nil {
+		return err
+	}
+	// Proxy TLS is always applied, everything else in the proxy must be unchanged.
+	oldProxy, newProxy := old.Proxy, new.Proxy
+	oldProxy.TLSConfig, oldProxy.TLSTimeout = nil, 0
+	newProxy.TLSConfig, newProxy.TLSTimeout = nil, 0
+	if oldProxy != newProxy {
+		return fmt.Errorf("field %q: only the proxy TLS configuration can be changed", "Proxy")
+	}
+	return nil
 }
 
 func usersHaveChanged(ousers, nusers []*User) bool {
@@ -1149,6 +1684,8 @@ func (l *leafNodeOption) Apply(s *Server) {
 		lrc.Lock()
 		// TLSConfig is always applied.
 		lrc.TLSConfig = rlo.opts.TLSConfig.Clone()
+		lrc.Proxy.TLSConfig = rlo.opts.Proxy.TLSConfig.Clone()
+		lrc.Proxy.TLSTimeout = rlo.opts.Proxy.TLSTimeout
 		// Now update what has been detected has changed.
 		if rlo.tlsFirstChanged {
 			lrc.TLSHandshakeFirst = rlo.opts.TLSHandshakeFirst
@@ -1313,13 +1850,13 @@ func (s *Server) recheckPinnedCerts(curOpts *Options, newOpts *Options) {
 	disconnectClients := []*client{}
 	protoToPinned := map[int]PinnedCertSet{}
 	if !reflect.DeepEqual(newOpts.TLSPinnedCerts, curOpts.TLSPinnedCerts) {
-		protoToPinned[NATS] = curOpts.TLSPinnedCerts
+		protoToPinned[NATS] = newOpts.TLSPinnedCerts
 	}
 	if !reflect.DeepEqual(newOpts.MQTT.TLSPinnedCerts, curOpts.MQTT.TLSPinnedCerts) {
-		protoToPinned[MQTT] = curOpts.MQTT.TLSPinnedCerts
+		protoToPinned[MQTT] = newOpts.MQTT.TLSPinnedCerts
 	}
 	if !reflect.DeepEqual(newOpts.Websocket.TLSPinnedCerts, curOpts.Websocket.TLSPinnedCerts) {
-		protoToPinned[WS] = curOpts.Websocket.TLSPinnedCerts
+		protoToPinned[WS] = newOpts.Websocket.TLSPinnedCerts
 	}
 	for _, c := range s.clients {
 		if c.kind != CLIENT {
@@ -1416,7 +1953,24 @@ func (s *Server) Reload() error {
 		// TODO: Dump previous good config to a .bak file?
 		return err
 	}
-	return s.ReloadOptions(newOpts)
+	if err := s.ReloadOptions(newOpts); err != nil {
+		if newOpts.AccountResolver != nil {
+			newOpts.AccountResolver.Close()
+		}
+		return err
+	}
+	return nil
+}
+
+// waitForStartup blocks until Start() has finished. It returns
+// ErrServerNotRunning if the server shuts down first.
+func (s *Server) waitForStartup() error {
+	select {
+	case <-s.startupComplete:
+		return nil
+	case <-s.quitCh:
+		return ErrServerNotRunning
+	}
 }
 
 // ReloadOptions applies any supported options from the provided Options
@@ -1425,22 +1979,67 @@ func (s *Server) Reload() error {
 // The provided Options type should not be re-used afterwards.
 // Either use Options.Clone() to pass a copy, or make a new one.
 func (s *Server) ReloadOptions(newOpts *Options) error {
+	// If the server is starting, wait for startup to finish;
+	// this avoids racing against the initial setup.
+	if s.isRunning() {
+		if err := s.waitForStartup(); err != nil {
+			return err
+		}
+	}
+
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
 	s.mu.Lock()
-
 	curOpts := s.getOpts()
-
-	clientOrgPort := curOpts.Port
-	clusterOrgPort := curOpts.Cluster.Port
-	gatewayOrgPort := curOpts.Gateway.Port
-	leafnodesOrgPort := curOpts.LeafNode.Port
-	websocketOrgPort := curOpts.Websocket.Port
-	mqttOrgPort := curOpts.MQTT.Port
-
+	newOpts = prepareReloadOptions(curOpts, newOpts)
 	s.mu.Unlock()
 
+	if err := s.reloadOptions(curOpts, newOpts); err != nil {
+		return err
+	}
+
+	s.recheckPinnedCerts(curOpts, newOpts)
+
+	s.varzMu.Lock()
+	s.mu.Lock()
+	s.configTime = time.Now().UTC()
+	s.updateVarzConfigReloadableFields(s.varz)
+	s.mu.Unlock()
+	s.varzMu.Unlock()
+	return nil
+}
+
+// CheckReloadOptions checks whether the provided Options can be reloaded, without
+// applying them. Errors that require a restart wrap ErrConfigReloadNotSupported.
+// The provided Options type should not be re-used afterwards.
+// Either use Options.Clone() to pass a copy, or make a new one.
+// Its account resolver is left open, a clone shares it with the original.
+func (s *Server) CheckReloadOptions(newOpts *Options) error {
+	// If the server is starting, wait for startup to finish;
+	// this avoids racing against the initial setup.
+	if s.isRunning() {
+		if err := s.waitForStartup(); err != nil {
+			return err
+		}
+	}
+
+	// Comparing sorts the current options, so don't race a reload.
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
+	s.mu.Lock()
+	curOpts := s.getOpts()
+	newOpts = prepareReloadOptions(curOpts, newOpts)
+	s.mu.Unlock()
+
+	_, err := checkReloadOptions(s, curOpts, newOpts)
+	return err
+}
+
+// prepareReloadOptions applies the command line flags and defaults to the new options,
+// so they can be compared against the current options.
+func prepareReloadOptions(curOpts, newOpts *Options) *Options {
 	// In case "-cluster ..." was provided through the command line, this will
 	// properly set the Cluster.Host/Port etc...
 	if l := curOpts.Cluster.ListenStr; l != _EMPTY_ {
@@ -1462,38 +2061,50 @@ func (s *Server) ReloadOptions(newOpts *Options) error {
 	// If that's the case, set it to the saved value when the accept loop was
 	// created.
 	if newOpts.Port == 0 {
-		newOpts.Port = clientOrgPort
+		newOpts.Port = curOpts.Port
 	}
 	// We don't do that for cluster, so check against -1.
 	if newOpts.Cluster.Port == -1 {
-		newOpts.Cluster.Port = clusterOrgPort
+		newOpts.Cluster.Port = curOpts.Cluster.Port
 	}
 	if newOpts.Gateway.Port == -1 {
-		newOpts.Gateway.Port = gatewayOrgPort
+		newOpts.Gateway.Port = curOpts.Gateway.Port
 	}
 	if newOpts.LeafNode.Port == -1 {
-		newOpts.LeafNode.Port = leafnodesOrgPort
+		newOpts.LeafNode.Port = curOpts.LeafNode.Port
 	}
 	if newOpts.Websocket.Port == -1 {
-		newOpts.Websocket.Port = websocketOrgPort
+		newOpts.Websocket.Port = curOpts.Websocket.Port
 	}
 	if newOpts.MQTT.Port == -1 {
-		newOpts.MQTT.Port = mqttOrgPort
+		newOpts.MQTT.Port = curOpts.MQTT.Port
 	}
+	return newOpts
+}
 
-	if err := s.reloadOptions(curOpts, newOpts); err != nil {
+// CheckReload checks whether a server running with the current options can reload the new options.
+// Errors that require a restart wrap ErrConfigReloadNotSupported.
+// Both options are changed by the check and should not be re-used.
+// Their account resolvers are left open for the caller.
+func CheckReload(curOpts, newOpts *Options) error {
+	setBaselineOptions(curOpts)
+	if err := validateOptionsWithOperatorTimeCheck(curOpts, curOpts.TrustedOperators); err != nil {
 		return err
 	}
+	return checkReload(curOpts, newOpts)
+}
 
-	s.recheckPinnedCerts(curOpts, newOpts)
-
-	s.varzMu.Lock()
-	s.mu.Lock()
-	s.configTime = time.Now().UTC()
-	s.updateVarzConfigReloadableFields(s.varz)
-	s.mu.Unlock()
-	s.varzMu.Unlock()
-	return nil
+// checkReload returns an error if going from the current to the new options
+// requires a restart instead of a reload, which wraps ErrConfigReloadNotSupported.
+// The current options must already be validated like on server startup.
+// Both options are changed by the check.
+// Checks that depend on the state of a running server are skipped.
+func checkReload(curOpts, newOpts *Options) error {
+	// A running server reloads from the same file, so ignore a different path.
+	newOpts.ConfigFile = curOpts.ConfigFile
+	newOpts = prepareReloadOptions(curOpts, newOpts)
+	_, err := checkReloadOptions(nil, curOpts, newOpts)
+	return err
 }
 func applyBoolFlags(newOpts, flagOpts *Options) {
 	// Reset fields that may have been set to `true` in
@@ -1523,6 +2134,40 @@ func applyBoolFlags(newOpts, flagOpts *Options) {
 // reloadOptions reloads the server config with the provided options. If an
 // option that doesn't support hot-swapping is changed, this returns an error.
 func (s *Server) reloadOptions(curOpts, newOpts *Options) error {
+	changed, err := checkReloadOptions(s, curOpts, newOpts)
+	if err != nil {
+		return err
+	}
+
+	// Create a context that is used to pass special info that we may need
+	// while applying the new options.
+	ctx := reloadContext{oldClusterPerms: curOpts.Cluster.Permissions}
+	// Preserve an already-started DirAccResolver/CacheDirAccResolver before publishing
+	// newOpts so s.getOpts().AccountResolver never references a closed/unstarted copy.
+	s.mu.Lock()
+	if s.accResolver != nil && newOpts.AccountResolver != nil && s.accResolver != newOpts.AccountResolver {
+		switch cur := s.accResolver.(type) {
+		case *DirAccResolver:
+			if next, ok := newOpts.AccountResolver.(*DirAccResolver); ok && cur.Server != nil && cur.directory == next.directory {
+				next.Close()
+				newOpts.AccountResolver = cur
+			}
+		case *CacheDirAccResolver:
+			if next, ok := newOpts.AccountResolver.(*CacheDirAccResolver); ok && cur.Server != nil && cur.directory == next.directory {
+				next.Close()
+				newOpts.AccountResolver = cur
+			}
+		}
+	}
+	s.mu.Unlock()
+	s.setOpts(newOpts)
+	s.applyOptions(&ctx, changed)
+	return nil
+}
+
+// checkReloadOptions validates the new options and returns the options that have changed.
+// The server is nil when checking without a running server.
+func checkReloadOptions(s *Server, curOpts, newOpts *Options) ([]option, error) {
 	// Apply to the new options some of the options that may have been set
 	// that can't be configured in the config file (this can happen in
 	// applications starting NATS Server programmatically).
@@ -1534,21 +2179,15 @@ func (s *Server) reloadOptions(curOpts, newOpts *Options) error {
 	// effects of calling validateOptions(), in that some default values
 	// may be set, etc... but that should be ok since the current options
 	// went through the same process on startup/previous reload.
-	if err := validateOptions(newOpts); err != nil {
-		return err
+	// Allow unrelated reloads (e.g. TLS cert rotation), and renewing one operator,
+	// while an unchanged operator is expired.
+	if err := validateOptionsWithOperatorTimeCheck(newOpts, curOpts.TrustedOperators); err != nil {
+		return nil, err
 	}
-
-	changed, err := s.diffOptions(newOpts)
-	if err != nil {
-		return err
+	if err := validateResolverPreloadsForOpts(newOpts); err != nil {
+		return nil, err
 	}
-
-	// Create a context that is used to pass special info that we may need
-	// while applying the new options.
-	ctx := reloadContext{oldClusterPerms: curOpts.Cluster.Permissions}
-	s.setOpts(newOpts)
-	s.applyOptions(&ctx, changed)
-	return nil
+	return diffOptions(s, curOpts, newOpts)
 }
 
 // For the purpose of comparing, impose a order on slice data types where order does not matter
@@ -1589,10 +2228,9 @@ func imposeOrder(value any) error {
 
 // diffOptions returns a slice containing options which have been changed. If
 // an option that doesn't support hot-swapping is changed, this returns an
-// error.
-func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
+// error. The server is nil when checking without a running server.
+func diffOptions(s *Server, oldOpts, newOpts *Options) ([]option, error) {
 	var (
-		oldOpts   = s.getOpts()
 		oldConfig = reflect.ValueOf(oldOpts).Elem()
 		newConfig = reflect.ValueOf(newOpts).Elem()
 		diffOpts  = []option{}
@@ -1600,13 +2238,17 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 
 		// Need to keep track of whether JS is being disabled
 		// to prevent changing limits at runtime.
-		jsEnabled           = s.JetStreamEnabled()
+		jsEnabled           = oldOpts.JetStream
 		disableJS           bool
 		jsMemLimitsChanged  bool
 		jsFileLimitsChanged bool
 		jsStoreDirChanged   bool
 		jsLimitsUpdate      *jetStreamLimitsOption
 	)
+	// A running server knows whether JetStream actually started.
+	if s != nil {
+		jsEnabled = s.JetStreamEnabled()
+	}
 	for i := 0; i < oldConfig.NumField(); i++ {
 		field := oldConfig.Type().Field(i)
 		// field.PkgPath is empty for exported fields, and is not for unexported ones.
@@ -1629,6 +2271,11 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			oldValue = oldConfig.Field(i).Interface()
 			newValue = newConfig.Field(i).Interface()
 		)
+		// Compared sorted, but kept in the configured order, which varz shows.
+		if optName == "allowedalgorithms" {
+			oldValue = slices.Clone(oldValue.([]string))
+			newValue = slices.Clone(newValue.([]string))
+		}
 		if err := imposeOrder(oldValue); err != nil {
 			return nil, err
 		}
@@ -1636,10 +2283,20 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			return nil, err
 		}
 
-		// accounts and users (referencing accounts) will always differ as accounts
-		// contain internal state, say locks etc..., so we don't bother here.
-		// This also avoids races with atomic stats counters
-		if optName != "accounts" && optName != "users" {
+		// accounts, users (referencing accounts), and accountresolver contain
+		// internal state (locks, atomic counters, background goroutines), so
+		// avoid reflect.DeepEqual on them to prevent data races.
+		if optName == "accountresolver" {
+			if oldValue == nil && newValue == nil {
+				continue
+			}
+			if oldValue != nil && newValue != nil {
+				ov, nv := reflect.ValueOf(oldValue), reflect.ValueOf(newValue)
+				if ov.Type() == nv.Type() && ov.Kind() == reflect.Pointer && ov.Pointer() == nv.Pointer() {
+					continue
+				}
+			}
+		} else if optName != "accounts" && optName != "users" {
 			if changed := !reflect.DeepEqual(oldValue, newValue); !changed {
 				// Check to make sure we are running JetStream if we think we should be.
 				if optName == "jetstream" && newValue.(bool) {
@@ -1687,6 +2344,12 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			diffOpts = append(diffOpts, &tagsOption{})
 		case "metadata":
 			diffOpts = append(diffOpts, &metadataOption{})
+		case "featureflags":
+			diffOpts = append(diffOpts, &featureFlagsOption{
+				oldValue:    oldOpts.getMergedFeatureFlags(),
+				newValue:    newOpts.getMergedFeatureFlags(),
+				unsupported: newOpts.getUnsupportedFeatureFlags(),
+			})
 		case "authorization":
 			diffOpts = append(diffOpts, &authorizationOption{})
 		case "authtimeout":
@@ -1710,14 +2373,22 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// If there are added accounts, first make sure that we can look them up.
 			// If we can't let's fail the reload.
 			for _, acc := range co.accsAdded {
-				if _, err := s.LookupAccount(acc); err != nil {
+				var err error
+				if s != nil {
+					_, err = s.LookupAccount(acc)
+				} else if oldOpts.AccountResolver == nil && !isReservedAccount(acc) && acc != DEFAULT_SYSTEM_ACCOUNT &&
+					!slices.ContainsFunc(oldOpts.Accounts, func(a *Account) bool { return a.Name == acc }) {
+					// Without a running server, only accounts in the config can be looked up.
+					err = ErrMissingAccount
+				}
+				if err != nil {
 					return nil, fmt.Errorf("unable to add account %q to the list of dedicated routes: %v", acc, err)
 				}
 			}
 			// If pool_size has been set to negative (but was not before), then let's
 			// add the system account to the list of removed accounts (we don't have
 			// to check if already there, duplicates are ok in that case).
-			if newClusterOpts.PoolSize < 0 && oldClusterOpts.PoolSize >= 0 {
+			if s != nil && newClusterOpts.PoolSize < 0 && oldClusterOpts.PoolSize >= 0 {
 				if sys := s.SystemAccount(); sys != nil {
 					co.accsRemoved = append(co.accsRemoved, sys.GetName())
 				}
@@ -1734,6 +2405,15 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			diffOpts = append(diffOpts, &portsFileDirOption{newValue: newValue.(string), oldValue: oldValue.(string)})
 		case "maxcontrolline":
 			diffOpts = append(diffOpts, &maxControlLineOption{newValue: newValue.(int32)})
+		case "maxconnectline":
+			diffOpts = append(diffOpts, &maxConnectLineOption{newValue: newValue.(int32)})
+		case "trustedoperators":
+			if err := validateTrustedOperatorsReload(oldOpts, newOpts); err != nil {
+				return nil, fmt.Errorf("%w for %s: %v", ErrConfigReloadNotSupported, field.Name, err)
+			}
+			diffOpts = append(diffOpts, &trustedOperatorsOption{})
+		case "allowedalgorithms":
+			diffOpts = append(diffOpts, &allowedAlgorithmsOption{newValue: newOpts.AllowedAlgorithms})
 		case "maxpayload":
 			diffOpts = append(diffOpts, &maxPayloadOption{newValue: newValue.(int32)})
 		case "pinginterval":
@@ -1754,10 +2434,14 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 		case "accounts":
 			diffOpts = append(diffOpts, &accountsOption{})
 		case "resolver", "accountresolver", "accountsresolver":
-			// We can't move from no resolver to one. So check for that.
+			// We can't move from no resolver to one, switch resolver types, or mutate
+			// immutable directory-resolver configuration on reload.
 			if (oldValue == nil && newValue != nil) ||
 				(oldValue != nil && newValue == nil) {
-				return nil, fmt.Errorf("config reload does not support moving to or from an account resolver")
+				return nil, fmt.Errorf("%w for moving to or from an account resolver", ErrConfigReloadNotSupported)
+			}
+			if err := validateAccountResolverReload(oldValue, newValue); err != nil {
+				return nil, err
 			}
 			diffOpts = append(diffOpts, &accountsOption{})
 		case "accountresolvertlsconfig":
@@ -1789,8 +2473,8 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// If there is really a change prevents reload.
 			if !reflect.DeepEqual(tmpOld, tmpNew) {
 				// See TODO(ik) note below about printing old/new values.
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			}
 		case "leafnode":
 			tmpOld := oldValue.(LeafNodeOpts)
@@ -1800,7 +2484,7 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// If there was an unsupported change, we will get an error with the name
 			// of the (first) field and its old and new value.
 			if err != nil {
-				return nil, fmt.Errorf("config reload not supported for %s: %v", field.Name, err)
+				return nil, fmt.Errorf("%w for %s: %v", ErrConfigReloadNotSupported, field.Name, err)
 			}
 			// If there was an actual change...
 			if lno != nil {
@@ -1827,7 +2511,7 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 					// Allow the change but error in case JS was not disabled.
 					jsStoreDirChanged = true
 				} else {
-					return nil, fmt.Errorf("config reload not supported for jetstream storage directory")
+					return nil, fmt.Errorf("%w for jetstream storage directory", ErrConfigReloadNotSupported)
 				}
 			}
 		case "jetstreammaxmemory", "jetstreammaxstore":
@@ -1867,9 +2551,9 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 					}
 				case fromUnset && toSet:
 					// Prevent changing from dynamic max memory / file at runtime.
-					return nil, fmt.Errorf("config reload not supported for jetstream dynamic max memory and store")
+					return nil, fmt.Errorf("%w for jetstream dynamic max memory and store", ErrConfigReloadNotSupported)
 				default:
-					return nil, fmt.Errorf("config reload not supported for decreasing jetstream max memory and store")
+					return nil, fmt.Errorf("%w for decreasing jetstream max memory and store", ErrConfigReloadNotSupported)
 				}
 			}
 		case "jetstreamlimits":
@@ -1887,8 +2571,8 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// Not reloadable at runtime; preserve the current value while JetStream is disabled,
 			// e.g. the entire jetstream{} block was deleted.
 			if newOpts.JetStream {
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			} else {
 				newOpts.JetStreamConcurrentIOs = oldValue.(int)
 			}
@@ -1901,8 +2585,8 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// If there is really a change prevents reload.
 			if !reflect.DeepEqual(tmpOld, tmpNew) {
 				// See TODO(ik) note below about printing old/new values.
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			}
 		case "mqtt":
 			diffOpts = append(diffOpts, &mqttAckWaitReload{newValue: newValue.(MQTTOpts).AckWait})
@@ -1923,8 +2607,8 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 
 			if !reflect.DeepEqual(tmpOld, tmpNew) {
 				// See TODO(ik) note below about printing old/new values.
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			}
 			tmpNew.AckWait = newValue.(MQTTOpts).AckWait
 			tmpNew.MaxAckPending = newValue.(MQTTOpts).MaxAckPending
@@ -1956,20 +2640,20 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			if oldValue != _EMPTY_ && newValue == _EMPTY_ {
 				for _, user := range newOpts.Users {
 					if user.Username == oldValue {
-						return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-							field.Name, oldValue, newValue)
+						return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+							ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 					}
 				}
 			} else {
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			}
 		case "defaultsentinel":
 			diffOpts = append(diffOpts, &defaultSentinelOption{newValue: newValue.(string)})
 		case "systemaccount":
 			if oldValue != DEFAULT_SYSTEM_ACCOUNT || newValue != _EMPTY_ {
-				return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-					field.Name, oldValue, newValue)
+				return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+					ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 			}
 		case "ocspconfig":
 			diffOpts = append(diffOpts, &ocspOption{newValue: newValue.(*OCSPConfig)})
@@ -2000,21 +2684,24 @@ func (s *Server) diffOptions(newOpts *Options) ([]option, error) {
 			// the URL array.
 
 			// Bail out if attempting to reload any unsupported options.
-			return nil, fmt.Errorf("config reload not supported for %s: old=%v, new=%v",
-				field.Name, oldValue, newValue)
+			return nil, fmt.Errorf("%w for %s: old=%v, new=%v",
+				ErrConfigReloadNotSupported, field.Name, oldValue, newValue)
 		}
 	}
 
 	// If not disabling JS but limits have changed then it is an error.
 	if !disableJS {
 		if jsMemLimitsChanged || jsFileLimitsChanged {
-			return nil, fmt.Errorf("config reload not supported for jetstream max memory and max store")
+			return nil, fmt.Errorf("%w for jetstream max memory and max store", ErrConfigReloadNotSupported)
 		}
 		if jsStoreDirChanged {
-			return nil, fmt.Errorf("config reload not supported for jetstream storage dir")
+			return nil, fmt.Errorf("%w for jetstream storage dir", ErrConfigReloadNotSupported)
 		}
 	}
 
+	if s != nil && s.trustedKeys == nil && calloutInputsChanged(oldOpts, newOpts) {
+		diffOpts = append(diffOpts, &authCalloutOption{})
+	}
 	return diffOpts, nil
 }
 
@@ -2033,19 +2720,67 @@ func copyRemoteGWConfigsWithoutTLSConfig(current []*RemoteGatewayOpts) []*Remote
 	return rgws
 }
 
+func validateAccountResolverReload(oldValue, newValue any) error {
+	if oldValue == nil || newValue == nil {
+		return nil
+	}
+	if reflect.TypeOf(oldValue) != reflect.TypeOf(newValue) {
+		return fmt.Errorf("%w for changing account resolver type", ErrConfigReloadNotSupported)
+	}
+	sameDirStore := func(a, b *DirJWTStore) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		if a.directory != b.directory || a.deleteType != b.deleteType || a.readonly != b.readonly || a.shard != b.shard {
+			return false
+		}
+		var aLim, bLim int64
+		var aTTL, bTTL time.Duration
+		if a.expiration != nil {
+			aLim, aTTL = a.expiration.limit, a.expiration.ttl
+		}
+		if b.expiration != nil {
+			bLim, bTTL = b.expiration.limit, b.expiration.ttl
+		}
+		return aLim == bLim && aTTL == bTTL
+	}
+	switch cur := oldValue.(type) {
+	case *DirAccResolver:
+		next := newValue.(*DirAccResolver)
+		if !sameDirStore(cur.DirJWTStore, next.DirJWTStore) || cur.syncInterval != next.syncInterval || cur.fetchTimeout != next.fetchTimeout {
+			return fmt.Errorf("%w for changing directory account resolver configuration", ErrConfigReloadNotSupported)
+		}
+	case *CacheDirAccResolver:
+		next := newValue.(*CacheDirAccResolver)
+		if !sameDirStore(cur.DirJWTStore, next.DirJWTStore) || cur.ttl != next.ttl || cur.fetchTimeout != next.fetchTimeout {
+			return fmt.Errorf("%w for changing cache directory account resolver configuration", ErrConfigReloadNotSupported)
+		}
+	}
+	return nil
+}
+
 func (s *Server) applyOptions(ctx *reloadContext, opts []option) {
 	var (
 		reloadLogging      = false
 		reloadAuth         = false
+		closeCallouts      = false
 		reloadClusterPerms = false
 		reloadClientTrcLvl = false
 		reloadJetstream    = false
 		jsEnabled          = false
 		isStatszChange     = false
+		enforceAllowedAlgs = false
+		enforceTrustedOps  = false
 		co                 *clusterOption
 	)
 	for _, opt := range opts {
 		opt.Apply(s)
+		switch opt.(type) {
+		case *allowedAlgorithmsOption:
+			enforceAllowedAlgs = true
+		case *trustedOperatorsOption:
+			enforceTrustedOps = true
+		}
 		if opt.IsLoggingChange() {
 			reloadLogging = true
 		}
@@ -2054,6 +2789,9 @@ func (s *Server) applyOptions(ctx *reloadContext, opts []option) {
 		}
 		if opt.IsAuthChange() {
 			reloadAuth = true
+		}
+		if opt.IsAuthCalloutChange() {
+			closeCallouts = true
 		}
 		if opt.IsClusterPoolSizeOrAccountsChange() {
 			co = opt.(*clusterOption)
@@ -2077,7 +2815,13 @@ func (s *Server) applyOptions(ctx *reloadContext, opts []option) {
 		s.reloadClientTraceLevel()
 	}
 	if reloadAuth {
-		s.reloadAuthorization()
+		s.reloadAuthorization(closeCallouts)
+	}
+	if enforceTrustedOps {
+		s.enforceTrustedOperatorsAfterReload()
+	}
+	if enforceAllowedAlgs {
+		s.enforceAllowedAlgorithmsAfterReload()
 	}
 	if reloadClusterPerms {
 		s.reloadClusterPermissions(ctx.oldClusterPerms)
@@ -2192,8 +2936,9 @@ func (s *Server) reloadClientTraceLevel() {
 
 // reloadAuthorization reconfigures the server authorization settings,
 // disconnects any clients who are no longer authorized, and removes any
-// unauthorized subscriptions.
-func (s *Server) reloadAuthorization() {
+// unauthorized subscriptions. Existing callout clients keep their
+// authorization unless closeCallouts is set or their account was removed.
+func (s *Server) reloadAuthorization(closeCallouts bool) {
 	// This map will contain the names of accounts that have their streams
 	// import configuration changed.
 	var awcsti map[string]struct{}
@@ -2234,8 +2979,11 @@ func (s *Server) reloadAuthorization() {
 		// Double check any JetStream configs.
 		checkJetStream = s.getJetStream() != nil
 	} else if opts.AccountResolver != nil {
-		s.configureResolver()
-		if _, ok := s.accResolver.(*MemAccResolver); ok {
+		prevResolver := s.accResolver
+		if err := s.configureResolverWithReload(true); err != nil {
+			s.accResolver = prevResolver
+			s.Errorf("Reloaded: failed to configure account resolver: %v", err)
+		} else if memResolver, ok := s.accResolver.(*MemAccResolver); ok {
 			// Check preloads so we can issue warnings etc if needed.
 			s.checkResolvePreloads()
 			// With a memory resolver we want to do something similar to configured accounts.
@@ -2248,17 +2996,48 @@ func (s *Server) reloadAuthorization() {
 					return true
 				}
 				accName := acc.GetName()
+				acc.mu.RLock()
+				curJWT := acc.claimJWT
+				incomplete := acc.incomplete
+				acc.mu.RUnlock()
 				// Release server lock for following actions
 				s.mu.Unlock()
-				accClaims, claimJWT, _ := s.fetchAccountClaims(accName)
-				if accClaims != nil {
-					if err := s.updateAccountWithClaimJWT(acc, claimJWT); err != nil {
-						s.Noticef("Reloaded: deleting account [bad claims]: %q", accName)
-						s.accounts.Delete(k)
-					}
-				} else {
+				claimJWT, fetchErr := s.fetchRawAccountClaims(accName)
+				if fetchErr != nil || claimJWT == _EMPTY_ {
 					s.Noticef("Reloaded: deleting account [removed]: %q", accName)
 					s.accounts.Delete(k)
+				} else if curJWT != _EMPTY_ && curJWT == claimJWT && !incomplete && !acc.IsExpired() && s.isAccountAllowedByPolicy(acc) {
+					// Account claim is unchanged and its issuer is still configured and permitted by policy;
+					// preserve it even if the trusted operator JWT expired in flight.
+				} else {
+					accClaims, verifiedJWT, _ := s.verifyAccountClaims(claimJWT)
+					if accClaims != nil && accClaims.Subject == accName {
+						if err := s.updateAccountWithClaimJWT(acc, verifiedJWT); err != nil {
+							if errors.Is(err, errJWTOlderThanStored) {
+								acc.mu.RLock()
+								latestJWT := acc.claimJWT
+								acc.mu.RUnlock()
+								_ = memResolver.Store(accName, latestJWT)
+								s.Noticef("Reloaded: keeping newer claims for account %q; preload in config is stale", accName)
+							} else {
+								s.Noticef("Reloaded: deleting account [bad claims]: %q", accName)
+								s.accounts.Delete(k)
+							}
+						}
+					} else if preloadAC, verr := s.verifyAccountClaimsForStore(claimJWT); verr == nil && preloadAC != nil && preloadAC.Subject == accName && curJWT != _EMPTY_ {
+						// Preload failed time checks (e.g. expired) while the live account may hold
+						// a newer valid renewal pushed in memory; keep the newer valid claims.
+						if curAC, _, cerr := s.verifyAccountClaims(curJWT); cerr == nil && curAC != nil && curAC.Subject == accName && curAC.IssuedAt > preloadAC.IssuedAt {
+							_ = memResolver.Store(accName, curJWT)
+							s.Noticef("Reloaded: keeping newer claims for account %q; preload in config is stale", accName)
+						} else {
+							s.Noticef("Reloaded: deleting account [removed]: %q", accName)
+							s.accounts.Delete(k)
+						}
+					} else {
+						s.Noticef("Reloaded: deleting account [removed]: %q", accName)
+						s.accounts.Delete(k)
+					}
 				}
 				// Regrab server lock.
 				s.mu.Lock()
@@ -2276,10 +3055,12 @@ func (s *Server) reloadAuthorization() {
 		routes    = routesa[:0]
 	)
 
-	// Gather clients that changed accounts. We will close them and they
-	// will reconnect, doing the right thing.
+	// Gather clients that changed accounts or need a fresh callout decision.
+	// We will close them and they will reconnect, doing the right thing.
 	for _, client := range s.clients {
 		if s.clientHasMovedToDifferentAccount(client) {
+			cclients = append(cclients, client)
+		} else if closeCallouts && client.isAuthorizedByCallout() {
 			cclients = append(cclients, client)
 		} else {
 			clients = append(clients, client)
@@ -2340,14 +3121,28 @@ func (s *Server) reloadAuthorization() {
 	}
 
 	for _, c := range clients {
+		callout := c.kind == CLIENT && s.trustedKeys == nil && c.isAuthorizedByCallout()
 		// Disconnect any unauthorized clients.
-		// Ignore internal clients.
-		if (c.kind == CLIENT || c.kind == LEAF) && !s.isClientAuthorized(c) {
+		// Ignore internal clients and clients already authorized by callout.
+		if (c.kind == CLIENT || c.kind == LEAF) && !callout && !s.isClientAuthorizedWithReload(c, true) {
 			c.authViolation()
 			continue
 		}
 		// Check to make sure account is correct.
 		c.swapAccountAfterReload()
+		if callout {
+			// Refresh account limits for clients that skipped reauthentication.
+			c.mu.Lock()
+			acc := c.acc
+			c.mu.Unlock()
+			if acc.maxTotalConnectionsExceeded() {
+				c.maxAccountConnExceeded()
+				continue
+			}
+			c.mu.Lock()
+			c.applyAccountLimits()
+			c.mu.Unlock()
+		}
 		// Remove any unauthorized subscriptions and check for account imports.
 		c.processSubsOnConfigReload(awcsti)
 	}
@@ -2394,6 +3189,15 @@ func (s *Server) clientHasMovedToDifferentAccount(c *client) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A client authorized by the auth callout is not in the configured users,
+	// so check only whether its account still exists.
+	if c.flags.isSet(authCallout) {
+		if c.acc == nil {
+			return true
+		}
+		_, ok := s.accounts.Load(c.acc.Name)
+		return !ok
+	}
 	if c.opts.Nkey != _EMPTY_ {
 		if s.nkeys != nil {
 			nu = s.nkeys[c.opts.Nkey]
@@ -2417,6 +3221,48 @@ func (s *Server) clientHasMovedToDifferentAccount(c *client) bool {
 	}
 	// user/nkey no longer exists.
 	return true
+}
+
+// calloutInputsChanged checks server tags and authentication settings that
+// affect which clients use the callout.
+func calloutInputsChanged(curOpts, newOpts *Options) bool {
+	if newOpts.AuthCallout == nil {
+		return false
+	}
+	if !slices.Equal(curOpts.Tags, newOpts.Tags) {
+		return true
+	}
+	if curOpts.Username != newOpts.Username || curOpts.Password != newOpts.Password ||
+		curOpts.Authorization != newOpts.Authorization || curOpts.NoAuthUser != newOpts.NoAuthUser ||
+		curOpts.TLSMap != newOpts.TLSMap || curOpts.TLSVerify != newOpts.TLSVerify ||
+		curOpts.ProxyRequired != newOpts.ProxyRequired {
+		return true
+	}
+	return staticAuthChanged(curOpts.Users, newOpts.Users, curOpts.Nkeys, newOpts.Nkeys)
+}
+
+// staticAuthChanged compares authentication fields, ignoring permissions.
+// diffOptions must sort Users and Nkeys before this comparison.
+func staticAuthChanged(curUsers, newUsers []*User, curNkeys, newNkeys []*NkeyUser) bool {
+	if len(curUsers) != len(newUsers) || len(curNkeys) != len(newNkeys) {
+		return true
+	}
+	for i, u := range curUsers {
+		v := newUsers[i]
+		if u.Username != v.Username || u.Password != v.Password || u.Account.GetName() != v.Account.GetName() ||
+			!u.ConnectionDeadline.Equal(v.ConnectionDeadline) ||
+			u.ProxyRequired != v.ProxyRequired || !maps.Equal(u.AllowedConnectionTypes, v.AllowedConnectionTypes) {
+			return true
+		}
+	}
+	for i, u := range curNkeys {
+		v := newNkeys[i]
+		if u.Nkey != v.Nkey || u.Account.GetName() != v.Account.GetName() || u.ProxyRequired != v.ProxyRequired ||
+			!maps.Equal(u.AllowedConnectionTypes, v.AllowedConnectionTypes) {
+			return true
+		}
+	}
+	return false
 }
 
 // reloadClusterPermissions reconfigures the cluster's permssions
@@ -2803,12 +3649,12 @@ func (s *Server) reloadClusterPoolAndAccounts(co *clusterOption, opts *Options) 
 // fields that do not support reload.
 func validateClusterOpts(old, new ClusterOpts) error {
 	if old.Host != new.Host {
-		return fmt.Errorf("config reload not supported for cluster host: old=%s, new=%s",
-			old.Host, new.Host)
+		return fmt.Errorf("%w for cluster host: old=%s, new=%s",
+			ErrConfigReloadNotSupported, old.Host, new.Host)
 	}
 	if old.Port != new.Port {
-		return fmt.Errorf("config reload not supported for cluster port: old=%d, new=%d",
-			old.Port, new.Port)
+		return fmt.Errorf("%w for cluster port: old=%d, new=%d",
+			ErrConfigReloadNotSupported, old.Port, new.Port)
 	}
 	// Validate Cluster.Advertise syntax
 	if new.Advertise != "" {

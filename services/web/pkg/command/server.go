@@ -43,8 +43,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					return err
 				}
 				if err = json.Unmarshal(contents, &cfg.Web.Config); err != nil {
-					logger.Fatal().Err(err).Msg("error unmarshalling config file")
-					return err
+					return fmt.Errorf("error unmarshalling config file: %w", err)
 				}
 			}
 

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -18,8 +19,8 @@ import (
 	ohttp "github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	activityloghttp "github.com/opencloud-eu/opencloud/services/activitylog/pkg/service/http"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"go-micro.dev/v4"
 	"google.golang.org/grpc/metadata"
 )
@@ -57,6 +58,14 @@ func Server(opts ...Option) (ohttp.Service, error) {
 		return ohttp.Service{}, err
 	}
 
+	accountUUID, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return ohttp.Service{}, err
+	}
+
 	middlewares := []func(http.Handler) http.Handler{
 		chimiddleware.RequestID,
 		middleware.Version(
@@ -67,10 +76,7 @@ func Server(opts ...Option) (ohttp.Service, error) {
 			options.Logger,
 		),
 		middleware.TraceContext,
-		middleware.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret),
-		),
+		accountUUID,
 		middleware.Cors(
 			cors.Logger(options.Logger),
 			cors.AllowedOrigins(options.Config.HTTP.CORS.AllowedOrigins),
@@ -90,7 +96,7 @@ func Server(opts ...Option) (ohttp.Service, error) {
 
 	err = micro.RegisterHandler(newService.Server(), mux)
 	if err != nil {
-		options.Logger.Fatal().Err(err).Msg("failed to register the handler")
+		return ohttp.Service{}, fmt.Errorf("failed to register the handler: %w", err)
 	}
 
 	newService.Init()

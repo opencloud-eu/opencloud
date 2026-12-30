@@ -22,6 +22,14 @@ When hard-stopping OpenCloud, for example with the `kill <pid>` command (SIGKILL
 
 *   If a shutdown error has been logged, the command-line maintenance tool to inspect and manipulate node metadata can help to fix the issue. Please contact support for details.
 
+## Blobstore Outages
+
+With async uploads (`OC_ASYNC_UPLOADS=true`, the default), the client gets its response as soon as an upload is stored in the `uploads` folder, and the content is written to the blobstore after postprocessing. If that fails, for example because the S3 endpoint of the `decomposeds3` driver cannot be reached, it is retried `STORAGE_USERS_EVENTS_COMMIT_MAX_RETRIES` times. The first retry waits `STORAGE_USERS_EVENTS_COMMIT_RETRY_BACKOFF`, every further one twice as long as the one before, up to 2 minutes. While the retries last, the file stays in processing. When all retries failed, the upload is rolled back: a new file is removed and an overwritten file gets its previous content back, and clients sync that like any other change. The defaults, 3 retries starting at 5 seconds, bridge an outage of about a minute.
+
+To bridge longer outages, raise the number of retries, for example `STORAGE_USERS_EVENTS_COMMIT_MAX_RETRIES=720` for about 24 hours. Every file that waits for its next retry occupies one of the `STORAGE_USERS_EVENTS_NUM_CONSUMERS` event consumers, and while all of them are busy, the postprocessing results of further uploads wait for a free one. Raise that setting as well, to more than the number of uploads that can be waiting at the same time.
+
+A restart of the `storage-users` service does not resume the retries that were running: those files, and possibly the next one in the queue, stay in processing, also after the blobstore is reachable again. The uploads queued behind them are delivered again after the restart and are committed without help. Once the blobstore is reachable, `opencloud storage-users uploads sessions --processing` lists the ones that are left, and `opencloud storage-users uploads sessions --processing --restart` commits them.
+
 ## CLI Commands
 
 For any command listed, use `--help` to get more details and possible options and arguments.
@@ -607,3 +615,34 @@ Note that if you have used one of the deprecated stores, you should reconfigure 
 Store specific notes:
   -   When using `nats-js-kv` it is recommended to set `OC_CACHE_STORE_NODES` to the same value as `OC_EVENTS_ENDPOINT`. That way the cache uses the same nats instance as the event bus.
   -   When using the `nats-js-kv` store, it is possible to set `OC_CACHE_DISABLE_PERSISTENCE` to instruct nats to not persist cache data on disc.
+
+## S3 customer-provided encryption keys (SSE-C)
+
+For the `decomposeds3` driver, set an
+optional encryption key beside the bucket declaration:
+
+```yaml
+storage_users:
+  driver: decomposeds3
+  drivers:
+    decomposeds3:
+      endpoint: https://s3.example.com
+      region: us-east-1
+      bucket: files
+      access_key: <access-key>
+      secret_key: <secret-key>
+      sse_c_key: <base64-encoded-32-byte-key>
+```
+
+The equivalent environment variable is `STORAGE_USERS_DECOMPOSEDS3_SSE_C_KEY`.
+Generate a random key with `openssl rand -base64 32` and store it as a secret.
+An empty key preserves existing behavior. A configured key enables SSE-C for
+uploads, including multipart uploads, and is supplied when reading blobs and
+their metadata. The blobstore maintenance commands use the same setting.
+HTTPS is required, and the S3 service must allow SSE-C uploads.
+
+Back up and retain the encryption key: it is required to read objects and file
+versions encrypted with it. Changing the setting does not re-encrypt existing
+objects. Migration and key rotation must be handled separately before changing
+the key or enabling SSE-C on an existing bucket. Missing or incorrect keys cause
+reads to fail; OpenCloud does not retry without encryption.

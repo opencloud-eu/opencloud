@@ -80,6 +80,7 @@ func DefaultConfig() *config.Config {
 			EnableTLS: false,
 		},
 		EnableExpiredSharesCleanup:  true,
+		JanitorRunInterval:          3600,
 		PublicShareMustHavePassword: true,
 		AutoAcceptShares:            true,
 		MaxConcurrency:              1,
@@ -93,6 +94,23 @@ func DefaultConfig() *config.Config {
 	}
 }
 
+// applyRevaTLS overrides the common TLS settings with the values set in 'reva.tls'. Before this service
+// had a 'grpc_client_tls' section, 'reva.tls' configured its go-micro clients, so it has to keep working.
+func applyRevaTLS(cfg *config.Config) {
+	if cfg.Reva == nil {
+		return
+	}
+	if cfg.Reva.TLS.Mode != "" {
+		cfg.GRPCClientTLS.Mode = cfg.Reva.TLS.Mode
+	}
+	if cfg.Reva.TLS.CACert != "" {
+		cfg.GRPCClientTLS.CACert = cfg.Reva.TLS.CACert
+	}
+	if cfg.Reva.TLS.Insecure {
+		cfg.GRPCClientTLS.Insecure = true
+	}
+}
+
 // EnsureDefaults adds default values to the configuration if they are not set yet
 func EnsureDefaults(cfg *config.Config) {
 	if cfg.LogLevel == "" {
@@ -101,6 +119,11 @@ func EnsureDefaults(cfg *config.Config) {
 
 	if cfg.Reva == nil && cfg.Commons != nil {
 		cfg.Reva = structs.CopyOrZeroValue(cfg.Commons.Reva)
+	}
+
+	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
+		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
+		applyRevaTLS(cfg)
 	}
 
 	if cfg.TokenManager == nil && cfg.Commons != nil && cfg.Commons.TokenManager != nil {

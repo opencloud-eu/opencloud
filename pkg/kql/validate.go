@@ -4,17 +4,15 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/ast"
 )
 
-func validateAst(a *ast.Ast) error {
-	return validateOperators(a.Nodes)
-}
-
-func validateGroupNode(n *ast.GroupNode) error {
-	if err := validateOperators(n.Nodes); err != nil {
+// validateNodes checks the nodes of one level, groupKey is the key of the
+// group they stand in.
+func validateNodes(groupKey string, nodes []ast.Node) error {
+	if err := validateOperators(nodes); err != nil {
 		return err
 	}
 
-	if n.Key != "" {
-		for _, node := range n.Nodes {
+	if groupKey != "" {
+		for _, node := range nodes {
 			if ast.NodeKey(node) != "" {
 				return &NamedGroupInvalidNodesError{Node: node}
 			}

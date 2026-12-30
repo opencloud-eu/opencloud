@@ -305,15 +305,6 @@ func (ms *memStore) storeRawMsg(subj string, hdr, msg []byte, seq uint64, ts, tt
 		ms.state.FirstTime = now
 	}
 
-	// Make copies
-	// TODO(dlc) - Maybe be smarter here.
-	if len(msg) > 0 {
-		msg = copyBytes(msg)
-	}
-	if len(hdr) > 0 {
-		hdr = copyBytes(hdr)
-	}
-
 	// FIXME(dlc) - Could pool at this level?
 	sm := &StoreMsg{subj, nil, nil, make([]byte, 0, len(hdr)+len(msg)), seq, ts}
 	sm.buf = append(sm.buf, hdr...)
@@ -365,7 +356,8 @@ func (ms *memStore) storeRawMsg(subj string, hdr, msg []byte, seq uint64, ts, tt
 	if ms.scheduling != nil {
 		if schedule, apiErr := nextMessageSchedule(hdr, ts); apiErr == nil && !schedule.IsZero() {
 			ms.scheduling.add(seq, subj, schedule.UnixNano())
-		} else if getMessageScheduler(hdr) == _EMPTY_ {
+		} else {
+			// Any other message replaces the schedule, also one a schedule produced.
 			ms.scheduling.removeSubject(subj)
 		}
 
@@ -478,6 +470,10 @@ func (ms *memStore) SkipMsgs(seq uint64, num uint64) error {
 			return ErrSequenceMismatch
 		}
 		seq = ms.state.LastSeq + 1
+	}
+	// Make sure the last sequence leaves room for the next message.
+	if num == 0 || seq == 0 || num > math.MaxUint64-seq {
+		return ErrSequenceMismatch
 	}
 	lseq := seq + num - 1
 
@@ -611,7 +607,12 @@ func (ms *memStore) FilteredState(sseq uint64, subj string) (SimpleState, error)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 
-	return ms.filteredStateLocked(sseq, subj, false), nil
+	ss := ms.filteredStateLocked(sseq, subj, false)
+	// When matching all messages the last is the stream's, like when starting from the first sequence.
+	if ss.Msgs > 0 && (subj == _EMPTY_ || subj == fwcs) {
+		ss.Last = ms.state.LastSeq
+	}
+	return ss, nil
 }
 
 func (ms *memStore) filteredStateLocked(sseq uint64, filter string, lastPerSubject bool) SimpleState {
@@ -621,7 +622,8 @@ func (ms *memStore) filteredStateLocked(sseq uint64, filter string, lastPerSubje
 
 	// If past the end no results.
 	if sseq > ms.state.LastSeq {
-		return SimpleState{}
+		// Make sure we track sequences
+		return SimpleState{First: ms.state.FirstSeq, Last: ms.state.LastSeq}
 	}
 
 	if filter == _EMPTY_ {
@@ -726,7 +728,8 @@ func (ms *memStore) filteredStateLocked(sseq uint64, filter string, lastPerSubje
 
 		update := func(sm *StoreMsg) {
 			ss.Msgs++
-			if ss.First == 0 {
+			// Keep the lowest, since the map of messages has no fixed iteration order.
+			if ss.First == 0 || sm.seq < ss.First {
 				ss.First = sm.seq
 			}
 			if seen != nil {
@@ -798,19 +801,16 @@ func (ms *memStore) filteredStateLocked(sseq uint64, filter string, lastPerSubje
 			// Since we will need to scan all of the msgs vs below where we break on the first match,
 			// we will only do so if a few orders of magnitude lower.
 			if last-first > 100*uint64(len(ms.msgs)) {
-				low := ms.state.LastSeq
+				// The message at last always matches, so it's the first if nothing before it does.
+				low := last
 				for _, sm := range ms.msgs {
-					if sm.seq >= first && sm.seq < last && isMatch(sm.subj) {
-						if sm.seq < low {
-							low = sm.seq
-						}
+					if sm.seq >= first && sm.seq < low && isMatch(sm.subj) {
+						low = sm.seq
 					}
 				}
-				if low < ms.state.LastSeq {
-					ss.First = low
-				}
+				ss.First = low
 			} else {
-				for seq := first; seq < last; seq++ {
+				for seq := first; seq <= last; seq++ {
 					if sm, ok := ms.msgs[seq]; ok && isMatch(sm.subj) {
 						ss.First = seq
 						break
@@ -950,7 +950,7 @@ func (ms *memStore) multiLastSeqsLocked(filters []string, maxSeq uint64, maxAllo
 			} else if ss.Msgs > 1 {
 				// The last is greater than maxSeq.
 				s := bytesToString(subj)
-				for seq := maxSeq; seq > 0; seq-- {
+				for seq := maxSeq; seq >= ss.First; seq-- {
 					if sm, ok := ms.msgs[seq]; ok && sm.subj == s {
 						addIfNotDupe(seq)
 						break
@@ -1439,7 +1439,12 @@ func (ms *memStore) expireMsgs() {
 	// Remove messages collected by THW.
 	if !sdmEnabled {
 		for _, rm := range rmSeqs {
-			ms.removeMsg(rm.Seq, false)
+			// The message may already be gone, removed out of band by a path that
+			// does not consult the THW. Drop the entry in that case, otherwise it is
+			// collected again on every pass forever.
+			if !ms.removeMsg(rm.Seq, false) {
+				ms.ttls.Remove(rm.Seq, rm.Expires)
+			}
 		}
 	} else {
 		// THW is unordered, so must sort by sequence and must not be holding the lock.
@@ -1564,16 +1569,7 @@ func (ms *memStore) runMsgScheduling() {
 	}
 	ms.scheduling.running = true
 
-	scheduledMsgs := ms.scheduling.getScheduledMessages(
-		func(seq uint64, smv *StoreMsg) *StoreMsg {
-			sm, _ := ms.loadMsgLocked(seq, smv, false)
-			return sm
-		},
-		func(subj string, smv *StoreMsg) *StoreMsg {
-			sm, _ := ms.loadLastLocked(subj, smv)
-			return sm
-		},
-	)
+	scheduledMsgs := ms.scheduling.getScheduledMessages(ms.loadLastLocked)
 	if len(scheduledMsgs) > 0 {
 		ms.mu.Unlock()
 		for _, msg := range scheduledMsgs {
@@ -1624,7 +1620,7 @@ func (ms *memStore) PurgeEx(subject string, sequence, keep uint64) (purged uint6
 	// sequence filter; sequence >= 1 clamps the upper bound to sequence-1
 	// (so sequence == 1 purges nothing).
 	last := ss.Last
-	if sequence >= 1 {
+	if sequence >= 1 && sequence <= last {
 		last = sequence - 1
 	}
 	var bytes, lowSeq uint64
@@ -1848,6 +1844,10 @@ func (ms *memStore) Truncate(seq uint64) error {
 		bytes = ms.state.Bytes
 	}
 	ms.state.Bytes -= bytes
+	if ms.state.Msgs == 0 {
+		ms.state.FirstSeq = ms.state.LastSeq + 1
+		ms.state.FirstTime = time.Time{}
+	}
 
 	cb := ms.scb
 	ms.mu.Unlock()
@@ -1924,25 +1924,46 @@ func (ms *memStore) LoadLastMsg(subject string, smp *StoreMsg) (*StoreMsg, error
 	return ms.loadLastLocked(subject, smp)
 }
 
-// Lock should be held.
-func (ms *memStore) loadLastLocked(subject string, smp *StoreMsg) (*StoreMsg, error) {
-	var sm *StoreMsg
-	var ok bool
+// LoadLastSeq will return the sequence of the last message that matches a given subject.
+// The subject can be a wildcard.
+func (ms *memStore) LoadLastSeq(subject string) (uint64, error) {
+	// This needs to be a write lock, as lastSeqLocked can
+	// mutate the per-subject state.
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	seq := ms.lastSeqLocked(subject)
+	// Only report sequences LoadLastMsg would find a message for.
+	if _, ok := ms.msgs[seq]; !ok {
+		return 0, ErrStoreMsgNotFound
+	}
+	return seq, nil
+}
 
+// lastSeqLocked returns the last sequence for a subject, or zero if no message matches.
+// Write lock should be held, for recalculateForSubj.
+func (ms *memStore) lastSeqLocked(subject string) uint64 {
 	if subject == _EMPTY_ || subject == fwcs {
-		sm, ok = ms.msgs[ms.state.LastSeq]
-	} else if subjectIsLiteral(subject) {
-		var ss *SimpleState
-		if ss, ok = ms.fss.Find(stringToBytes(subject)); ok && ss.Msgs > 0 {
+		return ms.state.LastSeq
+	}
+	if subjectIsLiteral(subject) {
+		if ss, ok := ms.fss.Find(stringToBytes(subject)); ok && ss.Msgs > 0 {
 			// Check if we need to recalculate. We only care about the last sequence.
 			if ss.lastNeedsUpdate {
 				ms.recalculateForSubj(subject, ss)
 			}
-			sm, ok = ms.msgs[ss.Last]
+			return ss.Last
 		}
-	} else if ss := ms.filteredStateLocked(1, subject, true); ss.Msgs > 0 {
-		sm, ok = ms.msgs[ss.Last]
+		return 0
 	}
+	if ss := ms.filteredStateLocked(1, subject, true); ss.Msgs > 0 {
+		return ss.Last
+	}
+	return 0
+}
+
+// Lock should be held.
+func (ms *memStore) loadLastLocked(subject string, smp *StoreMsg) (*StoreMsg, error) {
+	sm, ok := ms.msgs[ms.lastSeqLocked(subject)]
 	if !ok || sm == nil {
 		return nil, ErrStoreMsgNotFound
 	}
@@ -1973,8 +1994,14 @@ func (ms *memStore) LoadNextMsgMulti(sl *gsl.SimpleSublist, start uint64, smp *S
 	fseq, lseq := start, ms.state.LastSeq
 
 	for nseq := fseq; nseq <= lseq; nseq++ {
-		sm, ok := ms.msgs[nseq]
-		if !ok {
+		sm := ms.msgs[nseq]
+		if sm == nil {
+			if end, deleted := ms.dmap.SpanEnd(nseq); deleted {
+				if end >= lseq {
+					break
+				}
+				nseq = end
+			}
 			continue
 		}
 		if sl.HasInterest(sm.subj) {
@@ -2105,7 +2132,17 @@ func (ms *memStore) loadNextMsgLocked(filter string, wc bool, start uint64, smp 
 	}
 
 	for nseq := fseq; nseq <= lseq; nseq++ {
-		if sm, ok := ms.msgs[nseq]; ok && (isAll || eq(sm.subj, filter)) {
+		sm := ms.msgs[nseq]
+		if sm == nil {
+			if end, deleted := ms.dmap.SpanEnd(nseq); deleted {
+				if end >= lseq {
+					break
+				}
+				nseq = end
+			}
+			continue
+		}
+		if isAll || eq(sm.subj, filter) {
 			if smp == nil {
 				smp = new(StoreMsg)
 			}
@@ -2483,7 +2520,7 @@ func (ms *memStore) State() StreamState {
 	state.Deleted = nil
 
 	// Calculate interior delete details.
-	if numDeleted := int((state.LastSeq - state.FirstSeq + 1) - state.Msgs); numDeleted > 0 {
+	if numDeleted := int((state.LastSeq - state.FirstSeq + 1) - state.Msgs); numDeleted > 0 && state.FirstSeq > 0 {
 		state.Deleted = make([]uint64, 0, numDeleted)
 		fseq, lseq := state.FirstSeq, state.LastSeq
 		ms.dmap.Range(func(seq uint64) bool {
@@ -2946,7 +2983,7 @@ func (o *consumerMemStore) UpdateDelivered(dseq, sseq, dc uint64, ts int64) erro
 	return nil
 }
 
-func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64) error {
+func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64, explicit bool) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
@@ -2957,8 +2994,12 @@ func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64) error {
 	// We do this regardless.
 	delete(o.state.Redelivered, sseq)
 
+	// Check for AckAll (or AckFlowControl which functions like AckAll).
+	ackAll := o.cfg.AckPolicy == AckAll || o.cfg.AckPolicy == AckFlowControl
+
 	// On restarts the old leader may get a replay from the raft logs that are old.
-	if dseq <= o.state.AckFloor.Consumer {
+	// AckAll checks the stream sequence, since older servers could set the delivery floor above pending messages.
+	if (ackAll && sseq <= o.state.AckFloor.Stream) || (!ackAll && dseq <= o.state.AckFloor.Consumer) {
 		return nil
 	}
 
@@ -2966,8 +3007,11 @@ func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64) error {
 		return ErrStoreMsgNotFound
 	}
 
-	// Check for AckAll here (or AckFlowControl which functions like AckAll).
-	if o.cfg.AckPolicy == AckAll || o.cfg.AckPolicy == AckFlowControl {
+	if !explicit && ackAll {
+		// Use the original delivery sequence.
+		if p := o.state.Pending[sseq]; dseq > p.Sequence && p.Sequence > 0 {
+			dseq = p.Sequence
+		}
 		sgap := sseq - o.state.AckFloor.Stream
 		o.state.AckFloor.Consumer = dseq
 		o.state.AckFloor.Stream = sseq
@@ -2983,6 +3027,11 @@ func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64) error {
 				delete(o.state.Pending, seq)
 				delete(o.state.Redelivered, seq)
 			}
+		}
+		// Nothing pending, so move the floor up to the last delivered message.
+		if len(o.state.Pending) == 0 {
+			o.state.AckFloor.Consumer = o.state.Delivered.Consumer
+			o.state.AckFloor.Stream = o.state.Delivered.Stream
 		}
 		return nil
 	}
@@ -3005,14 +3054,9 @@ func (o *consumerMemStore) UpdateAcks(dseq, sseq uint64) error {
 		o.state.AckFloor.Stream = sseq
 
 		if o.state.Delivered.Consumer > dseq {
-			for ss := sseq + 1; ss <= o.state.Delivered.Stream; ss++ {
-				if p, ok := o.state.Pending[ss]; ok {
-					if p.Sequence > 0 {
-						o.state.AckFloor.Consumer = p.Sequence - 1
-						o.state.AckFloor.Stream = ss - 1
-					}
-					break
-				}
+			if ss, p := nextPending(o.state.Pending, sseq, o.state.Delivered.Stream); p != nil && p.Sequence > 0 {
+				o.state.AckFloor.Consumer = p.Sequence - 1
+				o.state.AckFloor.Stream = ss - 1
 			}
 		}
 	}

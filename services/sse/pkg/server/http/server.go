@@ -14,8 +14,8 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/service/http"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	svc "github.com/opencloud-eu/opencloud/services/sse/pkg/service"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
 	"github.com/riandyrn/otelchi"
 	"go-micro.dev/v4"
 )
@@ -43,6 +43,14 @@ func Server(opts ...Option) (http.Service, error) {
 		return http.Service{}, fmt.Errorf("could not initialize http service: %w", err)
 	}
 
+	accountUUID, err := middleware.ExtractAccountUUID(
+		account.Logger(options.Logger),
+		account.JWTSecret(options.Config.TokenManager.JWTSecret),
+	)
+	if err != nil {
+		return http.Service{}, err
+	}
+
 	middlewares := []func(stdhttp.Handler) stdhttp.Handler{
 		chimiddleware.RequestID,
 		middleware.Version(
@@ -52,10 +60,7 @@ func Server(opts ...Option) (http.Service, error) {
 		middleware.Logger(
 			options.Logger,
 		),
-		middleware.ExtractAccountUUID(
-			account.Logger(options.Logger),
-			account.JWTSecret(options.Config.TokenManager.JWTSecret),
-		),
+		accountUUID,
 		middleware.Cors(
 			cors.Logger(options.Logger),
 			cors.AllowedOrigins(options.Config.HTTP.CORS.AllowedOrigins),

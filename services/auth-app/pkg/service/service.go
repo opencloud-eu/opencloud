@@ -16,13 +16,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/roles"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/auth-app/pkg/config"
 	settings "github.com/opencloud-eu/opencloud/services/settings/pkg/service/v0"
-	"github.com/opencloud-eu/reva/v3/pkg/appctx"
-	"github.com/opencloud-eu/reva/v3/pkg/auth/scope"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -101,6 +101,13 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error parsing expiry. Use e.g. 30m or 72h", http.StatusBadRequest)
 		return
 	}
+	// The expiration is stored in whole seconds, so a shorter expiry may
+	// already be over when reva checks it.
+	if expiry < time.Second {
+		sublog.Info().Str("duration", q.Get("expiry")).Msg("expiry is shorter than one second")
+		http.Error(w, "expiry must be at least 1s. Use e.g. 30m or 72h", http.StatusBadRequest)
+		return
+	}
 
 	label := q.Get("label")
 	if label == "" {
@@ -161,7 +168,15 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK:
+	case rpc.Code_CODE_INVALID_ARGUMENT:
+		// reva answers this for any bad-request error of the app password
+		// manager, e.g. an expiration that is already over when it checks it
+		sublog.Info().Str("status", res.GetStatus().GetCode().String()).Str("message", res.GetStatus().GetMessage()).Msg("app password refused")
+		http.Error(w, res.GetStatus().GetMessage(), http.StatusBadRequest)
+		return
+	default:
 		sublog.Error().Str("status", res.GetStatus().GetCode().String()).Msg("error generating app password")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -174,10 +189,11 @@ func (a *AuthAppService) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	if _, err := w.Write(b); err != nil {
 		sublog.Error().Err(err).Msg("error writing response")
 	}
-	w.WriteHeader(http.StatusCreated)
 }
 
 // HandleList handles listing of app tokens
@@ -217,12 +233,10 @@ func (a *AuthAppService) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write(b); err != nil {
 		sublog.Error().Err(err).Msg("error writing response")
-		w.WriteHeader(http.StatusInternalServerError)
-		return
 	}
-	w.WriteHeader(http.StatusOK)
 }
 
 // HandleDelete handles deletion of app tokens
@@ -251,7 +265,14 @@ func (a *AuthAppService) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+	switch res.GetStatus().GetCode() {
+	case rpc.Code_CODE_OK:
+	case rpc.Code_CODE_NOT_FOUND:
+		// e.g. an expired app token that was removed in the meantime
+		sublog.Info().Msg("app password to invalidate not found")
+		http.Error(w, "app token not found", http.StatusNotFound)
+		return
+	default:
 		sublog.Error().Str("status", res.GetStatus().GetCode().String()).Msg("error invalidating app password")
 		w.WriteHeader(http.StatusInternalServerError)
 		return

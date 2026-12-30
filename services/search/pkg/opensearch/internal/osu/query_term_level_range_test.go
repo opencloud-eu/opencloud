@@ -65,6 +65,56 @@ func TestRangeQuery(t *testing.T) {
 			},
 		},
 		{
+			Name: "gt zero",
+			Got:  osu.NewRangeQuery[float64]("size").Gt(0),
+			Want: map[string]any{
+				"range": map[string]any{
+					"size": map[string]any{
+						"gt": 0,
+					},
+				},
+			},
+		},
+		{
+			Name: "lte zero",
+			Got:  osu.NewRangeQuery[float64]("size").Lte(0),
+			Want: map[string]any{
+				"range": map[string]any{
+					"size": map[string]any{
+						"lte": 0,
+					},
+				},
+			},
+		},
+		{
+			Name: "gte zero",
+			Got:  osu.NewRangeQuery[float64]("size").Gte(0),
+			Want: map[string]any{
+				"range": map[string]any{
+					"size": map[string]any{
+						"gte": 0,
+					},
+				},
+			},
+		},
+		{
+			Name: "lt zero time",
+			Got:  osu.NewRangeQuery[time.Time]("created").Lt(time.Time{}),
+			Want: map[string]any{
+				"range": map[string]any{
+					"created": map[string]any{
+						"lt": time.Time{},
+					},
+				},
+			},
+		},
+		{
+			Name: "gt & gte zero",
+			Got:  osu.NewRangeQuery[float64]("size").Gt(0).Gte(0),
+			Want: nil,
+			Err:  errors.New(""),
+		},
+		{
 			Name: "gt & gte",
 			Got:  osu.NewRangeQuery[time.Time]("created").Gt(now).Gte(now),
 			Want: nil,

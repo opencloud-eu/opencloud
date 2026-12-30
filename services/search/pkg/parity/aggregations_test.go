@@ -9,7 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
-	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 
 	searchService "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/search/v0"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/aggregation"
@@ -278,6 +278,8 @@ func aggregationCases() []aggCase {
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "saxon")}},
 		{id: 46, query: "mediatype:audio", reads: "filtered to a fractional key on a whole-number field, no match and no error",
 			filters: []*searchService.AggregationFilter{terms("Size", "1.5")}},
+		{id: 59, query: "mediatype:audio", reads: "filtered to an empty key, no match",
+			filters: []*searchService.AggregationFilter{terms("audio.artist", "")}},
 		{id: 24, query: "mediatype:audio", reads: "filtered to the Saxon or the Motörhead bucket",
 			filters: []*searchService.AggregationFilter{terms("audio.artist", "Saxon", "Motörhead")},
 			want:    []string{"a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"}},

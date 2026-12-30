@@ -11,12 +11,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
+	"github.com/opencloud-eu/opencloud/reva/pkg/bytesize"
+	decomposedbs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposed/blobstore"
+	s3bs "github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/decomposeds3/blobstore"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
-	"github.com/opencloud-eu/reva/v3/pkg/bytesize"
-	decomposedbs "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposed/blobstore"
-	s3bs "github.com/opencloud-eu/reva/v3/pkg/storage/fs/decomposeds3/blobstore"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
 	"github.com/spf13/cobra"
 )
 
@@ -163,6 +163,7 @@ func initBlobstore(cfg *config.Config) (node.Blobstore, error) {
 			cfg.Drivers.DecomposedS3.Bucket,
 			cfg.Drivers.DecomposedS3.AccessKey,
 			cfg.Drivers.DecomposedS3.SecretKey,
+			cfg.Drivers.DecomposedS3.SSECKey,
 			s3bs.Options{
 				DisableContentSha256:  cfg.Drivers.DecomposedS3.DisableContentSha256,
 				DisableMultipart:      cfg.Drivers.DecomposedS3.DisableMultipart,

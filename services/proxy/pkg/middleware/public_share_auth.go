@@ -10,11 +10,11 @@ import (
 	cs3rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	ocmiddleware "github.com/opencloud-eu/opencloud/pkg/middleware"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/webdav"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/auth"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -149,6 +149,10 @@ func (a PublicShareAuthenticator) Authenticate(r *http.Request) AuthenticationRe
 	case cs3rpc.Code_CODE_NOT_FOUND:
 		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share not found")
 		return publicShareFailure(Failed(), http.StatusNotFound)
+	case cs3rpc.Code_CODE_RESOURCE_EXHAUSTED:
+		// too many wrong passwords were sent, the share is blocked for a while
+		a.Logger.Debug().Str("authenticator", "public_share").Str("status", code.String()).Msg("public share blocked")
+		return publicShareFailure(Failed(), http.StatusTooManyRequests)
 	default:
 		a.Logger.Error().Str("authenticator", "public_share").Str("status", code.String()).Msg("unexpected public share authentication status")
 		return publicShareFailure(AuthenticationErrorResult(fmt.Errorf("unexpected public share authentication status: %s", code)), http.StatusInternalServerError)

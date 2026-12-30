@@ -25,6 +25,11 @@ const (
 	// ModeLogonUsernamePassword is the logon mode which requires a username
 	// and a password.
 	ModeLogonUsernamePassword = "1"
+	// ModeLogonSecondFactorTicket is the logon mode which continues a
+	// ModeLogonUsernamePassword logon that needs a second factor. It requires
+	// the username and, in place of the password, the ticket that logon
+	// returned, together with a second factor response.
+	ModeLogonSecondFactorTicket = "2"
 )
 
 const (

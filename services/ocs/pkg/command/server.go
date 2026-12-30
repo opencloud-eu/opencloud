@@ -35,7 +35,7 @@ func Server(cfg *config.Config) *cobra.Command {
 				return err
 			}
 
-			cfg.GrpcClient, err = ogrpc.NewClient(append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithLogger(logger))...)
+			cfg.GrpcClient, err = ogrpc.NewClient(append(ogrpc.GetClientOptions(cfg.GRPCClientTLS), ogrpc.WithKeepaliveParams(cfg.GRPCClientOptions), ogrpc.WithLogger(logger))...)
 			if err != nil {
 				return err
 			}

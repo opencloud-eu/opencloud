@@ -173,7 +173,9 @@ func build(fSystem fs.FS, id string, globalConfig config.App) (Application, erro
 		}
 
 		// overload the disabled state, consider it secure and allow overloading
-		application.Disabled = source.Disabled
+		if source.Disabled != nil {
+			application.Disabled = *source.Disabled
+		}
 
 		return nil
 	}

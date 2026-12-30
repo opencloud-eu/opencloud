@@ -1,6 +1,8 @@
 package svc
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 
@@ -35,5 +37,20 @@ var _ = Describe("thumbnail error mapping", func() {
 		},
 		Entry("on GET", "thumbnail"),
 		Entry("on HEAD", "thumbnail head check"),
+	)
+
+	DescribeTable("a public link that can't be authenticated",
+		func(err error, expected int) {
+			rr := httptest.NewRecorder()
+			g.handlePublicLinkAuthError(rr, httptest.NewRequest(http.MethodGet, "/dav/public-files/token/song.mp3", nil), err, tr.Filename, logger)
+
+			Expect(rr.Code).To(Equal(expected))
+		},
+		// the existence of the resource must not be revealed
+		Entry("needs a password", fmt.Errorf("%w: wrong password", workflow.ErrPublicLinkPasswordRequired), http.StatusNotFound),
+		Entry("has expired", fmt.Errorf("%w: expired", workflow.ErrPublicLinkExpired), http.StatusGone),
+		// not a server error: the link opens again later
+		Entry("is blocked after too many failed password attempts", fmt.Errorf("%w: too many failed attempts", workflow.ErrPublicLinkBlocked), http.StatusTooManyRequests),
+		Entry("fails for another reason", errors.New("gateway down"), http.StatusInternalServerError),
 	)
 })

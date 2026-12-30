@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nkeys"
@@ -68,9 +69,10 @@ func IsGenericClaimType(s string) bool {
 	}
 }
 
-// SignFn is used in an external sign environment. The function should be
-// able to locate the private key for the specified pub key specified and sign the
-// specified data returning the signature as generated.
+// SignFn is used in an external sign environment. The pub parameter is the
+// full encoded NKey public key (kp.PublicKey(); callers indexing by canonical
+// ID can derive it via nkeys.IDFromPublicKey(pub)). The returned signature is
+// verified against kp before EncodeWithSigner returns.
 type SignFn func(pub string, data []byte) ([]byte, error)
 
 // Claims is a JWT claims
@@ -83,8 +85,6 @@ type Claims interface {
 	String() string
 	Validate(vr *ValidationResults)
 	ClaimType() ClaimType
-
-	verify(payload string, sig []byte) bool
 	updateVersion()
 }
 
@@ -119,6 +119,13 @@ func decodeString(s string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(s)
 }
 
+func decodeStringStrict(s string) ([]byte, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("jwt: non-canonical base64url encoding contains CR or LF")
+	}
+	return base64.RawURLEncoding.Strict().DecodeString(s)
+}
+
 func serialize(v interface{}) (string, error) {
 	j, err := json.Marshal(v)
 	if err != nil {
@@ -127,13 +134,15 @@ func serialize(v interface{}) (string, error) {
 	return encodeToString(j), nil
 }
 
-func (c *ClaimsData) doEncode(header *Header, kp nkeys.KeyPair, claim Claims, fn SignFn) (string, error) {
-	if header == nil {
-		return "", errors.New("header is required")
-	}
-
+// encode encodes a claim into a JWT token. The claim is signed with the
+// provided nkey's private key; the header algorithm is derived from the key.
+func (c *ClaimsData) encode(kp nkeys.KeyPair, claim Claims, fn SignFn) (string, error) {
 	if kp == nil {
 		return "", errors.New("keypair is required")
+	}
+	alg, err := headerAlgForNKeyAlg(kp.Algorithm())
+	if err != nil {
+		return "", err
 	}
 
 	if c != claim.Claims() {
@@ -144,49 +153,24 @@ func (c *ClaimsData) doEncode(header *Header, kp nkeys.KeyPair, claim Claims, fn
 		return "", errors.New("subject is not set")
 	}
 
-	h, err := serialize(header)
+	h, err := serialize(&Header{TokenTypeJwt, alg})
 	if err != nil {
 		return "", err
 	}
 
-	issuerBytes, err := kp.PublicKey()
+	issuerID, err := kp.ID()
 	if err != nil {
 		return "", err
 	}
 
 	prefixes := claim.ExpectedPrefixes()
 	if prefixes != nil {
-		ok := false
-		for _, p := range prefixes {
-			switch p {
-			case nkeys.PrefixByteAccount:
-				if nkeys.IsValidPublicAccountKey(issuerBytes) {
-					ok = true
-				}
-			case nkeys.PrefixByteOperator:
-				if nkeys.IsValidPublicOperatorKey(issuerBytes) {
-					ok = true
-				}
-			case nkeys.PrefixByteServer:
-				if nkeys.IsValidPublicServerKey(issuerBytes) {
-					ok = true
-				}
-			case nkeys.PrefixByteCluster:
-				if nkeys.IsValidPublicClusterKey(issuerBytes) {
-					ok = true
-				}
-			case nkeys.PrefixByteUser:
-				if nkeys.IsValidPublicUserKey(issuerBytes) {
-					ok = true
-				}
-			}
-		}
-		if !ok {
+		if err := nkeys.CompatibleKeyPair(kp, prefixes...); err != nil {
 			return "", fmt.Errorf("unable to validate expected prefixes - %v", prefixes)
 		}
 	}
 
-	c.Issuer = issuerBytes
+	c.Issuer = issuerID
 	c.IssuedAt = time.Now().UTC().Unix()
 	c.ID = "" // to create a repeatable hash
 	c.ID, err = c.hash()
@@ -202,32 +186,31 @@ func (c *ClaimsData) doEncode(header *Header, kp nkeys.KeyPair, claim Claims, fn
 	}
 
 	toSign := fmt.Sprintf("%s.%s", h, payload)
-	eSig := ""
-	if header.Algorithm == AlgorithmNkeyOld {
-		return "", errors.New(AlgorithmNkeyOld + " not supported to write jwtV2")
-	} else if header.Algorithm == AlgorithmNkey {
-		var sig []byte
-		if fn != nil {
-			pk, err := kp.PublicKey()
-			if err != nil {
-				return "", err
-			}
-			sig, err = fn(pk, []byte(toSign))
-			if err != nil {
-				return "", err
-			}
-		} else {
-			sig, err = kp.Sign([]byte(toSign))
-			if err != nil {
-				return "", err
-			}
+	var sig []byte
+	if fn != nil {
+		pk, err := kp.PublicKey()
+		if err != nil {
+			return "", err
 		}
-		eSig = encodeToString(sig)
+		sig, err = fn(pk, []byte(toSign))
+		if err != nil {
+			return "", err
+		}
+		if err := verifyJWTBytes(kp, []byte(toSign), sig); err != nil {
+			return "", fmt.Errorf("external signer produced invalid signature: %w", err)
+		}
 	} else {
-		return "", errors.New(header.Algorithm + " not supported to write jwtV2")
+		sig, err = signJWTBytes(kp, []byte(toSign))
+		if err != nil {
+			return "", err
+		}
 	}
-	// hash need no padding
-	return fmt.Sprintf("%s.%s", toSign, eSig), nil
+	eSig := encodeToString(sig)
+	token := fmt.Sprintf("%s.%s", toSign, eSig)
+	if len(token) > MaxTokenSize {
+		return "", fmt.Errorf("token size %d exceeds maximum of %d bytes: %w", len(token), MaxTokenSize, ErrTokenTooLarge)
+	}
+	return token, nil
 }
 
 func (c *ClaimsData) hash() (string, error) {
@@ -240,12 +223,6 @@ func (c *ClaimsData) hash() (string, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(h.Sum(nil)), nil
 }
 
-// Encode encodes a claim into a JWT token. The claim is signed with the
-// provided nkey's private key
-func (c *ClaimsData) encode(kp nkeys.KeyPair, payload Claims, fn SignFn) (string, error) {
-	return c.doEncode(&Header{TokenTypeJwt, AlgorithmNkey}, kp, payload, fn)
-}
-
 // Returns a JSON representation of the claim
 func (c *ClaimsData) String(claim interface{}) string {
 	j, err := json.MarshalIndent(claim, "", "  ")
@@ -255,29 +232,12 @@ func (c *ClaimsData) String(claim interface{}) string {
 	return string(j)
 }
 
-func parseClaims(s string, target Claims) error {
-	h, err := decodeString(s)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(h, &target)
+func signJWTBytes(kp nkeys.KeyPair, toSign []byte) ([]byte, error) {
+	return kp.Sign(toSign)
 }
 
-// Verify verifies that the encoded payload was signed by the
-// provided public key. Verify is called automatically with
-// the claims portion of the token and the public key in the claim.
-// Client code need to insure that the public key in the
-// claim is trusted.
-func (c *ClaimsData) verify(payload string, sig []byte) bool {
-	// decode the public key
-	kp, err := nkeys.FromPublicKey(c.Issuer)
-	if err != nil {
-		return false
-	}
-	if err := kp.Verify([]byte(payload), sig); err != nil {
-		return false
-	}
-	return true
+func verifyJWTBytes(kp nkeys.KeyPair, toSign, sig []byte) error {
+	return kp.Verify(toSign, sig)
 }
 
 // Validate checks a claim to make sure it is valid. Validity checks

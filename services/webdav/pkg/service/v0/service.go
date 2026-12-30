@@ -19,8 +19,8 @@ import (
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/render"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/riandyrn/otelchi"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -190,6 +190,7 @@ func newThumbnailWorkflow(conf *config.Config, sourceTypes thumbnail.SourceTypes
 		conf.Thumbnails.CacheS3Endpoint,
 		conf.Thumbnails.CacheS3AccessKey,
 		conf.Thumbnails.CacheS3SecretKey,
+		conf.Thumbnails.CacheS3SSECKey,
 	)
 
 	// the new setting wins, the deprecated one is the fallback, and an empty
@@ -462,6 +463,14 @@ func (g Webdav) handlePublicLinkAuthError(w http.ResponseWriter, r *http.Request
 	if errors.Is(err, workflow.ErrPublicLinkExpired) {
 		logger.Debug().Err(err).Msg("public link has expired")
 		renderError(w, r, newErrResponse(http.StatusGone, "public link has expired"))
+		return
+	}
+	if errors.Is(err, workflow.ErrPublicLinkBlocked) {
+		// The link is blocked for a while after too many failed password
+		// attempts: not a server error, and the same status as for the
+		// other requests for a blocked link.
+		logger.Debug().Err(err).Msg("public link is blocked")
+		renderError(w, r, errTooManyRequests("public link is blocked"))
 		return
 	}
 	logger.Error().Err(err).Msg("could not authenticate public link")

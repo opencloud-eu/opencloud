@@ -11,11 +11,11 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
 	"github.com/opencloud-eu/opencloud/services/storage-publiclink/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-publiclink/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/storage-publiclink/pkg/revaconfig"
 	"github.com/opencloud-eu/opencloud/services/storage-publiclink/pkg/server/debug"
-	"github.com/opencloud-eu/reva/v3/cmd/revad/runtime"
 
 	"github.com/spf13/cobra"
 )
@@ -79,7 +79,7 @@ func Server(cfg *config.Config) *cobra.Command {
 
 			grpcSvc := registry.BuildGRPCService(cfg.GRPC.Namespace+"."+cfg.Service.Name, cfg.GRPC.Protocol, cfg.GRPC.Addr, version.GetString())
 			if err := registry.RegisterService(ctx, logger, grpcSvc, cfg.Debug.Addr); err != nil {
-				logger.Fatal().Err(err).Msg("failed to register the grpc service")
+				return fmt.Errorf("failed to register the grpc service: %w", err)
 			}
 
 			grResults := gr.Run(ctx)

@@ -6,6 +6,161 @@
 
 ### Maintenance
 
+## 2.39.0
+
+### Features
+- `--focus-file` and `--skip-file` now accept any line inside a spec, such as the line a failure reports, not just the line of its `It`.  A single line selects the nearest node declared at or above it - a container, an `It` or a setup node like `BeforeEach` - and runs the specs that contain that node: `--focus-file=foo_test.go:13` runs the spec whose body holds line 13, where it used to run no specs.  `file:LINE1-LINE2` ranges work as before. Thanks @grosser for the report! (#1413)
+- `ginkgo`, `ginkgo build` and `ginkgo watch` now warn when a suite's test files import Ginkgo V1 (`github.com/onsi/ginkgo`) instead of Ginkgo V2, name the packages that do, and point to the V2 import and the migration guide.  An IDE that auto-imports V1 used to leave you with errors like `flag provided but not defined: -ginkgo.timeout` and no hint at the cause, or with a version mismatch warning about the V2 version your dependencies pull in.  Those packages are now left out of the version mismatch warning.  Thanks @AnshulDesai! (#1346, #1715)
+- Add `--gocoverdir=<dir>`, which has Ginkgo pass `-test.gocoverdir` to every process of every suite so the test binaries write Go binary coverage data for `go tool covdata` to `<dir>`.  Go ignores the `GOCOVERDIR` environment variable here, so this was only possible by hand with `-- -test.gocoverdir=<absolute path>`.  A relative `<dir>` is relative to where you ran `ginkgo`, and `--gocoverdir` implies `--cover`.  Thanks @gfyrag for the report and @bradleygore for the workaround! (#1175)
+- `ginkgo --focus-failures=report.json` reruns only the specs that failed, panicked, timed out, were interrupted or aborted in an earlier run's `--json-report`.  A failed suite-level node (`BeforeSuite` and the like), or a suite that never ran (a compile failure, say), reruns the whole suite.  Each suite takes its own entries from the report, and a spec matches a recorded failure by its texts and location (or by its text alone, if it has moved and no other spec shares it).  Failures that no longer match a spec are reported with a warning, a suite with no recorded failures runs nothing and says so, and the flag combines with `--focus`, `--skip`, `--label-filter` and `--focus-file` like any other filter.  It works in parallel, with `-r` and with `-ginkgo.focus-failures` on a test binary.  Thanks @koct9i for the idea and the transformer recipe! (#1386)
+- `ginkgo bootstrap` and `ginkgo generate` now use `.ginkgo/bootstrap.tmpl` and `.ginkgo/generate.tmpl` in the root of your Go module as their template when you don't pass `--template`, from any package in the module, and print a line saying so.  A team can check its templates into the repo instead of passing `--template` every time, and `--template` still wins.  Thanks @james-lawrence for the request! (#1260)
+- Add `--exec='cmd args'`, which runs every test binary through the given program, as `go test -exec` does: `ginkgo --exec='sudo -E' -p ./netns/...` runs `sudo -E ./netns/netns.test ...` for each parallel process.  It applies to serial and parallel runs, precompiled `.test` binaries, plain Go test suites and `ginkgo watch`, but not to compilation: unlike `--toolexec`, which wraps the toolchain's programs at build time, `--exec` wraps only the run.  The value is split into words on whitespace, with single or double quotes grouping a word, and a program that cannot be found on `PATH` fails the run.  Thanks @thediveo for the request! (#869)
+
+### Fixes
+- `ginkgo watch` honours `--tags` (and `-tags` in `GOFLAGS`) when it finds a suite's dependencies, so suites and dependencies behind build constraints are watched.  Thanks @Jigokuraku01! (#954, #1712)
+- A broken bootstrap or generate template no longer leaves an empty test file behind.
+- `ginkgo -r` (or `./...`), `ginkgo build -r` and `ginkgo watch -r` now skip a package whose Go files are all excluded by build constraints, as `go test ./...` does.  A package guarded by `//go:build my_tag` used to fail with `build constraints exclude all Go files` and `[Compilation failure]` when the tags you ran with, or no tags at all, excluded it.  The tags come from `--tags`, or from `-tags` in `GOFLAGS` when `--tags` is not given.  A package you name explicitly still fails to compile, as it does under `go test`, and `ginkgo labels` still lists every package.  Thanks @littleskew for the report! (#1465)
+- Ginkgo no longer holds all of a spec's captured output in memory.  A spec stuck in a loop printing to stdout under `ginkgo -p` could make Ginkgo use tens of gigabytes.  Ginkgo now keeps up to 10MB of each spec's `GinkgoWriter` output and 10MB of its stdout/stderr, as does the CLI of each parallel process's own output: past that it keeps the first and last 5MB and marks what it dropped with `…[N bytes truncated, see --output-capture-limit]…`.  Timeline events in the dropped stretch are shown at the mark.  The new `--output-capture-limit` flag changes the cap (`--output-capture-limit=50MB`) or turns it off (`--output-capture-limit=0`). (#1460)
+
+### Maintenance
+- Apply the Go `modernize` analyzer's fixes across the codebase: `slices`, `strings.CutPrefix`, built-in `max`, range-over-int and no more loop-variable copies.  Thanks @blgm! (#1593)
+- Run the `modernize` analyzer again over the code added since: `reflect.TypeFor`, `strings.SplitSeq` and `FieldsSeq`, `strings.Cut`, `errors.AsType`, built-in `min` and `max`, range-over-int, a `strings.Builder` where a loop grew a string, no more loop-variable copies, and no `// +build` line where a `//go:build` line already says the same.
+- The docs and the agent skills no longer copy loop variables before closures that capture them, which is unnecessary since Go 1.22, and say when it is still needed (#1641)
+
+## 2.38.0
+
+### 🚨 Ordered containers now tear down in the reverse of setup 🚨
+
+This release fixes a long-standing bug in `Ordered` containers. On the spec that ends an `Ordered` container (its last spec, or one that ends it early by failing, being interrupted or skipping the rest), Ginkgo now tears things down in the reverse of the order it set them up, one layer at a time from the inside out.  Each layer runs its `AfterEach` nodes, then the `DeferCleanup` callbacks its setup registered, newest first:
+1. what was set up inside the container for the spec, including the spec's own `DeferCleanup` callbacks;
+2. the container itself: its `AfterAll` nodes, then the `DeferCleanup` callbacks registered in its `BeforeAll` and `AfterAll` nodes;
+3. what was set up outside it (the per-spec nodes declared outside the container, and the `OncePerOrdered` nodes around it), in the reverse of the order it ran, each `AfterEach` unwinding with the last `BeforeEach` of its own kind (plain or `OncePerOrdered`) declared at its level.
+
+For example:
+
+```go
+Describe("outer", func() {
+    BeforeEach(func() { DeferCleanup(opoBECleanup) }, OncePerOrdered) // OPO-BE
+    AfterEach(opoAE, OncePerOrdered)                                  // OPO-AE
+    BeforeEach(func() { DeferCleanup(beCleanup) })                    // BE
+    AfterEach(ae)                                                     // AE
+
+    Context("container", Ordered, func() {
+        BeforeAll(func() { DeferCleanup(baCleanup) }) // BA
+        AfterAll(aa)                                  // AA
+        AfterEach(iae)                                // IAE
+
+        It("first", ...)
+        It("last", func() { DeferCleanup(itCleanup) })
+    })
+})
+```
+
+Setup runs `OPO-BE`, `BE`, `BA`.  Teardown of the last spec:
+
+- **Before:** `IAE`, `AA`, `OPO-AE`, `AE`, `itCleanup`, `beCleanup`, `opoBECleanup`, `baCleanup`
+- **After:** `IAE`, `itCleanup`, `AA`, `baCleanup`, `AE`, `beCleanup`, `OPO-AE`, `opoBECleanup`
+
+Every other spec is torn down as before.
+
+**This may be a breaking change.** Compared with v2.37.0, on the spec that ends the container:
+- the spec's own `DeferCleanup` callbacks, and those registered by `BeforeEach`, `JustBeforeEach`, `AfterEach` and `JustAfterEach` nodes inside the container, now run before the `AfterAll` instead of after it; so do the `DeferCleanup` callbacks of `JustBeforeEach` and `JustAfterEach` nodes declared outside the container, and those of a `OncePerOrdered` `JustBeforeEach` or `JustAfterEach` set up after the `BeforeAll`;
+- the `DeferCleanup` callbacks registered in the `BeforeAll` and `AfterAll` now run right after the `AfterAll`, before the outer `AfterEach` nodes and the outer `BeforeEach` nodes' cleanups, instead of last;
+- `OncePerOrdered` `AfterEach` nodes now run just before the cleanups of their `OncePerOrdered` `BeforeEach` (after the outer per-spec nodes declared after it) instead of right after the `AfterAll`, and `OncePerOrdered` `BeforeEach` cleanups run after the `BeforeAll`'s instead of before them;
+- when several teardown nodes fail, the one reported as the spec's failure may differ.
+
+The docs section "Tearing down an Ordered Container" spells out the full order. **If this breaks your suite, please open an issue describing your setup so we can consider what to do. (#1284)**
+
+### Features
+- `--json-report`, `--gojson-report`, `--junit-report` and `--teamcity-report` now honour an absolute path exactly as given, with or without `--output-dir`.  With `--keep-separate-reports`, each suite's report lands in that path's directory prefixed with the suite's name (e.g. `/ci/out/api_report.xml`).
+
+### Fixes
+- When `Skip()` is called in the `BeforeAll` of a container nested in an `Ordered` container, and that nested container holds the last spec, the outer `AfterAll` nodes and the `DeferCleanup` callbacks registered in the outer `BeforeAll` nodes now run.  They used to never run.  The same goes for a `Skip()` in a `OncePerOrdered` `BeforeEach` that runs once for the nested container. (#980)
+- `ginkgo`, `ginkgo build`, `ginkgo watch` and `ginkgo labels` now fail with an error naming a package argument that doesn't exist.  They used to skip it without a word, so `ginkgo -p 2 ./pkg` (`-p` takes no value) ran `./pkg` and passed.  When the missing argument is a bare number, the error hints to use `--procs=N`. (#1397)
+- With `--fail-fast`, or once the suite timeout elapses, a failing spec in an `Ordered` container decorated with `ContinueOnFailure` now runs the `AfterAll` nodes and the `DeferCleanup` callbacks registered in the `BeforeAll` nodes before the remaining specs are skipped.  They used to never run.
+- An `Ordered` container's `AfterAll` nodes and the `DeferCleanup` callbacks registered in its `BeforeAll` nodes (and its `OncePerOrdered` `AfterEach` and `JustAfterEach` nodes) now run when its remaining specs are skipped by an interrupt or an abort that lands between two specs, by a suite timeout that elapses in a `ReportAfterEach`, or by a `ReportAfterEach` that fails a spec (with `--fail-fast`, or without `ContinueOnFailure`).  They run with the first skipped spec, which is reported as failed if one of them fails; why it was skipped is kept in a report entry named `Skipped`, shown with the failure and included in the JSON and JUnit reports.  The same goes when a `ReportBeforeEach` fails the last spec of a container.  They used to never run.
+- When a late teardown node of an `Ordered` container (an `AfterAll`, a `DeferCleanup` registered in a `BeforeAll`, or a `OncePerOrdered` `AfterEach` or `JustAfterEach`) fails after the spec running it called `Skip()`, the spec is now reported as failed with that failure, and the `Skip()` message is kept in a report entry named `Skipped`.  The spec used to stay skipped with the failure hidden in its additional failures, and the suite passed.  As with any failed spec, the rest of the container's specs are then skipped unless it is decorated with `ContinueOnFailure`; after a `Skip()` in a `BeforeAll`, they now report "an earlier spec in an ordered container failed" rather than "Skip() was called in BeforeAll".  A spec with `FlakeAttempts` is not retried in that case.
+- When a `BeforeEach` or `JustBeforeEach` from an enclosing container skips, fails or is interrupted on a spec after a nested `Ordered` container's `BeforeAll` has run, that container's `AfterAll` nodes now run whenever the spec ends the container's specs (it is the last one, or the rest will be skipped).  The same goes for `OncePerOrdered` `AfterEach` and `JustAfterEach` nodes once their `OncePerOrdered` `BeforeEach` or `JustBeforeEach` has run.  They used to be dropped while the setup node's `DeferCleanup` callbacks still ran.
+- Suites that share a name (e.g. `foo` and `nested/foo` when run from `nested`) no longer overwrite each other's reports when `--output-dir` or `--keep-separate-reports` is set, and the merged report no longer loses one of them.  The later suite's report is prefixed `foo_2_`, `foo_3_` and so on.
+- When a teardown node aborts the suite after an earlier teardown node failed, the earlier failure is now kept in the spec's additional failures.  It used to be lost.
+
+### Maintenance
+- Updated dependencies, including gomega v1.45.0, golang.org/x/tools v0.54.0, golang.org/x/sys v0.51.0 and golang.org/x/net v0.65.0.
+
+## 2.37.0
+
+This release fixes a long standing painful issue.  Going forward if a parallel process panics, Ginkgos output will include details of the panic and which spec was running on the process at the time.  With this change it should generally no longer be necessary to change settings on the output interceptor (the former workaround).
+
+### Features
+- Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. Thanks @kiqicc! (#1400, #1709)
+- Ginkgo now verifies that every parallel process built the same spec tree before it hands out any specs.  A tree that differs between processes - random values or timestamps in spec text, specs generated from data that differs between processes, a tree that depends on `GinkgoParallelProcess()` - used to make specs silently run twice or not at all.  Now no spec runs (`BeforeSuite` and `AfterSuite` nodes still do), the suite fails, and the CLI prints the first spec at which two processes disagree along with the common causes. (#1242)
+
+### Fixes
+- A parallel process that dies from an unrecovered panic or another runtime crash now shows the crash text in the CLI's "Output from proc N" under the default output interceptor, so you no longer need `--output-interceptor-mode=none` to see it.  A runtime `fatal error:` still loses its one-line header, and `os.Exit` prints nothing. (#1710)
+- When a parallel process exits without reporting its results - a crash, a stray `os.Exit`, a panic in a background goroutine - the Ginkgo CLI now says so right away.  It names the process, how it exited and the spec or suite node it was running, prints that process's output (and only that process's), and still prints the end-of-suite summary, which counts the specs the process finished and the failure.  The report used to appear only after a one-second wait, said Ginkgo "timed out", dumped the output of every process, and printed no summary.  Reports from other processes that were held back until every process had started are no longer lost when one process dies before starting. (#1710)
+- A process that leaves a child running with its stdout inherited no longer keeps the CLI waiting indefinitely after the process exits: the CLI now waits up to two seconds for the process's remaining output.
+- The HTTP parallel protocol (`GINKGO_PARALLEL_PROTOCOL=HTTP`) no longer panics with a nil pointer dereference when a process emits output after the CLI's server has gone away.
+- When a parallel process vanishes, `--json-report`, `--junit-report`, `--teamcity-report` and `--gojson-report` are now written instead of coming out empty, and a `ReportAfterSuite` node still runs on process 1 instead of failing with "Test Report unavailable".  The report is marked unsuccessful, gives each vanished process a failure reason ("Parallel process 3 exited before reporting its results (exit status 2), while running ..."), keeps the specs the process finished, and holds a failed entry for the spec it was running whose captured output is everything the process printed.  If process 1 is the one that vanished, the CLI writes the reports.  Ginkgo no longer reports "Test Report unavailable because a Ginkgo parallel process disappeared". (#1710)
+
+## 2.36.0
+
+### Features
+- Ginkgo now honors `go test -failfast`, and `ginkgo` accepts `-test.failfast` as a synonym for `--fail-fast`.  Thanks @knightpp! (#1699)
+- `ginkgo list-pending` prints the file, line and description of the pending specs declared in the packages you give it, without compiling or running anything.  It reads every Go file that imports Ginkgo - including plain, non-test files in packages that are not test suites - honors `-r`, `--skip-package` and `--tags` (or `-tags` in `GOFLAGS`), and reports files it cannot parse without abandoning the rest.  See https://onsi.github.io/ginkgo/#listing-pending-specs  Thanks @Boulea7! (#1537, #1698)
+
+### Fixes
+- `--skip-package` now trims each entry and ignores empty ones, so a trailing comma (`--skip-package=foo,`) no longer skips every package and turns a failing run green.  `ginkgo list-pending` trims entries the same way.  Thanks @Boulea7 for the report and @princejain756 for the fix! (#1690, #1691)
+- `--gojson-report` no longer deletes its own output when Ginkgo runs from inside the suite's directory (the report path and the suite's report were the same file).
+- Ginkgo now warns when `--output-interceptor-mode` is set in a serial run, where it has no effect: stdout/stderr is only intercepted in parallel runs.  The flag's usage text and the docs now say so too. (#1636, #1387)
+- `ginkgo outline` now recognizes Ginkgo's package by its exact import path.  Files that import both Ginkgo and a package whose path merely starts with Ginkgo's, or Ginkgo both with and without a dot, are no longer left mostly or entirely out of the outline.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` now sees the `Pending` decorator when it is written with a package qualifier (`ginkgo.Pending`) and no longer mistakes other identifiers named `Pending` for it.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` no longer marks every entry of a `DescribeTableSubtree` pending when one of its siblings is a `PEntry`: each entry now gets its own copy of the subtree's specs.  Thanks @Boulea7! (#1698)
+- `ginkgo outline` now reports the labels of a spec or container when `Label` is written with a package qualifier (`ginkgo.Label(...)`); it previously found them only for a dot-imported `Label`.
+- `ginkgo outline` no longer mistakes a function, variable or parameter declared inside a function - one that happens to be named `It`, `Describe`, `Pending` or the like - for Ginkgo's.
+- `ginkgo --cover` no longer fails to report composite coverage when `go tool cover -func` can't process the merged profile - for example when suites from several Go modules run without a workspace.  Ginkgo now falls back to computing coverage from the statement counts in the profile, which can differ slightly from Go's number because it also counts statements in package-level function literals.  Thanks @Boulea7! (#1323, #1697)
+- Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.  Conversely, frames from packages under a directory named `ginkgo` (for example a project's own `ginkgo` helper package) now appear in stack traces too.
+- Failure stack traces from very deep stacks are no longer scrambled after Go's `...N frames elided...` line.  That line used to throw off how Ginkgo paired each function with its file and line, so the frames after it could be dropped or kept wrongly.
+- Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
+- An invalid `--focus`, `--skip`, `--focus-file` or `--skip-file` regular expression is now reported as a configuration error with a heading and a link to the docs, instead of panicking (`--focus`/`--skip`) or printing a bare error with no newline (`--focus-file`/`--skip-file`).  The error reminds you that Go uses RE2 syntax - no lookaheads, lookbehinds or backreferences.  Thanks @Boulea7! (#1257, #1686)
+- `RunSpecs` and `PreviewSpecs` now stop Ginkgo's interrupt handler when they return, so its goroutines no longer outlive the suite (goleak and gleak stay clean), and a SIGTERM that arrives afterwards - during a later plain `Test*` or `TestMain` teardown - gets Go's default behaviour instead of being silently ignored.  Thanks @Boulea7! (#1364, #1685)
+- Cleanups registered through `GinkgoTB()` (`Cleanup`, `TempDir`, `Setenv`, `Chdir`, `Context`), and failures from its `TempDir`, `Setenv`, `Chdir` and `ArtifactDir`, now report the line that called them instead of a line inside Ginkgo.  More generally, cleanups registered through `GinkgoT(offset)` now honor its offset, as its failures always have.
+- A cleanup registered by `GinkgoT().TempDir()` now reports the line that called `TempDir`, not a line inside Ginkgo, for example in the error you get when you call it in a container.
+- When a library you pass `GinkgoT()` to - such as gomock's `NewController` - registers a cleanup in a container or at the top level, the "DeferCleanup must be called inside a setup or subject node" error now points at your code instead of the library's, and says that such libraries belong in a setup node.  The errors for a cleanup registered that way from a reporting node, a `DeferCleanup` callback or a `DeferOnFailure` callback point at your code too.  Thanks @caldempsey! (#1239, #1708)
+
+### Maintenance
+- `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
+- Ginkgo's minimum Go version is now 1.26.7 (`go 1.26.7` in `go.mod`): 1.26 is the oldest Go release Go itself still supports, and 1.26.7 is the lowest patch release of it that Ginkgo's dependencies allow - tparse v0.20.0, which Ginkgo's own tests use, requires it.
+- Updated dependencies, including semver v3.5.0, gomega v1.44.0, golang.org/x/tools v0.53.0, golang.org/x/sys v0.50.0 and golang.org/x/net v0.63.0 (which fixes several reported vulnerabilities, among them CVE-2026-39821), go-snaps, go-logr, pprof, and the GitHub Actions used by CI and releases.
+- semver v3.5.0 now quotes the constraint in `InvalidSemVerConstraint` messages.
+- Removed the Dependabot and CodeQL configuration.
+- `make deps-check`, `make deps-update` and `make deps` (`scripts/deps.sh`) report on and perform the dependency refresh; see CONTRIBUTING.md.
+
+## 2.35.0
+
+### Features
+- `InterceptSpecState(f)` runs `f` and returns the `types.SpecState` and `types.Failure` that `Skip`, `Fail` (including failed assertions), or `AbortSuite` recorded while it ran, without applying them to the current spec.  This makes it possible to unit-test helpers that wrap `Skip` and `Fail`.  Every intercepted non-passing outcome is recorded on the spec as a report entry so it stays visible.  See https://onsi.github.io/ginkgo/#testing-helpers-that-call-skip-or-fail Thanks @jghiloni for proposing it in #1693/#1694!
+
+### Fixes
+- At long last - 13 years since it launched -  `ginkgo -p` now runs plain Go `testing` tests, Examples and fuzz seeds only on process 1, instead of once per process (which also duplicated an Example's output).  When it compiles the suite the CLI asks the go command which test files are built, finds the `Test` function that calls `RunSpecs` - and records it in binaries built by `ginkgo build` - and passes `--test.run=^TestEntry$` to processes 2..N.  When the entrypoint can't be determined (`RunSpecs` behind a helper in a package with several `Test` functions or with a `TestMain`; a precompiled binary built with plain `go test -c`, or by `ginkgo build` while `GOFLAGS` sets `-ldflags` or with the `pattern=args` form of `--ldflags`) or you pass your own `-test.run`, `-test.skip`, `-test.bench` or `-test.fuzz`, nothing is filtered, as before.  Set `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value to disable the filtering.  If processes 2..N were filtered and then report nothing, the suite now fails with an error that names the entrypoint and this variable.
+- The Ginkgo CLI now fails a parallel suite when some processes started the suite but the CLI times out waiting for all of them to report back, even if every process exited cleanly.  A suite that no process ever began (e.g. it calls `t.Skip` before `RunSpecs`) still passes.
+- `--no-color` is now honored by the messages the CLI and test processes print outside the reporters - the parallel "timed out waiting for all parallel procs to report back" report, the deprecation report, and configuration, validation and failure-message errors no longer contain ANSI escape codes.
+- `GinkgoRecover` no longer reports a spurious "Test Panicked" on a later spec when a goroutine's `Fail` is recovered after its node ended.
+- When Ginkgo reports a successful parallel suite but a process exits unsuccessfully (for example a failing Go `Example`), the CLI now prints that process's output - once per distinct failure - instead of only "Test Suite Failed".  Thanks @Boulea7! (#1696)
+
+### Maintenance
+- Ginkgo's own test suite now passes when `GINKGO_NO_COLOR` is set, e.g. in distribution builds that run `go test`.  Thanks @businessdeveloper69! (#1695)
+- De-flaked load-sensitive timing specs in `internal/internal_integration`.
+- Fixed a typo in the `GinkgoT` docs.  Thanks @ninglinLiu! (#1692)
+
+## 2.34.0
+
+### Features
+- `DeferOnFailure` registers a callback that runs only when a spec fails - as soon as the failing node returns and before any teardown (`JustAfterEach`, `AfterEach`, `AfterAll`, `DeferCleanup`) - so it can capture the state teardown is about to destroy.  It takes exactly what `DeferCleanup` takes and shares its scoping: called in `BeforeEach`/`JustBeforeEach`/`It` it covers the spec, in `BeforeAll` the ordered container, and in `BeforeSuite` the whole suite.  It is also available on `GinkgoT()`; note that this adds a method to `FullGinkgoTInterface`, so hand-written implementations of that interface need to add it.  See https://onsi.github.io/ginkgo/#capturing-failure-state-deferonfailure
+
+### Fixes
+- Progress reporters (`AttachProgressReporter`) are no longer called while Ginkgo holds an internal lock, so a reporter that calls `CurrentSpecReport()` or `AddReportEntry()` no longer stalls for 5 seconds and has its output dropped.
+- `--sleep-on-failure` now runs after any `DeferOnFailure` callbacks, also pauses when a spec times out, and no longer pauses if the suite has already been interrupted.
+
 ## 2.33.1
 
 ### Fixes
@@ -31,7 +186,7 @@
 
 ## 2.32.0
 
-`-fd` generate RSpec-style documentation output.  Thank @woodie !
+`-fd` generate RSpec-style documentation output.  `-fd` is exclusive: it runs the suite serially in declaration order, so it overrides `-p`, `-procs` and `-randomize-all` (Ginkgo prints a notice when it does).  Thank @woodie !
 --sleep-on-failure pauses a failed spec before teardown. Thanks @qinqon !
 
 ## 2.31.0

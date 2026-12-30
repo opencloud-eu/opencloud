@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,18 +21,18 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
 	olog "github.com/opencloud-eu/opencloud/pkg/log"
 	opencloudstorage "github.com/opencloud-eu/opencloud/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/metadata/prefixes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
+	"github.com/opencloud-eu/opencloud/reva/pkg/upload"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/event"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/revaconfig"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/lookup"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/metadata/prefixes"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/node"
-	"github.com/opencloud-eu/reva/v3/pkg/upload"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 const (
@@ -407,14 +406,18 @@ func DeleteStaleProcessingNodes(cfg *config.Config) *cobra.Command {
 			if !dryRun {
 				s, err := event.NewStream(cfg)
 				if err != nil {
-					log.Fatalf("Failed to create event stream: %v", err)
+					return fmt.Errorf("failed to create event stream: %w", err)
 				}
 				stream = s
 			}
 
 			staleCount := 0
 			for _, spaceID := range spaceIDs {
-				staleCount += deleteStaleUploads(root, spaceID, dryRun, verbose, stream)
+				n, err := deleteStaleUploads(root, spaceID, dryRun, verbose, stream)
+				staleCount += n
+				if err != nil {
+					return err
+				}
 			}
 
 			if verbose {
@@ -466,7 +469,7 @@ func globSpaceIDs(root string) []string {
 }
 
 // delete stale processing nodes for a given spaceID
-func deleteStaleUploads(root string, spaceID string, dryRun bool, verbose bool, stream events.Stream) int {
+func deleteStaleUploads(root string, spaceID string, dryRun bool, verbose bool, stream events.Stream) (int, error) {
 	if verbose {
 		fmt.Printf("\nDeleting stale processing nodes for space: %s\n", spaceID)
 	}
@@ -487,7 +490,7 @@ func deleteStaleUploads(root string, spaceID string, dryRun bool, verbose bool, 
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error walking space directory %s: %s\n", spaceRoot, err)
-		return 0
+		return 0, nil
 	}
 
 	if verbose {
@@ -496,36 +499,40 @@ func deleteStaleUploads(root string, spaceID string, dryRun bool, verbose bool, 
 
 	staleCount := 0
 	for _, path := range mpkFiles {
-		staleCount += deleteStaleNode(root, path, dryRun, verbose, stream)
+		n, err := deleteStaleNode(root, path, dryRun, verbose, stream)
+		if err != nil {
+			return staleCount, err
+		}
+		staleCount += n
 	}
 
 	if verbose {
 		fmt.Printf("%sFound total %d stale nodes\n", LOG_INDENT_L1, staleCount)
 	}
 
-	return staleCount
+	return staleCount, nil
 }
 
 // deleteStaleNode deletes a stale node: if it is not referenced by any upload session
 // returns 1 if the node stale node was detected for deletion, 0 otherwise, for counting purposes
-func deleteStaleNode(root string, path string, dryRun bool, verbose bool, stream events.Stream) int {
+func deleteStaleNode(root string, path string, dryRun bool, verbose bool, stream events.Stream) (int, error) {
 	nodeDir := filepath.Dir(path)
 
 	// Read .mpk file to get processing info
 	b, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error reading file %s: %s\n", path, err)
-		return 0
+		return 0, nil
 	}
 	var mpkData map[string]any
 	if err := msgpack.Unmarshal(b, &mpkData); err != nil {
 		fmt.Fprintf(os.Stderr, "Error unmarshaling file %s: %s\n", path, err)
-		return 0
+		return 0, nil
 	}
 
 	processingID := extractProcessingID(mpkData)
 	if processingID == "" {
-		return 0
+		return 0, nil
 	}
 
 	// Construct path to upload info file:
@@ -534,12 +541,12 @@ func deleteStaleNode(root string, path string, dryRun bool, verbose bool, stream
 	pathUploadInfo := filepath.Join(root, "uploads", processingID) + ".info"
 	_, infoStatErr := os.Stat(pathUploadInfo)
 	if infoStatErr == nil {
-		return 0
+		return 0, nil
 	}
 	if !os.IsNotExist(infoStatErr) {
 		// Tere was an error other than file not existing, log and return
 		fmt.Fprintf(os.Stderr, "Error checking upload info %s: %s\n", pathUploadInfo, infoStatErr)
-		return 0
+		return 0, nil
 	}
 
 	if verbose {
@@ -548,13 +555,13 @@ func deleteStaleNode(root string, path string, dryRun bool, verbose bool, stream
 	}
 
 	if dryRun {
-		return 1
+		return 1, nil
 	}
 
 	rid := extractResourceID(strings.TrimSuffix(path, ".mpk"))
 	if rid == nil {
 		fmt.Fprintf(os.Stderr, "Failed to extract resource ID from path %s\n", path)
-		return 0
+		return 0, nil
 	}
 
 	// A nil Timestamp targets the node's current revision: the driver reverts the
@@ -565,14 +572,14 @@ func deleteStaleNode(root string, path string, dryRun bool, verbose bool, stream
 		ResourceID: rid,
 	}); err != nil {
 		// if publishing fails there is no need to try publishing other events - they will fail too.
-		log.Fatalf("Failed to send delete revision event for node '%s'\n", path)
+		return 0, fmt.Errorf("failed to send delete revision event for node '%s': %w", path, err)
 	}
 
 	if verbose {
 		fmt.Printf("%sDeleted stale node: %s\n", LOG_INDENT_L2, nodeDir)
 	}
 
-	return 1
+	return 1, nil
 }
 
 func extractProcessingID(mpkData map[string]any) string {

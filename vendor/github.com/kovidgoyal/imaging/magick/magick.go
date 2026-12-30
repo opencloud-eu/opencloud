@@ -35,6 +35,31 @@ var MagickExe = sync.OnceValue(func() string {
 })
 var HasMagick = sync.OnceValue(func() bool { return MagickExe() != "magick" })
 
+var readable_formats = sync.OnceValue(func() map[string]bool {
+	ans := make(map[string]bool)
+	if !HasMagick() {
+		return ans
+	}
+	out, err := exec.Command(MagickExe(), "-list", "format").Output()
+	if err != nil {
+		return ans
+	}
+	// Lines are of the form: "      JXL* JXL       rw+   JPEG XL ..."
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !strings.HasPrefix(fields[2], "r") {
+			continue
+		}
+		ans[strings.ToUpper(strings.TrimSuffix(fields[0], "*"))] = true
+	}
+	return ans
+})
+
+// CanRead returns true if ImageMagick is available and can decode images in
+// the specified format, for example: "JXL". Support for some formats depends
+// on how ImageMagick was built.
+func CanRead(format string) bool { return readable_formats()[strings.ToUpper(format)] }
+
 var TempDirInRAMIfPossible = sync.OnceValue(func() string { return get_temp_dir() })
 
 type ImageFrame struct {

@@ -27,10 +27,10 @@ import (
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/golang/protobuf/proto"
 	"github.com/google/uuid"
-	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/rs/zerolog"
 	microstore "go-micro.dev/v4/store"
 
@@ -730,7 +730,7 @@ func (f *FileConnector) PutRelativeFileSuggested(ctx context.Context, ccs Conten
 		newCtx := middleware.WopiContextToCtx(newLogger.WithContext(ctx), wopiContext)
 
 		// try to put the file. It mustn't return a 400 or 409
-		putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "")
+		putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "", "")
 		if err != nil {
 			newLogger.Error().Err(err).Msg("PutRelativeFileSuggested: put file failed") // fails here
 			return nil, err
@@ -849,7 +849,7 @@ func (f *FileConnector) PutRelativeFileRelative(ctx context.Context, ccs Content
 	newCtx := middleware.WopiContextToCtx(newLogger.WithContext(ctx), wopiContext)
 
 	// try to put the file
-	putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "")
+	putResponse, err := ccs.PutFile(newCtx, stream, streamLength, "", "")
 	if err != nil {
 		newLogger.Error().Err(err).Msg("PutRelativeFileRelative: put file failed") // or here
 		return nil, err

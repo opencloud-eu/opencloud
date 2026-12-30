@@ -11,13 +11,13 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	"github.com/justinas/alice"
 
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/events/raw"
-	"github.com/opencloud-eu/reva/v3/pkg/events/stream"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
-	"github.com/opencloud-eu/reva/v3/pkg/signedurl"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/raw"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/signedurl"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 
 	"github.com/opencloud-eu/opencloud/pkg/auditemitter"
 	"github.com/opencloud-eu/opencloud/pkg/config/configlog"
@@ -96,6 +96,7 @@ func Server(cfg *config.Config) *cobra.Command {
 			cfg.GrpcClient, err = grpc.NewClient(
 				append(
 					grpc.GetClientOptions(cfg.GRPCClientTLS),
+					grpc.WithKeepaliveParams(cfg.GRPCClientOptions),
 					grpc.WithTraceProvider(traceProvider),
 					grpc.WithLogger(logger))...)
 			if err != nil {
@@ -164,7 +165,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					pool.WithTracerProvider(traceProvider),
 				)...)
 			if err != nil {
-				logger.Fatal().Err(err).Msg("Failed to get gateway selector")
+				return fmt.Errorf("failed to get gateway selector: %w", err)
 			}
 
 			serviceSelector := selector.NewSelector(selector.Registry(reg))
@@ -182,7 +183,7 @@ func Server(cfg *config.Config) *cobra.Command {
 					backend.WithAutoProvisionClaims(cfg.AutoProvisionClaims),
 				)
 			default:
-				logger.Fatal().Msgf("Invalid accounts backend type '%s'", cfg.AccountBackend)
+				return fmt.Errorf("invalid accounts backend type '%s'", cfg.AccountBackend)
 			}
 
 			var publisher events.Stream
@@ -394,7 +395,7 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 			userroles.WithServiceAccount(cfg.ServiceAccount),
 		)
 	default:
-		logger.Fatal().Msgf("Invalid role assignment driver '%s'", cfg.RoleAssignment.Driver)
+		return alice.Chain{}, fmt.Errorf("invalid role assignment driver '%s'", cfg.RoleAssignment.Driver)
 	}
 
 	oidcHTTPClient := &http.Client{
@@ -439,7 +440,7 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 
 	signURLVerifier, err := signedurl.NewJWTSignedURL(signedurl.WithSecret(cfg.Commons.URLSigningSecret))
 	if err != nil {
-		logger.Fatal().Err(err).Msg("Failed to initialize signed URL configuration.")
+		return alice.Chain{}, fmt.Errorf("failed to initialize signed URL configuration: %w", err)
 	}
 
 	authenticators = append(authenticators, middleware.SignedURLAuthenticator{
@@ -468,12 +469,17 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 
 	cspConfig, err := middleware.LoadCSPConfig(cfg)
 	if err != nil {
-		logger.Fatal().Err(err).Msg("Failed to load CSP configuration.")
+		return alice.Chain{}, fmt.Errorf("failed to load CSP configuration: %w", err)
 	}
 
 	var baseURL string
 	if cfg.Commons != nil {
 		baseURL = cfg.Commons.OpenCloudURL
+	}
+
+	routing, err := router.Middleware(serviceSelector, cfg.PolicySelector, cfg.Policies, metrics.RoutingFailed, logger)
+	if err != nil {
+		return alice.Chain{}, err
 	}
 
 	return alice.New(
@@ -506,7 +512,7 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		}),
 
 		// 3. Routing & Authentication
-		router.Middleware(serviceSelector, cfg.PolicySelector, cfg.Policies, metrics.RoutingFailed, logger),
+		routing,
 		middleware.Instrumenter(metrics), // must come after the router middleware as it needs to know the routeInfo for detailed metrics
 		middleware.Authentication(
 			authenticators,
