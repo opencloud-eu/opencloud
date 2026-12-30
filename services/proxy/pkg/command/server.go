@@ -417,14 +417,19 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 			userroles.WithLogger(logger),
 		)
 	case "oidc":
-		roleAssigner = userroles.NewOIDCRoleAssigner(
+		var err error
+		roleAssigner, err = userroles.NewOIDCRoleAssigner(
 			userroles.WithRoleService(rolesClient),
 			userroles.WithLogger(logger),
 			userroles.WithRolesClaim(cfg.RoleAssignment.OIDCRoleMapper.RoleClaim),
 			userroles.WithRoleMapping(cfg.RoleAssignment.OIDCRoleMapper.RolesMap),
+			userroles.WithClaimValueRegexp(cfg.RoleAssignment.OIDCRoleMapper.ClaimValueRegexp),
 			userroles.WithRevaGatewaySelector(gatewaySelector),
 			userroles.WithServiceAccount(cfg.ServiceAccount),
 		)
+		if err != nil {
+			return alice.Chain{}, fmt.Errorf("failed to set up the oidc role assignment: %w", err)
+		}
 	default:
 		return alice.Chain{}, fmt.Errorf("invalid role assignment driver '%s'", cfg.RoleAssignment.Driver)
 	}
@@ -513,6 +518,16 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		return alice.Chain{}, err
 	}
 
+	spaceManager, err := middleware.SpaceManager(
+		cfg.ClaimSpaceManagement,
+		middleware.Logger(logger),
+		middleware.WithRevaGatewaySelector(gatewaySelector),
+		middleware.ServiceAccount(cfg.ServiceAccount),
+	)
+	if err != nil {
+		return alice.Chain{}, fmt.Errorf("failed to set up claim managed spaces: %w", err)
+	}
+
 	return alice.New(
 		pkgmiddleware.ClientIP(trustedProxies, cfg.ClientIP.Header),
 		chimiddleware.RequestID,
@@ -586,12 +601,14 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 			middleware.WithRevaGatewaySelector(gatewaySelector),
 			middleware.PoliciesProviderService(policiesProviderClient),
 		),
-		// finally, trigger home creation when a user logs in
+		// trigger home creation when a user logs in
 		middleware.CreateHome(
 			middleware.Logger(logger),
 			middleware.TraceProvider(traceProvider),
 			middleware.WithRevaGatewaySelector(gatewaySelector),
 			middleware.RoleQuotas(cfg.RoleQuotas),
 		),
+		// trigger space assignment when a user logs in
+		spaceManager,
 	), nil
 }

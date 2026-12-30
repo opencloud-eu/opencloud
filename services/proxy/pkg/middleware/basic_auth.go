@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -58,5 +59,13 @@ func (m BasicAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		Str("authenticator", "basic").
 		Str("path", r.URL.Path).
 		Msg("successfully authenticated request")
-	return Succeeded(r.WithContext(oidc.NewContext(r.Context(), claims)))
+	ctx := context.WithValue(r.Context(), basicAuthKey{}, true)
+	return Succeeded(r.WithContext(oidc.NewContext(ctx, claims)))
+}
+
+type basicAuthKey struct{}
+
+func authenticatedByBasicAuth(ctx context.Context) bool {
+	basic, _ := ctx.Value(basicAuthKey{}).(bool)
+	return basic
 }

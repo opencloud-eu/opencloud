@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sync"
 	"time"
 
@@ -12,23 +13,30 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"go-micro.dev/v4/metadata"
 )
 
 type oidcRoleAssigner struct {
 	Options
+	claimValuePatterns []*regexp.Regexp
 }
 
 // NewOIDCRoleAssigner returns an implementation of the UserRoleAssigner interface
-func NewOIDCRoleAssigner(opts ...Option) UserRoleAssigner {
+func NewOIDCRoleAssigner(opts ...Option) (UserRoleAssigner, error) {
 	opt := Options{}
 	for _, o := range opts {
 		o(&opt)
 	}
 
-	return oidcRoleAssigner{
-		Options: opt,
+	ra := oidcRoleAssigner{Options: opt}
+	if opt.claimValueRegexp {
+		var err error
+		if ra.claimValuePatterns, err = compileClaimValues(opt.roleMapping); err != nil {
+			return nil, err
+		}
 	}
+	return ra, nil
 }
 
 func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}, error) {
@@ -69,6 +77,23 @@ func extractRoles(rolesClaim string, claims map[string]any) (map[string]struct{}
 	return claimRoles, nil
 }
 
+// compileClaimValues compiles the claim values of the role mapping, in the order of the mapping
+func compileClaimValues(roleMapping []config.RoleMapping) ([]*regexp.Regexp, error) {
+	patterns := make([]*regexp.Regexp, 0, len(roleMapping))
+	for _, mapping := range roleMapping {
+		// compile the bare value first, the group below would hide unbalanced parentheses
+		if _, err := regexp.Compile(mapping.ClaimValue); err != nil {
+			return nil, fmt.Errorf("invalid claim_value for role '%s': %w", mapping.RoleName, err)
+		}
+		pattern, err := regexp.Compile("^(?:" + mapping.ClaimValue + ")$")
+		if err != nil {
+			return nil, fmt.Errorf("invalid claim_value for role '%s': %w", mapping.RoleName, err)
+		}
+		patterns = append(patterns, pattern)
+	}
+	return patterns, nil
+}
+
 // UpdateUserRoleAssignment assigns the role "User" to the supplied user. Unless the user
 // already has a different role assigned.
 func (ra oidcRoleAssigner) UpdateUserRoleAssignment(ctx context.Context, user *cs3.User, claims map[string]any) (*cs3.User, error) {
@@ -96,8 +121,8 @@ func (ra oidcRoleAssigner) UpdateUserRoleAssignment(ctx context.Context, user *c
 	// down to the lowest privileged role. Since OpenCloud currently only can handle a single role assignment we
 	// pick the highest privileged role that matches a value from the claims
 	roleIDFromClaim := ""
-	for _, mapping := range ra.Options.roleMapping {
-		if _, ok := claimRoles[mapping.ClaimValue]; ok {
+	for i, mapping := range ra.roleMapping {
+		if ra.matchesMapping(i, claimRoles) {
 			logger.Debug().Str("opencloudRole", mapping.RoleName).Str("role id", roleNamesToRoleIDs[mapping.RoleName]).Msg("first matching role")
 			roleIDFromClaim = roleNamesToRoleIDs[mapping.RoleName]
 			break
@@ -151,6 +176,20 @@ func (ra oidcRoleAssigner) ApplyUserRole(ctx context.Context, user *cs3.User) (*
 
 	user.Opaque = utils.AppendJSONToOpaque(user.Opaque, "roles", roleIDs)
 	return user, nil
+}
+
+// matchesMapping reports whether one of the claim values matches the role mapping at index i
+func (ra oidcRoleAssigner) matchesMapping(i int, claimRoles map[string]struct{}) bool {
+	if !ra.claimValueRegexp {
+		_, ok := claimRoles[ra.roleMapping[i].ClaimValue]
+		return ok
+	}
+	for claimRole := range claimRoles {
+		if ra.claimValuePatterns[i].MatchString(claimRole) {
+			return true
+		}
+	}
+	return false
 }
 
 func (ra oidcRoleAssigner) prepareAdminContext() (context.Context, error) {
