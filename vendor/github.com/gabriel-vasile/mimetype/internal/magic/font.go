@@ -21,8 +21,11 @@ func Otf(raw []byte, _ uint32) bool {
 	// After OTTO an little endian int16 specifies the number of tables.
 	// Since the number of tables cannot exceed 256, the first byte of the
 	// int16 is always 0. PUID: fmt/520
+	// OTTO fonts hold their outlines in a "CFF " or, for variable fonts, a
+	// "CFF2" table.
 	return len(raw) > 48 && bytes.HasPrefix(raw, []byte("OTTO\x00")) &&
-		bytes.Contains(raw[12:48], []byte("CFF "))
+		(bytes.Contains(raw[12:48], []byte("CFF ")) ||
+			bytes.Contains(raw[12:48], []byte("CFF2")))
 }
 
 // Ttf matches a TrueType font file.

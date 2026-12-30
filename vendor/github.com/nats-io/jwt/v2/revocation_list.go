@@ -17,26 +17,38 @@ package jwt
 
 import (
 	"time"
+
+	"github.com/nats-io/nkeys"
 )
 
 const All = "*"
 
-// RevocationList is used to store a mapping of public keys to unix timestamps
+// normalizeRevocationKey turns a full public key into its ID; anything else
+// ("", All, IDs) is kept.
+func normalizeRevocationKey(pubOrID string) string {
+	if id, err := nkeys.IDFromPublicKey(pubOrID); err == nil {
+		return id
+	}
+	return pubOrID
+}
+
+// RevocationList is used to store a mapping of public key IDs to unix timestamps
 type RevocationList map[string]int64
 type RevocationEntry struct {
 	PublicKey string
 	TimeStamp int64
 }
 
-// Revoke enters a revocation by publickey and timestamp into this export
-// If there is already a revocation for this public key that is newer, it is kept.
+// Revoke enters a revocation by public key or canonical ID and timestamp.
+// If there is already a revocation for this key that is newer, it is kept.
 func (r RevocationList) Revoke(pubKey string, timestamp time.Time) {
+	key := normalizeRevocationKey(pubKey)
 	newTS := timestamp.Unix()
 	// cannot move a revocation into the future - only into the past
-	if ts, ok := r[pubKey]; ok && ts > newTS {
+	if ts, ok := r[key]; ok && ts > newTS {
 		return
 	}
-	r[pubKey] = newTS
+	r[key] = newTS
 }
 
 // MaybeCompact will compact the revocation list if jwt.All is found. Any
@@ -60,19 +72,20 @@ func (r RevocationList) MaybeCompact() []RevocationEntry {
 	return deleted
 }
 
-// ClearRevocation removes any revocation for the public key
+// ClearRevocation removes any revocation for the public key or canonical ID.
 func (r RevocationList) ClearRevocation(pubKey string) {
-	delete(r, pubKey)
+	delete(r, normalizeRevocationKey(pubKey))
 }
 
-// IsRevoked checks if the public key is in the revoked list with a timestamp later than
-// the one passed in. Generally this method is called with an issue time but other time's can
-// be used for testing.
+// IsRevoked checks if the public key or canonical ID is in the revoked list
+// with a timestamp later than the one passed in.
+// Generally this method is called with the subject and issue time of the jwt to be tested.
+// DO NOT pass time.Now(), it will not produce a stable/expected response.
 func (r RevocationList) IsRevoked(pubKey string, timestamp time.Time) bool {
 	if r.allRevoked(timestamp) {
 		return true
 	}
-	ts, ok := r[pubKey]
+	ts, ok := r[normalizeRevocationKey(pubKey)]
 	return ok && ts >= timestamp.Unix()
 }
 

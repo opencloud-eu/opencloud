@@ -16,26 +16,25 @@
         <td>&nbsp;&nbsp;|&nbsp;&nbsp;</td>
         <td colspan=1></td>
     </tr>
-{{$a := .TracesEndpoint}}
 {{$links := .Links}}
 {{range $rowindex, $row := .Rows}}
 {{- $name := .Name}}
 {{- if even $rowindex}}<tr style="background: #eee">{{else}}<tr>{{end -}}
     <td>{{.Name}}</td><td>&nbsp;&nbsp;|&nbsp;&nbsp;</td>
 {{- if $links -}}
-    <td align="center"><a href="{{$a}}?zspanname={{$name}}&ztype=0">{{.Active}}</a></td>
+    <td align="center"><a href="?zspanname={{$name}}&ztype=0">{{.Active}}</a></td>
 {{- else -}}
     <td>{{.Active}}</td>
 {{- end -}}
     <td>&nbsp;&nbsp;|&nbsp;&nbsp;</td>
 {{- if $links -}}
-{{range $index, $value := .Latency}}<td align="center"><a href="{{$a}}?zspanname={{$name}}&ztype=1&zlatencybucket={{$index}}">{{$value}}</a></td>{{end}}
+{{range $index, $value := .Latency}}<td align="center"><a href="?zspanname={{$name}}&ztype=1&zlatencybucket={{$index}}">{{$value}}</a></td>{{end}}
 {{- else -}}
 {{range .Latency}}<td>{{.}}</td>{{end}}
 {{- end -}}
     <td>&nbsp;&nbsp;|&nbsp;&nbsp;</td>
 {{- if $links -}}
-    <td align="center"><a href="{{$a}}?zspanname={{$name}}&ztype=2&zlatencybucket=0">{{.Errors}}</td>
+    <td align="center"><a href="?zspanname={{$name}}&ztype=2&zlatencybucket=0">{{.Errors}}</a></td>
 {{- else -}}
     <td>{{.Errors}}</td>
 {{- end -}}

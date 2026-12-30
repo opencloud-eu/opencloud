@@ -23,10 +23,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/tags"
-	"github.com/opencloud-eu/reva/v3/pkg/utils"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/tags"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"

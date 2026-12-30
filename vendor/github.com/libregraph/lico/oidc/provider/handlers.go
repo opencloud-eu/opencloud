@@ -24,7 +24,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/go-jose/go-jose/v3"
+	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/libregraph/oidc-go"
 	"github.com/longsleep/rndm"
@@ -577,6 +577,8 @@ func (p *Provider) TokenHandler(rw http.ResponseWriter, req *http.Request) {
 		// Load user record from identitymanager, without any scopes or claims.
 		auth, found, err = currentIdentityManager.Fetch(ctx, userID, sessionRef, nil, nil, authorizedScopes, &identity.LookupContext{
 			Audience:          tr.ClientID,
+			AudienceValidated: true,
+			ScopesAuthorized:  true,
 			RefreshTokenID:    claims.ID,
 			NewAccessTokenID:  newAccessTokenID,
 			NewRefreshTokenID: newRefreshTokenID,
@@ -745,7 +747,9 @@ func (p *Provider) UserInfoHandler(rw http.ResponseWriter, req *http.Request) {
 	authorizedScopes = claims.AuthorizedScopes()
 
 	auth, found, err = currentIdentityManager.Fetch(ctx, userID, sessionRef, authorizedScopes, requestedClaimsMap, authorizedScopes, &identity.LookupContext{
-		Audience: clientID,
+		Audience:          clientID,
+		AudienceValidated: true,
+		ScopesAuthorized:  true,
 	})
 	if err != nil {
 		p.logger.WithFields(utils.ErrorAsFields(err)).Errorln("identity manager fetch failed")

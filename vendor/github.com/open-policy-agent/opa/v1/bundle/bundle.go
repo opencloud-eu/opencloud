@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +46,7 @@ const (
 	PlanProtoFile         = "plan.pb"
 	ManifestExt           = ".manifest"
 	ManifestProtoExt      = ".manifest.pb"
-	SignaturesFile        = "signatures.json"
+	signaturesFilename    = ".signatures.json"
 	patchFile             = "patch.json"
 	dataFile              = "data.json"
 	yamlDataFile          = "data.yaml"
@@ -54,6 +55,10 @@ const (
 	DefaultSizeLimitBytes = (1024 * 1024 * 1024) // limit bundle reads to 1GB to protect against gzip bombs
 	DeltaBundleType       = "delta"
 	SnapshotBundleType    = "snapshot"
+
+	// Deprecated: OPA now expects the exact filename ".signatures.json".
+	// Use IsSignaturesFile to detect it.
+	SignaturesFile = "signatures.json"
 )
 
 var (
@@ -160,7 +165,9 @@ type Manifest struct {
 	// FileRegoVersions is a map from file paths to Rego versions.
 	// This allows individual files to override the global Rego version specified by RegoVersion.
 	FileRegoVersions map[string]int `json:"file_rego_versions,omitempty"`
-	Metadata         map[string]any `json:"metadata,omitempty"`
+	// Generated marks the bundle's policies as generated code, parsed without locations.
+	Generated bool           `json:"generated,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
 
 	compiledFileRegoVersions []fileRegoVersion
 }
@@ -196,10 +203,7 @@ func (m *Manifest) AddRoot(r string) {
 
 func (m *Manifest) SetRegoVersion(v ast.RegoVersion) {
 	m.Init()
-	regoVersion := 0
-	if v == ast.RegoV1 {
-		regoVersion = 1
-	}
+	regoVersion := v.Int()
 	m.RegoVersion = &regoVersion
 }
 
@@ -209,7 +213,7 @@ func (m Manifest) Equal(other Manifest) bool {
 	m.Init()
 	other.Init()
 
-	if m.Revision != other.Revision {
+	if m.Revision != other.Revision || m.Generated != other.Generated {
 		return false
 	}
 
@@ -359,6 +363,18 @@ func (m *Manifest) validateAndInjectDefaults(b *Bundle) error {
 		}
 	}
 
+	// Validate rego versions in bundle.
+	if m.RegoVersion != nil {
+		if _, err := ast.RegoVersionFromIntStrict(*m.RegoVersion); err != nil {
+			return fmt.Errorf("manifest has %v", err)
+		}
+	}
+	for _, pattern := range util.KeysSorted(m.FileRegoVersions) {
+		if _, err := ast.RegoVersionFromIntStrict(m.FileRegoVersions[pattern]); err != nil {
+			return fmt.Errorf("manifest has %v for file '%s'", err, pattern)
+		}
+	}
+
 	// Validate modules in bundle.
 	for _, module := range b.Modules {
 		found := false
@@ -501,6 +517,7 @@ type Reader struct {
 	baseDir               string
 	verificationConfig    *VerificationConfig
 	skipVerify            bool
+	legacyWarn            func(string, ...any)
 	processAnnotations    bool
 	capabilities          *ast.Capabilities
 	files                 map[string]FileInfo // files in the bundle signature payload
@@ -511,6 +528,13 @@ type Reader struct {
 	persist               bool
 	regoVersion           ast.RegoVersion
 	followSymlinks        bool
+}
+
+func generatedParserOptions(popts ast.ParserOptions) ast.ParserOptions {
+	// Rules are keyed by their source with annotations, attached while parsing;
+	// see ast.Rule.SourceKey.
+	popts.ProcessAnnotation, popts.DropLocations = true, true
+	return popts
 }
 
 // NewReader is deprecated. Use NewCustomReader instead.
@@ -545,6 +569,10 @@ func (r *Reader) WithMetrics(m metrics.Metrics) *Reader {
 
 // WithBaseDir sets a base directory for file paths of loaded Rego
 // modules. This will *NOT* affect the loaded path of data files.
+// Directory loaders root the bundle at the directory containing its
+// manifest, and report that directory through a RootOffset() string
+// method, which is joined after dir. Loaders wrapping a directory loader
+// should forward RootOffset, or module paths will omit that directory.
 func (r *Reader) WithBaseDir(dir string) *Reader {
 	r.baseDir = dir
 	return r
@@ -621,6 +649,17 @@ func (r *Reader) WithBundlePersistence(persist bool) *Reader {
 	return r
 }
 
+// WithLegacyManifestPlacement accepts bundles with a manifest, signatures
+// file, or patch file outside the bundle root, as OPA did before bundles were
+// rooted at their manifest. Each such file is reported through warn.
+//
+// NOTE: This only exists for remote bundles fetched by the bundle plugin.
+// Remove it in OPA v2.
+func (r *Reader) WithLegacyManifestPlacement(warn func(string, ...any)) *Reader {
+	r.legacyWarn = warn
+	return r
+}
+
 func (r *Reader) WithRegoVersion(version ast.RegoVersion) *Reader {
 	r.regoVersion = version
 	return r
@@ -636,7 +675,7 @@ func (r *Reader) ParserOptions() ast.ParserOptions {
 
 // Read returns a new Bundle loaded from the reader.
 func (r *Reader) Read() (Bundle, error) {
-	bundle, descriptors, err := preProcessBundle(r.loader, r.skipVerify, r.sizeLimitBytes)
+	bundle, descriptors, err := preProcessBundle(r.loader, r.skipVerify, r.sizeLimitBytes, r.checkRootFile)
 	if err != nil {
 		return empty, err
 	}
@@ -652,7 +691,20 @@ func (r *Reader) Read() (Bundle, error) {
 		bundle.Data = map[string]any{}
 	}
 
-	var modules []ModuleFile
+	// Delta bundles carry no signature, so a config that requires one cannot accept them unless it explicitly opts out.
+	if bundle.Type() == DeltaBundleType && !r.skipVerify && !r.verificationConfig.UnsignedDeltaBundlesAllowed() {
+		return empty, errors.New("delta bundles do not support signature verification")
+	}
+
+	preAlloc := 0
+	for _, f := range descriptors {
+		if strings.HasSuffix(f.Path(), RegoExt) {
+			preAlloc++
+		}
+	}
+
+	modules := make([]ModuleFile, 0, preAlloc)
+
 	var manifestPath string
 	for _, f := range descriptors {
 		buf, err := readFile(f, r.sizeLimitBytes)
@@ -662,11 +714,7 @@ func (r *Reader) Read() (Bundle, error) {
 
 		// verify the file content
 		if bundle.Type() == SnapshotBundleType && !bundle.Signatures.isEmpty() {
-			path := f.Path()
-			if r.baseDir != "" {
-				path = f.URL()
-			}
-			path = strings.TrimPrefix(path, "/")
+			path := strings.TrimPrefix(filepath.ToSlash(f.Path()), "/")
 
 			// check if the file is to be excluded from bundle verification
 			if r.isFileExcluded(path) {
@@ -680,6 +728,7 @@ func (r *Reader) Read() (Bundle, error) {
 
 		// Normalize the paths to use `/` separators
 		path := filepath.ToSlash(f.Path())
+		base := filepath.Base(path)
 
 		if strings.HasSuffix(path, RegoExt) { //nolint: gocritic // ifElseChain
 			fullPath := r.fullPath(path)
@@ -702,19 +751,19 @@ func (r *Reader) Read() (Bundle, error) {
 
 				bundle.Raw = append(bundle.Raw, Raw{Path: p, Value: bs, module: &mf})
 			}
-		} else if filepath.Base(path) == WasmFile {
+		} else if base == WasmFile {
 			bundle.WasmModules = append(bundle.WasmModules, WasmModuleFile{
 				URL:  f.URL(),
-				Path: r.fullPath(path),
+				Path: path,
 				Raw:  buf.Bytes(),
 			})
-		} else if filepath.Base(path) == PlanFile || filepath.Base(path) == PlanProtoFile {
+		} else if base == PlanFile || base == PlanProtoFile {
 			bundle.PlanModules = append(bundle.PlanModules, PlanModuleFile{
 				URL:  f.URL(),
-				Path: r.fullPath(path),
+				Path: path,
 				Raw:  buf.Bytes(),
 			})
-		} else if filepath.Base(path) == dataFile {
+		} else if base == dataFile {
 			if r.lazyLoadingMode {
 				bundle.Raw = append(bundle.Raw, Raw{Path: path, Value: buf.Bytes()})
 				continue
@@ -734,7 +783,7 @@ func (r *Reader) Read() (Bundle, error) {
 				return empty, err
 			}
 
-		} else if filepath.Base(path) == yamlDataFile || filepath.Base(path) == ymlDataFile {
+		} else if IsYAMLDataFile(path) {
 			if r.lazyLoadingMode {
 				bundle.Raw = append(bundle.Raw, Raw{Path: path, Value: buf.Bytes()})
 				continue
@@ -754,7 +803,10 @@ func (r *Reader) Read() (Bundle, error) {
 				return empty, err
 			}
 
-		} else if strings.HasSuffix(path, ManifestProtoExt) {
+		} else if r.isManifest(path, ManifestProtoExt) {
+			if err := r.checkRootFile(f, ManifestProtoExt); err != nil {
+				return empty, err
+			}
 			if manifestPath != "" {
 				return empty, fmt.Errorf("bundle contains multiple manifest files: %q and %q", manifestPath, path)
 			}
@@ -769,7 +821,10 @@ func (r *Reader) Read() (Bundle, error) {
 			}
 			bundle.Manifest = *m
 			bundle.manifestProto = true
-		} else if strings.HasSuffix(path, ManifestExt) {
+		} else if r.isManifest(path, ManifestExt) {
+			if err := r.checkRootFile(f, ManifestExt); err != nil {
+				return empty, err
+			}
 			if manifestPath != "" {
 				return empty, fmt.Errorf("bundle contains multiple manifest files: %q and %q", manifestPath, path)
 			}
@@ -783,8 +838,14 @@ func (r *Reader) Read() (Bundle, error) {
 	// Parse modules
 	popts := r.ParserOptions()
 	popts.RegoVersion = bundle.RegoVersion(popts.EffectiveRegoVersion())
+	if bundle.Manifest.Generated {
+		popts = generatedParserOptions(popts)
+	}
 
+	// Each module holds what parsing allocates until it's done, so parsing them
+	// all at once holds that for every module at the same time.
 	g := &errgroup.Group{}
+	g.SetLimit(runtime.GOMAXPROCS(0))
 	r.metrics.Timer(metrics.RegoModuleParse).Start()
 
 	for i, mf := range modules {
@@ -896,20 +957,19 @@ func (r *Reader) checkSignaturesAndDescriptors(signatures SignaturesConfig) erro
 		return nil
 	}
 
-	if signatures.isEmpty() && r.verificationConfig != nil && r.verificationConfig.KeyID != "" {
-		return errors.New("bundle missing .signatures.json file")
-	}
-
-	if !signatures.isEmpty() {
-		if r.verificationConfig == nil {
-			return errors.New("verification key not provided")
+	if signatures.isEmpty() {
+		if r.verificationConfig.SignatureRequired() {
+			return errors.New("bundle missing .signatures.json file")
 		}
-
-		// verify the JWT signatures included in the `.signatures.json` file
-		return r.verifyBundleSignature(signatures)
+		return nil
 	}
 
-	return nil
+	if r.verificationConfig == nil {
+		return errors.New("verification key not provided")
+	}
+
+	// verify the JWT signatures included in the `.signatures.json` file
+	return r.verifyBundleSignature(signatures)
 }
 
 func (r *Reader) verifyBundleSignature(sc SignaturesConfig) error {
@@ -924,7 +984,11 @@ func (r *Reader) verifyBundleFile(path string, data bytes.Buffer) error {
 
 func (r *Reader) fullPath(path string) string {
 	if r.baseDir != "" {
-		path = filepath.Join(r.baseDir, path)
+		var offset string
+		if l, ok := r.loader.(rootOffsetter); ok {
+			offset = filepath.FromSlash(l.RootOffset())
+		}
+		path = filepath.Join(r.baseDir, offset, path)
 	}
 	return path
 }
@@ -1068,10 +1132,12 @@ func writeSignatures(tw *archive.TarGzWriter, bundle Bundle) error {
 		return err
 	}
 
-	return tw.WriteFile(util.WithPrefix(SignaturesFile, "/."), bs)
+	return tw.WriteFile(util.WithPrefix(signaturesFilename, "/"), bs)
 }
 
-func hashBundleFiles(hash SignatureHasher, b *Bundle) ([]FileInfo, error) {
+// hashBundleFiles names wasm and plan entries as the Writer does (URL, or Path
+// with useModulePath).
+func hashBundleFiles(hash SignatureHasher, b *Bundle, useModulePath bool) ([]FileInfo, error) {
 
 	files := []FileInfo{}
 
@@ -1094,7 +1160,11 @@ func hashBundleFiles(hash SignatureHasher, b *Bundle) ([]FileInfo, error) {
 		if err != nil {
 			return files, err
 		}
-		files = append(files, NewFile(strings.TrimPrefix(wasmModule.Path, "/"), hex.EncodeToString(bs), defaultHashingAlg))
+		name := wasmModule.URL
+		if useModulePath {
+			name = wasmModule.Path
+		}
+		files = append(files, NewFile(strings.TrimPrefix(filepath.ToSlash(name), "/"), hex.EncodeToString(bs), defaultHashingAlg))
 	}
 
 	for _, planmodule := range b.PlanModules {
@@ -1102,7 +1172,11 @@ func hashBundleFiles(hash SignatureHasher, b *Bundle) ([]FileInfo, error) {
 		if err != nil {
 			return files, err
 		}
-		files = append(files, NewFile(strings.TrimPrefix(planmodule.Path, "/"), hex.EncodeToString(bs), defaultHashingAlg))
+		name := planmodule.URL
+		if useModulePath {
+			name = planmodule.Path
+		}
+		files = append(files, NewFile(strings.TrimPrefix(filepath.ToSlash(name), "/"), hex.EncodeToString(bs), defaultHashingAlg))
 	}
 
 	// Skip empty manifest — Writer.Write skips it too, so no entry to hash.
@@ -1210,13 +1284,15 @@ func (b *Bundle) FormatModulesWithOptions(opts BundleFormatOptions) error {
 		}
 
 		if module.Parsed != nil {
+			span := module.Parsed.RegoVersionSpan()
 			fmtOpts.ParserOptions = &ast.ParserOptions{
-				RegoVersion: module.Parsed.RegoVersion(),
+				RegoVersion: span.Min(),
 			}
 			if opts.PreserveModuleRegoVersion {
-				fmtOpts.RegoVersion = module.Parsed.RegoVersion()
+				// An undefined span falls back to RegoVersion, which is then undefined too.
+				fmtOpts.RegoVersion, fmtOpts.RegoVersionSpan = span.Min(), span
 			}
-			if fmtOpts.ParserOptions.RegoVersion == fmtOpts.RegoVersion {
+			if fmtOpts.ParserOptions.RegoVersion == ast.RegoVersionSpanOf(fmtOpts.RegoVersion).Min() {
 				fmtOpts.ParserOptions.Capabilities = fmtOpts.Capabilities
 			}
 		}
@@ -1262,10 +1338,10 @@ func (b *Bundle) GenerateSignature(signingConfig *SigningConfig, keyID string, u
 		if useModulePath {
 			path = module.Path
 		}
-		files = append(files, NewFile(strings.TrimPrefix(path, "/"), hex.EncodeToString(bytes), defaultHashingAlg))
+		files = append(files, NewFile(strings.TrimPrefix(filepath.ToSlash(path), "/"), hex.EncodeToString(bytes), defaultHashingAlg))
 	}
 
-	result, err := hashBundleFiles(hash, b)
+	result, err := hashBundleFiles(hash, b, useModulePath)
 	if err != nil {
 		return err
 	}
@@ -1300,11 +1376,8 @@ func (b *Bundle) ParsedModules(bundleName string) map[string]*ast.Module {
 
 func (b *Bundle) RegoVersion(def ast.RegoVersion) ast.RegoVersion {
 	if v := b.Manifest.RegoVersion; v != nil {
-		switch *v {
-		case 0:
-			return ast.RegoV0
-		case 1:
-			return ast.RegoV1
+		if rv, err := ast.RegoVersionFromIntStrict(*v); err == nil {
+			return rv
 		}
 	}
 	return def
@@ -1316,19 +1389,13 @@ func (b *Bundle) SetRegoVersion(v ast.RegoVersion) {
 
 // RegoVersionForFile returns the rego-version for the specified file path.
 // If there is no defined version for the given path, the default version def is returned.
-// If the version does not correspond to ast.RegoV0 or ast.RegoV1, an error is returned.
+// If the version does not correspond to ast.RegoV0, ast.RegoV1 or ast.RegoV2, an error is returned.
 func (b *Bundle) RegoVersionForFile(path string, def ast.RegoVersion) (ast.RegoVersion, error) {
-	version, err := b.Manifest.numericRegoVersionForFile(path)
-	if err != nil {
+	v, err := b.Manifest.RegoVersionForFile(path)
+	if err != nil || v == ast.RegoUndefined {
 		return def, err
-	} else if version == nil {
-		return def, nil
-	} else if *version == 0 {
-		return ast.RegoV0, nil
-	} else if *version == 1 {
-		return ast.RegoV1, nil
 	}
-	return def, fmt.Errorf("unknown bundle rego-version %d for file '%s'", *version, path)
+	return v, nil
 }
 
 func (m *Manifest) RegoVersionForFile(path string) (ast.RegoVersion, error) {
@@ -1341,7 +1408,11 @@ func (m *Manifest) RegoVersionForFile(path string) (ast.RegoVersion, error) {
 		return ast.RegoUndefined, nil
 	}
 
-	return ast.RegoVersionFromInt(*v), nil
+	rv, err := ast.RegoVersionFromIntStrict(*v)
+	if err != nil {
+		return ast.RegoUndefined, fmt.Errorf("unknown bundle rego-version %d for file '%s'", *v, path)
+	}
+	return rv, nil
 }
 
 func (m *Manifest) numericRegoVersionForFile(path string) (*int, error) {
@@ -1560,8 +1631,10 @@ func MergeWithRegoVersion(bundles []*Bundle, regoVersion ast.RegoVersion, usePat
 	)
 
 	result := &Bundle{}
+	result.Manifest.Generated = true
 
 	for _, b := range bundles {
+		result.Manifest.Generated = result.Manifest.Generated && b.Manifest.Generated
 		if b.Manifest.Roots == nil {
 			return nil, errors.New("bundle manifest not initialized")
 		}
@@ -1787,12 +1860,34 @@ func modulePathWithPrefix(bundleName string, modulePath string) string {
 // hashed as raw wire bytes on both the sign and verify paths.
 func IsStructuredDoc(name string) bool {
 	base := filepath.Base(name)
-	return base == dataFile || base == yamlDataFile || base == SignaturesFile || base == ManifestExt
+	return base == dataFile || IsYAMLDataFile(name) || base == ManifestExt
 }
 
-func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes int64) (*Bundle, []*Descriptor, error) {
+// IsSignaturesFile reports whether name is a bundle's signatures file, matched
+// by its exact basename ".signatures.json" so it is found regardless of any
+// directory prefix.
+func IsSignaturesFile(name string) bool {
+	return filepath.Base(name) == signaturesFilename
+}
+
+// IsYAMLFile reports whether name has a YAML extension (".yaml" or ".yml").
+func IsYAMLFile(name string) bool {
+	ext := filepath.Ext(name)
+	return ext == ".yaml" || ext == ".yml"
+}
+
+// IsYAMLDataFile reports whether name is a bundle YAML data file, matched by
+// its exact basename ("data.yaml" or "data.yml"). Other YAML files in a bundle
+// are not loaded as data.
+func IsYAMLDataFile(name string) bool {
+	base := filepath.Base(name)
+	return base == yamlDataFile || base == ymlDataFile
+}
+
+func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes int64, checkRootFile func(*Descriptor, string) error) (*Bundle, []*Descriptor, error) {
 	bundle := &Bundle{}
 	descriptors := []*Descriptor{}
+	signaturesFilePath := ""
 
 	for {
 		f, err := loader.NextFile()
@@ -1803,41 +1898,79 @@ func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes in
 			return bundle, nil, fmt.Errorf("bundle read failed: %w", err)
 		}
 
-		isSignaturesFile := strings.HasSuffix(f.Path(), SignaturesFile)
+		if IsSignaturesFile(f.Path()) {
+			// Under skip-verify, signatures files are dropped.
+			// Legacy mode still warns for nested signatures files via checkRootFile.
+			if skipVerify {
+				_ = checkRootFile(f, signaturesFilename)
+				continue
+			}
+			if err := checkRootFile(f, signaturesFilename); err != nil {
+				return bundle, nil, err
+			}
+			if signaturesFilePath != "" {
+				return bundle, nil, fmt.Errorf("bundle contains multiple signatures files: %q and %q", signaturesFilePath, f.Path())
+			}
+			signaturesFilePath = f.Path()
 
-		if !skipVerify && isSignaturesFile {
 			buf, err := readFile(f, sizeLimitBytes)
 			if err != nil {
 				return bundle, nil, err
 			}
-
 			if err := util.NewJSONDecoder(&buf).Decode(&bundle.Signatures); err != nil {
 				return bundle, nil, fmt.Errorf("bundle load failed on signatures decode: %w", err)
 			}
-		} else if !isSignaturesFile {
-			descriptors = append(descriptors, f)
+			continue
+		}
 
-			base := filepath.Base(f.Path())
+		descriptors = append(descriptors, f)
 
-			if base == patchFile {
-				b := new(bytes.Buffer)
-				f.reader = io.TeeReader(f.reader, b)
-
-				buf, err := readFile(f, sizeLimitBytes)
-				if err != nil {
-					return bundle, nil, err
-				}
-
-				if err := util.NewJSONDecoder(&buf).Decode(&bundle.Patch); err != nil {
-					return bundle, nil, fmt.Errorf("bundle load failed on patch decode: %w", err)
-				}
-
-				f.reader = b
+		if filepath.Base(f.Path()) == patchFile {
+			if err := checkRootFile(f, patchFile); err != nil {
+				return bundle, nil, err
 			}
+			b := new(bytes.Buffer)
+			f.reader = io.TeeReader(f.reader, b)
+
+			buf, err := readFile(f, sizeLimitBytes)
+			if err != nil {
+				return bundle, nil, err
+			}
+			if err := util.NewJSONDecoder(&buf).Decode(&bundle.Patch); err != nil {
+				return bundle, nil, fmt.Errorf("bundle load failed on patch decode: %w", err)
+			}
+			f.reader = b
 		}
 	}
 
 	return bundle, descriptors, nil
+}
+
+// checkRootFile returns an error if f is not at the bundle root. With legacy
+// manifest placement, it warns instead.
+func (r *Reader) checkRootFile(f *Descriptor, name string) error {
+	if path.Clean("/"+filepath.ToSlash(f.Path())) == "/"+name {
+		return nil
+	}
+	if r.legacyWarn != nil {
+		// The URL identifies the bundle's source, as not every caller names it.
+		var of string
+		if r.name != "" {
+			of = fmt.Sprintf(" of bundle %q", r.name)
+		}
+		r.legacyWarn("File %q%s is used where %q is expected at the bundle root. Bundles like this are deprecated and will fail to load in a future OPA release. Rebuild the bundle with opa build to place %q at the root of the archive.", f.URL(), of, name, name)
+		return nil
+	}
+	return fmt.Errorf("bundle file %q must be at the bundle root", f.URL())
+}
+
+// isManifest reports whether path is a manifest file named name. Legacy
+// manifest placement also matches by suffix, as OPA did before.
+func (r *Reader) isManifest(path, name string) bool {
+	if r.legacyWarn != nil {
+		return strings.HasSuffix(path, name)
+	}
+	return filepath.Base(path) == name
 }
 
 func readFile(f *Descriptor, sizeLimitBytes int64) (bytes.Buffer, error) {

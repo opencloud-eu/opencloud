@@ -23,16 +23,16 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/metrics/batchjob"
 	"github.com/opencloud-eu/opencloud/pkg/metrics/remotewrite"
 	opencloudstorage "github.com/opencloud-eu/opencloud/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/registry"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/revisioncleanup"
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/store"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/event"
 	"github.com/opencloud-eu/opencloud/services/storage-users/pkg/revaconfig"
-	"github.com/opencloud-eu/reva/v3/pkg/events"
-	"github.com/opencloud-eu/reva/v3/pkg/storage"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/fs/registry"
-	"github.com/opencloud-eu/reva/v3/pkg/storage/pkg/decomposedfs/revisioncleanup"
-	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
-	"github.com/opencloud-eu/reva/v3/pkg/store"
 )
 
 // The exit codes of the revisions cleanup command

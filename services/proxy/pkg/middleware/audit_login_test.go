@@ -10,10 +10,10 @@ import (
 
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
-	"github.com/opencloud-eu/reva/v3/pkg/audit"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

@@ -239,11 +239,12 @@ func fromHTML(s scan.Bytes) string {
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#algorithm-for-extracting-a-character-encoding-from-a-meta-element
 func extractCharsetFromMeta(s scan.Bytes) []byte {
 	for {
-		i := bytes.Index(s, []byte("charset"))
+		// The spec asks for an ASCII case-insensitive match of "charset".
+		i, l := s.Search([]byte("CHARSET"), scan.IgnoreCase)
 		if i == -1 {
 			return nil
 		}
-		s.Advance(i + len("charset"))
+		s.Advance(i + l)
 		for scan.ByteIsWS(s.Peek()) {
 			s.Advance(1)
 		}

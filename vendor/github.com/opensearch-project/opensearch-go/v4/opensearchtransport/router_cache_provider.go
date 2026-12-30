@@ -6,6 +6,8 @@
 
 package opensearchtransport
 
+import "slices"
+
 // routerCacheProvider is implemented by policies that own an
 // [indexSlotCache]. Used by [PolicyChain] to walk the policy tree
 // and find the cache for a given index.
@@ -28,4 +30,27 @@ func findRouterCache(p Policy) *indexSlotCache {
 		}
 	}
 	return nil
+}
+
+// findRouterCaches walks a policy tree and returns every distinct
+// [indexSlotCache] in it, in the order updateShardPlacementTree visits them.
+// The built-in policies share one cache, but a composed tree can hold several.
+func findRouterCaches(p Policy) []*indexSlotCache {
+	var caches []*indexSlotCache
+	var walk func(Policy)
+	walk = func(p Policy) {
+		if acp, ok := p.(routerCacheProvider); ok {
+			if cache := acp.routerCache(); cache != nil && !slices.Contains(caches, cache) {
+				caches = append(caches, cache)
+			}
+		}
+		if walker, ok := p.(policyTreeWalker); ok {
+			for _, child := range walker.childPolicies() {
+				walk(child)
+			}
+		}
+	}
+	walk(p)
+
+	return caches
 }

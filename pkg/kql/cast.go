@@ -83,6 +83,12 @@ func toTime(in any) (time.Time, error) {
 		return time.Time{}, err
 	}
 
+	// now.Parse only knows a time by a fraction of 3, 6 or 9 digits. With any
+	// other it fills a minute and second of 00 from the clock.
+	if t, err := time.Parse(time.RFC3339, ts); err == nil {
+		return t, nil
+	}
+
 	return now.Parse(ts)
 }
 

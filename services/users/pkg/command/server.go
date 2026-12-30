@@ -12,11 +12,11 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/runner"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
+	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
 	"github.com/opencloud-eu/opencloud/services/users/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/users/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/users/pkg/revaconfig"
 	"github.com/opencloud-eu/opencloud/services/users/pkg/server/debug"
-	"github.com/opencloud-eu/reva/v3/cmd/revad/runtime"
 
 	"github.com/spf13/cobra"
 )

@@ -39,6 +39,17 @@ Feature: audit log
       | actor.name     | Alice               |
 
 
+  Scenario: a request with an invalid token is recorded as failure
+    When a user requests "/graph/v1.0/me" with "GET" and bearer token "invalid"
+    Then the HTTP status code should be "401"
+    And there should be an audit record "auth.login" with these fields:
+      | field          | value         |
+      | outcome        | failure       |
+      | outcome.reason | invalid_token |
+      | actor.type     | anonymous     |
+      | auth.method    | oidc          |
+
+
   Scenario: creating, declining and accepting a share is recorded, hiding it is not
     Given user "Alice" has created folder "folderToShare"
     When user "Alice" sends the following resource share invitation using the Graph API:

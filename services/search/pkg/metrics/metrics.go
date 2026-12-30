@@ -56,6 +56,12 @@ var (
 		Name:      "engine_panics_total",
 		Help:      "Number of panics recovered from the search engine, the index may be stale afterwards",
 	}, []string{"op"})
+	bleveAsyncErrors = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace,
+		Subsystem: Subsystem,
+		Name:      "bleve_async_errors_total",
+		Help:      "Number of errors reported by the background goroutines of the bleve index",
+	}, []string{"source", "err_type"})
 )
 
 // Metrics defines the available metrics of this service.
@@ -68,6 +74,7 @@ type Metrics struct {
 	SearchDuration        *prometheus.HistogramVec
 	IndexDuration         *prometheus.HistogramVec
 	EnginePanics          *prometheus.CounterVec
+	BleveAsyncErrors      *prometheus.CounterVec
 }
 
 // New initializes the available metrics.
@@ -80,6 +87,7 @@ func New() *Metrics {
 		SearchDuration:        searchDuration,
 		IndexDuration:         indexDuration,
 		EnginePanics:          enginePanics,
+		BleveAsyncErrors:      bleveAsyncErrors,
 	}
 
 	return m

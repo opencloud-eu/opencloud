@@ -6,7 +6,7 @@ import (
 
 type TermQuery[T comparable] struct {
 	field  string
-	value  T
+	value  *T
 	params *TermQueryParams
 }
 
@@ -26,7 +26,7 @@ func (q *TermQuery[T]) Params(v *TermQueryParams) *TermQuery[T] {
 }
 
 func (q *TermQuery[T]) Value(v T) *TermQuery[T] {
-	q.value = v
+	q.value = &v
 	return q
 }
 
@@ -36,7 +36,9 @@ func (q *TermQuery[T]) Map() (map[string]any, error) {
 		return nil, err
 	}
 
-	applyValue(base, "value", q.value)
+	if q.value != nil {
+		base["value"] = *q.value
+	}
 
 	if isEmpty(base) {
 		return nil, nil

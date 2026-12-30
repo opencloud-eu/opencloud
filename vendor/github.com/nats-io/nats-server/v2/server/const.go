@@ -66,7 +66,7 @@ func init() {
 
 const (
 	// VERSION is the current version for the server.
-	VERSION = "2.15.3"
+	VERSION = "2.15.4"
 
 	// PROTO is the currently supported protocol.
 	// 0 was the original
@@ -88,6 +88,11 @@ const (
 	// MAX_CONTROL_LINE_SIZE is the maximum allowed protocol control line size.
 	// 4k should be plenty since payloads sans connect/info string are separate.
 	MAX_CONTROL_LINE_SIZE = 4096
+
+	// MAX_CONNECT_LINE_SIZE is the default maximum allowed size for CONNECT
+	// protocol lines. Post-quantum User JWTs and ML-DSA signatures exceed 4KB,
+	// so CONNECT gets its own limit without enlarging per-connection scratch buffers.
+	MAX_CONNECT_LINE_SIZE = 64 * 1024
 
 	// MAX_PAYLOAD_SIZE is the maximum allowed payload size. Should be using
 	// something different if > 1MB payloads are needed.

@@ -29,6 +29,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/loader/filter"
 	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/resolver"
+	wasmresolver "github.com/open-policy-agent/opa/v1/resolver/wasm"
 	"github.com/open-policy-agent/opa/v1/storage"
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
 	"github.com/open-policy-agent/opa/v1/topdown"
@@ -80,6 +81,22 @@ func (pr PartialResult) Rego(options ...func(*Rego)) *Rego {
 	maps.Copy(r.builtinDecls, pr.builtinDecls)
 	maps.Copy(r.builtinFuncs, pr.builtinFuncs)
 	return r
+}
+
+// evalOptions copies the options that affect evaluation, as opposed to
+// compilation, to the Rego object built from a partial result. The compiler
+// carries everything that influences compilation.
+func (r *Rego) evalOptions(dst *Rego) {
+	dst.runtime = r.runtime
+	dst.resolvers = r.resolvers
+	dst.printHook = r.printHook
+	dst.strictBuiltinErrors = r.strictBuiltinErrors
+	dst.builtinErrorList = r.builtinErrorList
+	dst.stackTraces = r.stackTraces
+	dst.distributedTracingOpts = r.distributedTracingOpts
+	dst.evaluated = r.evaluated
+	dst.generateJSON = r.generateJSON
+	dst.enablePrintStatements = r.enablePrintStatements
 }
 
 // preparedQuery is a wrapper around a Rego object which has pre-processed
@@ -563,6 +580,26 @@ type PreparedEvalQuery struct {
 	preparedQuery
 }
 
+// Close releases the resources held by the prepared query: the Wasm engine
+// created for the "wasm" target, and the Wasm resolvers loaded from the store.
+// The query, and any other query prepared from the same Rego object, must not
+// be evaluated afterwards.
+func (pq PreparedEvalQuery) Close() {
+	if pq.r == nil {
+		return
+	}
+	if pq.r.opa != nil {
+		pq.r.opa.Close()
+	}
+	if len(pq.r.loadedResolvers) > 0 {
+		for _, rslvr := range pq.r.loadedResolvers {
+			rslvr.Close()
+		}
+		pq.r.loadedResolvers = nil
+		pq.r.resolvers = nil
+	}
+}
+
 // Eval evaluates this PartialResult's Rego object with additional eval options
 // and returns a ResultSet.
 // If options are provided they will override the original Rego options respective value.
@@ -708,6 +745,7 @@ type Rego struct {
 	stackTraces                 bool
 	builtinErrorList            *[]topdown.Error
 	resolvers                   []refResolver
+	loadedResolvers             []*wasmresolver.Resolver
 	externalSources             []ast.ExternalRuleSource
 	schemaSet                   *ast.SchemaSet
 	target                      string // target type (wasm, rego, etc.)
@@ -1551,15 +1589,14 @@ func (r *Rego) Eval(ctx context.Context) (ResultSet, error) {
 		evalArgs = append(evalArgs, EvalNDBuiltinCache(r.ndBuiltinCache))
 	}
 
-	for _, qt := range r.queryTracers {
-		evalArgs = append(evalArgs, EvalQueryTracer(qt))
-	}
+	evalArgs = util.MapAppend(evalArgs, r.queryTracers, EvalQueryTracer)
 
 	for i := range r.resolvers {
 		evalArgs = append(evalArgs, EvalResolver(r.resolvers[i].ref, r.resolvers[i].r))
 	}
 
 	rs, err := pq.Eval(ctx, evalArgs...)
+	pq.Close()
 	txnErr := txnClose(ctx, err) // Always call closer
 	if err == nil {
 		err = txnErr
@@ -1630,9 +1667,7 @@ func (r *Rego) Partial(ctx context.Context) (*PartialQueries, error) {
 		evalArgs = append(evalArgs, EvalNDBuiltinCache(r.ndBuiltinCache))
 	}
 
-	for _, t := range r.queryTracers {
-		evalArgs = append(evalArgs, EvalQueryTracer(t))
-	}
+	evalArgs = util.MapAppend(evalArgs, r.queryTracers, EvalQueryTracer)
 
 	for i := range r.resolvers {
 		evalArgs = append(evalArgs, EvalResolver(r.resolvers[i].ref, r.resolvers[i].r))
@@ -1837,7 +1872,7 @@ func (r *Rego) PrepareForEval(ctx context.Context, opts ...PrepareOption) (Prepa
 		}
 
 		// Prepare the new query using the result of partial evaluation
-		pq, err := pr.Rego(Transaction(r.txn)).PrepareForEval(ctx)
+		pq, err := pr.Rego(Transaction(r.txn), r.evalOptions).PrepareForEval(ctx)
 		txnErr := txnClose(ctx, err)
 		if err != nil {
 			return pq, err
@@ -2042,7 +2077,7 @@ func (r *Rego) parseModules(ctx context.Context, txn storage.Transaction, m metr
 			return err
 		}
 
-		parsed, err := ast.ParseModuleWithOpts(id, string(bs), popts)
+		parsed, err := ast.ParseModuleWithOpts(id, util.ByteSliceToString(bs), popts)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -2171,21 +2206,11 @@ func (r *Rego) parseQuery(queryImports []*ast.Import, m metrics.Metrics) (ast.Bo
 		return nil, err
 	}
 	popts.RegoVersion = r.regoVersion
-	popts = parserOptionsFromRegoVersionImport(queryImports, popts)
+	popts = future.ParserOptionsWithRegoVersionImports(queryImports, popts)
 	popts.SkipRules = true
 	popts.Capabilities = r.capabilities
 
 	return ast.ParseBodyWithOpts(r.query, popts)
-}
-
-func parserOptionsFromRegoVersionImport(imports []*ast.Import, popts ast.ParserOptions) ast.ParserOptions {
-	for _, imp := range imports {
-		if ast.RegoV1CompatibleRef.Equal(imp.Path.Value) {
-			popts.RegoVersion = ast.RegoV1
-			return popts
-		}
-	}
-	return popts
 }
 
 func (r *Rego) compileModules(ctx context.Context, txn storage.Transaction, m metrics.Metrics) error {
@@ -2234,6 +2259,7 @@ func (r *Rego) compileModules(ctx context.Context, txn storage.Transaction, m me
 			return err
 		}
 
+		r.loadedResolvers = resolvers
 		for _, rslvr := range resolvers {
 			for _, ep := range rslvr.Entrypoints() {
 				r.resolvers = append(r.resolvers, refResolver{ep, rslvr})
@@ -2455,26 +2481,27 @@ func (r *Rego) valueToQueryResult(res ast.Value, ectx *EvalContext) (ResultSet, 
 		return nil, nil
 	}
 
-	var rs ResultSet
-	err := resultSet.Iter(func(term *ast.Term) error {
+	rs := make(ResultSet, 0, resultSet.Len())
+
+	for _, term := range resultSet.Slice() {
 		obj, ok := term.Value.(ast.Object)
 		if !ok {
-			return errors.New("illegal result type")
+			return rs, errors.New("illegal result type")
 		}
+
 		qr := topdown.QueryResult{}
 		obj.Foreach(func(k, v *ast.Term) {
-			kvt := ast.VarTerm(string(k.Value.(ast.String)))
-			qr[kvt.Value.(ast.Var)] = v
+			kvt := ast.Var(string(k.Value.(ast.String)))
+			qr[kvt] = v
 		})
 		result, err := r.generateResult(qr, ectx)
 		if err != nil {
-			return err
+			return rs, err
 		}
 		rs = append(rs, result)
-		return nil
-	})
+	}
 
-	return rs, err
+	return rs, nil
 }
 
 func (r *Rego) generateResult(qr topdown.QueryResult, ectx *EvalContext) (Result, error) {
@@ -2735,15 +2762,15 @@ func (r *Rego) partial(ctx context.Context, ectx *EvalContext) (*PartialQueries,
 			}
 
 			if applyCompatRegoVersion {
-				support[i].SetRegoVersion(ast.RegoV0CompatV1)
+				support[i].SetRegoVersionSpan(ast.RegoVersionSpanOf(ast.RegoV0CompatV1))
 			} else {
-				support[i].SetRegoVersion(r.regoVersion)
+				support[i].SetRegoVersionSpan(ast.RegoVersionSpanOf(r.regoVersion))
 			}
 		}
 	} else {
 		// If the target rego-version is not v0, then we apply the target rego-version to the support modules.
 		for i := range support {
-			support[i].SetRegoVersion(r.regoVersion)
+			support[i].SetRegoVersionSpan(ast.RegoVersionSpanOf(r.regoVersion))
 		}
 	}
 

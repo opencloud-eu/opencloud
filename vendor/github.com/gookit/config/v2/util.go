@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/gookit/goutil/envutil"
@@ -19,7 +20,7 @@ func ValDecodeHookFunc(parseEnv, parseTime bool) mapstructure.DecodeHookFunc {
 		}
 
 		var err error
-		str := data.(string)
+		str := reflect.ValueOf(data).String()
 		if parseEnv {
 			// https://docs.docker.com/compose/environment-variables/env-file/
 			str, err = envutil.ParseOrErr(str)
@@ -30,10 +31,21 @@ func ValDecodeHookFunc(parseEnv, parseTime bool) mapstructure.DecodeHookFunc {
 		if len(str) < 2 {
 			return str, nil
 		}
+		if parseTime && reflects.IsDurationType(t) {
+			if duration, err := time.ParseDuration(str); err == nil {
+				return duration, nil
+			}
+		}
 
 		// feat: support parse time or duration string. eg: 10s
 		if parseTime && str[0] >= '0' && str[0] <= '9' {
 			return reflects.ToTimeOrDuration(str, t)
+		}
+		if parseTime && str[0] == '-' {
+			if parsed, err := reflects.ToTimeOrDuration(str, t); err == nil {
+				return parsed, nil
+			}
+			// Signed numbers without units still use the normal decoder below.
 		}
 		return str, nil
 	}

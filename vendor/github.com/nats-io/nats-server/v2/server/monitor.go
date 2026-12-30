@@ -194,9 +194,11 @@ func redactBearerJWT(userJWT string) string {
 	if userJWT == _EMPTY_ {
 		return _EMPTY_
 	}
-	uc, err := jwt.DecodeUserClaims(userJWT)
-	if err == nil && uc != nil && uc.BearerToken {
-		return _EMPTY_
+	ut, err := jwt.ParseUnverified(userJWT)
+	if err == nil && ut.Type() == jwt.UserClaim {
+		if uc, ok := ut.UnverifiedClaims().(*jwt.UserClaims); ok && uc.BearerToken {
+			return _EMPTY_
+		}
 	}
 	return userJWT
 }
@@ -472,7 +474,11 @@ func (s *Server) Connz(opts *ConnzOptions) (*Connz, error) {
 			if name := client.acc.GetName(); name != globalAccountName {
 				ci.Account = name
 			}
-			ci.JWT = client.opts.JWT
+			if client.user != nil && client.user.bearerToken {
+				ci.JWT = _EMPTY_
+			} else {
+				ci.JWT = client.opts.JWT
+			}
 			ci.IssuerKey = issuerForClient(client)
 			ci.Tags = client.tags
 			ci.NameTag = client.acc.getNameTag()
@@ -1263,6 +1269,7 @@ type Varz struct {
 	HTTPSPort             int                    `json:"https_port"`                        // HTTPSPort is the HTTPS host monitoring connections are accepted on`
 	AuthTimeout           float64                `json:"auth_timeout"`                      // AuthTimeout is the amount of seconds connections have to complete authentication
 	MaxControlLine        int32                  `json:"max_control_line"`                  // MaxControlLine is the amount of bytes a signal control message may be
+	MaxConnectLine        int32                  `json:"max_connect_line,omitempty"`        // MaxConnectLine is the maximum bytes allowed for a CONNECT control line
 	MaxPayload            int                    `json:"max_payload"`                       // MaxPayload is the maximum amount of bytes a message may have as payload
 	MaxPending            int64                  `json:"max_pending"`                       // MaxPending is the maximum amount of unprocessed bytes a connection may have
 	Cluster               ClusterOptsVarz        `json:"cluster,omitempty"`                 // Cluster is the Cluster state
@@ -1307,6 +1314,8 @@ type Varz struct {
 	FeatureFlags          map[string]bool        `json:"feature_flags,omitempty"`           // FeatureFlags is the feature flags enabled/disabled in configuration
 	TrustedOperatorsJwt   []string               `json:"trusted_operators_jwt,omitempty"`   // TrustedOperatorsJwt is the JWTs for all trusted operators
 	TrustedOperatorsClaim []*jwt.OperatorClaims  `json:"trusted_operators_claim,omitempty"` // TrustedOperatorsClaim is the decoded claims for each trusted operator
+	AllowedAlgorithms     []string               `json:"allowed_algorithms,omitempty"`      // AllowedAlgorithms is the configured JWT signing algorithms in the jwt library's spelling, with ed25519 expanded to also include ed25519-nkey, unset when not configured
+	KeyAlgorithms         []string               `json:"key_algorithms,omitempty"`          // KeyAlgorithms is the algorithms of the server's key and the trusted operator keys
 	SystemAccount         string                 `json:"system_account,omitempty"`          // SystemAccount is the name of the System account
 	PinnedAccountFail     uint64                 `json:"pinned_account_fails,omitempty"`    // PinnedAccountFail is how often user logon fails due to the issuer account not being pinned.
 	OCSPResponseCache     *OCSPResponseCacheVarz `json:"ocsp_peer_cache,omitempty"`         // OCSPResponseCache is the state of the OCSP cache
@@ -1840,6 +1849,26 @@ func (s *Server) updateVarzConfigReloadableFields(v *Varz) {
 	v.MaxPingsOut = opts.MaxPingsOut
 	v.AuthTimeout = opts.AuthTimeout
 	v.MaxControlLine = opts.MaxControlLine
+	v.MaxConnectLine = opts.MaxConnectLine
+	v.TrustedOperatorsJwt = opts.operatorJWT
+	v.TrustedOperatorsClaim = opts.TrustedOperators
+	v.AllowedAlgorithms = nil
+	// Shown as accepted, with "ed25519" expanded to also include "ed25519-nkey".
+	var expandedAlgs []string
+	if p := s.allowedPolicy.Load(); p != nil {
+		expandedAlgs = p.algs
+	}
+	for _, alg := range expandedAlgs {
+		// Ed25519 names are accepted in any case, but shown as the jwt library spells them, like key_algorithms.
+		if sa, ok := lookupSupportedAlgorithm(alg); ok {
+			alg = sa.jwtAlg
+		}
+		// The same Ed25519 name configured in two cases is listed once.
+		if !slices.Contains(v.AllowedAlgorithms, alg) {
+			v.AllowedAlgorithms = append(v.AllowedAlgorithms, alg)
+		}
+	}
+	v.KeyAlgorithms = s.keyAlgorithmsLocked()
 	v.MaxPayload = int(opts.MaxPayload)
 	v.MaxPending = opts.MaxPending
 	v.TLSTimeout = opts.TLSTimeout
@@ -2875,7 +2904,12 @@ func (s *Server) accountInfo(accName string) (*AccountInfo, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	var vrIssues []ExtVrIssues
-	claim, _ := jwt.DecodeAccountClaims(a.claimJWT) // ignore error
+	var claim *jwt.AccountClaims
+	if a.claimJWT != _EMPTY_ {
+		if ut, err := jwt.ParseUnverified(a.claimJWT); err == nil {
+			claim, _ = ut.UnverifiedClaims().(*jwt.AccountClaims)
+		}
+	}
 	if claim != nil {
 		vr := jwt.ValidationResults{}
 		claim.Validate(&vr)
@@ -3029,6 +3063,7 @@ type HealthzOptions struct {
 	JSServerOnly         bool   `json:"js-server-only,omitempty"`
 	JSMetaOnly           bool   `json:"js-meta-only,omitempty"`
 	LeafRemotesConnected bool   `json:"leaf-remotes-connected,omitempty"`
+	OperatorsValid       bool   `json:"operators-valid,omitempty"`
 	Account              string `json:"account,omitempty"`
 	Stream               string `json:"stream,omitempty"`
 	Consumer             string `json:"consumer,omitempty"`
@@ -3610,6 +3645,10 @@ func (s *Server) HandleHealthz(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	operatorsValid, err := decodeBool(w, r, "operators-valid")
+	if err != nil {
+		return
+	}
 
 	includeDetails, err := decodeBool(w, r, "details")
 	if err != nil {
@@ -3622,6 +3661,7 @@ func (s *Server) HandleHealthz(w http.ResponseWriter, r *http.Request) {
 		JSServerOnly:         jsServerOnly,
 		JSMetaOnly:           jsMetaOnly,
 		LeafRemotesConnected: leafRemotesConnected,
+		OperatorsValid:       operatorsValid,
 		Account:              r.URL.Query().Get("account"),
 		Stream:               r.URL.Query().Get("stream"),
 		Consumer:             r.URL.Query().Get("consumer"),
@@ -3727,6 +3767,20 @@ func (s *Server) healthz(opts *HealthzOptions) *HealthStatus {
 			}
 			for _, e := range errs {
 				health.Errors = append(health.Errors, HealthzError{Type: HealthzErrorConn, Error: e})
+			}
+			return health
+		}
+	}
+
+	// If requested, make sure a trusted operator is still valid, opt-in since a restart can't recover from it.
+	if opts.OperatorsValid {
+		if err := s.expiredTrustedOperatorsError(); err != nil {
+			health.StatusCode = http.StatusServiceUnavailable
+			health.Status = na
+			if !details {
+				health.Error = err.Error()
+			} else {
+				health.Errors = append(health.Errors, HealthzError{Type: HealthzErrorConn, Error: err.Error()})
 			}
 			return health
 		}

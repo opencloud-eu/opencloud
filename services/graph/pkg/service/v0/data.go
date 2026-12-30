@@ -7,7 +7,7 @@ import (
 	"net/url"
 
 	"github.com/go-chi/chi/v5"
-	revactx "github.com/opencloud-eu/reva/v3/pkg/ctx"
+	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 
 	"github.com/opencloud-eu/opencloud/services/graph/pkg/errorcode"
 )

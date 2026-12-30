@@ -169,6 +169,9 @@ type Function struct {
 // Parse parses a profile and checks for its validity. The input
 // may be a gzip-compressed encoded protobuf or one of many legacy
 // profile formats which may be unsupported in the future.
+// Gzip-compressed input is rejected if its uncompressed size exceeds
+// 2 GiB (math.MaxInt32). Callers handling untrusted input should also
+// bound the reader passed to Parse.
 func Parse(r io.Reader) (*Profile, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -177,16 +180,37 @@ func Parse(r io.Reader) (*Profile, error) {
 	return ParseData(data)
 }
 
+// maxDecompressedProfileSize bounds gzip decompression in ParseData. Standard
+// protobuf implementations cap serialized messages at 2 GiB (math.MaxInt32),
+// so larger outputs are not valid interop profiles. Bounding also prevents
+// unbounded memory growth on adversarial gzip input.
+const maxDecompressedProfileSize int64 = math.MaxInt32
+
+func gunzip(data []byte, limit int64) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewBuffer(data))
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	out, err := io.ReadAll(io.LimitReader(gz, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > limit {
+		return nil, fmt.Errorf("uncompressed size exceeds %d bytes", limit)
+	}
+	return out, nil
+}
+
 // ParseData parses a profile from a buffer and checks for its
-// validity.
+// validity. Gzip-compressed input is rejected if its uncompressed size
+// exceeds 2 GiB (math.MaxInt32). Callers that need a different limit
+// should decompress the input themselves before calling ParseData.
 func ParseData(data []byte) (*Profile, error) {
 	var p *Profile
 	var err error
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
-		gz, err := gzip.NewReader(bytes.NewBuffer(data))
-		if err == nil {
-			data, err = io.ReadAll(gz)
-		}
+		data, err = gunzip(data, maxDecompressedProfileSize)
 		if err != nil {
 			return nil, fmt.Errorf("decompressing profile: %v", err)
 		}
@@ -344,9 +368,11 @@ func serialize(p *Profile) []byte {
 // Write writes the profile as a gzip-compressed marshaled protobuf.
 func (p *Profile) Write(w io.Writer) error {
 	zw := gzip.NewWriter(w)
-	defer zw.Close()
-	_, err := zw.Write(serialize(p))
-	return err
+	if _, err := zw.Write(serialize(p)); err != nil {
+		_ = zw.Close()
+		return err
+	}
+	return zw.Close()
 }
 
 // WriteUncompressed writes the profile as a marshaled protobuf.
@@ -807,10 +833,9 @@ func (p *Profile) ScaleN(ratios []float64) error {
 		keepSample := false
 		for i, v := range s.Value {
 			if ratios[i] != 1 {
-				val := int64(math.Round(float64(v) * ratios[i]))
-				s.Value[i] = val
-				keepSample = keepSample || val != 0
+				s.Value[i] = int64(math.Round(float64(v) * ratios[i]))
 			}
+			keepSample = keepSample || s.Value[i] != 0
 		}
 		if keepSample {
 			p.Sample[fillIdx] = s

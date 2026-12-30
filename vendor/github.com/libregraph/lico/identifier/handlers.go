@@ -20,6 +20,7 @@ package identifier
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -229,9 +230,13 @@ func (i *Identifier) handleLogon(rw http.ResponseWriter, req *http.Request) {
 			}
 		}
 
+		// Only a client which is valid for the hello request is passed on as
+		// the audience.
 		audience := ""
-		if r.Hello != nil {
-			audience = r.Hello.ClientID
+		if r.Hello != nil && r.Hello.ClientID != "" && r.Hello.RedirectURI != nil {
+			if _, clientErr := i.clients.Lookup(req.Context(), r.Hello.ClientID, "", r.Hello.RedirectURI, "", true); clientErr == nil {
+				audience = r.Hello.ClientID
+			}
 		}
 
 		if paramSize < 3 {
@@ -243,19 +248,52 @@ func (i *Identifier) handleLogon(rw http.ResponseWriter, req *http.Request) {
 			break
 		}
 
+		var logonedUser *IdentifiedUser
+		ticket := ""
 		switch params[2] {
 		case ModeLogonUsernamePassword:
 			// Username and password validation mode.
-			logonedUser, logonErr := i.logonUser(req.Context(), audience, params[0], params[1])
+			var logonErr error
+			logonedUser, logonErr = i.logonUser(req.Context(), audience, params[0], params[1])
 			if logonErr != nil {
 				i.logger.WithError(logonErr).Errorln("identifier failed to logon with backend")
 				i.ErrorPage(rw, http.StatusInternalServerError, "", "failed to logon")
 				return
 			}
-			user = logonedUser
+
+		case ModeLogonSecondFactorTicket:
+			// Second factor of a logon whose password was accepted, the ticket
+			// stands in for the password.
+			ticket = params[1]
+			logonedUser = i.userFromSecondFactorTicket(req.Context(), ticket, params[0], audience)
 
 		default:
 			i.logger.WithField("mode", params[2]).Debugln("identifier unknown logon mode")
+		}
+
+		if logonedUser != nil {
+			response.SecondFactor, err = i.checkSecondFactor(req.Context(), logonedUser, r.SecondFactor, audience, ticket)
+			if errors.Is(err, ErrSecondFactorExpired) {
+				// Refused like an expired ticket, the web app asks for the
+				// password again.
+				i.logger.WithError(err).Debugln("identifier refused logon with expired second factor")
+				break
+			}
+			if err != nil {
+				i.logger.WithError(err).Errorln("identifier failed to check second factor")
+				i.ErrorPage(rw, http.StatusInternalServerError, "", "failed to logon")
+				return
+			}
+			if response.SecondFactor != nil {
+				// The password was accepted, so not a 204: the body tells the
+				// web app what the second factor needs.
+				err = utils.WriteJSON(rw, http.StatusOK, response, "")
+				if err != nil {
+					i.logger.WithError(err).Errorln("logon request failed writing response")
+				}
+				return
+			}
+			user = logonedUser
 		}
 
 		break
@@ -405,6 +443,10 @@ func (i *Identifier) handleHello(rw http.ResponseWriter, req *http.Request) {
 	}
 
 	addNoCacheResponseHeaders(rw.Header())
+
+	record := NewRecord(req, i.Config.Config)
+	record.HelloRequest = &r
+	req = req.WithContext(NewRecordContext(konnect.NewRequestContext(req.Context(), req), record))
 
 	response, err := i.writeHelloResponse(rw, req, &r, nil)
 	if err != nil {

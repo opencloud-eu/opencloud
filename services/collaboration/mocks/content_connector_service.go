@@ -98,8 +98,8 @@ func (_c *ContentConnectorService_GetFile_Call) RunAndReturn(run func(ctx contex
 }
 
 // PutFile provides a mock function for the type ContentConnectorService
-func (_mock *ContentConnectorService) PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID string) (*connector.ConnectorResponse, error) {
-	ret := _mock.Called(ctx, stream, streamLength, lockID)
+func (_mock *ContentConnectorService) PutFile(ctx context.Context, stream io.Reader, streamLength int64, lockID string, timestamp string) (*connector.ConnectorResponse, error) {
+	ret := _mock.Called(ctx, stream, streamLength, lockID, timestamp)
 
 	if len(ret) == 0 {
 		panic("no return value specified for PutFile")
@@ -107,18 +107,18 @@ func (_mock *ContentConnectorService) PutFile(ctx context.Context, stream io.Rea
 
 	var r0 *connector.ConnectorResponse
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, io.Reader, int64, string) (*connector.ConnectorResponse, error)); ok {
-		return returnFunc(ctx, stream, streamLength, lockID)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, io.Reader, int64, string, string) (*connector.ConnectorResponse, error)); ok {
+		return returnFunc(ctx, stream, streamLength, lockID, timestamp)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, io.Reader, int64, string) *connector.ConnectorResponse); ok {
-		r0 = returnFunc(ctx, stream, streamLength, lockID)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, io.Reader, int64, string, string) *connector.ConnectorResponse); ok {
+		r0 = returnFunc(ctx, stream, streamLength, lockID, timestamp)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*connector.ConnectorResponse)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, io.Reader, int64, string) error); ok {
-		r1 = returnFunc(ctx, stream, streamLength, lockID)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, io.Reader, int64, string, string) error); ok {
+		r1 = returnFunc(ctx, stream, streamLength, lockID, timestamp)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -135,11 +135,12 @@ type ContentConnectorService_PutFile_Call struct {
 //   - stream io.Reader
 //   - streamLength int64
 //   - lockID string
-func (_e *ContentConnectorService_Expecter) PutFile(ctx any, stream any, streamLength any, lockID any) *ContentConnectorService_PutFile_Call {
-	return &ContentConnectorService_PutFile_Call{Call: _e.mock.On("PutFile", ctx, stream, streamLength, lockID)}
+//   - timestamp string
+func (_e *ContentConnectorService_Expecter) PutFile(ctx any, stream any, streamLength any, lockID any, timestamp any) *ContentConnectorService_PutFile_Call {
+	return &ContentConnectorService_PutFile_Call{Call: _e.mock.On("PutFile", ctx, stream, streamLength, lockID, timestamp)}
 }
 
-func (_c *ContentConnectorService_PutFile_Call) Run(run func(ctx context.Context, stream io.Reader, streamLength int64, lockID string)) *ContentConnectorService_PutFile_Call {
+func (_c *ContentConnectorService_PutFile_Call) Run(run func(ctx context.Context, stream io.Reader, streamLength int64, lockID string, timestamp string)) *ContentConnectorService_PutFile_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -157,11 +158,16 @@ func (_c *ContentConnectorService_PutFile_Call) Run(run func(ctx context.Context
 		if args[3] != nil {
 			arg3 = args[3].(string)
 		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
@@ -172,7 +178,7 @@ func (_c *ContentConnectorService_PutFile_Call) Return(connectorResponse *connec
 	return _c
 }
 
-func (_c *ContentConnectorService_PutFile_Call) RunAndReturn(run func(ctx context.Context, stream io.Reader, streamLength int64, lockID string) (*connector.ConnectorResponse, error)) *ContentConnectorService_PutFile_Call {
+func (_c *ContentConnectorService_PutFile_Call) RunAndReturn(run func(ctx context.Context, stream io.Reader, streamLength int64, lockID string, timestamp string) (*connector.ConnectorResponse, error)) *ContentConnectorService_PutFile_Call {
 	_c.Call.Return(run)
 	return _c
 }

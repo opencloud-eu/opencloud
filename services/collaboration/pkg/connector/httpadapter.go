@@ -9,10 +9,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	gatewayv1beta1 "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/connector/utf7"
 	"github.com/opencloud-eu/opencloud/services/collaboration/pkg/locks"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"github.com/rs/zerolog"
 	"go-micro.dev/v4/selector"
 	microstore "go-micro.dev/v4/store"
@@ -31,6 +31,7 @@ const (
 	HeaderContentLength         string = "Content-Length"
 	HeaderContentType           string = "Content-Type"
 	HeaderWopiVersion           string = "X-WOPI-ItemVersion"
+	HeaderCoolTimestamp         string = "X-COOL-WOPI-Timestamp"
 )
 
 // HttpAdapter will adapt the responses from the connector to HTTP.
@@ -214,7 +215,7 @@ func (h *HttpAdapter) PutFile(w http.ResponseWriter, r *http.Request) {
 	lockID := h.locks.ParseLock(r.Header.Get(HeaderWopiLock))
 
 	contentCon := h.con.GetContentConnector()
-	response, err := contentCon.PutFile(r.Context(), r.Body, r.ContentLength, lockID)
+	response, err := contentCon.PutFile(r.Context(), r.Body, r.ContentLength, lockID, r.Header.Get(HeaderCoolTimestamp))
 
 	if err != nil {
 		var connErr *ConnectorError

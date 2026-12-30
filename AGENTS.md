@@ -1,6 +1,21 @@
 # AGENTS.md - AI Assistant Guide for the OpenCloud server
 
-This file holds conventions of this repository that are easy to miss when changing the code. Skills for specific tasks, such as bumping reva or web, are in `.agents/skills/`. For commit messages, branch names and pull requests, follow [CONTRIBUTING.md](CONTRIBUTING.md).
+This file holds conventions of this repository that are easy to miss when changing the code. Skills for specific tasks, such as bumping web, are in `.agents/skills/`. For commit messages, branch names and pull requests, follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Reva
+
+Reva, which storage, sharing and WebDAV come from, is the directory `reva/` of this repository and part of its Go module (`github.com/opencloud-eu/opencloud/reva/...`). A change to a service and to Reva can go into one pull request.
+
+`reva/` has a Makefile, a golangci-lint configuration and a mockery configuration of its own. The `make test` and the lint of the repository root leave it out, so after changing code in `reva/`, run:
+
+```sh
+make -C reva test               # unit tests, with the race detector
+make -C reva test-integration   # when the change can affect the gRPC services
+make -C reva lint               # the CI fails on every finding
+make -C reva go-generate        # after changing an interface that has a mock
+```
+
+See [reva/README.md](reva/README.md) for more.
 
 ## Configuration options
 

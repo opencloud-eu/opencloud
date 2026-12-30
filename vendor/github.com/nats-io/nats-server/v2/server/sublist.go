@@ -562,6 +562,39 @@ func (s *Sublist) MatchBytes(subject []byte) *SublistResult {
 	return s.match(bytesToString(subject), true, true)
 }
 
+// MatchFilter returns the subscriptions that cover the given filter. Unlike
+// Match, wildcards in the filter are not treated as literal tokens, so "foo.>"
+// is covered by "foo.>" or ">" but not by "foo.*". Results are not cached.
+func (s *Sublist) MatchFilter(filter string) *SublistResult {
+	tsa := [32]string{}
+	tokens := tsa[:0]
+	start := 0
+	for i := 0; i < len(filter); i++ {
+		if filter[i] == btsep {
+			if i-start == 0 {
+				return emptyResult
+			}
+			tokens = append(tokens, filter[start:i])
+			start = i + 1
+		}
+	}
+	if start >= len(filter) {
+		return emptyResult
+	}
+	tokens = append(tokens, filter[start:])
+
+	result := &SublistResult{}
+
+	s.RLock()
+	matchFilterLevel(s.root, tokens, result)
+	s.RUnlock()
+
+	if len(result.psubs) == 0 && len(result.qsubs) == 0 {
+		return emptyResult
+	}
+	return result
+}
+
 // HasInterest will return whether or not there is any interest in the subject.
 // In cases where more detail is not required, this may be faster than Match.
 func (s *Sublist) HasInterest(subject string) bool {
@@ -846,24 +879,66 @@ func matchLevel(l *level, toks []string, results *SublistResult) {
 	}
 }
 
+// matchFilterLevel collects the subscriptions that cover the filter tokens.
+// It only descends into nodes that are at least as broad as the filter token:
+// a full wildcard is only covered by a full wildcard, a partial wildcard by
+// either wildcard, and a literal by itself or either wildcard.
+func matchFilterLevel(l *level, toks []string, results *SublistResult) {
+	if l == nil || len(toks) == 0 {
+		return
+	}
+	if l.fwc != nil {
+		addNodeToResults(l.fwc, results)
+	}
+	t, last := toks[0], len(toks) == 1
+	if t == fwcs {
+		return
+	}
+	if n := l.pwc; n != nil {
+		if last {
+			addNodeToResults(n, results)
+		} else {
+			matchFilterLevel(n.next, toks[1:], results)
+		}
+	}
+	if t == pwcs {
+		return
+	}
+	if n := l.nodes[t]; n != nil {
+		if last {
+			addNodeToResults(n, results)
+		} else {
+			matchFilterLevel(n.next, toks[1:], results)
+		}
+	}
+}
+
 func matchLevelForAny(l *level, toks []string, np, nq *int) bool {
+	// When counting, keep going after a match so every matching
+	// subscription is counted, not just those on the first match found.
+	counting := np != nil && nq != nil
+	var matched bool
 	var pwc, n *node
 	for i, t := range toks {
 		if l == nil {
-			return false
+			return matched
 		}
 		if l.fwc != nil {
-			if np != nil && nq != nil {
-				*np += len(l.fwc.psubs)
-				for _, qsub := range l.fwc.qsubs {
-					*nq += len(qsub)
-				}
+			if !counting {
+				return true
 			}
-			return true
+			*np += len(l.fwc.psubs)
+			for _, qsub := range l.fwc.qsubs {
+				*nq += len(qsub)
+			}
+			matched = true
 		}
 		if pwc = l.pwc; pwc != nil {
 			if match := matchLevelForAny(pwc.next, toks[i+1:], np, nq); match {
-				return true
+				if !counting {
+					return true
+				}
+				matched = true
 			}
 		}
 		n = l.nodes[t]
@@ -874,26 +949,29 @@ func matchLevelForAny(l *level, toks []string, np, nq *int) bool {
 		}
 	}
 	if n != nil {
-		if np != nil && nq != nil {
+		if counting {
 			*np += len(n.psubs)
 			for _, qsub := range n.qsubs {
 				*nq += len(qsub)
 			}
 		}
 		if len(n.plist) > 0 || len(n.psubs) > 0 || len(n.qsubs) > 0 {
-			return true
+			if !counting {
+				return true
+			}
+			matched = true
 		}
 	}
 	if pwc != nil {
-		if np != nil && nq != nil {
+		if counting {
 			*np += len(pwc.psubs)
 			for _, qsub := range pwc.qsubs {
 				*nq += len(qsub)
 			}
 		}
-		return len(pwc.plist) > 0 || len(pwc.psubs) > 0 || len(pwc.qsubs) > 0
+		matched = matched || len(pwc.plist) > 0 || len(pwc.psubs) > 0 || len(pwc.qsubs) > 0
 	}
-	return false
+	return matched
 }
 
 // lnt is used to track descent into levels for a removal for pruning.

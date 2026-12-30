@@ -29,14 +29,15 @@ func ParseDecoratedNKey(contents []byte) (KeyPair, error) {
 
 	items := userConfigRE.FindAllSubmatch(contents, -1)
 	if len(items) > 1 {
-		seed = items[1][1]
+		seed = bytes.TrimSpace(items[1][1])
 	} else {
 		lines := bytes.Split(contents, []byte("\n"))
 		for _, line := range lines {
-			if bytes.HasPrefix(bytes.TrimSpace(line), []byte("SO")) ||
-				bytes.HasPrefix(bytes.TrimSpace(line), []byte("SA")) ||
-				bytes.HasPrefix(bytes.TrimSpace(line), []byte("SU")) {
-				seed = line
+			trimmed := bytes.TrimSpace(line)
+			if bytes.HasPrefix(trimmed, []byte("SO")) ||
+				bytes.HasPrefix(trimmed, []byte("SA")) ||
+				bytes.HasPrefix(trimmed, []byte("SU")) {
+				seed = trimmed
 				break
 			}
 		}
@@ -65,14 +66,13 @@ func ParseDecoratedUserNKey(contents []byte) (KeyPair, error) {
 	}
 	seed, err := nk.Seed()
 	if err != nil {
+		nk.Wipe()
 		return nil, err
 	}
+	defer clear(seed)
 	if !bytes.HasPrefix(seed, []byte("SU")) {
+		nk.Wipe()
 		return nil, ErrInvalidUserSeed
 	}
-	kp, err := FromSeed(seed)
-	if err != nil {
-		return nil, err
-	}
-	return kp, nil
+	return nk, nil
 }

@@ -34,5 +34,15 @@ func ParseConfig(cfg *config.Config) error {
 
 // Validate validates our little config
 func Validate(cfg *config.Config) error {
+	switch {
+	case cfg.Workers < 1:
+		return errors.New("ANTIVIRUS_WORKERS must be at least 1")
+	case cfg.PriorityMaxOutstandingJobs < 1:
+		return errors.New("ANTIVIRUS_PRIORITY_MAX_OUTSTANDING_JOBS must be at least 1")
+	case cfg.HighPriorityReservedWorkers < 0:
+		return errors.New("ANTIVIRUS_HIGH_PRIORITY_RESERVED_WORKERS must not be negative")
+	case cfg.QueueReplicas < 1:
+		return errors.New("ANTIVIRUS_QUEUE_REPLICAS must be at least 1")
+	}
 	return nil
 }

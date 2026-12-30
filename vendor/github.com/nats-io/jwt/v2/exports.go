@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nats-io/nkeys"
 )
 
 // ResponseType is used to store an export response type
@@ -198,7 +200,20 @@ func (e *Export) Validate(vr *ValidationResults) {
 			}
 		}
 	}
+	e.validateRevocations(false, vr)
 	e.Info.Validate(vr)
+}
+
+func (e *Export) validateRevocations(strict bool, vr *ValidationResults) {
+	for k := range e.Revocations {
+		if k != All && !nkeys.IsValidAccountID(k) {
+			if strict || nkeys.Algorithm(k).IsPostQuantum() {
+				vr.AddError("revocation %q is not a valid account ID", k)
+			} else {
+				vr.AddWarning("revocation %q is not a valid account ID", k)
+			}
+		}
+	}
 }
 
 // Revoke enters a revocation by publickey using time.Now().
@@ -274,6 +289,10 @@ func isContainedIn(kind ExportType, subjects []Subject, vr *ValidationResults) {
 
 // Validate calls validate on all of the exports
 func (e *Exports) Validate(vr *ValidationResults) {
+	e.validateForAccount(false, vr)
+}
+
+func (e *Exports) validateForAccount(strictRevocations bool, vr *ValidationResults) {
 	var serviceSubjects []Subject
 	var streamSubjects []Subject
 
@@ -288,6 +307,14 @@ func (e *Exports) Validate(vr *ValidationResults) {
 			streamSubjects = append(streamSubjects, v.Subject)
 		}
 		v.Validate(vr)
+		if strictRevocations {
+			// Re-check revocations strictly for PQ accounts (replacing any warning with a blocking error).
+			for k := range v.Revocations {
+				if k != All && !nkeys.IsValidAccountID(k) && !nkeys.Algorithm(k).IsPostQuantum() {
+					vr.AddError("revocation %q is not a valid account ID", k)
+				}
+			}
+		}
 	}
 
 	isContainedIn(Service, serviceSubjects, vr)

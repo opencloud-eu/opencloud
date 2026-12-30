@@ -6,7 +6,7 @@ import (
 
 type WildcardQuery struct {
 	field  string
-	value  string
+	value  *string
 	params *WildcardQueryParams
 }
 
@@ -26,7 +26,7 @@ func (q *WildcardQuery) Params(v *WildcardQueryParams) *WildcardQuery {
 }
 
 func (q *WildcardQuery) Value(v string) *WildcardQuery {
-	q.value = v
+	q.value = &v
 	return q
 }
 
@@ -36,7 +36,9 @@ func (q *WildcardQuery) Map() (map[string]any, error) {
 		return nil, err
 	}
 
-	applyValue(base, "value", q.value)
+	if q.value != nil {
+		base["value"] = *q.value
+	}
 
 	if isEmpty(base) {
 		return nil, nil

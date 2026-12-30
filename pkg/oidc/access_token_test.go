@@ -63,16 +63,18 @@ func TestAccessTokenAudiences(t *testing.T) {
 				claims["aud"] = tt.aud
 			}
 			client := newAccessTokenTestClient(t, key, tt.audiences, &oidc.ProviderMetadata{})
-			registered, all, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, key, claims))
+			verified, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, key, claims))
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
-				require.Empty(t, all, "unverified claims must not be returned")
+				require.Empty(t, verified, "unverified claims must not be returned")
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, "alice", registered.Subject)
-			require.Equal(t, "session", registered.SessionID)
-			require.Equal(t, "alice", all["sub"])
+			subject, err := verified.GetSubject()
+			require.NoError(t, err)
+			require.Equal(t, "alice", subject)
+			require.Equal(t, "session", verified.SessionID())
+			require.Equal(t, "alice", verified["sub"])
 		})
 	}
 }
@@ -114,7 +116,7 @@ func TestAccessTokenValidationWithAudiences(t *testing.T) {
 				claims["nbf"] = tt.nbf.Unix()
 			}
 			client := newAccessTokenTestClient(t, key, []string{"opencloud"}, tt.provider)
-			_, _, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, tt.signingKey, claims))
+			_, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, tt.signingKey, claims))
 			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
@@ -147,7 +149,7 @@ func TestAccessTokenAudienceConfiguration(t *testing.T) {
 			oidc.WithProviderMetadata(&oidc.ProviderMetadata{}),
 		)
 		require.NoError(t, err)
-		_, _, err = client.VerifyAccessToken(context.Background(), "opaque-token")
+		_, err = client.VerifyAccessToken(context.Background(), "opaque-token")
 		require.NoError(t, err)
 	})
 	t.Run("caller cannot mutate the policy", func(t *testing.T) {
@@ -155,7 +157,7 @@ func TestAccessTokenAudienceConfiguration(t *testing.T) {
 		audiences := []string{"opencloud"}
 		client := newAccessTokenTestClient(t, key, audiences, &oidc.ProviderMetadata{})
 		audiences[0] = "immich"
-		_, _, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, key,
+		_, err := client.VerifyAccessToken(context.Background(), signAccessToken(t, key,
 			jwt.MapClaims{"iss": "https://issuer.example", "aud": "immich"}))
 		require.ErrorIs(t, err, jwt.ErrTokenInvalidAudience)
 	})

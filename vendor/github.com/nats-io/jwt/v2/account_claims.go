@@ -203,8 +203,9 @@ func (a *Account) HasExternalAuthorization() bool {
 }
 
 // EnableExternalAuthorization helper function to setup external authorization.
+// Full user public keys are normalized to canonical user IDs.
 func (a *Account) EnableExternalAuthorization(users ...string) {
-	a.Authorization.AuthUsers.Add(users...)
+	a.Authorization.AddAuthUsers(users...)
 }
 
 func (ac *ExternalAuthorization) Validate(vr *ValidationResults) {
@@ -214,8 +215,8 @@ func (ac *ExternalAuthorization) Validate(vr *ValidationResults) {
 	// Make sure users are all valid user nkeys.
 	// Make sure allowed accounts are all valid account nkeys.
 	for _, u := range ac.AuthUsers {
-		if !nkeys.IsValidPublicUserKey(u) {
-			vr.AddError("AuthUser %q is not a valid user public key", u)
+		if !nkeys.IsValidUserID(u) {
+			vr.AddError("AuthUser %q is not a valid user ID", u)
 		}
 	}
 	for _, a := range ac.AllowedAccounts {
@@ -224,12 +225,23 @@ func (ac *ExternalAuthorization) Validate(vr *ValidationResults) {
 			continue
 		} else if a == AnyAccount {
 			continue
-		} else if !nkeys.IsValidPublicAccountKey(a) {
-			vr.AddError("Account %q is not a valid account public key", a)
+		} else if !nkeys.IsValidAccountID(a) {
+			vr.AddError("Account %q is not a valid account ID", a)
 		}
 	}
 	if ac.XKey != "" && !nkeys.IsValidPublicCurveKey(ac.XKey) {
 		vr.AddError("XKey %q is not a valid public xkey", ac.XKey)
+	} else if ac.XKey != "" && nkeys.Algorithm(ac.XKey) == nkeys.AlgXWingMLDSA44 && len(ac.AuthUsers) > 0 {
+		hasPQUser := false
+		for _, u := range ac.AuthUsers {
+			if nkeys.Algorithm(u).IsPostQuantum() {
+				hasPQUser = true
+				break
+			}
+		}
+		if !hasPQUser {
+			vr.AddError("X-Wing XKey cannot be used when all AuthUsers are classical Ed25519")
+		}
 	}
 }
 
@@ -249,16 +261,22 @@ func (ct ClusterTraffic) Valid() error {
 
 // Account holds account specific claims data
 type Account struct {
-	Imports            Imports               `json:"imports,omitempty"`
-	Exports            Exports               `json:"exports,omitempty"`
-	Limits             OperatorLimits        `json:"limits,omitempty"`
-	SigningKeys        SigningKeys           `json:"signing_keys,omitempty"`
-	Revocations        RevocationList        `json:"revocations,omitempty"`
-	DefaultPermissions Permissions           `json:"default_permissions,omitempty"`
-	Mappings           Mapping               `json:"mappings,omitempty"`
-	Authorization      ExternalAuthorization `json:"authorization,omitempty"`
-	Trace              *MsgTrace             `json:"trace,omitempty"`
-	ClusterTraffic     ClusterTraffic        `json:"cluster_traffic,omitempty"`
+	// PublicKey holds the full encoded post-quantum principal public key for this
+	// account. Omitted for classical Ed25519 accounts where Subject is the principal
+	// public key. After classical->PQ migration or PQ->PQ principal rotation,
+	// ID(PublicKey) may differ from the immutable account identifier in Subject.
+	PublicKey             string                `json:"public_key,omitempty"`
+	Imports               Imports               `json:"imports,omitempty"`
+	Exports               Exports               `json:"exports,omitempty"`
+	Limits                OperatorLimits        `json:"limits,omitempty"`
+	SigningKeys           SigningKeys           `json:"signing_keys,omitempty"`
+	StrictSigningKeyUsage bool                  `json:"strict_signing_key_usage,omitempty"`
+	Revocations           RevocationList        `json:"revocations,omitempty"`
+	DefaultPermissions    Permissions           `json:"default_permissions,omitempty"`
+	Mappings              Mapping               `json:"mappings,omitempty"`
+	Authorization         ExternalAuthorization `json:"authorization,omitempty"`
+	Trace                 *MsgTrace             `json:"trace,omitempty"`
+	ClusterTraffic        ClusterTraffic        `json:"cluster_traffic,omitempty"`
 	Info
 	GenericFields
 }
@@ -279,8 +297,9 @@ type MsgTrace struct {
 
 // Validate checks if the account is valid, based on the wrapper
 func (a *Account) Validate(acct *AccountClaims, vr *ValidationResults) {
+	isPQAccount := acct != nil && (acct.hasPQPrincipal() || nkeys.Algorithm(acct.Issuer).IsPostQuantum())
 	a.Imports.Validate(acct.Subject, vr)
-	a.Exports.Validate(vr)
+	a.Exports.validateForAccount(isPQAccount, vr)
 	a.Limits.Validate(vr)
 	a.DefaultPermissions.Validate(vr)
 	a.Mappings.Validate(vr)
@@ -318,13 +337,25 @@ func (a *Account) Validate(acct *AccountClaims, vr *ValidationResults) {
 		// Check for wildcard restrictions
 		if !a.Limits.WildcardExports {
 			for _, ex := range a.Exports {
-				if ex.Subject.HasWildCards() {
+				if ex != nil && ex.Subject.HasWildCards() {
 					vr.AddError("the account contains wildcard exports that are not allowed by the operator")
 				}
 			}
 		}
 	}
 	a.SigningKeys.Validate(vr)
+	if a.StrictSigningKeyUsage && len(a.SigningKeys) == 0 {
+		vr.AddError("strict signing key usage requires at least one signing key")
+	}
+	for k := range a.Revocations {
+		if k != All && !nkeys.IsValidUserID(k) {
+			if isPQAccount || nkeys.Algorithm(k).IsPostQuantum() {
+				vr.AddError("revocation %q is not a valid user ID", k)
+			} else {
+				vr.AddWarning("revocation %q is not a valid user ID", k)
+			}
+		}
+	}
 	a.Info.Validate(vr)
 
 	if err := a.ClusterTraffic.Valid(); err != nil {
@@ -338,7 +369,35 @@ type AccountClaims struct {
 	Account `json:"nats,omitempty"`
 }
 
-// NewAccountClaims creates a new account JWT
+// SetPrincipal updates the account's active signing principal public key while
+// preserving the immutable account Subject ID. For a classical account where
+// pub matches Subject, PublicKey is cleared.
+func (a *AccountClaims) SetPrincipal(pub string) error {
+	if a == nil {
+		return errors.New("account claims is nil")
+	}
+	if !nkeys.IsValidPublicAccountKey(pub) {
+		return fmt.Errorf("%q is not a valid account public key", pub)
+	}
+	id, err := nkeys.IDFromPublicKey(pub)
+	if err != nil {
+		return err
+	}
+	if !nkeys.Algorithm(pub).IsPostQuantum() {
+		if id != a.Subject {
+			return errors.New("classical principal public key must match account subject")
+		}
+		a.PublicKey = ""
+		return nil
+	}
+	a.PublicKey = pub
+	return nil
+}
+
+// NewAccountClaims creates a new account JWT.
+// For post-quantum accounts, pass the full encoded public key (kp.PublicKey()):
+// the subject becomes its ID and PublicKey holds the key. Encode does not fill
+// in a missing PublicKey; set it later with SetPrincipal.
 func NewAccountClaims(subject string) *AccountClaims {
 	if subject == "" {
 		return nil
@@ -356,6 +415,13 @@ func NewAccountClaims(subject string) *AccountClaims {
 		JetStreamTieredLimits{},
 	}
 	c.Subject = subject
+	if id, err := nkeys.IDFromPublicKey(subject); err == nil {
+		c.Subject = id
+		if nkeys.Algorithm(subject).IsPostQuantum() {
+			// a key that is not an account key is left for Validate to report
+			_ = c.SetPrincipal(subject)
+		}
+	}
 	c.Mappings = Mapping{}
 	return c
 }
@@ -366,8 +432,35 @@ func (a *AccountClaims) Encode(pair nkeys.KeyPair) (string, error) {
 }
 
 func (a *AccountClaims) EncodeWithSigner(pair nkeys.KeyPair, fn SignFn) (string, error) {
-	if !nkeys.IsValidPublicAccountKey(a.Subject) {
-		return "", errors.New("expected subject to be account public key")
+	a.Normalize()
+	if !nkeys.IsValidAccountID(a.Subject) {
+		return "", errors.New("expected subject to be an account public key or ID")
+	}
+	if err := checkEncodeIdentity(a, pair, validateAccountPublicKey(a.Subject, a.PublicKey),
+		"create the claims from the full account public key, or call SetPrincipal"); err != nil {
+		return "", err
+	}
+	principalID := a.PrincipalID()
+	for k, scope := range a.SigningKeys {
+		if scope != nil && scope.SigningKey() != k {
+			return "", fmt.Errorf("scoped signing key map entry %q does not match scope key %q", k, scope.SigningKey())
+		}
+		if principalID != "" && (k == principalID || nkeys.MatchPublicKeyToID(k, principalID) == nil) {
+			return "", fmt.Errorf("account principal key %q cannot also be listed in signing_keys", principalID)
+		}
+		if nkeys.Algorithm(k).IsPostQuantum() && !nkeys.IsValidPublicAccountKey(k) {
+			return "", fmt.Errorf("%q is not a valid account signing key", k)
+		}
+	}
+	for _, ex := range a.Exports {
+		if ex == nil {
+			return "", errors.New("null export is not allowed")
+		}
+	}
+	for _, im := range a.Imports {
+		if im == nil {
+			return "", errors.New("null import is not allowed")
+		}
 	}
 	sort.Sort(a.Exports)
 	sort.Sort(a.Imports)
@@ -402,7 +495,21 @@ func (a *AccountClaims) Validate(vr *ValidationResults) {
 	a.ClaimsData.Validate(vr)
 	a.Account.Validate(a, vr)
 
-	if nkeys.IsValidPublicAccountKey(a.ClaimsData.Issuer) {
+	if a.Subject != "" {
+		addIdentityErrors(vr, a, validateAccountPublicKey(a.Subject, a.PublicKey))
+		principalID := a.PrincipalID()
+		for sk := range a.SigningKeys {
+			if principalID != "" && (sk == principalID || nkeys.MatchPublicKeyToID(sk, principalID) == nil) {
+				if a.hasPQPrincipal() || nkeys.Algorithm(sk).IsPostQuantum() {
+					vr.AddError("account principal key %q cannot also be listed in signing_keys", principalID)
+				} else {
+					vr.AddWarning("account principal key %q should not also be listed in signing_keys", principalID)
+				}
+			}
+		}
+	}
+
+	if a.IsSignedByPrincipal() || nkeys.IsValidAccountID(a.ClaimsData.Issuer) {
 		if !a.Limits.IsEmpty() {
 			vr.AddWarning("self-signed account JWTs shouldn't contain operator limits")
 		}
@@ -430,23 +537,158 @@ func (a *AccountClaims) GetTags() TagList {
 	return a.Account.Tags
 }
 
-// DidSign checks the claims against the account's public key and its signing keys
-func (a *AccountClaims) DidSign(c Claims) bool {
-	if c != nil {
-		issuer := c.Claims().Issuer
-		if issuer == a.Subject {
-			return true
-		}
-		uc, ok := c.(*UserClaims)
-		if ok && uc.IssuerAccount == a.Subject {
-			return a.SigningKeys.Contains(issuer)
-		}
-		at, ok := c.(*ActivationClaims)
-		if ok && at.IssuerAccount == a.Subject {
-			return a.SigningKeys.Contains(issuer)
-		}
+// AccountID returns the immutable canonical account identifier (Subject).
+// Use this for routing, JetStream storage paths, resolver keys, IssuerAccount,
+// Import.Account, and Operator.SystemAccount.
+func (a *AccountClaims) AccountID() string {
+	if a == nil {
+		return ""
 	}
-	return false
+	return a.Subject
+}
+
+func (a *AccountClaims) hasPQPrincipal() bool {
+	if a == nil {
+		return false
+	}
+	return nkeys.Algorithm(a.Subject).IsPostQuantum() || nkeys.Algorithm(a.PublicKey).IsPostQuantum()
+}
+
+// PrincipalPublicKey returns the full encoded NKey public key of the account's
+// active principal root key (PublicKey when valid and non-empty, otherwise
+// Subject for classical Ed25519 accounts). Returns "" if PublicKey is malformed.
+func (a *AccountClaims) PrincipalPublicKey() string {
+	if a == nil {
+		return ""
+	}
+	if a.PublicKey != "" {
+		if nkeys.IsValidPublicKey(a.PublicKey) {
+			return a.PublicKey
+		}
+		return ""
+	}
+	if nkeys.IsValidPublicKey(a.Subject) {
+		return a.Subject
+	}
+	return ""
+}
+
+// PrincipalID returns the canonical 56-character ID of the account's active
+// principal root key (ID(PublicKey) when PublicKey is set, otherwise Subject).
+// Returns "" if PublicKey is set but malformed.
+func (a *AccountClaims) PrincipalID() string {
+	if a == nil {
+		return ""
+	}
+	if a.PublicKey != "" {
+		id, err := nkeys.IDFromPublicKey(a.PublicKey)
+		if err != nil {
+			return ""
+		}
+		return id
+	}
+	return a.Subject
+}
+
+// SubjectPublicKey returns the full encoded NKey public key for the account's
+// active principal key (alias of PrincipalPublicKey).
+func (a *AccountClaims) SubjectPublicKey() string {
+	return a.PrincipalPublicKey()
+}
+
+// IsSelfSigned reports strictly whether this account claim was signed by the
+// birth identity key matching Subject (Issuer == Subject == PrincipalID).
+// Existing callers that use IsSelfSigned for account-ownership checks are
+// therefore protected against unverified takeover drafts where ID(PublicKey) != Subject.
+// For rotation CSRs signed by a new rotated PublicKey, use IsSignedByPrincipal.
+func (a *AccountClaims) IsSelfSigned() bool {
+	if a == nil || a.Issuer == "" || a.Subject == "" {
+		return false
+	}
+	return a.Issuer == a.Subject && a.Issuer == a.PrincipalID()
+}
+
+// IsSignedByPrincipal reports whether this account claim was signed by its
+// active PrincipalID (including rotated PQ CSRs where ID(PublicKey) != Subject).
+// When ID(PublicKey) != Subject, this proves possession of PublicKey only—not
+// ownership of an existing Subject; callers must verify ownership against stored
+// state via ApplyAccountRotation.
+func (a *AccountClaims) IsSignedByPrincipal() bool {
+	if a == nil || a.Issuer == "" {
+		return false
+	}
+	pid := a.PrincipalID()
+	return pid != "" && a.Issuer == pid
+}
+
+// ResolveKey resolves a canonical account issuer ID to its full encoded NKey
+// public key from the account's active PrincipalPublicKey or SigningKeys. It
+// implements KeyResolver. When PublicKey is set on a migrated classical account
+// (ID(PublicKey) != Subject), Subject is NOT resolved as a principal key unless
+// explicitly listed in SigningKeys.
+// ResolveKey provides key lookup for signature verification only; callers must
+// still enforce DidSign/DidSignWithStrict, UserScope.ValidateScopedSigner,
+// revocations, and Validate.
+func (a *AccountClaims) ResolveKey(issuerID string) (string, bool) {
+	if a == nil || issuerID == "" {
+		return "", false
+	}
+	if pid := a.PrincipalID(); pid != "" && issuerID == pid {
+		if pub := a.PrincipalPublicKey(); pub != "" {
+			return pub, true
+		}
+		return "", false
+	}
+	return a.SigningKeys.find(issuerID)
+}
+
+// DidSign checks whether the claim was issued by an authorized signer of this
+// account, respecting Account.StrictSigningKeyUsage.
+func (a *AccountClaims) DidSign(c Claims) bool {
+	return a.DidSignWithStrict(c, false)
+}
+
+// DidSignWithStrict checks whether the claim was issued by an authorized signer
+// of this account using effective strictness (operatorStrict || a.StrictSigningKeyUsage).
+//
+// For child claims (User, Activation, AuthorizationResponse), applies the unified 2-step rule:
+//  1. Account match: (IssuerAccount == "" && Issuer == Subject) || IssuerAccount == Subject
+//  2. Key match:     SigningKeys.Contains(Issuer) || (!effectiveStrict && Issuer == PrincipalID())
+//
+// For AccountClaims (management claims), only the active PrincipalID is
+// authorized (unaffected by StrictSigningKeyUsage), and Subject must match
+// a.Subject. Other claim types (such as GenericClaims) return false.
+func (a *AccountClaims) DidSignWithStrict(c Claims, operatorStrict bool) bool {
+	if a == nil || c == nil {
+		return false
+	}
+	issuer := c.Claims().Issuer
+	if issuer == "" {
+		return false
+	}
+	pid := a.PrincipalID()
+	var issuerAcc string
+	switch cl := c.(type) {
+	case *UserClaims:
+		issuerAcc = cl.IssuerAccount
+	case *ActivationClaims:
+		issuerAcc = cl.IssuerAccount
+	case *AuthorizationResponseClaims:
+		issuerAcc = cl.IssuerAccount
+	case *AccountClaims:
+		return cl.Subject == a.Subject && pid != "" && issuer == pid
+	default:
+		return false
+	}
+	if issuerAcc != a.Subject && (issuerAcc != "" || issuer != a.Subject) {
+		return false
+	}
+	// the principal signs unless strict; this also rejects a malformed claim
+	// listing the principal in SigningKeys under strict.
+	if pid != "" && issuer == pid {
+		return !(operatorStrict || a.StrictSigningKeyUsage)
+	}
+	return a.SigningKeys.Contains(issuer)
 }
 
 // Revoke enters a revocation by public key using time.Now().

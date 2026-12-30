@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	"github.com/google/go-tika/tika"
-	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/services/search/pkg/config"
@@ -50,11 +51,16 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 	}
 
 	tk := tika.NewClient(nil, cfg.Extractor.Tika.TikaURL)
-	tkv, err := tk.Version(context.Background())
+	// the version is only logged, a tika that is not up yet must not fail the
+	// start: extractions retry an unreachable tika on their own
+	versionCtx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	tkv, err := tk.Version(versionCtx)
+	cancel()
 	if err != nil {
-		return nil, err
+		logger.Warn().Err(err).Str("url", redactURL(cfg.Extractor.Tika.TikaURL)).Msg("could not get the tika version, starting anyway")
+	} else {
+		logger.Info().Msgf("Tika version: %s", tkv)
 	}
-	logger.Info().Msgf("Tika version: %s", tkv)
 
 	return &Tika{
 		Basic:                      basic,
@@ -66,6 +72,16 @@ func NewTikaExtractor(gatewaySelector pool.Selectable[gateway.GatewayAPIClient],
 		CleanStopWords:             cfg.Extractor.Tika.CleanStopWords,
 		Timeout:                    cfg.Extractor.Tika.Timeout,
 	}, nil
+}
+
+// redactURL hides the password of a tika URL with basic auth, so that it can be
+// logged
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparsable)"
+	}
+	return u.Redacted()
 }
 
 // Extract loads a resource from its underlying storage, passes it to tika and processes the result into a Document.

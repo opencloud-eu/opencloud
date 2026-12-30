@@ -143,13 +143,32 @@ func (p *parserState) consumeConst(b, cnst []byte) int {
 	return len(cnst)
 }
 
+// stringSpecial reports whether c needs a check inside a JSON string:
+// the quote, the backslash and the control characters, which JSON allows
+// only when escaped.
+func stringSpecial(c byte) bool {
+	return c < 0x20 || c == '"' || c == '\\'
+}
+
 func (p *parserState) consumeString(b []byte) (n int) {
-	var c byte
-	for len(b[n:]) > 0 {
-		c, n = b[n], n+1
-		p.ib++
-		switch c {
+	for {
+		// Skip the bytes that need no check in one go.
+		i := n
+		for i < len(b) && !stringSpecial(b[i]) {
+			i++
+		}
+		p.ib += i - n
+		n = i
+		if n == len(b) {
+			return 0
+		}
+		switch b[n] {
+		case '"':
+			p.ib++
+			return n + 1
 		case '\\':
+			n++
+			p.ib++
 			if len(b[n:]) == 0 {
 				return 0
 			}
@@ -157,7 +176,6 @@ func (p *parserState) consumeString(b []byte) (n int) {
 			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
 				n++
 				p.ib++
-				continue
 			case 'u':
 				n++
 				p.ib++
@@ -168,82 +186,71 @@ func (p *parserState) consumeString(b []byte) (n int) {
 					n++
 					p.ib++
 				}
-				continue
 			default:
 				return 0
 			}
-		case '"':
-			return n
 		default:
-			continue
+			// Control characters must be escaped inside JSON strings.
+			// Do not count it as inspected: no JSON can go on from here.
+			return 0
 		}
 	}
-	return 0
 }
 
+// consumeNumber consumes a number as defined by the JSON grammar:
+// an optional minus, an integer part without leading zeros, an optional
+// fraction part and an optional exponent. The fraction and the exponent must
+// have at least one digit each.
+// It returns 0 if b does not start with a complete number. Bytes that can still
+// be part of a number are counted as inspected, so a number cut by the read
+// limit, like "1." or "1e", does not make a truncated JSON look invalid.
 func (p *parserState) consumeNumber(b []byte) (n int) {
-	got := false
-	var i int
-
-	if len(b) == 0 {
-		goto out
-	}
-	if b[0] == '-' {
-		b, i = b[1:], i+1
+	if len(b) > 0 && b[0] == '-' {
+		n++
 		p.ib++
 	}
-
-	for len(b) > 0 {
-		if !isDigit(b[0]) {
-			break
+	if len(b[n:]) == 0 || !isDigit(b[n]) {
+		return 0
+	}
+	if b[n] == '0' {
+		// A leading zero must be the whole integer part.
+		n++
+		p.ib++
+	} else {
+		n += p.consumeDigits(b[n:])
+	}
+	if len(b[n:]) > 0 && b[n] == '.' {
+		n++
+		p.ib++
+		d := p.consumeDigits(b[n:])
+		if d == 0 {
+			return 0
 		}
-		got = true
-		b, i = b[1:], i+1
+		n += d
+	}
+	if len(b[n:]) > 0 && (b[n] == 'e' || b[n] == 'E') {
+		n++
 		p.ib++
-	}
-	if len(b) == 0 {
-		goto out
-	}
-	if b[0] == '.' {
-		b, i = b[1:], i+1
-		p.ib++
-	}
-	for len(b) > 0 {
-		if !isDigit(b[0]) {
-			break
-		}
-		got = true
-		b, i = b[1:], i+1
-		p.ib++
-	}
-	if len(b) == 0 {
-		goto out
-	}
-	if got && (b[0] == 'e' || b[0] == 'E') {
-		b, i = b[1:], i+1
-		p.ib++
-		got = false
-		if len(b) == 0 {
-			goto out
-		}
-		if b[0] == '+' || b[0] == '-' {
-			b, i = b[1:], i+1
+		if len(b[n:]) > 0 && (b[n] == '+' || b[n] == '-') {
+			n++
 			p.ib++
 		}
-		for len(b) > 0 {
-			if !isDigit(b[0]) {
-				break
-			}
-			got = true
-			b, i = b[1:], i+1
-			p.ib++
+		d := p.consumeDigits(b[n:])
+		if d == 0 {
+			return 0
 		}
+		n += d
 	}
-out:
-	if got {
-		return i
+	return n
+}
+
+// consumeDigits consumes a run of decimal digits and returns its length.
+func (p *parserState) consumeDigits(b []byte) (n int) {
+	for n < len(b) && isDigit(b[n]) {
+		n++
+		p.ib++
 	}
-	return 0
+	return n
 }
 
 // openArray is used instead of an inline []byte{'['} to avoid mem alllocs.
@@ -255,12 +262,18 @@ func (p *parserState) consumeArray(b []byte, qs []query, lvl int) (n int) {
 		return 0
 	}
 
+	// afterComma is true when the next value comes after a comma. Such a
+	// value cannot be missing: [1,] is not valid JSON.
+	afterComma := false
 	for n < len(b) {
 		n += p.consumeSpace(b[n:])
 		if len(b[n:]) == 0 {
 			return 0
 		}
 		if b[n] == ']' {
+			if afterComma {
+				return 0
+			}
 			p.ib++
 			p.popLastPath(qs)
 			return n + 1
@@ -277,9 +290,11 @@ func (p *parserState) consumeArray(b []byte, qs []query, lvl int) (n int) {
 		case ',':
 			n += 1
 			p.ib++
+			afterComma = true
 			continue
 		case ']':
 			p.ib++
+			p.popLastPath(qs)
 			return n + 1
 		default:
 			return 0
@@ -312,12 +327,18 @@ func (p *parserState) popLastPath(qs []query) {
 }
 
 func (p *parserState) consumeObject(b []byte, qs []query, lvl int) (n int) {
+	// afterComma is true when the next member comes after a comma. Such a
+	// member cannot be missing: {"a":1,} is not valid JSON.
+	afterComma := false
 	for n < len(b) {
 		n += p.consumeSpace(b[n:])
 		if len(b[n:]) == 0 {
 			return 0
 		}
 		if b[n] == '}' {
+			if afterComma {
+				return 0
+			}
 			p.ib++
 			return n + 1
 		}
@@ -377,6 +398,7 @@ func (p *parserState) consumeObject(b []byte, qs []query, lvl int) (n int) {
 			p.popLastPath(qs)
 			n++
 			p.ib++
+			afterComma = true
 			continue
 		case '}':
 			p.popLastPath(qs)
@@ -435,8 +457,11 @@ func (p *parserState) consumeAny(b []byte, qs []query, lvl int) (n int) {
 	if lvl == 0 {
 		p.firstToken = t
 	}
+	// A value that fails to parse consumes nothing. Returning the bytes read
+	// before the failure would make callers resume parsing in the middle of
+	// the broken value.
 	if rv <= 0 {
-		return n
+		return 0
 	}
 	n += rv
 	n += p.consumeSpace(b[n:])

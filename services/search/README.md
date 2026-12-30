@@ -86,6 +86,38 @@ Not all parts are supported, the following list gives an overview of parts that 
 
 In [this ADR](https://github.com/owncloud/ocis/blob/docs/ocis/adr/0020-file-search-query-language.md) you can read why KQL was chosen.
 
+### Operators
+
+`NOT` binds tighter than `AND`, and `AND` binds tighter than `OR`, as the [KQL specification](https://learn.microsoft.com/en-us/openspecs/sharepoint_protocols/ms-kql/1f43c625-120a-4b0f-8971-fd499bb0e8a9) ranks them. Parentheses change that.
+
+| Query | Reads as |
+|---|---|
+| `tag:a AND tag:b OR tag:c` | `(tag:a AND tag:b) OR tag:c` |
+| `tag:a OR tag:b AND tag:c` | `tag:a OR (tag:b AND tag:c)` |
+| `tag:a OR NOT tag:b` | `tag:a OR (NOT tag:b)` |
+
+Restrictions without an operator between them all have to match, except for those on the same property, which are alternatives. An explicit `AND` or `OR` binds tighter than that.
+
+| Query | Reads as |
+|---|---|
+| `tag:a name:x` | `tag:a AND name:x` |
+| `tag:a tag:b name:x` | `(tag:a OR tag:b) AND name:x` |
+| `tag:a name:x tag:b` | `(tag:a OR tag:b) AND name:x` |
+| `tag:a tag:b AND name:x` | `tag:a AND tag:b AND name:x` |
+
+### Values
+
+A value has to fit the type of its property. Otherwise the search answers with a bad request that names the property and what it takes.
+
+| Property holds | Takes | Bad request |
+|---|---|---|
+| a number, as `size` | a number: `size:50`, `size>=50` | `size:big`, `size:>50`, `size:50..500`, `size:2022-03-15` |
+| a date, as `mtime` | a date, a date and time or a keyword: `mtime:2022-03-15`, `mtime>=2022-03-15T12:00:00Z`, `mtime:today` | `mtime:soon`, `mtime:5`, `mtime:(2022-03-15 OR 2022-03-16)` |
+| a yes or no, as `hidden` | `true`, `false`, `yes`, `no`, `1` and `0`, in any case. The beginning of a word counts for it: `hidden:t` | `hidden:maybe`, `hidden>5` |
+| text, as `name` | any text, a date and `true` included: `name:2022-03-15`, `content:today` | a comparison: `name>5` |
+
+`type` takes `file`, `folder` or a number. A property the index does not know takes any value and matches nothing.
+
 ### KQL Extensions
 
 OpenCloud extends KQL with predicates that are not part of Microsoft's
@@ -145,7 +177,7 @@ The quotes only decide what the value is. Whether a character takes part in the 
 *   `({{.QUERY}})` the user's search. Keep the parentheses.
 *   `{{.SPACE_ROOT_PERSONAL}}` / `{{.SPACE_ROOT_PROJECT}}` become the current space root, else a non-matching id.
 
-Empty turns it off. The service checks the template at startup.
+Empty turns it off. The service checks the template at startup, the [values](#values) of its restrictions included.
 
 ## Paging and counts
 
@@ -153,7 +185,7 @@ Matches are ordered by score, matches of the same score by their id. Pages are t
 
 How deep a search pages depends on the engine. Bleve has no limit. OpenSearch answers up to `index.max_result_window` matches of a space, 10000 by default, and rejects an offset and page size that reach beyond it as a bad request. The setting can be raised on the index, at the cost of memory per request on the OpenSearch nodes.
 
-The total and the aggregation buckets count a resource once per way it reaches the user. A file in a folder that was shared twice with the user, or in a project space the user is a member of and also received a share from, is counted once per share or space and listed as often.
+The total and the aggregation buckets count a resource once per way it reaches the user. A file in a folder that was shared twice with the user, or in a project space the user is a member of and also received a share from, is counted once per share or space and listed as often. A search with a `scope`, or with the `driveId` of a received share joined to the whole query with AND, looks at one place, so it counts and lists a resource once: the space for a member of it, otherwise the innermost share around the scope. Next to an `OR` or behind a `NOT`, the `driveId` of a received share stands for the files of that share and does not narrow the search to it.
 
 ## Content analysis / Extraction
 
@@ -234,7 +266,7 @@ Every write adds segments to the Bleve index, which the service merges in the ba
 opencloud search optimize
 ```
 
-The index stays searchable and writable while it is optimized. The command returns once the merge is done. Pressing Ctrl+C stops the merge; if a background merge is running at that moment, the command stops once that one is done. A merge that fails, for example because the disk is full, is retried by Bleve until it succeeds, so the command does not return; Ctrl+C ends it. It takes the same `--endpoint` and `--insecure` flags as `index`.
+The index stays searchable and writable while it is optimized. The command returns once the merge is done. Pressing Ctrl+C stops the merge. If a background merge is running at that moment, the service finishes it first, a new `optimize` is refused until then. A merge that fails, for example because the disk is full, is retried by Bleve until it succeeds, so the command does not return; Ctrl+C ends it. It takes the same `--endpoint` and `--insecure` flags as `index`.
 
 The command applies to Bleve only. OpenSearch merges its segments according to the merge policy of the cluster, so the command reports it as not supported there.
 
@@ -251,3 +283,4 @@ The search service exposes the following prometheus metrics at `<debug_endpoint>
 | `opencloud_search_search_duration_seconds` | Histogram | Duration of search operations in seconds | `status` |
 | `opencloud_search_index_duration_seconds` | Histogram | Duration of indexing operations in seconds | `status` |
 | `opencloud_search_engine_panics_total` | Counter | Number of panics recovered from the search engine, the index may be stale afterwards | `op` |
+| `opencloud_search_bleve_async_errors_total` | Counter | Number of errors reported by the background goroutines of the bleve index | `source`, `err_type` |
