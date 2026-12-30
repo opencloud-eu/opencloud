@@ -22,6 +22,8 @@ func TestLogLegacyClaimSettings(t *testing.T) {
 	cfg.RoleAssignment.Driver = "oidc"
 	cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = "resource_access.opencloud-web.roles"
 	cfg.TenantOIDCClaim = "tenant"
+	cfg.ClaimSpaceManagement.Enabled = true
+	cfg.ClaimSpaceManagement.Claim = "space-roles"
 
 	var buf bytes.Buffer
 	logLegacyClaimSettings(log.Logger{Logger: zerolog.New(&buf)}, cfg)
@@ -47,6 +49,12 @@ func TestLogLegacyClaimSettings(t *testing.T) {
 			"value":               "resource_access.opencloud-web.roles",
 			"expression":          `"resource_access"."opencloud-web"."roles"`,
 			"claimNameExpression": `"resource_access.opencloud-web.roles"`,
+		},
+		{
+			"level":      "warn",
+			"setting":    "PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME",
+			"value":      "space-roles",
+			"expression": `"space-roles"`,
 		},
 	}, entries)
 }

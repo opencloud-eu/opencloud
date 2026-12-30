@@ -518,6 +518,16 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 		return alice.Chain{}, err
 	}
 
+	spaceManager, err := middleware.SpaceManager(
+		cfg.ClaimSpaceManagement,
+		middleware.Logger(logger),
+		middleware.WithRevaGatewaySelector(gatewaySelector),
+		middleware.ServiceAccount(cfg.ServiceAccount),
+	)
+	if err != nil {
+		return alice.Chain{}, fmt.Errorf("failed to set up claim managed spaces: %w", err)
+	}
+
 	return alice.New(
 		pkgmiddleware.ClientIP(trustedProxies, cfg.ClientIP.Header),
 		chimiddleware.RequestID,
@@ -590,12 +600,14 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 			middleware.WithRevaGatewaySelector(gatewaySelector),
 			middleware.PoliciesProviderService(policiesProviderClient),
 		),
-		// finally, trigger home creation when a user logs in
+		// trigger home creation when a user logs in
 		middleware.CreateHome(
 			middleware.Logger(logger),
 			middleware.TraceProvider(traceProvider),
 			middleware.WithRevaGatewaySelector(gatewaySelector),
 			middleware.RoleQuotas(cfg.RoleQuotas),
 		),
+		// trigger space assignment when a user logs in
+		spaceManager,
 	), nil
 }
