@@ -139,6 +139,9 @@ func ClaimSettings(cfg *config.Config) []ClaimSetting {
 			settings = append(settings, ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: claims.Groups})
 		}
 	}
+	if cfg.ClaimSpaceManagement.Enabled {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME", Value: cfg.ClaimSpaceManagement.Claim})
+	}
 	return settings
 }
 

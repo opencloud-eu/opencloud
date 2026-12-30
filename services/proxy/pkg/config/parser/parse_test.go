@@ -283,6 +283,7 @@ func TestValidateClaimSpaceManagement(t *testing.T) {
 		{name: "valid with mapping", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{"read:spaceviewer", "admin:manager"} }},
 		{name: "disabled is not validated", modify: func(c *config.ClaimSpaceManagement) { *c = config.ClaimSpaceManagement{} }},
 		{name: "empty claim", modify: func(c *config.ClaimSpaceManagement) { c.Claim = " " }, wantErr: "PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME"},
+		{name: "claim missing in the settings", modify: func(c *config.ClaimSpaceManagement) { c.Claim = "" }, wantErr: "PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME"},
 		{name: "empty regexp", modify: func(c *config.ClaimSpaceManagement) { c.Regexp = "" }, wantErr: "exactly 2 capture groups"},
 		{name: "invalid regexp", modify: func(c *config.ClaimSpaceManagement) { c.Regexp = "(" }, wantErr: "does not compile"},
 		{name: "one capture group", modify: func(c *config.ClaimSpaceManagement) { c.Regexp = "^spaces:(.+)$" }, wantErr: "exactly 2 capture groups"},
@@ -290,7 +291,7 @@ func TestValidateClaimSpaceManagement(t *testing.T) {
 		{name: "mapping without separator", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{"read"} }, wantErr: "must have the form"},
 		{name: "mapping with too many separators", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{"a:b:manager"} }, wantErr: "must have the form"},
 		{name: "mapping without oidc role", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{":manager"} }, wantErr: "must have the form"},
-		{name: "mapping to unknown role", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{"read:reader"} }, wantErr: "unknown role 'reader'"},
+		{name: "mapping to unknown role", modify: func(c *config.ClaimSpaceManagement) { c.Mapping = []string{"read:reader"} }, wantErr: "'reader'"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := validProxyConfig()

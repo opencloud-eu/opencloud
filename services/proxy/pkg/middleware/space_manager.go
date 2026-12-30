@@ -105,7 +105,7 @@ func (csm *claimSpaceManager) ServeHTTP(w http.ResponseWriter, req *http.Request
 			return struct{}{}, nil
 		}
 		// logged here and not while reading the claim, so that the cache limits it
-		if oidc.FromContext(req.Context())[csm.claimName] == nil {
+		if value, err := oidc.SearchClaim(csm.claimName, oidc.FromContext(req.Context())); err == nil && value == nil {
 			csm.logger.Warn().Str("claimname", csm.claimName).Str("userid", userid).Msg("configured claim is missing, removing the user from all project spaces")
 		}
 		if csm.reconcile(userid, spaceAssignments) {
@@ -233,8 +233,14 @@ func (csm *claimSpaceManager) getSpaceAssignments(ctx context.Context) map[strin
 		return nil
 	}
 
+	claim, err := oidc.SearchClaim(csm.claimName, claims)
+	if err != nil {
+		csm.logger.Error().Err(err).Str("claimname", csm.claimName).Msg("could not evaluate the configured claim, skipping reconciliation")
+		return nil
+	}
+
 	var values []any
-	switch v := claims[csm.claimName].(type) {
+	switch v := claim.(type) {
 	case nil:
 		// the claim is the source of truth: without it the user has no assignments
 	case []any:

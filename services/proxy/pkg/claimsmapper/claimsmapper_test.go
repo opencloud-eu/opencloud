@@ -3,6 +3,7 @@ package claimsmapper
 import (
 	"testing"
 
+	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,9 +23,13 @@ func TestMapClaims(t *testing.T) {
 			regexp: "some-string:moreinfo:([a-zA-Z0-9-]+):and-the-role-is-(.*)",
 			cases: []innercase{
 				{
-					input:           "some-string:moreinfo:here-is-my-uuid:and-the-role-is-here",
+					input:           "some-string:moreinfo:here-is-my-uuid:and-the-role-is-spaceviewer",
 					expectedSpaceID: "here-is-my-uuid",
-					expectedRole:    "here",
+					expectedRole:    "spaceviewer",
+				},
+				{
+					input:           "some-string:moreinfo:here-is-my-uuid:and-the-role-is-denied",
+					expectedNoMatch: true,
 				},
 				{
 					input:           "some-otherthing:moreinfo:here-is-my-uuid:and-the-role-is-not-here",
@@ -34,7 +39,7 @@ func TestMapClaims(t *testing.T) {
 		},
 		{
 			regexp:  "spaceid=([a-zA-Z0-9-]+),roleid=(.*)",
-			mapping: []string{"overseer:manager", "worker:editor", "ghoul:viewer"},
+			mapping: []string{"overseer:manager", "worker:spaceeditor", "ghoul:spaceviewer"},
 			cases: []innercase{
 				{
 					input:           "spaceid=vault36,roleid=overseer",
@@ -44,12 +49,12 @@ func TestMapClaims(t *testing.T) {
 				{
 					input:           "spaceid=vault36,roleid=worker",
 					expectedSpaceID: "vault36",
-					expectedRole:    "editor",
+					expectedRole:    "spaceeditor",
 				},
 				{
 					input:           "spaceid=vault36,roleid=ghoul",
 					expectedSpaceID: "vault36",
-					expectedRole:    "viewer",
+					expectedRole:    "spaceviewer",
 				},
 				{
 					input:           "spaceid=vault36,roleid=radroach",
@@ -73,5 +78,32 @@ func TestMapClaims(t *testing.T) {
 			require.Equal(t, c.expectedRole, role, c.input)
 		}
 
+	}
+}
+
+func TestNewClaimsMapperRoles(t *testing.T) {
+	for role, want := range map[string]bool{
+		conversions.RoleSpaceViewer:                               true,
+		conversions.RoleSpaceViewerWithVersions:                   true,
+		conversions.RoleSpaceEditor:                               true,
+		conversions.RoleSpaceEditorWithoutVersions:                true,
+		conversions.RoleSpaceEditorWithoutTrashbin:                true,
+		conversions.RoleSpaceEditorWithoutVersionsWithoutTrashbin: true,
+		conversions.RoleManager:                                   true,
+		conversions.RoleDenied:                                    false,
+		conversions.RoleViewer:                                    false,
+		conversions.RoleEditor:                                    false,
+		conversions.RoleUploader:                                  false,
+		conversions.RoleCoowner:                                   false,
+		"reader":                                                  false,
+	} {
+		t.Run(role, func(t *testing.T) {
+			_, err := NewClaimsMapper("^(.+):(.+)$", []string{"claimrole:" + role})
+			if want {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "'"+role+"'")
+			}
+		})
 	}
 }

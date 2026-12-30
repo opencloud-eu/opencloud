@@ -385,3 +385,36 @@ func TestAssignmentsState(t *testing.T) {
 	assert.NotEqual(t, a, assignmentsState(map[string]string{"a": "spaceviewer", "b": "spaceeditor"}))
 	assert.Empty(t, assignmentsState(map[string]string{}))
 }
+
+func TestSpaceManagerClaimExpression(t *testing.T) {
+	nested := map[string]any{"org": map[string]any{"space-roles": []any{"spaces:a:spaceeditor"}}}
+	for _, tt := range []struct {
+		name  string
+		claim string
+	}{
+		{name: "JMESPath expression", claim: `org."space-roles"`},
+		{name: "claim path of earlier releases", claim: "org.space-roles"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gwc := smGateway(t)
+			smExpectAuthenticate(gwc)
+			smExpectListSpaces(gwc, smSpace("a", map[string]*provider.ResourcePermissions{smUserID: smPerms(conversions.RoleSpaceEditor)})).Once()
+
+			cfg := smConfig
+			cfg.Claim = tt.claim
+			h, calls := smHandler(t, cfg)
+			h.ServeHTTP(httptest.NewRecorder(), smRequest(smUserID, nested))
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestSpaceManagerSkipsFailingClaimExpression(t *testing.T) {
+	// any call to the gateway fails the test
+	smGateway(t)
+	cfg := smConfig
+	cfg.Claim = "keys(" + smClaimName + ")"
+	h, calls := smHandler(t, cfg)
+	h.ServeHTTP(httptest.NewRecorder(), smRequest(smUserID, smClaims("spaces:a:manager")))
+	assert.EqualValues(t, 1, calls.Load())
+}

@@ -4,6 +4,7 @@ package claimsmapper
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
@@ -11,6 +12,17 @@ import (
 
 // captureGroups is the number of groups in the regexp: the spaceID and the role
 const captureGroups = 2
+
+// spaceRoles are the roles that members of a project space can have
+var spaceRoles = []string{
+	conversions.RoleSpaceViewer,
+	conversions.RoleSpaceViewerWithVersions,
+	conversions.RoleSpaceEditor,
+	conversions.RoleSpaceEditorWithoutVersions,
+	conversions.RoleSpaceEditorWithoutTrashbin,
+	conversions.RoleSpaceEditorWithoutVersionsWithoutTrashbin,
+	conversions.RoleManager,
+}
 
 // ClaimsMapper is a configurable mapper to map oidc claims to opencloud spaceIDs and roles
 type ClaimsMapper struct {
@@ -20,8 +32,8 @@ type ClaimsMapper struct {
 
 // NewClaimsMapper validates the config and creates a new ClaimsMapper. It expects
 //   - a regexp with exactly two capture groups that extract the spaceID and the (unmapped) role from the claim.
-//   - a roleMapping with entries of the form "oidcRole:role". The second part must be a valid opencloud role.
-//     It can be omitted if the roles in the claim already match opencloud roles.
+//   - a roleMapping with entries of the form "oidcRole:role". The second part must be one of the spaceRoles.
+//     It can be omitted if the claim already contains spaceRoles.
 func NewClaimsMapper(reg string, roleMapping []string) (ClaimsMapper, error) {
 	re, err := regexp.Compile(reg)
 	if err != nil {
@@ -42,8 +54,8 @@ func NewClaimsMapper(reg string, roleMapping []string) (ClaimsMapper, error) {
 		if !ok || oidcRole == "" || strings.Contains(role, ":") {
 			return ClaimsMapper{}, fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_MAPPING entry '%s' must have the form 'oidcrole:role'", m)
 		}
-		if conversions.RoleFromName(role).Name == conversions.RoleUnknown {
-			return ClaimsMapper{}, fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_MAPPING entry '%s' maps to the unknown role '%s'", m, role)
+		if !slices.Contains(spaceRoles, role) {
+			return ClaimsMapper{}, fmt.Errorf("PROXY_CLAIM_MANAGED_SPACES_MAPPING entry '%s' maps to '%s', which is not a space role (%s)", m, role, strings.Join(spaceRoles, ", "))
 		}
 		em.roleMapping[oidcRole] = role
 	}
@@ -63,15 +75,11 @@ func (em ClaimsMapper) Exec(e string) (match bool, spaceID string, role string) 
 	}
 
 	role = s[2]
-	if em.roleMapping == nil {
-		match = true
-		return
+	if em.roleMapping != nil {
+		role = em.roleMapping[role]
 	}
-
-	role = em.roleMapping[role]
-	if role != "" {
-		match = true
-		return
+	if !slices.Contains(spaceRoles, role) {
+		return false, "", ""
 	}
-	return false, "", ""
+	return true, spaceID, role
 }
