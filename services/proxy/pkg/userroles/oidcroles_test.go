@@ -7,9 +7,14 @@ import (
 	"testing"
 	"time"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	cs3 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/opencloud-eu/opencloud/pkg/log"
+	settingsmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/settings/v0"
+	settingssvc "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/services/settings/v0"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
+	"go-micro.dev/v4/client"
 )
 
 func TestExtractRolesArray(t *testing.T) {
@@ -186,7 +191,8 @@ func TestNoRoles(t *testing.T) {
 	}
 }
 
-func TestUpdateUserRoleAssignmentClaimErrors(t *testing.T) {
+func prefillRoleNames(t *testing.T) {
+	t.Helper()
 	// pre-fill the role name cache so no settings service is needed
 	roleNameToID.lock.Lock()
 	roleNameToID.roleNameToID = map[string]string{"admin": "admin-id", "user": "user-id"}
@@ -198,12 +204,19 @@ func TestUpdateUserRoleAssignmentClaimErrors(t *testing.T) {
 		roleNameToID.lastRead = time.Time{}
 		roleNameToID.lock.Unlock()
 	})
+}
 
-	ra := NewOIDCRoleAssigner(
+func TestUpdateUserRoleAssignmentClaimErrors(t *testing.T) {
+	prefillRoleNames(t)
+
+	ra, err := NewOIDCRoleAssigner(
 		WithLogger(log.NewLogger()),
 		WithRolesClaim("organization.roles"),
 		WithRoleMapping([]config.RoleMapping{{RoleName: "admin", ClaimValue: "oc-admin"}}),
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 	user := &cs3.User{Id: &cs3.UserId{OpaqueId: "user-id"}}
 
 	tests := []struct {
@@ -226,5 +239,78 @@ func TestUpdateUserRoleAssignmentClaimErrors(t *testing.T) {
 				t.Fatalf("want ErrRoleClaim, got %v", err)
 			}
 		})
+	}
+}
+
+// assignedRole is a role service where every user has the given role
+type assignedRole struct {
+	settingssvc.RoleService
+	id string
+}
+
+func (r assignedRole) ListRoleAssignments(context.Context, *settingssvc.ListRoleAssignmentsRequest, ...client.CallOption) (*settingssvc.ListRoleAssignmentsResponse, error) {
+	return &settingssvc.ListRoleAssignmentsResponse{Assignments: []*settingsmsg.UserRoleAssignment{{RoleId: r.id}}}, nil
+}
+
+// noGateway fails the attempt to change a role assignment
+type noGateway struct{}
+
+func (noGateway) Next(...pool.Option) (gateway.GatewayAPIClient, error) {
+	return nil, errors.New("unexpected change of the role assignment")
+}
+
+func TestUpdateUserRoleAssignmentMapping(t *testing.T) {
+	prefillRoleNames(t)
+
+	tests := []struct {
+		name    string
+		regexp  bool
+		mapping []config.RoleMapping
+		claim   []any
+		wantID  string // empty: no mapping matches
+	}{
+		{"literal matches exactly", false, []config.RoleMapping{{RoleName: "admin", ClaimValue: "admin.prod"}}, []any{"admin.prod"}, "admin-id"},
+		{"literal is no pattern", false, []config.RoleMapping{{RoleName: "admin", ClaimValue: "admin.prod"}}, []any{"adminXprod"}, ""},
+		{"pattern matches", true, []config.RoleMapping{{RoleName: "user", ClaimValue: "staff-.*"}}, []any{"other", "staff-42"}, "user-id"},
+		{"pattern must match the whole value", true, []config.RoleMapping{{RoleName: "user", ClaimValue: "staff|guest"}}, []any{"staff-42", "a-guest"}, ""},
+		{"specific value before broad pattern", true, []config.RoleMapping{{RoleName: "admin", ClaimValue: "staff-admin"}, {RoleName: "user", ClaimValue: "staff-.*"}}, []any{"staff-42", "staff-admin"}, "admin-id"},
+		{"broad pattern first hides the specific value", true, []config.RoleMapping{{RoleName: "user", ClaimValue: "staff-.*"}, {RoleName: "admin", ClaimValue: "staff-admin"}}, []any{"staff-admin"}, "user-id"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ra, err := NewOIDCRoleAssigner(
+				WithLogger(log.NopLogger()),
+				WithRolesClaim("roles"),
+				WithRoleMapping(tc.mapping),
+				WithClaimValueRegexp(tc.regexp),
+				WithRoleService(assignedRole{id: tc.wantID}),
+				WithRevaGatewaySelector(noGateway{}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = ra.UpdateUserRoleAssignment(context.Background(), &cs3.User{Id: &cs3.UserId{OpaqueId: "alice"}}, map[string]any{"roles": tc.claim})
+			if tc.wantID == "" {
+				if !errors.Is(err, ErrRoleClaim) {
+					t.Fatalf("want ErrRoleClaim, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestNewOIDCRoleAssignerInvalidPattern(t *testing.T) {
+	for _, value := range []string{"staff[", "a)|(?:b"} {
+		mapping := WithRoleMapping([]config.RoleMapping{{RoleName: "user", ClaimValue: value}})
+		if _, err := NewOIDCRoleAssigner(mapping, WithClaimValueRegexp(true)); err == nil {
+			t.Errorf("want an error for the pattern %q", value)
+		}
+		if _, err := NewOIDCRoleAssigner(mapping); err != nil {
+			t.Errorf("want no error for the literal %q, got %v", value, err)
+		}
 	}
 }

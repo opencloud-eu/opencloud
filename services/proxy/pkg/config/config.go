@@ -168,14 +168,15 @@ type RoleAssignment struct {
 
 // OIDCRoleMapper contains the configuration for the "oidc" role assignment driver
 type OIDCRoleMapper struct {
-	RoleClaim string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"A JMESPath expression to extract the role value(s) from the OIDC token claims. Simple claim names such as 'roles' work as-is. Nested claims can be accessed with dot notation, e.g. 'realm_access.roles'. Quote claim names with other characters than letters, digits and underscores, e.g. 'resource_access.\"opencloud-web\".roles'. The claim path syntax of earlier releases still works but is deprecated. The extracted value may be a string or an array of strings." introductionVersion:"1.0.0"`
-	RolesMap  []RoleMapping `yaml:"role_mapping" desc:"A list of mappings of OpenCloud role names to PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM claim values. This setting can only be configured in the configuration file and not via environment variables."`
+	RoleClaim        string        `yaml:"role_claim" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM" desc:"A JMESPath expression to extract the role value(s) from the OIDC token claims. Simple claim names such as 'roles' work as-is. Nested claims can be accessed with dot notation, e.g. 'realm_access.roles'. Quote claim names with other characters than letters, digits and underscores, e.g. 'resource_access.\"opencloud-web\".roles'. The claim path syntax of earlier releases still works but is deprecated. The extracted value may be a string or an array of strings." introductionVersion:"1.0.0"`
+	ClaimValueRegexp bool          `yaml:"claim_value_regexp" env:"PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM_VALUE_REGEXP" desc:"Set to 'true' to treat the claim values of the role mappings as regular expressions that must match the whole claim value. The proxy does not start if one of them is invalid. If not set, claim values must match exactly." introductionVersion:"%%NEXT%%"`
+	RolesMap         []RoleMapping `yaml:"role_mapping" desc:"A list of mappings of OpenCloud role names to PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM claim values. This setting can only be configured in the configuration file and not via environment variables."`
 }
 
 // RoleMapping defines which OpenCloud role matches a specific claim value
 type RoleMapping struct {
 	RoleName   string `yaml:"role_name" desc:"The name of an OpenCloud role that this mapping should apply for."`
-	ClaimValue string `yaml:"claim_value" desc:"The value of the 'PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM' that matches the role defined in 'role_name'."`
+	ClaimValue string `yaml:"claim_value" desc:"The value of the 'PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM' that matches the role defined in 'role_name'. It is a regular expression if PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM_VALUE_REGEXP is set to 'true'."`
 }
 
 // AutoProvisionClaims defines the JMESPath expressions used to extract OIDC claims for autoprovisioning.

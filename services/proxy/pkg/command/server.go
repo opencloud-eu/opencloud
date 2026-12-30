@@ -417,14 +417,19 @@ func loadMiddlewares(logger log.Logger, cfg *config.Config,
 			userroles.WithLogger(logger),
 		)
 	case "oidc":
-		roleAssigner = userroles.NewOIDCRoleAssigner(
+		var err error
+		roleAssigner, err = userroles.NewOIDCRoleAssigner(
 			userroles.WithRoleService(rolesClient),
 			userroles.WithLogger(logger),
 			userroles.WithRolesClaim(cfg.RoleAssignment.OIDCRoleMapper.RoleClaim),
 			userroles.WithRoleMapping(cfg.RoleAssignment.OIDCRoleMapper.RolesMap),
+			userroles.WithClaimValueRegexp(cfg.RoleAssignment.OIDCRoleMapper.ClaimValueRegexp),
 			userroles.WithRevaGatewaySelector(gatewaySelector),
 			userroles.WithServiceAccount(cfg.ServiceAccount),
 		)
+		if err != nil {
+			return alice.Chain{}, fmt.Errorf("failed to set up the oidc role assignment: %w", err)
+		}
 	default:
 		return alice.Chain{}, fmt.Errorf("invalid role assignment driver '%s'", cfg.RoleAssignment.Driver)
 	}
