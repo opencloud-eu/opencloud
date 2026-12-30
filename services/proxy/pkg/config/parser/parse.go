@@ -9,9 +9,9 @@ import (
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
+	"github.com/opencloud-eu/opencloud/reva/pkg/conversions"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
-	"github.com/opencloud-eu/reva/v3/pkg/conversions"
 
 	"github.com/opencloud-eu/opencloud/pkg/config/envdecode"
 )
