@@ -1,182 +1,133 @@
 package oidc_test
 
 import (
-	"encoding/json"
-	"reflect"
 	"testing"
 
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
+	"github.com/stretchr/testify/require"
 )
 
-type splitWithEscapingTest struct {
-	// Name of the subtest.
-	name string
-
-	// string to split
-	s string
-
-	// seperator to use
-	seperator string
-
-	// escape character to use for escaping
-	escape string
-
-	expectedParts []string
-}
-
-func (swet splitWithEscapingTest) run(t *testing.T) {
-	parts := oidc.SplitWithEscaping(swet.s, swet.seperator, swet.escape)
-	if len(swet.expectedParts) != len(parts) {
-		t.Errorf("mismatching length")
+func TestReadStringClaim(t *testing.T) {
+	claims := map[string]any{
+		"sub":                  "user-123",
+		"profile":              map[string]any{"username": "alice", "user-name": "hyphen-alice"},
+		"identity":             map[string]any{"username": "nested-bob"},
+		"identity.username":    "literal-bob",
+		"profile.username":     float64(7),
+		"li.un":                "dotted-carol",
+		"cognito:username":     "colon-dave",
+		"https://example.com/": "url-erin",
+		"number":               float64(42),
+		"empty":                "",
 	}
-	for i, v := range swet.expectedParts {
-		if parts[i] != v {
-			t.Errorf("expected part %d to be '%s', got '%s'", i, v, parts[i])
-		}
+	tests := []struct {
+		name      string
+		setting   string
+		want      string
+		wantError string
+	}{
+		{name: "plain string", setting: "sub", want: "user-123"},
+		{name: "nested string", setting: "profile.username", want: "alice"},
+		{name: "quoted key", setting: `"li.un"`, want: "dotted-carol"},
+		{name: "quoted key with hyphen", setting: `profile."user-name"`, want: "hyphen-alice"},
+		{name: "function", setting: "join('-', [sub, profile.username])", want: "user-123-alice"},
+		// the claim paths used before JMESPath
+		{name: "literal key wins over nested path", setting: "identity.username", want: "literal-bob"},
+		{name: "literal key with dot", setting: "li.un", want: "dotted-carol"},
+		{name: "escaped dot", setting: `li\.un`, want: "dotted-carol"},
+		{name: "unquoted hyphen", setting: "profile.user-name", want: "hyphen-alice"},
+		{name: "unquoted colon", setting: "cognito:username", want: "colon-dave"},
+		{name: "unquoted URL", setting: "https://example.com/", want: "url-erin"},
+		{name: "literal key that is no string does not win", setting: "profile.username", want: "alice"},
+		{name: "number", setting: "number", wantError: "not set or empty"},
+		{name: "missing claim", setting: "missing", wantError: "not set or empty"},
+		{name: "empty string", setting: "empty", wantError: "not set or empty"},
+		{name: "neither expression nor path", setting: "profile.[", wantError: "not set or empty"},
+		{name: "empty setting", setting: "", wantError: "empty"},
 	}
-}
-
-func TestSplitWithEscaping(t *testing.T) {
-	tests := []splitWithEscapingTest{
-		{
-			name:          "plain claim name",
-			s:             "roles",
-			seperator:     ".",
-			escape:        "\\",
-			expectedParts: []string{"roles"},
-		},
-		{
-			name:          "claim with .",
-			s:             "my.roles",
-			seperator:     ".",
-			escape:        "\\",
-			expectedParts: []string{"my", "roles"},
-		},
-		{
-			name:          "claim with escaped .",
-			s:             "my\\.roles",
-			seperator:     ".",
-			escape:        "\\",
-			expectedParts: []string{"my.roles"},
-		},
-		{
-			name:          "claim with escaped . left",
-			s:             "my\\.other.roles",
-			seperator:     ".",
-			escape:        "\\",
-			expectedParts: []string{"my.other", "roles"},
-		},
-		{
-			name:          "claim with escaped . right",
-			s:             "my.other\\.roles",
-			seperator:     ".",
-			escape:        "\\",
-			expectedParts: []string{"my", "other.roles"},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, test.run)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := oidc.ReadStringClaim(tt.setting, claims)
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.want, value)
+		})
 	}
 }
 
-type walkSegmentsTest struct {
-	// Name of the subtest.
-	name string
+func TestSearchClaim(t *testing.T) {
+	claims := map[string]any{
+		"roles":           []any{"a"},
+		"resource_access": map[string]any{"opencloud-web": map[string]any{"roles": []any{"web"}}},
+		"x-roles":         []any{"x"},
+		"tenant":          "school-a",
+		"organization": map[string]any{
+			"school-a": map[string]any{"resource_access": map[string]any{"opencloud-api": map[string]any{"roles": []any{"admin"}}}},
+			"school-b": map[string]any{"resource_access": map[string]any{"opencloud-api": map[string]any{"roles": []any{"user"}}}},
+		},
+	}
+	tests := []struct {
+		name    string
+		setting string
+		want    any
+	}{
+		{name: "plain", setting: "roles", want: []any{"a"}},
+		{name: "legacy path with hyphen", setting: "resource_access.opencloud-web.roles", want: []any{"web"}},
+		{name: "quoted path with hyphen", setting: `resource_access."opencloud-web".roles`, want: []any{"web"}},
+		{name: "literal key with hyphen", setting: "x-roles", want: []any{"x"}},
+		{name: "roles of the tenant", setting: `items(organization)[?[0] == $.tenant] | [0][1].resource_access."opencloud-api".roles`, want: []any{"admin"}},
+		{name: "missing", setting: "resource_access.other.roles", want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := oidc.SearchClaim(tt.setting, claims)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, value)
+		})
+	}
 
-	// path segments to walk
-	segments []string
-
-	// seperator to use
-	claims map[string]any
-
-	expected any
-
-	wantErr bool
+	_, err := oidc.SearchClaim("keys(roles)", claims)
+	require.Error(t, err, "a runtime error of the expression must be returned")
 }
 
-func (wst walkSegmentsTest) run(t *testing.T) {
-	v, err := oidc.WalkSegments(wst.segments, wst.claims)
-	if err != nil && !wst.wantErr {
-		t.Errorf("%v", err)
+func TestClaimExpression(t *testing.T) {
+	tests := []struct {
+		setting    string
+		expression string
+		legacy     bool
+	}{
+		{setting: "roles", expression: "roles"},
+		{setting: "realm_access.roles", expression: "realm_access.roles"},
+		{setting: `"sub.roles"`, expression: `"sub.roles"`},
+		{setting: `resource_access."opencloud-web".roles`, expression: `resource_access."opencloud-web".roles`},
+		{setting: `items(organization)[?[0] == 'school-a'] | [0][1].roles`, expression: `items(organization)[?[0] == 'school-a'] | [0][1].roles`},
+		{setting: "roles[-1]", expression: "roles[-1]"},
+		{setting: "x-roles", expression: `"x-roles"`, legacy: true},
+		{setting: "resource_access.opencloud-web.roles", expression: `"resource_access"."opencloud-web"."roles"`, legacy: true},
+		{setting: `sub\.roles`, expression: `"sub.roles"`, legacy: true},
+		{setting: "cognito:groups", expression: `"cognito:groups"`, legacy: true},
+		{setting: "https://example.com/roles", expression: `"https://example"."com/roles"`, legacy: true},
+		{setting: "-value", expression: `"-value"`, legacy: true},
+		{setting: `say "hi"`, expression: `"say \"hi\""`, legacy: true},
 	}
-	if err == nil && wst.wantErr {
-		t.Errorf("expected error")
+	for _, tt := range tests {
+		t.Run(tt.setting, func(t *testing.T) {
+			expression, legacy, err := oidc.ClaimExpression(tt.setting)
+			require.NoError(t, err)
+			require.Equal(t, tt.expression, expression)
+			require.Equal(t, tt.legacy, legacy)
+		})
 	}
-	if !reflect.DeepEqual(v, wst.expected) {
-		t.Errorf("expected %v got %v", wst.expected, v)
-	}
+
+	_, _, err := oidc.ClaimExpression("")
+	require.Error(t, err)
 }
 
-func TestWalkSegments(t *testing.T) {
-	byt := []byte(`{"first":{"second":{"third":["value1","value2"]},"foo":"bar"},"fizz":"buzz"}`)
-	var dat map[string]any
-	if err := json.Unmarshal(byt, &dat); err != nil {
-		t.Errorf("%v", err)
-	}
-
-	tests := []walkSegmentsTest{
-		{
-			name:     "one segment, single value",
-			segments: []string{"first"},
-			claims: map[string]any{
-				"first": "value",
-			},
-			expected: "value",
-			wantErr:  false,
-		},
-		{
-			name:     "one segment, array value",
-			segments: []string{"first"},
-			claims: map[string]any{
-				"first": []string{"value1", "value2"},
-			},
-			expected: []string{"value1", "value2"},
-			wantErr:  false,
-		},
-		{
-			name:     "two segments, single value",
-			segments: []string{"first", "second"},
-			claims: map[string]any{
-				"first": map[string]any{
-					"second": "value",
-				},
-			},
-			expected: "value",
-			wantErr:  false,
-		},
-		{
-			name:     "two segments, array value",
-			segments: []string{"first", "second"},
-			claims: map[string]any{
-				"first": map[string]any{
-					"second": []string{"value1", "value2"},
-				},
-			},
-			expected: []string{"value1", "value2"},
-			wantErr:  false,
-		},
-		{
-			name:     "three segments, array value from json",
-			segments: []string{"first", "second", "third"},
-			claims:   dat,
-			expected: []any{"value1", "value2"},
-			wantErr:  false,
-		},
-		{
-			name:     "three segments, array value with interface key",
-			segments: []string{"first", "second", "third"},
-			claims: map[string]any{
-				"first": map[any]any{
-					"second": map[any]any{
-						"third": []string{"value1", "value2"},
-					},
-				},
-			},
-			expected: []string{"value1", "value2"},
-			wantErr:  false,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, test.run)
-	}
+func TestEvaluateClaimRecoversFromPanics(t *testing.T) {
+	// find_first slices the claim value with the offsets without checking them
+	_, err := oidc.EvaluateClaim("find_first(sub, 'x', `10`)", map[string]any{"sub": "abc"})
+	require.ErrorContains(t, err, "evaluating the claim setting")
 }

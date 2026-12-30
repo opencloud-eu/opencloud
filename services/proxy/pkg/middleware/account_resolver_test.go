@@ -103,18 +103,30 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 	tests := []struct {
 		name      string
 		oidcClaim string
-		// comment describing what the claim exercises
-		desc string
+		wantToken bool
 	}{
 		{
-			name:      "escaped dot treated as literal key",
-			oidcClaim: "li\\.un",
-			desc:      "li\\.un escapes the dot so the claim is looked up as the literal key \"li.un\"",
+			// JMESPath quoted identifier syntax accesses keys containing dots
+			name:      "quoted identifier is the literal key",
+			oidcClaim: `"li.un"`,
+			wantToken: true,
 		},
 		{
-			name:      "dotted path falls back to literal key",
+			// a claim whose name equals the setting wins, as before JMESPath
+			name:      "dotted path finds the literal key",
 			oidcClaim: "li.un",
-			desc:      "li.un is first tried as a nested path; when \"un\" is absent under \"li\", it falls back to the literal key \"li.un\"",
+			wantToken: true,
+		},
+		{
+			// the claim path syntax used before JMESPath still works
+			name:      "backslash-escaped dot is the literal key",
+			oidcClaim: "li\\.un",
+			wantToken: true,
+		},
+		{
+			name:      "missing claim",
+			oidcClaim: "li.missing",
+			wantToken: false,
 		},
 	}
 
@@ -133,8 +145,37 @@ func TestTokenIsAddedWithDottedUsernameClaim(t *testing.T) {
 			sut.ServeHTTP(rw, req)
 
 			token := req.Header.Get(revactx.TokenHeader)
-			assert.NotEmpty(t, token)
-			assert.Contains(t, token, "eyJ")
+			if tc.wantToken {
+				assert.NotEmpty(t, token)
+				assert.Contains(t, token, "eyJ")
+			} else {
+				assert.Empty(t, token)
+				assert.Equal(t, http.StatusInternalServerError, rw.Code)
+			}
+		})
+	}
+}
+
+// The basic authenticator stores the user id under the claim named like the setting.
+// The account resolver must find it there, also when the setting is a path.
+func TestBasicAuthClaimsWithUserIDLookup(t *testing.T) {
+	for _, userOIDCClaim := range []string{"uid", "identity.uid", "user-id"} {
+		t.Run(userOIDCClaim, func(t *testing.T) {
+			ub := mocks.UserBackend{}
+			ub.On("Authenticate", mock.Anything, "alice", "secret").Return(&userv1beta1.User{
+				Id:       &userv1beta1.UserId{Idp: testIdP, OpaqueId: "alice-id"},
+				Username: "alice",
+			}, "", nil)
+			authenticator := BasicAuthenticator{Logger: log.NopLogger(), UserProvider: &ub, UserCS3Claim: "userid", UserOIDCClaim: userOIDCClaim}
+
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/", http.NoBody)
+			req.SetBasicAuth("alice", "secret")
+			result := authenticator.Authenticate(req)
+			assert.Equal(t, AuthenticationSucceeded, result.State)
+
+			value, err := oidc.ReadStringClaim(userOIDCClaim, oidc.FromContext(result.Request.Context()))
+			assert.NoError(t, err)
+			assert.Equal(t, "alice-id", value)
 		})
 	}
 }
