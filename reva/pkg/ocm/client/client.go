@@ -221,12 +221,7 @@ func (c *OCMClient) NotifyRemote(ctx context.Context, endpoint string, r *Notifi
 	}
 	defer resp.Body.Close()
 
-	err = c.parseNotifyRemoteResponse(resp, nil)
-	if err != nil {
-		appctx.GetLogger(ctx).Err(err).Msg("error notifying remote OCM instance")
-		return err
-	}
-	return nil
+	return c.parseNotifyRemoteResponse(resp, nil)
 }
 
 func (c *OCMClient) parseNotifyRemoteResponse(r *http.Response, resp any) error {
