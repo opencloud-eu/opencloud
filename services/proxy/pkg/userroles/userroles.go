@@ -30,12 +30,13 @@ type UserRoleAssigner interface {
 
 // Options defines the available options for this package.
 type Options struct {
-	gatewaySelector pool.Selectable[gateway.GatewayAPIClient]
-	roleService     settingssvc.RoleService
-	rolesClaim      string
-	roleMapping     []config.RoleMapping
-	serviceAccount  config.ServiceAccount
-	logger          log.Logger
+	gatewaySelector  pool.Selectable[gateway.GatewayAPIClient]
+	roleService      settingssvc.RoleService
+	rolesClaim       string
+	roleMapping      []config.RoleMapping
+	claimValueRegexp bool
+	serviceAccount   config.ServiceAccount
+	logger           log.Logger
 }
 
 // Option defines a single option function.
@@ -66,6 +67,13 @@ func WithRolesClaim(claim string) Option {
 func WithRoleMapping(roleMap []config.RoleMapping) Option {
 	return func(o *Options) {
 		o.roleMapping = roleMap
+	}
+}
+
+// WithClaimValueRegexp treats the claim values of the role mapping as regular expressions
+func WithClaimValueRegexp(enabled bool) Option {
+	return func(o *Options) {
+		o.claimValueRegexp = enabled
 	}
 }
 

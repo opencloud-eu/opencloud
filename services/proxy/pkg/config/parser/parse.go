@@ -9,6 +9,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
+	"github.com/opencloud-eu/opencloud/services/proxy/pkg/claimsmapper"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
 
@@ -93,6 +94,16 @@ func Validate(cfg *config.Config) error {
 		return shared.MissingURLSigningSecret(cfg.Service.Name)
 	}
 
+	if cfg.ClaimSpaceManagement.Enabled {
+		// the service account has no tenant and can't see or change the spaces of one
+		if cfg.Commons.MultiTenantEnabled {
+			return fmt.Errorf("claim managed spaces (OC_CLAIM_MANAGED_SPACES_ENABLED) in service %s don't support multi-tenancy (OC_MULTI_TENANT_ENABLED)", cfg.Service.Name)
+		}
+		if err := validateClaimSpaceManagement(cfg.ClaimSpaceManagement); err != nil {
+			return fmt.Errorf("invalid claim managed spaces configuration in service %s: %w", cfg.Service.Name, err)
+		}
+	}
+
 	return nil
 }
 
@@ -128,5 +139,17 @@ func ClaimSettings(cfg *config.Config) []ClaimSetting {
 			settings = append(settings, ClaimSetting{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: claims.Groups})
 		}
 	}
+	if cfg.ClaimSpaceManagement.Enabled {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME", Value: cfg.ClaimSpaceManagement.Claim})
+	}
 	return settings
+}
+
+func validateClaimSpaceManagement(cfg config.ClaimSpaceManagement) error {
+	if strings.TrimSpace(cfg.Claim) == "" {
+		return errors.New("PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME must not be empty")
+	}
+
+	_, err := claimsmapper.NewClaimsMapper(cfg.Regexp, cfg.Mapping)
+	return err
 }
