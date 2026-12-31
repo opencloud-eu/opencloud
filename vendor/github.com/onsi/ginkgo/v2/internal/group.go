@@ -238,22 +238,10 @@ func (g *group) remainingSpecsSkippedReason() string {
 	if g.suite.report.SpecReports.CountWithState(types.SpecStateAborted) > 0 || !g.suite.config.FailFast {
 		return "Spec skipped because the suite was aborted"
 	}
-	return "Spec skipped because an earlier spec failed and --fail-fast is set"
-}
-
-// keepSkipReason records why the current spec was skipped as a report entry, when a failure in the teardown of an
-// Ordered container's scope replaces the skip as the spec's outcome
-func (g *group) keepSkipReason(skip types.Failure) {
-	entry, err := NewReportEntry("Skipped", skip.Location, types.ReportEntryVisibilityFailureOrVerbose, skip.Message)
-	if err != nil {
-		return
+	if slices.Contains(g.suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason) {
+		return "Spec skipped because a data race was detected and --fail-fast is set"
 	}
-	// placed in the timeline where the skip happened, before the failure that replaced it
-	entry.TimelineLocation, entry.Time = skip.TimelineLocation, skip.TimelineLocation.Time
-	g.suite.selectiveLock.Lock()
-	g.suite.currentSpecReport.ReportEntries = append(g.suite.currentSpecReport.ReportEntries, entry)
-	g.suite.selectiveLock.Unlock()
-	g.suite.reporter.EmitReportEntry(entry)
+	return "Spec skipped because an earlier spec failed and --fail-fast is set"
 }
 
 // skippedRunOnceBeforePair returns the spec's first run-once setup pair (BeforeAll, or OncePerOrdered BeforeEach/JustBeforeEach)
@@ -677,7 +665,7 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 			failsSkippedSpec := current == types.SpecStateSkipped && state.Is(types.SpecStateFailureStates) && inOrderedScope
 			if overridesState(current, state) || failsSkippedSpec {
 				if current == types.SpecStateSkipped && inOrderedScope {
-					g.keepSkipReason(g.suite.currentSpecReport.Failure)
+					g.suite.keepSkipReason(g.suite.currentSpecReport.Failure)
 				}
 				if current.Is(types.SpecStateFailureStates) {
 					g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: current, Failure: g.suite.currentSpecReport.Failure})
@@ -960,7 +948,7 @@ func (g *group) tearDownScopesEndingAt(idx int) {
 			}
 			if current := g.suite.currentSpecReport.State; !current.Is(types.SpecStateFailureStates) || (state == types.SpecStateAborted && current != types.SpecStateAborted) {
 				if current == types.SpecStateSkipped && skip.Message != "" {
-					g.keepSkipReason(skip)
+					g.suite.keepSkipReason(skip)
 				}
 				if current.Is(types.SpecStateFailureStates) {
 					g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: current, Failure: g.suite.currentSpecReport.Failure})
@@ -1036,6 +1024,7 @@ func (g *group) run(specs Specs) {
 		g.suite.currentSpecReport = g.initialReportForSpec(spec)
 		g.suite.selectiveLock.Unlock()
 
+		g.suite.failSuiteIfRaced()
 		g.suite.currentSpecReport.State, g.suite.currentSpecReport.Failure = g.evaluateSkipStatus(spec)
 		g.suite.willRun()
 		g.suite.reportEach(spec, types.NodeTypeReportBeforeEach)
@@ -1102,9 +1091,11 @@ func (g *group) run(specs Specs) {
 			g.tearDownScopesEndingAt(idx)
 		}
 
+		// the race verdict waits until the attempts are over: a retry can't undo a race, because Go fails the test binary whatever the retry does
+		g.suite.failCurrentSpecIfRaced()
 		g.suite.reportEach(spec, types.NodeTypeReportAfterEach)
 		g.suite.processCurrentSpecReport()
-		if g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates) {
+		if g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates) && !g.suite.currentSpecOnlyFailedByRace {
 			g.succeeded = false
 			g.failedInARunOnceBefore = g.failedInARunOnceBefore || failedInARunOnceBefore
 		}

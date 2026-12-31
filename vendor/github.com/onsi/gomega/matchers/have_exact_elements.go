@@ -26,6 +26,9 @@ func (matcher *HaveExactElementsMatcher) Match(actual any) (success bool, err er
 	if isMap(actual) || miter.IsSeq2(actual) {
 		return false, fmt.Errorf("HaveExactElements matcher doesn't work on map or iter.Seq2.  Got:\n%s", format.Object(actual, 1))
 	}
+	if !isArrayOrSlice(actual) && !miter.IsIter(actual) {
+		return false, fmt.Errorf("HaveExactElements matcher expects an array/slice/iter.Seq.  Got:\n%s", format.Object(actual, 1))
+	}
 
 	matchers := matchers(matcher.Elements)
 	lenMatchers := len(matchers)

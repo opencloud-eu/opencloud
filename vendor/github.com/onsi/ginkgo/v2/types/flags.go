@@ -30,6 +30,38 @@ type GinkgoFlag struct {
 
 	// hidden flags are accepted but not listed in usage or completion
 	hidden bool
+
+	// an empty value of an emptyClears list flag clears the values before it, and is never exported
+	emptyClears bool
+
+	// The zero value is scopeUnclassified, so a flag added without a decision fails the spec that checks the run command's flags.
+	planScope planScope
+}
+
+// planScope says where a flag may appear when the run command is driven by -plan.
+type planScope int
+
+const (
+	scopeUnclassified planScope = iota
+	// scopeEntry flags may be set in any layer, including a run entry's flags
+	scopeEntry
+	// scopeRun flags apply to the whole run: they may be set at plan level or typed, not in an entry
+	scopeRun
+	// scopeRefused flags cannot be used with a plan, in any layer
+	scopeRefused
+	// scopeTypedOnly flags may be typed, and are refused inside a plan's flags
+	scopeTypedOnly
+)
+
+func scopeAll(scope planScope, flags GinkgoFlags) GinkgoFlags {
+	out := make(GinkgoFlags, len(flags))
+	for i, flag := range flags {
+		if flag.planScope == scopeUnclassified {
+			flag.planScope = scope
+		}
+		out[i] = flag
+	}
+	return out
 }
 
 type GinkgoFlags []GinkgoFlag
@@ -99,6 +131,12 @@ type GinkgoFlagSet struct {
 	extraGoFlagsSection GinkgoFlagSection
 
 	flagSet *flag.FlagSet
+
+	// names of flags that a plan layer set, which flagSet itself never saw
+	layeredSet map[string]bool
+
+	// the flags flagSet was given, in order, as spelled
+	spelling *[]spelledFlag
 }
 
 // Call NewGinkgoFlagSet to create GinkgoFlagSet that creates and binds to it's own *flag.FlagSet
@@ -121,6 +159,8 @@ func NewAttachedGinkgoFlagSet(flagSet *flag.FlagSet, flags GinkgoFlags, bindings
 }
 
 func bindFlagSet(f GinkgoFlagSet, flagSet *flag.FlagSet) (GinkgoFlagSet, error) {
+	f.layeredSet = map[string]bool{}
+	f.spelling = &[]spelledFlag{}
 	if flagSet == nil {
 		f.flagSet = flag.NewFlagSet("", flag.ContinueOnError)
 		//suppress all output as Ginkgo is responsible for formatting usage
@@ -196,13 +236,19 @@ func bindFlagSet(f GinkgoFlagSet, flagSet *flag.FlagSet) (GinkgoFlagSet, error) 
 
 		case reflect.TypeFor[[]string]():
 			if name != "" {
-				f.flagSet.Var(stringSliceVar{value}, name, flag.Usage)
+				f.flagSet.Var(stringSliceVar{value, flag.emptyClears}, name, flag.Usage)
 			}
 			if deprecatedName != "" {
-				f.flagSet.Var(stringSliceVar{value}, deprecatedName, deprecatedUsage)
+				f.flagSet.Var(stringSliceVar{value, flag.emptyClears}, deprecatedName, deprecatedUsage)
 			}
 		default:
 			return GinkgoFlagSet{}, fmt.Errorf("unsupported type %T", iface)
+		}
+
+		for _, spelled := range []string{name, deprecatedName} {
+			if set := f.flagSet.Lookup(spelled); spelled != "" && set != nil {
+				set.Value = &spellingValue{Value: set.Value, name: spelled, keyPath: flag.KeyPath, record: f.spelling}
+			}
 		}
 	}
 
@@ -232,7 +278,7 @@ func (f GinkgoFlagSet) Completion(arg string) map[string]string {
 }
 
 func (f GinkgoFlagSet) WasSet(name string) bool {
-	found := false
+	found := f.layeredSet[name]
 	f.flagSet.Visit(func(f *flag.Flag) {
 		if f.Name == name {
 			found = true
@@ -442,11 +488,16 @@ func (f GinkgoFlagSet) usageForGoFlag(goFlag *flag.Flag) string {
 }
 
 type stringSliceVar struct {
-	slice reflect.Value
+	slice       reflect.Value
+	emptyClears bool
 }
 
 func (ssv stringSliceVar) String() string { return "" }
 func (ssv stringSliceVar) Set(s string) error {
+	if s == "" && ssv.emptyClears {
+		ssv.slice.SetZero()
+		return nil
+	}
 	ssv.slice.Set(reflect.AppendSlice(ssv.slice, reflect.ValueOf([]string{s})))
 	return nil
 }
@@ -498,6 +549,9 @@ func GenerateFlagArgs(flags GinkgoFlags, bindings any) ([]string, error) {
 		case reflect.TypeFor[[]string]():
 			strings := iface.([]string)
 			for _, s := range strings {
+				if s == "" && flag.emptyClears {
+					continue
+				}
 				result = append(result, fmt.Sprintf("--%s=%s", name, s))
 			}
 		default:

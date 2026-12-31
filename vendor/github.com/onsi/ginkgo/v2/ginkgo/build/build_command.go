@@ -7,6 +7,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -36,15 +37,22 @@ func BuildBuildCommand() command.Command {
 
 func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) {
 	internal.VerifyPackagePathsExist(args)
-	suites := internal.FindSuites(args, cliConfig, internal.NewBuildConstraintFilter(goFlagsConfig.Tags), false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+	found := internal.FindSuites(args, cliConfig, internal.NewBuildConstraintFilter(goFlagsConfig.Tags), false)
+	suites := found.WithoutState(internal.TestSuiteStateSkippedByFilter)
+	internal.WarnOfUnmatchedSkipPackages(args, found, cliConfig, false)
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")
 	}
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	interruptHandler := interrupt_handler.NewInterruptHandler(nil)
+	defer interruptHandler.Stop()
+	internal.AnnounceInterrupts(interruptHandler)
+	internal.EndBySignalOnceInterrupted(interruptHandler)
+	internal.VerifyCLIAndFrameworkVersion(suites, nil)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
-	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
+	opc.StopOnClose(interrupted(interruptHandler))
+	opc.StartCompiling(suites, goFlagsConfig, nil, true, os.Stdout)
 
 	for {
 		suiteIdx, suite := opc.Next()
@@ -57,11 +65,7 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 		} else {
 			var testBinPath string
 			if len(goFlagsConfig.O) != 0 {
-				stat, err := os.Stat(goFlagsConfig.O)
-				if err != nil {
-					panic(err)
-				}
-				if stat.IsDir() {
+				if stat, err := os.Stat(goFlagsConfig.O); err == nil && stat.IsDir() {
 					testBinPath = goFlagsConfig.O + "/" + suite.PackageName + ".test"
 				} else {
 					testBinPath = goFlagsConfig.O
@@ -77,4 +81,14 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	if suites.CountWithState(internal.TestSuiteStateFailedToCompile) > 0 {
 		command.AbortWith("Failed to compile all tests")
 	}
+}
+
+func interrupted(handler *interrupt_handler.InterruptHandler) <-chan any {
+	status := handler.Status()
+	if !status.Interrupted() {
+		return status.Channel
+	}
+	closed := make(chan any)
+	close(closed)
+	return closed
 }

@@ -149,16 +149,12 @@ func (c Cell) alignLine(line string, width int) string {
 
 func (c Cell) splitWordToWidth(word string, width int) []string {
 	out := []string{}
-	n, subWord := 0, ""
-	for _, c := range word {
-		subWord += string(c)
-		n += 1
-		if n == width-1 {
-			out = append(out, subWord+"-")
-			n, subWord = 0, ""
-		}
+	runes := []rune(word)
+	for width > 1 && len(runes) > width {
+		out = append(out, string(runes[:width-1])+"-")
+		runes = runes[width-1:]
 	}
-	return out
+	return append(out, string(runes))
 }
 
 func (c Cell) splitToWidth(line string, width int) []string {

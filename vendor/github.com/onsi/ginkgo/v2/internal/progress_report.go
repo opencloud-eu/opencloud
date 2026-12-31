@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,7 +50,7 @@ type ProgressStepCursor struct {
 	StartTime    time.Time
 }
 
-func NewProgressReport(isRunningInParallel bool, report types.SpecReport, currentNode Node, currentNodeStartTime time.Time, currentStep types.SpecEvent, gwOutput string, timelineLocation types.TimelineLocation, additionalReports []string, sourceRoots []string, includeAll bool) (types.ProgressReport, error) {
+func NewProgressReport(isRunningInParallel bool, report types.SpecReport, currentNode Node, currentNodeStartTime time.Time, currentStep types.SpecEvent, gwOutput string, timelineLocation types.TimelineLocation, additionalReports []string, sourceRoots []string, includeAll bool, isSpecGoroutine func(types.Goroutine) bool) (types.ProgressReport, error) {
 	pr := types.ProgressReport{
 		ParallelProcess:         report.ParallelProcess,
 		RunningInParallel:       isRunningInParallel,
@@ -108,15 +109,25 @@ func NewProgressReport(isRunningInParallel bool, report types.SpecReport, curren
 	//First, we find the SpecGoroutine - this will be the goroutine that includes `runNode`
 	specGoRoutineIdx := -1
 	runNodeFunctionCallIdx := -1
-OUTER:
-	for goroutineIdx, goroutine := range pr.Goroutines {
-		for functionCallIdx, functionCall := range goroutine.Stack {
-			if strings.Contains(functionCall.Function, "ginkgo/v2/internal.(*Suite).runNode.func") {
-				specGoRoutineIdx = goroutineIdx
-				runNodeFunctionCallIdx = functionCallIdx
-				break OUTER
+	findSpecGoroutine := func(isCandidate func(types.Goroutine) bool) {
+		for goroutineIdx, goroutine := range pr.Goroutines {
+			if isCandidate != nil && !isCandidate(goroutine) {
+				continue
+			}
+			for functionCallIdx, functionCall := range goroutine.Stack {
+				if strings.Contains(functionCall.Function, "ginkgo/v2/internal.(*Suite).runNode.func") {
+					specGoRoutineIdx = goroutineIdx
+					runNodeFunctionCallIdx = functionCallIdx
+					return
+				}
 			}
 		}
+	}
+	if isSpecGoroutine != nil {
+		findSpecGoroutine(isSpecGoroutine)
+	}
+	if specGoRoutineIdx == -1 {
+		findSpecGoroutine(nil)
 	}
 
 	//Now, we find the first non-Ginkgo function call
@@ -190,9 +201,14 @@ func extractRunningGoroutines() ([]types.Goroutine, error) {
 			break
 		}
 	}
+	return ParseGoroutines(stack)
+}
+
+func ParseGoroutines(stack []byte) ([]types.Goroutine, error) {
 	r := bufio.NewReader(bytes.NewReader(stack))
 	out := []types.Goroutine{}
 	idx := -1
+	inAncestors := false
 	for {
 		line, err := r.ReadString('\n')
 		if err == io.EOF {
@@ -207,22 +223,42 @@ func extractRunningGoroutines() ([]types.Goroutine, error) {
 		}
 
 		//parse headers for new goroutine frames
-		if strings.HasPrefix(line, "goroutine") {
+		if strings.HasPrefix(line, "goroutine ") {
 			out = append(out, types.Goroutine{})
 			idx = len(out) - 1
+			inAncestors = false
 
-			line = strings.TrimPrefix(line, "goroutine ")
-			line = strings.TrimSuffix(line, ":")
-			fields := strings.SplitN(line, " ", 2)
+			header := strings.TrimPrefix(line, "goroutine ")
+			fields := strings.SplitN(header, " ", 2)
 			if len(fields) != 2 {
-				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine frame header: %s", line))
+				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine frame header: %s", header))
 			}
 			out[idx].ID, err = strconv.ParseUint(fields[0], 10, 64)
 			if err != nil {
-				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine ID: %s", fields[1]))
+				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine ID: %s", fields[0]))
 			}
 
-			out[idx].State = strings.TrimSuffix(strings.TrimPrefix(fields[1], "["), "]")
+			state := fields[1]
+			if start := strings.Index(state, "["); start >= 0 {
+				state = state[start+1:]
+				if end := strings.Index(state, "]"); end >= 0 {
+					state = state[:end]
+				}
+			}
+			out[idx].State = state
+			continue
+		}
+
+		if strings.HasPrefix(line, "[originating from goroutine ") {
+			inAncestors = true
+			continue
+		}
+		if inAncestors {
+			continue
+		}
+
+		//a deep stack's innermost and outermost frames are separated by a line like "...202 frames elided..."
+		if strings.HasPrefix(line, "...") && strings.HasSuffix(line, "frames elided...") {
 			continue
 		}
 
@@ -291,4 +327,57 @@ func fetchSource(filename string, lineNumber int, span int, configuredSourceRoot
 	}
 	highlightIndex := lineNumber - 1 - startIndex
 	return lines[startIndex:endIndex], highlightIndex
+}
+
+var createdByGoroutineRE = regexp.MustCompile(` in goroutine \d+$`)
+
+// WithoutGinkgoGoroutines drops the goroutines of a progress report that run only Ginkgo's own code and that Ginkgo's own code started.
+// The spec goroutine, the goroutines of interest and every goroutine that runs any other code stay.
+func WithoutGinkgoGoroutines(report types.ProgressReport) types.ProgressReport {
+	out := report
+	out.Goroutines = slices.DeleteFunc(slices.Clone(report.Goroutines), isGinkgoOwnGoroutine)
+	return out
+}
+
+func isGinkgoOwnGoroutine(goroutine types.Goroutine) bool {
+	if goroutine.IsSpecGoroutine || goroutine.HasHighlights() || len(goroutine.Stack) == 0 {
+		return false
+	}
+	// the parser keeps the frame that started the goroutine as the last one, and its function ends with the goroutine that started it
+	createdBy := goroutine.Stack[len(goroutine.Stack)-1]
+	if !createdByGoroutineRE.MatchString(createdBy.Function) || !isGinkgoOwnFrame(createdBy) {
+		return false
+	}
+	for _, frame := range goroutine.Stack {
+		if !isGinkgoOwnFrame(frame) && !isStandardLibraryFrame(frame) {
+			return false
+		}
+	}
+	return true
+}
+
+func isGinkgoOwnFrame(frame types.FunctionCall) bool {
+	return types.IsGinkgoFunction(frame.Function) && !isGinkgoTestCode(frame.Function)
+}
+
+// standardLibraryPackages are the packages whose functions appear in the goroutines Ginkgo starts.
+// A package outside the list, standard or not, keeps its goroutine in the report: a module may be named like a standard package, and under -trimpath the file name of a frame
+// cannot tell its functions from the standard library's.
+var standardLibraryPackages = map[string]bool{
+	"runtime": true, "os": true, "os/signal": true, "sync": true, "sync/atomic": true, "syscall": true, "time": true, "context": true,
+	"io": true, "bufio": true, "net": true, "net/http": true, "internal/poll": true, "internal/runtime/syscall": true, "internal/syscall/unix": true,
+	"internal/singleflight": true, "internal/godebug": true, "internal/bisect": true,
+}
+
+func isStandardLibraryFrame(frame types.FunctionCall) bool {
+	pathEnd := strings.LastIndex(frame.Function, "/") + 1
+	pkgEnd := strings.Index(frame.Function[pathEnd:], ".")
+	if pkgEnd < 0 || !standardLibraryPackages[frame.Function[:pathEnd+pkgEnd]] {
+		return false
+	}
+	if filepath.IsAbs(frame.Filename) {
+		goroot := runtime.GOROOT()
+		return goroot != "" && strings.HasPrefix(frame.Filename, goroot+string(filepath.Separator))
+	}
+	return true
 }

@@ -6,9 +6,9 @@ import (
 	"io"
 	"strings"
 
+	"github.com/kovidgoyal/imaging/exif"
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/types"
-	"github.com/rwcarlsen/goexif/exif"
 	"golang.org/x/image/tiff"
 )
 
@@ -64,7 +64,11 @@ func ExtractMetadata(r_ io.Reader) (md *meta.Data, err error) {
 	if _, err = r.Seek(pos, io.SeekStart); err != nil {
 		return nil, err
 	}
-	if e, err := exif.Decode(r); err == nil {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if e, err := exif.Decode(data); err == nil {
 		md.SetExif(e)
 	} else {
 		md.SetExifError(err)
