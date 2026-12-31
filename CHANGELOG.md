@@ -1,10 +1,10 @@
 # Changelog
 
-## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-30
+## [9.4.0](https://github.com/opencloud-eu/opencloud/releases/tag/v9.4.0) - 2026-12-31
 
 ### ❤️ Thanks to all contributors! ❤️
 
-@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jhoppenstedt, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @kukanggg89, @majkshkurti, @maki5, @micbar, @michaelstingl, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
+@AlexAndBear, @IgorPolyakov, @NickWalters, @RyoKusnadi, @aduffeck, @asaah262, @ashishdhillon, @butonic, @dragonchaser, @dschmidt, @fschade, @jhoppenstedt, @jmichelsen, @junkerderprovinz, @kaanuunl, @kost, @majkshkurti, @maki5, @micbar, @michaelstingl, @pbleser-oc, @rhafer, @schweigisito, @suse-coder, @thelastbackspace, @v-scharf, @zerox80
 
 ### 🔒 Security
 
@@ -12,6 +12,8 @@
 
 ### ✨ Features
 
+- feat(proxy): manage project space memberships from OIDC claims [[#4290](https://github.com/opencloud-eu/opencloud/pull/4290)]
+- feat(proxy): allow regular expressions in the OIDC role mapping [[#4334](https://github.com/opencloud-eu/opencloud/pull/4334)]
 - feat(proxy): use JMESPath for the OIDC claim settings [[#2558](https://github.com/opencloud-eu/opencloud/pull/2558)]
 - feat: support SSE-C encryption for S3 storage [[#3829](https://github.com/opencloud-eu/opencloud/pull/3829)]
 - feat(storage-users): configure the commit retries of async uploads [[#4309](https://github.com/opencloud-eu/opencloud/pull/4309)]
@@ -65,7 +67,6 @@
 - fix(search): engine wrapper which handles panics [[#3854](https://github.com/opencloud-eu/opencloud/pull/3854)]
 - fix(sse): stop the keepalive goroutine when the connection ends [[#4319](https://github.com/opencloud-eu/opencloud/pull/4319)]
 - fix: return errors instead of logging at fatal level [[#4279](https://github.com/opencloud-eu/opencloud/pull/4279)]
-- fix(web): honor disabled flag from apps.yaml [[#4305](https://github.com/opencloud-eu/opencloud/pull/4305)]
 - fix(proxy): send each security header once [[#4292](https://github.com/opencloud-eu/opencloud/pull/4292)]
 - fix(idp): reject a redirect_uri that isn't registered for the client [[#4297](https://github.com/opencloud-eu/opencloud/pull/4297)]
 - fix(audit): never write an empty action for share updates [[#4303](https://github.com/opencloud-eu/opencloud/pull/4303)]
