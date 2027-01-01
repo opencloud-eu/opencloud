@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	cs3gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
@@ -42,6 +43,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp/global"
+	helpers "github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/testhelpers"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
@@ -918,6 +920,109 @@ var _ = Describe("ocdav", func() {
 
 					handler.Handler().ServeHTTP(rr, req)
 					Expect(rr).To(HaveHTTPStatus(http.StatusConflict))
+				})
+			})
+
+			// RFC 4918 section 9.10.2: a LOCK without a body refreshes the lock
+			// named in the If header.
+			Describe("refreshing a lock", func() {
+				const token = "urn:uuid:181d4fae-7d8c-11d0-a765-00a0c91e6bf2"
+
+				DescribeTable("sends the requested timeout to the storage",
+					func(timeout string, expectedDuration time.Duration, expectedTimeout string) {
+						req, err = http.NewRequest("LOCK", "/dav/spaces/provider-1$userspace!root/existing.txt", http.NoBody)
+						Expect(err).ToNot(HaveOccurred())
+						req = req.WithContext(ctx)
+						req.Header.Set(net.HeaderIf, "(<"+token+">)")
+						if timeout != "" {
+							req.Header.Set(net.HeaderTimeout, timeout)
+						}
+
+						var lock *cs3storageprovider.Lock
+						client.On("RefreshLock", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+							lock = args.Get(1).(*cs3storageprovider.RefreshLockRequest).Lock
+						}).Return(&cs3storageprovider.RefreshLockResponse{
+							Status: status.NewOK(ctx),
+						}, nil).Once()
+
+						handler.Handler().ServeHTTP(rr, req)
+						Expect(rr).To(HaveHTTPStatus(http.StatusOK))
+						Expect(rr.Body.String()).To(ContainSubstring("<d:timeout>" + expectedTimeout + "</d:timeout>"))
+
+						Expect(lock.GetLockId()).To(Equal(token))
+						if expectedDuration == 0 {
+							Expect(lock.GetExpiration()).To(BeNil())
+							return
+						}
+						Expect(lock.GetExpiration()).ToNot(BeNil())
+						Expect(utils.TSToTime(lock.GetExpiration())).To(BeTemporally("~", time.Now().Add(expectedDuration), 10*time.Second))
+					},
+					Entry("with a finite timeout", "Second-120", 120*time.Second, "Second-120"),
+					Entry("with an infinite timeout", "Infinite", time.Duration(0), "Infinite"),
+					Entry("without a timeout, which means infinite as for a new lock", "", time.Duration(0), "Infinite"),
+				)
+
+				It("keeps the lock finite on a decomposedfs", func() {
+					env, err := helpers.NewTestEnv(nil)
+					Expect(err).ToNot(HaveOccurred())
+					defer env.Cleanup()
+					env.Permissions.On("AssemblePermissions", mock.Anything, mock.Anything).Return(&cs3storageprovider.ResourcePermissions{
+						Stat:               true,
+						InitiateFileUpload: true,
+					}, nil)
+
+					client.On("SetLock", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+						r := args.Get(1).(*cs3storageprovider.SetLockRequest)
+						_, err := env.Fs.SetLock(env.Ctx, r.Ref, r.Lock)
+						Expect(err).ToNot(HaveOccurred())
+					}).Return(&cs3storageprovider.SetLockResponse{Status: status.NewOK(ctx)}, nil).Once()
+					client.On("RefreshLock", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+						r := args.Get(1).(*cs3storageprovider.RefreshLockRequest)
+						Expect(env.Fs.RefreshLock(env.Ctx, r.Ref, r.Lock, r.ExistingLockId)).To(Succeed())
+					}).Return(&cs3storageprovider.RefreshLockResponse{Status: status.NewOK(ctx)}, nil).Once()
+
+					ref := &cs3storageprovider.Reference{ResourceId: env.SpaceRootRes, Path: "./dir1/file1"}
+					url := "/dav/spaces/" + storagespace.FormatResourceID(env.SpaceRootRes) + "/dir1/file1"
+
+					req, err := http.NewRequest("LOCK", url, strings.NewReader(lockBody))
+					Expect(err).ToNot(HaveOccurred())
+					req.Header.Set(net.HeaderTimeout, "Second-120")
+					handler.Handler().ServeHTTP(rr, req.WithContext(env.Ctx))
+					Expect(rr).To(HaveHTTPStatus(http.StatusOK))
+					created, err := env.Fs.GetLock(env.Ctx, ref)
+					Expect(err).ToNot(HaveOccurred())
+
+					req, err = http.NewRequest("LOCK", url, http.NoBody)
+					Expect(err).ToNot(HaveOccurred())
+					req.Header.Set(net.HeaderTimeout, "Second-600")
+					req.Header.Set(net.HeaderIf, "("+rr.Header().Get("Lock-Token")+")")
+					rr = httptest.NewRecorder()
+					handler.Handler().ServeHTTP(rr, req.WithContext(env.Ctx))
+					Expect(rr).To(HaveHTTPStatus(http.StatusOK))
+					refreshed, err := env.Fs.GetLock(env.Ctx, ref)
+					Expect(err).ToNot(HaveOccurred())
+
+					Expect(refreshed.GetExpiration()).ToNot(BeNil())
+					Expect(utils.TSToTime(refreshed.GetExpiration())).To(BeTemporally("~", time.Now().Add(600*time.Second), 10*time.Second))
+					Expect(refreshed.GetLockId()).To(Equal(created.GetLockId()))
+					Expect(refreshed.GetType()).To(Equal(created.GetType()))
+					Expect(utils.UserIDEqual(refreshed.GetUser(), created.GetUser())).To(BeTrue())
+					Expect(refreshed.GetAppName()).To(Equal(created.GetAppName()))
+
+					// PROPFIND reports the remaining time of the refreshed lock
+					info, err := env.Fs.GetMD(env.Ctx, ref, nil, nil)
+					Expect(err).ToNot(HaveOccurred())
+					client.On("Stat", mock.Anything, mock.Anything).Return(&cs3storageprovider.StatResponse{
+						Status: status.NewOK(ctx),
+						Info:   info,
+					}, nil)
+					req, err = http.NewRequest("PROPFIND", url, strings.NewReader(`<d:propfind xmlns:d="DAV:"><d:prop><d:lockdiscovery/></d:prop></d:propfind>`))
+					Expect(err).ToNot(HaveOccurred())
+					req.Header.Set(net.HeaderDepth, "0")
+					rr = httptest.NewRecorder()
+					handler.Handler().ServeHTTP(rr, req.WithContext(env.Ctx))
+					Expect(rr).To(HaveHTTPStatus(http.StatusMultiStatus))
+					Expect(rr.Body.String()).To(MatchRegexp(`<d:timeout>Second-(600|59\d)</d:timeout>`))
 				})
 			})
 

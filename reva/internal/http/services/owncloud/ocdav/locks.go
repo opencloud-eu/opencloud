@@ -139,7 +139,9 @@ type LockSystem interface {
 	// contain whitespace.
 	Create(ctx context.Context, now time.Time, details LockDetails) (token string, err error)
 
-	// Refresh refreshes the lock with the given token.
+	// Refresh refreshes the lock with the given token. The lock ends after the
+	// given duration, counted from the refresh. As with Create, a negative
+	// duration means infinite.
 	//
 	// If Refresh returns ErrLocked then the Handler will write a "423 Locked"
 	// HTTP Status. If Refresh returns ErrNoSuchLock then the Handler will write
@@ -148,7 +150,7 @@ type LockSystem interface {
 	//
 	// See http://www.webdav.org/specs/rfc4918.html#rfc.section.9.10.6 for
 	// when to use each error.
-	Refresh(ctx context.Context, now time.Time, ref *provider.Reference, token string) error
+	Refresh(ctx context.Context, now time.Time, ref *provider.Reference, token string, duration time.Duration) error
 
 	// Unlock unlocks the lock with the given token.
 	//
@@ -242,7 +244,7 @@ func (cls *cs3LS) Create(ctx context.Context, now time.Time, details LockDetails
 
 }
 
-func (cls *cs3LS) Refresh(ctx context.Context, now time.Time, ref *provider.Reference, token string) error {
+func (cls *cs3LS) Refresh(ctx context.Context, now time.Time, ref *provider.Reference, token string, duration time.Duration) error {
 	u := ctxpkg.ContextMustGetUser(ctx)
 
 	// add metadata via opaque
@@ -263,6 +265,13 @@ func (cls *cs3LS) Refresh(ctx context.Context, now time.Time, ref *provider.Refe
 			LockId: token,
 			User:   u.GetId(),
 		},
+	}
+	if duration > 0 {
+		expiration := time.Now().UTC().Add(duration)
+		r.Lock.Expiration = &types.Timestamp{
+			Seconds: uint64(expiration.Unix()),
+			Nanos:   uint32(expiration.Nanosecond()),
+		}
 	}
 
 	client, err := cls.selector.Next()
@@ -510,7 +519,7 @@ func (s *svc) lockReference(ctx context.Context, w http.ResponseWriter, r *http.
 		if token == "" {
 			return http.StatusBadRequest, ocdavErrors.ErrInvalidLockToken
 		}
-		err = s.LockSystem.Refresh(ctx, now, ref, token)
+		err = s.LockSystem.Refresh(ctx, now, ref, token, duration)
 		if err != nil {
 			if err == ocdavErrors.ErrNoSuchLock {
 				return http.StatusPreconditionFailed, err
