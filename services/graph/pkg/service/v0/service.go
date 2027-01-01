@@ -275,6 +275,7 @@ func NewService(opts ...Option) (Graph, error) { //nolint:maintidx
 
 	m.Route(options.Config.HTTP.Root, func(r chi.Router) {
 		r.Use(middleware.StripSlashes)
+		r.Use(graphm.LimitExpand)
 
 		r.Route("/v1beta1", func(r chi.Router) {
 			r.Route("/me", func(r chi.Router) {
