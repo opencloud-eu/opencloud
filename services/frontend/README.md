@@ -34,6 +34,46 @@ To save network trips the sharing implementation can cache the stat requests wit
 
 Setting `FRONTEND_OCS_RESOURCE_INFO_CACHE_TTL=60` (deprecated) would cache the stat info for 60 seconds. Increasing this value makes sense for large deployments with thousands of active users that keep the cache up to date. Low frequency usage scenarios should not expect a noticeable improvement.
 
+## Typed Custom Properties
+
+The WebDAV endpoints store custom properties set with `PROPPATCH` as strings. A client can declare the type of a value with the `xsi:type` attribute as described in [RFC 4316](https://www.rfc-editor.org/rfc/rfc4316). The type is stored with the value, the response to the `PROPPATCH` echoes it and a `PROPFIND` returns it. A property without `xsi:type` is a string.
+
+| `xsi:type`  | Value                                                    |
+|--------------|----------------------------------------------------------|
+| `xs:string`  | Text, the same as no type.                               |
+| `xs:boolean` | `true` or `false`.                                       |
+| `xs:double`  | A number. `INF`, `-INF` and `NaN` are not accepted.      |
+| `oc:list`    | One `oc:item` element for each value.                    |
+
+These are the types JSON has, so that a value keeps its type in every API. Anything else, a date for example, is stored as text, and its form is up to the client. A boolean and a number come back in one spelling: the boolean `1` is returned as `true`, `+5` as `5`, `1E3` as `1000`.
+
+Any other type is rejected. Only `oc:list` has elements in its value.
+
+`xs` is the namespace `http://www.w3.org/2001/XMLSchema`, `xsi` is `http://www.w3.org/2001/XMLSchema-instance` and `oc` is `http://owncloud.org/ns`. Any prefix can be bound to them.
+
+The items of a list are strings, or they carry `xs:boolean` or `xs:double` in an `xsi:type` attribute of their own. All items of a list have the same type, and a list can't hold lists.
+
+```xml
+<d:propertyupdate xmlns:d="DAV:" xmlns:x="https://example.org/ns"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:oc="http://owncloud.org/ns">
+  <d:set>
+    <d:prop>
+      <x:priority xsi:type="xs:double">5</x:priority>
+      <x:scores xsi:type="oc:list">
+        <oc:item xsi:type="xs:double">1</oc:item>
+        <oc:item xsi:type="xs:double">2</oc:item>
+      </x:scores>
+    </d:prop>
+  </d:set>
+</d:propertyupdate>
+```
+
+A request with an unknown type or with a value that doesn't fit its type changes nothing. Its response lists the property with the status `422 Unprocessable Entity` and the other properties of the request with `424 Failed Dependency`.
+
+Setting a property again without `xsi:type` makes it a string.
+
 ## Scalability
 
 While the frontend service does not persist any data, it does cache information about files and filesystem (`Stat()`) responses and user information. Therefore, multiple instances of this service can be spawned in a bigger deployment like when using container orchestration with Kubernetes, when configuring `FRONTEND_OCS_RESOURCE_INFO_CACHE_STORE` (deprecated) and the related config options.

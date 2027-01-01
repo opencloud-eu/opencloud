@@ -505,7 +505,7 @@ func (d *driver) CreateReference(ctx context.Context, path string, targetURI *ur
 	return errtypes.NotSupported("operation not supported")
 }
 
-func (d *driver) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) (*storage.MetadataResult, error) {
+func (d *driver) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata, types map[string]string) (*storage.MetadataResult, error) {
 	return nil, errtypes.NotSupported("operation not supported")
 }
 

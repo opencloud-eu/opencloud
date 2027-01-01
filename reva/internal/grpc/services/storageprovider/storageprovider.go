@@ -47,6 +47,7 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/fs/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/upload"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/pkg/errors"
@@ -228,7 +229,7 @@ func New(m map[string]interface{}, ss *grpc.Server, log *zerolog.Logger) (rgrpc.
 func (s *Service) SetArbitraryMetadata(ctx context.Context, req *provider.SetArbitraryMetadataRequest) (*provider.SetArbitraryMetadataResponse, error) {
 	ctx = ctxpkg.ContextSetLockID(ctx, req.LockId)
 
-	result, err := s.Storage.SetArbitraryMetadata(ctx, req.Ref, req.ArbitraryMetadata)
+	result, err := s.Storage.SetArbitraryMetadata(ctx, req.Ref, req.ArbitraryMetadata, typedmetadata.TypesFromOpaque(req.Opaque))
 	if err == nil && result != nil {
 		storagespace.ContextSetSpaceOwner(ctx, result.SpaceOwner)
 		storagespace.ContextSetMetadataResult(ctx, result)

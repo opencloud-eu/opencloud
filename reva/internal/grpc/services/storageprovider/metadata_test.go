@@ -20,7 +20,7 @@ type metadataStorage struct {
 	err    error
 }
 
-func (s metadataStorage) SetArbitraryMetadata(context.Context, *provider.Reference, *provider.ArbitraryMetadata) (*storage.MetadataResult, error) {
+func (s metadataStorage) SetArbitraryMetadata(context.Context, *provider.Reference, *provider.ArbitraryMetadata, map[string]string) (*storage.MetadataResult, error) {
 	return s.result, s.err
 }
 

@@ -232,7 +232,8 @@ type FS interface {
 	// Arbitrary Metadata
 
 	// SetArbitraryMetadata sets arbitraty metadata on a resource
-	SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) (*MetadataResult, error)
+	// The types name the type of a value by its key, a key without one holds a string.
+	SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata, types map[string]string) (*MetadataResult, error)
 	// UnsetArbitraryMetadata removes arbitraty metadata from a resource
 	UnsetArbitraryMetadata(ctx context.Context, ref *provider.Reference, keys []string) (*MetadataResult, error)
 

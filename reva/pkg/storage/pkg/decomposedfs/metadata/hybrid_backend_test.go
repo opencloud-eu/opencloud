@@ -198,6 +198,34 @@ var _ = Describe("HybridBackend", func() {
 			By("not adding the non-offloading metadata to the messagepack file")
 			Expect(attribs[nonOffloadingKey]).To(BeEmpty())
 		})
+
+		It("offloads the type of a metadata value with the value", func() {
+			valueKey := prefixes.MetadataPrefix + "priority"
+			typeKey := prefixes.MetadataTypePrefix + "priority"
+			err := backend.Set(context.Background(), n, keyBig, dataBig)
+			Expect(err).ToNot(HaveOccurred())
+			err = backend.SetMultiple(context.Background(), n, map[string][]byte{
+				valueKey: []byte("5"),
+				typeKey:  []byte("double"),
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = xattr.Get(n.InternalPath(), typeKey)
+			Expect(err).To(HaveOccurred())
+
+			msgBytes, err := os.ReadFile(backend.MetadataPath(n))
+			Expect(err).ToNot(HaveOccurred())
+			attribs := map[string][]byte{}
+			Expect(msgpack.Unmarshal(msgBytes, &attribs)).To(Succeed())
+			Expect(attribs[valueKey]).To(Equal([]byte("5")))
+			Expect(attribs[typeKey]).To(Equal([]byte("double")))
+
+			Expect(backend.Remove(context.Background(), n, typeKey)).To(Succeed())
+			all, err := backend.All(context.Background(), n)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(all).To(HaveKey(valueKey))
+			Expect(all).ToNot(HaveKey(typeKey))
+		})
 	})
 
 	Describe("Get", func() {

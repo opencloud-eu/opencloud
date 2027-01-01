@@ -831,7 +831,7 @@ func (f *FS) Shutdown(ctx context.Context) error {
 	return res0
 }
 
-func (f *FS) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) (*storage.MetadataResult, error) {
+func (f *FS) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata, types map[string]string) (*storage.MetadataResult, error) {
 	var (
 		err     error
 		unhook  UnHook
@@ -847,7 +847,7 @@ func (f *FS) SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, 
 		}
 	}
 
-	res0, res1 := f.next.SetArbitraryMetadata(ctx, ref, md)
+	res0, res1 := f.next.SetArbitraryMetadata(ctx, ref, md, types)
 
 	for _, unhook := range unhooks {
 		if err := unhook(); err != nil {
