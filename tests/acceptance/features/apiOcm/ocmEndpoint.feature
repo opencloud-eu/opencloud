@@ -36,8 +36,13 @@ Feature: ocm well-known URI
           },
           "resourceTypes": {
             "type": "array",
-            "minItems": 1,
-            "maxItems": 1,
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "allOf": [
+              { "contains": { "properties": { "name": { "const": "file" } } } },
+              { "contains": { "properties": { "name": { "const": "folder" } } } }
+            ],
             "items": {
               "type": "object",
               "required": [
@@ -47,9 +52,9 @@ Feature: ocm well-known URI
               ],
               "properties": {
                 "name": {
-                  "const": "file"
+                  "enum": ["file", "folder"]
                 },
-                "sharesTypes": {
+                "shareTypes": {
                   "type": "array",
                   "minItems": 1,
                   "maxItems": 1,

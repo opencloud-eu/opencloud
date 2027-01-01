@@ -3418,6 +3418,28 @@ var _ = Describe("DriveItemPermissionsService", func() {
 				Expect(entries).ToNot(ContainElement(HaveKey(payloadKey)))
 			}
 		})
+		It("removes the expiration of an ocm share", func() {
+			cfg.IncludeOCMSharees = true
+			getPublicShareMockResponse.Status = status.NewNotFound(ctx, "not found")
+			gatewayClient.On("GetPublicShare", mock.Anything, mock.Anything).Return(getPublicShareMockResponse, nil)
+			getShareMockResponse.Status = status.NewNotFound(ctx, "not found")
+			gatewayClient.On("GetShare", mock.Anything, mock.Anything).Return(getShareMockResponse, nil)
+			gatewayClient.On("UpdateShare", mock.Anything, mock.Anything).Return(&collaboration.UpdateShareResponse{Status: status.NewNotFound(ctx, "not found")}, nil)
+			gatewayClient.On("GetOCMShare", mock.Anything, mock.Anything).Return(&ocm.GetOCMShareResponse{
+				Status: status.NewOK(ctx),
+				Share:  &ocm.Share{Id: &ocm.ShareId{OpaqueId: "permissionid"}, ResourceId: driveItemId},
+			}, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(statResponse, nil)
+			gatewayClient.On("UpdateOCMShare", mock.Anything, mock.MatchedBy(func(req *ocm.UpdateOCMShareRequest) bool {
+				expiration, ok := req.GetField()[0].GetField().(*ocm.UpdateOCMShareRequest_UpdateField_Expiration)
+				return ok && expiration.Expiration == nil
+			})).Return(&ocm.UpdateOCMShareResponse{Status: status.NewOK(ctx)}, nil)
+
+			driveItemPermission.SetExpirationDateTimeNil()
+			_, err := driveItemPermissionsService.UpdatePermission(ctx, driveItemId, "permissionid", driveItemPermission)
+			Expect(err).ToNot(HaveOccurred())
+			gatewayClient.AssertCalled(GinkgoT(), "UpdateOCMShare", mock.Anything, mock.Anything)
+		})
 		It("logs and traces a failed ocm share update once with the cause of both update attempts", func() {
 			var logBuf bytes.Buffer
 			sr, tp := newSpanRecorder()

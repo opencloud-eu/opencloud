@@ -39,6 +39,10 @@ var _ = Describe("authentication helpers", func() {
 		Entry("token info path", "/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/unprotected", true),
 		Entry("token info path", "/ocs/v2.php/apps/files_sharing/api/v1/tokeninfo/unprotected", true),
 		Entry("capabilities", "/ocs/v1.php/cloud/capabilities", true),
+		Entry("OCM share", "/dav/ocm/a.txt", true),
+		Entry("OCM share of a single file", "/dav/ocm", true),
+		Entry("OCM share of a single file with remote.php", "/remote.php/dav/ocm", true),
+		Entry("not an OCM share", "/dav/ocmx", false),
 		// a public link token carries the link owner as user, so the signing key
 		// endpoint must never be public or link visitors could sign urls as the owner
 		Entry("signing-key v1 must not be public", "/ocs/v1.php/cloud/user/signing-key", false),

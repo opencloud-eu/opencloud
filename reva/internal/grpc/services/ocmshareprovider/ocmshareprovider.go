@@ -485,18 +485,8 @@ func (s *service) UpdateOCMShare(ctx context.Context, req *ocm.UpdateOCMShareReq
 
 	err = s.notify(ctx, client.SHARE_CHANGE_PERMISSION, uShare)
 	if err != nil {
-		// Disallow update if the remoter provider could not be notified to avoid inconsistencies
-		// between the local and remote shares. User still can delete the share.
-		err = fmt.Errorf("error notifying ocm remote provider: %w", err)
-		appctx.GetLogger(ctx).Err(err).Send()
-
-		// Revert the share changes.
-		if _, err := s.repo.StoreShare(ctx, getShareRes.GetShare()); err != nil {
-			appctx.GetLogger(ctx).Err(err).Msg("error reverting ocm share changes")
-		}
-		return &ocm.UpdateOCMShareResponse{
-			Status: status.NewInternal(ctx, err.Error()),
-		}, nil
+		// Continue even if the notification fails. The new rights apply here in any case.
+		appctx.GetLogger(ctx).Err(err).Msg("error notifying ocm remote provider")
 	}
 
 	return &ocm.UpdateOCMShareResponse{

@@ -13,6 +13,7 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	grouppb "github.com/cs3org/go-cs3apis/cs3/identity/group/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
 	collaboration "github.com/cs3org/go-cs3apis/cs3/sharing/collaboration/v1beta1"
 	link "github.com/cs3org/go-cs3apis/cs3/sharing/link/v1beta1"
 	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
@@ -697,6 +698,28 @@ var _ = Describe("sharedbyme", func() {
 
 			// one permission per share
 			Expect(len(di.GetPermissions())).To(Equal(2))
+		})
+
+		It("shows the address of an ocm recipient when the contact is gone", func() {
+			cfg.IncludeOCMSharees = true
+			emptyListPublicSharesMock()
+			emptyListSharesMock()
+			gatewayClient.On("ListOCMShares", mock.Anything, mock.Anything).Return(&ocm.ListOCMSharesResponse{
+				Status: status.NewOK(ctx),
+				Shares: []*ocm.Share{{Id: &ocm.ShareId{OpaqueId: "share"}, ResourceId: userShare.ResourceId, Grantee: &provider.Grantee{
+					Type: provider.GranteeType_GRANTEE_TYPE_USER,
+					Id:   &provider.Grantee_UserId{UserId: &userpb.UserId{Type: userpb.UserType_USER_TYPE_FEDERATED, OpaqueId: "marie", Idp: "peer.example"}},
+				}}},
+			}, nil)
+			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(&invitepb.GetAcceptedUserResponse{Status: status.NewNotFound(ctx, "")}, nil)
+
+			svc.GetSharedByMe(rr, httptest.NewRequest(http.MethodGet, "/graph/v1.0/me/drives/sharedByMe", nil))
+
+			Expect(rr.Code).To(Equal(http.StatusOK))
+			res := itemsList{}
+			Expect(json.Unmarshal(rr.Body.Bytes(), &res)).To(Succeed())
+			Expect(res.Value).To(HaveLen(1))
+			Expect(res.Value[0].GetPermissions()[0].GrantedToV2.User.GetDisplayName()).To(Equal("marie@peer.example"))
 		})
 
 		It("return a driveItem with the expiration date set, for expiring shares", func() {
