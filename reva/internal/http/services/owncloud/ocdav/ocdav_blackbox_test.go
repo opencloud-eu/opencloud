@@ -19,6 +19,7 @@ package ocdav_test
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
@@ -779,6 +780,40 @@ var _ = Describe("ocdav", func() {
 					Expect(rr.Body.String()).To(ContainSubstring("<d:lockdiscovery>"))
 				})
 			})
+
+			DescribeTable("returns the lockroot as the percent-encoded request path",
+				func(requestURL, expected string) {
+					req, err = http.NewRequest("LOCK", requestURL, strings.NewReader(lockBody))
+					Expect(err).ToNot(HaveOccurred())
+					req = req.WithContext(ctx)
+
+					client.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(&cs3storageprovider.ListStorageSpacesResponse{
+						Status:        status.NewOK(ctx),
+						StorageSpaces: []*cs3storageprovider.StorageSpace{userspace},
+					}, nil)
+					client.On("SetLock", mock.Anything, mock.Anything).Return(&cs3storageprovider.SetLockResponse{
+						Status: status.NewOK(ctx),
+					}, nil).Once()
+
+					handler.Handler().ServeHTTP(rr, req)
+					Expect(rr).To(HaveHTTPStatus(http.StatusOK))
+
+					var res struct {
+						Href string `xml:"lockdiscovery>activelock>lockroot>href"`
+					}
+					Expect(xml.Unmarshal(rr.Body.Bytes(), &res)).To(Succeed())
+					Expect(res.Href).To(Equal(expected))
+				},
+				Entry("on the spaces endpoint",
+					"/dav/spaces/provider-1$userspace!root/Gu%C3%ADas%20IA/prueba%20t%C3%ADlde.txt",
+					"/dav/spaces/provider-1$userspace%21root/Gu%C3%ADas%20IA/prueba%20t%C3%ADlde.txt"),
+				Entry("with reserved characters in the name",
+					"/dav/spaces/provider-1$userspace!root/100%25%20%23%3F%26%2541.txt",
+					"/dav/spaces/provider-1$userspace%21root/100%25%20%23%3F&%2541.txt"),
+				Entry("on the webdav endpoint", "/webdav/dir/a%20b.txt", "/webdav/dir/a%20b.txt"),
+				Entry("on the remote.php webdav endpoint", "/remote.php/webdav/a%20b.txt", "/remote.php/webdav/a%20b.txt"),
+				Entry("on the files endpoint", "/dav/files/username/dir/a%20b.txt", "/dav/files/username/dir/a%20b.txt"),
+			)
 
 			When("locking a not-yet-existing resource", func() {
 				// RFC 4918 section 7.3: a LOCK on an unmapped URL creates an
