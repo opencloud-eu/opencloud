@@ -129,7 +129,7 @@ func newToken(t *testing.T) (string, storage.Record) {
 		ShareID:     testShareID,
 		ShareIDHash: tok.ShareIDHash,
 		SecretHash:  tok.SecretHash(),
-		Expiry:      time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC),
+		Expiry:      time.Date(2099, 12, 31, 23, 59, 59, 0, time.UTC),
 	}
 
 	return tok.String(), rec
