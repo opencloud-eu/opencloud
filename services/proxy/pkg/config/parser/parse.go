@@ -126,6 +126,9 @@ func ClaimSettings(cfg *config.Config) []ClaimSetting {
 	if cfg.TenantOIDCClaim != "" {
 		settings = append(settings, ClaimSetting{EnvVar: "PROXY_TENANT_OIDC_CLAIM", Value: cfg.TenantOIDCClaim})
 	}
+	if cfg.OIDC.PictureClaim != "" {
+		settings = append(settings, ClaimSetting{EnvVar: "PROXY_OIDC_PICTURE_CLAIM", Value: cfg.OIDC.PictureClaim})
+	}
 	if cfg.AutoprovisionAccounts {
 		claims := cfg.AutoProvisionClaims
 		settings = append(settings,

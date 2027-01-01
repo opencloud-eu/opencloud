@@ -83,8 +83,8 @@ whose audience does not identify the resource server.
 
 The settings that select a value from the claims of the OIDC token are JMESPath
 expressions: `PROXY_USER_OIDC_CLAIM`, `PROXY_TENANT_OIDC_CLAIM`,
-`PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`, `PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME` and the
-`PROXY_AUTOPROVISION_CLAIM_*` settings.
+`PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM`, `PROXY_CLAIM_MANAGED_SPACES_CLAIMNAME`,
+`PROXY_OIDC_PICTURE_CLAIM` and the `PROXY_AUTOPROVISION_CLAIM_*` settings.
 
 * Simple claim names such as `roles` or `preferred_username` work as they are.
 * Use dots for nested claims, e.g. `realm_access.roles`.
@@ -112,6 +112,22 @@ The proxy uses the [JMESPath Community Go implementation](https://github.com/jme
 The [JMESPath Community specification](https://jmespath.site/specification/latest/)
 includes features such as `$` for the root JSON object. Expressions using these
 features may not work in tools that follow the original JMESPath specification.
+
+### OIDC Profile Pictures
+
+When the proxy sees a new OIDC session, it asks Graph to sync the user's photo
+from the `picture` claim. Set `PROXY_OIDC_PICTURE_CLAIM` to a JMESPath expression
+to select a different claim, or set it to an empty string to disable syncing.
+Account auto-provisioning is independent of this setting.
+
+Graph accepts photo URLs from the OIDC issuer's origin by default. Set
+`GRAPH_PROFILE_PICTURE_URL_ALLOWLIST` if your provider serves photos from a
+different origin, for example `https://cdn.example.org/avatars/*`. Graph only
+accepts HTTP(S) URLs and does not follow redirects.
+
+To limit repeat downloads on token refresh, each Graph instance normally
+syncs a user's photo at most once every five minutes. A successful sync replaces
+the stored photo, including a photo uploaded through OpenCloud.
 
 ## Configuring Routes
 

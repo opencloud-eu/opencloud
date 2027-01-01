@@ -210,12 +210,14 @@ func TestClaimSettings(t *testing.T) {
 	cfg.UserOIDCClaim = "sub"
 	cfg.RoleAssignment.Driver = "default"
 	cfg.TenantOIDCClaim = ""
+	cfg.OIDC.PictureClaim = ""
 	cfg.AutoprovisionAccounts = false
 	require.Equal(t, []parser.ClaimSetting{{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"}}, parser.ClaimSettings(cfg))
 
 	cfg.RoleAssignment.Driver = "oidc"
 	cfg.RoleAssignment.OIDCRoleMapper.RoleClaim = "roles"
 	cfg.TenantOIDCClaim = "tenant"
+	cfg.OIDC.PictureClaim = "profile.avatar"
 	cfg.AutoprovisionAccounts = true
 	cfg.AutoProvisionClaims.Username = "preferred_username"
 	cfg.AutoProvisionClaims.DisplayName = "name"
@@ -225,6 +227,7 @@ func TestClaimSettings(t *testing.T) {
 		{EnvVar: "PROXY_USER_OIDC_CLAIM", Value: "sub"},
 		{EnvVar: "PROXY_ROLE_ASSIGNMENT_OIDC_CLAIM", Value: "roles"},
 		{EnvVar: "PROXY_TENANT_OIDC_CLAIM", Value: "tenant"},
+		{EnvVar: "PROXY_OIDC_PICTURE_CLAIM", Value: "profile.avatar"},
 		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_USERNAME", Value: "preferred_username"},
 		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_DISPLAYNAME", Value: "name"},
 		{EnvVar: "PROXY_AUTOPROVISION_CLAIM_GROUPS", Value: "groups"},
