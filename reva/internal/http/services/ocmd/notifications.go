@@ -43,7 +43,8 @@ const (
 // var validate = validator.New()
 
 type notifHandler struct {
-	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	gatewaySelector  *pool.Selector[gateway.GatewayAPIClient]
+	strictSignatures bool
 }
 
 func (h *notifHandler) init(c *config) error {
@@ -93,6 +94,12 @@ type ValidationError struct {
 func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
+	if h.strictSignatures {
+		// These notifications don't say which server sent them, so there is no key to verify them with.
+		log.Info().Msg("refused an OCM notification, its sender can't be verified")
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	req, err := getNotification(r)
 	if err != nil {
 		renderErrorBadRequest(w, r, http.StatusBadRequest, err.Error())

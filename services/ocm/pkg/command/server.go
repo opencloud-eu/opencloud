@@ -12,6 +12,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	"github.com/opencloud-eu/opencloud/reva/cmd/revad/runtime"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config/parser"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/revaconfig"
@@ -26,7 +27,15 @@ func Server(cfg *config.Config) *cobra.Command {
 		Use:   "server",
 		Short: fmt.Sprintf("start the %s service without runtime (unsupervised mode)", cfg.Service.Name),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return configlog.ReturnError(parser.ParseConfig(cfg))
+			if err := parser.ParseConfig(cfg); err != nil {
+				return configlog.ReturnError(err)
+			}
+			if cfg.HTTPSigEnabled {
+				if _, err := httpsig.LoadOrCreateKey(cfg.HTTPSigKeyFile); err != nil {
+					return configlog.ReturnError(fmt.Errorf("OCM_HTTP_SIG_KEY_FILE: %w", err))
+				}
+			}
+			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logger := log.Configure(cfg.Service.Name, cfg.Commons, cfg.LogLevel)

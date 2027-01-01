@@ -33,6 +33,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	gstatus "google.golang.org/grpc/status"
 
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
@@ -343,3 +345,38 @@ var _ = Describe("CreateStorageSpace", func() {
 		})
 	})
 })
+
+// failingStorage answers a move with a gRPC error, as the auth interceptor does.
+type failingStorage struct {
+	provider.ProviderAPIClient
+	err error
+}
+
+func (f failingStorage) Move(context.Context, *provider.MoveRequest, ...grpc.CallOption) (*provider.MoveResponse, error) {
+	return nil, f.err
+}
+
+var _ = DescribeTable("Move when the storage answers with a gRPC error",
+	func(code codes.Code, want rpcv1beta1.Code, wantErr codes.Code) {
+		registryMock := cs3mocks.NewStorageRegistryAPIClient(GinkgoT())
+		registryMock.EXPECT().ListStorageProviders(mock.Anything, mock.Anything, mock.Anything).
+			Return(&registryv1beta1.ListStorageProvidersResponse{
+				Status:    status.NewOK(context.Background()),
+				Providers: []*registryv1beta1.ProviderInfo{providerInfoWithAddress()},
+			}, nil)
+		s := newTestSvc(registryMock, nil, nil)
+		pool.RemoveSelector("StorageProviderSelector" + providerAddr)
+		DeferCleanup(pool.RemoveSelector, "StorageProviderSelector"+providerAddr)
+		pool.GetSelector[provider.ProviderAPIClient]("StorageProviderSelector", providerAddr, func(grpc.ClientConnInterface) provider.ProviderAPIClient {
+			return failingStorage{err: gstatus.Error(code, "")}
+		})
+
+		res, err := s.Move(context.Background(), &provider.MoveRequest{
+			Source: &provider.Reference{Path: "/a"}, Destination: &provider.Reference{Path: "/b"},
+		})
+		Expect(res.GetStatus().GetCode()).To(Equal(want))
+		Expect(gstatus.Code(err)).To(Equal(wantErr))
+	},
+	Entry("a refusal becomes a status", codes.PermissionDenied, rpcv1beta1.Code_CODE_PERMISSION_DENIED, codes.OK),
+	Entry("another error stays an error", codes.Unavailable, rpcv1beta1.Code_CODE_INVALID, codes.Unavailable),
+)

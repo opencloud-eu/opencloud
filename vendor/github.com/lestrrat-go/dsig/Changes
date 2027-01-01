@@ -1,6 +1,16 @@
 Changes
 =======
 
+v1.5.0 5 Dec 2026
+  * Accept ML-DSA `crypto.Signer` implementations for signing and verification.
+    Signing without options passes an empty `mldsa.Options` to the signer.
+    Thanks to tombrk for the contribution. (#66)
+  * Reject RSA, ECDSA, and EdDSA signers whose public key does not match the
+    selected algorithm family, before calling the signer's `Sign` method. (#65)
+  * Accept RSA and ECDSA public key values, as well as pointers, when verifying
+    signatures and digests. (#64, #65)
+  * Require Go 1.26.10 or later.
+
 v1.4.0 20 Aug 2026
   * Add ML-DSA (FIPS 204) support: the `MLDSA44`, `MLDSA65`, and `MLDSA87`
     algorithms, the `SignMLDSA()` / `VerifyMLDSA()` primitives, and a new
