@@ -28,6 +28,10 @@ type Config struct {
 
 	TokenManager                 *TokenManager                `yaml:"token_manager"`
 	Reva                         *shared.Reva                 `yaml:"reva"`
+	HTTPSigEnabled               bool                         `yaml:"http_sig_enabled" env:"OCM_HTTP_SIG_ENABLED" desc:"Sign outgoing OCM requests and verify the signatures of incoming ones. Off by default." introductionVersion:"%%NEXT%%"`
+	HTTPSigMode                  string                       `yaml:"http_sig_mode" env:"OCM_HTTP_SIG_MODE" desc:"How to treat unsigned OCM requests when OCM_HTTP_SIG_ENABLED is set. 'permissive' accepts them from servers that do not announce signing, 'strict' refuses all of them." introductionVersion:"%%NEXT%%"`
+	HTTPSigKeyFile               string                       `yaml:"http_sig_key_file" env:"OCM_HTTP_SIG_KEY_FILE" desc:"Path to the Ed25519 private key (PKCS#8, PEM) that signs OCM requests. It is created if it does not exist. If not defined, the root directory derives from $OC_BASE_DATA_PATH/ocm." introductionVersion:"%%NEXT%%"`
+	HTTPSigPrivatePeers          map[string][]string          `yaml:"http_sig_private_peers"`
 	OCMD                         OCMD                         `yaml:"ocmd"`
 	ScienceMesh                  ScienceMesh                  `yaml:"sciencemesh"`
 	OCMInviteManager             OCMInviteManager             `yaml:"ocm_invite_manager"`

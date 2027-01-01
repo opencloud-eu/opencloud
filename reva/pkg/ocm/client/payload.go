@@ -8,13 +8,6 @@ import (
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 )
 
-// https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post
-// NotificationType one of "SHARE_ACCEPTED", "SHARE_DECLINED", "SHARE_CHANGE_PERMISSION", "SHARE_UNSHARED", "USER_REMOVED"
-const (
-	SHARE_UNSHARED          = "SHARE_UNSHARED"
-	SHARE_CHANGE_PERMISSION = "SHARE_CHANGE_PERMISSION"
-)
-
 // InviteAcceptedRequest contains the parameters for accepting
 // an invitation.
 type InviteAcceptedRequest struct {
@@ -69,15 +62,25 @@ func (r *NewShareRequest) toJSON() (io.Reader, error) {
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post
 type NotificationRequest struct {
 	NotificationType string `json:"notificationType" validate:"required"`
+	SenderDomain     string `json:"senderDomain,omitempty"`
 	ResourceType     string `json:"resourceType" validate:"required"`
 	// Identifier to identify the shared resource at the provider side. This is unique per provider such that if the same resource is shared twice, this providerId will not be repeated.
-	ProviderId string `json:"providerId" validate:"required"`
+	// The OCM specification has it in the file of the notification instead.
+	ProviderId string `json:"providerId,omitempty"`
 	// Optional additional parameters, depending on the notification and the resource type.
 	Notification *Notification `json:"notification,omitempty"`
 }
 
+// NotificationFile is the share that a notification in the format of the OCM specification is about.
+type NotificationFile struct {
+	ProviderID  string   `json:"providerId"`
+	Permissions []string `json:"permissions,omitzero"` // empty takes all of them away, nil says nothing about them
+}
+
 // Notification is the payload for the notification field in the NotificationRequest.
+// It has either the file, or the other fields for servers that only know the old format.
 type Notification struct {
+	File *NotificationFile `json:"file,omitempty"`
 	// Owner        string `json:"owner,omitempty"`
 	Grantee      string         `json:"grantee,omitempty"`
 	SharedSecret string         `json:"sharedSecret,omitempty"`

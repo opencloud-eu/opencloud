@@ -25,8 +25,8 @@ import (
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
-	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/client"
@@ -54,6 +54,7 @@ type config struct {
 	TokenExpiration   string                            `mapstructure:"token_expiration"`
 	OCMClientTimeout  int                               `mapstructure:"ocm_timeout"`
 	OCMClientInsecure bool                              `mapstructure:"ocm_insecure"`
+	SigningKey        string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC        string                            `mapstructure:"gatewaysvc"       validate:"required"`
 	ProviderDomain    string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
 
@@ -107,18 +108,24 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
+	ocmClient, err := client.New(&client.Config{
+		Timeout:    time.Duration(c.OCMClientTimeout) * time.Second,
+		Insecure:   c.OCMClientInsecure,
+		SigningKey: c.SigningKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {
 		return nil, err
 	}
 
 	service := &service{
-		conf: &c,
-		repo: repo,
-		ocmClient: client.New(&client.Config{
-			Timeout:  time.Duration(c.OCMClientTimeout) * time.Second,
-			Insecure: c.OCMClientInsecure,
-		}),
+		conf:            &c,
+		repo:            repo,
+		ocmClient:       ocmClient,
 		gatewaySelector: gatewaySelector,
 	}
 	return service, nil
@@ -165,7 +172,7 @@ func (s *service) ListInviteTokens(ctx context.Context, req *invitepb.ListInvite
 func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInviteRequest) (*invitepb.ForwardInviteResponse, error) {
 	user := ctxpkg.ContextMustGetUser(ctx)
 
-	ocmEndpoint, err := getOCMEndpoint(req.GetOriginSystemProvider())
+	ocmEndpoint, err := ocmd.GetOCMEndpoint(req.GetOriginSystemProvider())
 	if err != nil {
 		return nil, err
 	}
@@ -249,15 +256,6 @@ func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInvite
 	}, nil
 }
 
-func getOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
-	for _, s := range originProvider.Services {
-		if s.Endpoint.Type.Name == "OCM" {
-			return s.Endpoint.Path, nil
-		}
-	}
-	return "", errors.New("ocm endpoint not specified for mesh provider")
-}
-
 func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRequest) (*invitepb.AcceptInviteResponse, error) {
 	token, err := s.repo.GetToken(ctx, req.InviteToken.Token)
 	if err != nil {
@@ -337,7 +335,7 @@ func (s *service) GetAcceptedUser(ctx context.Context, req *invitepb.GetAccepted
 	remoteUser, err := s.repo.GetRemoteUser(ctx, user.GetId(), req.GetRemoteUserId())
 	if err != nil {
 		return &invitepb.GetAcceptedUserResponse{
-			Status: status.NewInternal(ctx, "error fetching remote user details"),
+			Status: status.NewStatusFromErrType(ctx, "error fetching remote user details", err),
 		}, nil
 	}
 

@@ -101,6 +101,20 @@ var _ = Describe("Converter", func() {
 			Expect(n.MessageDetails["resource"]).To(Equal(map[string]string{"name": "relativity"}))
 		})
 
+		It("tells the grantee that the permissions changed", func() {
+			gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(&invitepb.GetAcceptedUserResponse{
+				Status: &rpc.Status{Code: rpc.Code_CODE_NOT_FOUND},
+			}, nil)
+
+			n, err := converter.ConvertEvent("eventid", events.OCMCoreShareUpdated{
+				ShareID: "shareid", Executant: sharer, Grantee: grantee, ResourceName: "relativity", CTime: ctime,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(n.Subject).To(Equal("Share permissions changed"))
+			Expect(n.Message).To(Equal("Someone at remote.example.org changed your permissions for relativity"))
+			Expect(n.ResourceID).To(Equal("shareid"))
+		})
+
 		It("names the creator of the share, not the owner, when the share is removed", func() {
 			// e.g. a share from a project space, which is owned by the space owner
 			owner := &user.UserId{

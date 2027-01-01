@@ -26,12 +26,18 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"syscall"
 	"time"
 
+	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
+	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/wellknown"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/pkg/errors"
 )
 
@@ -92,31 +98,10 @@ func refuseNonPublicAddr(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !isPublicIP(ip) {
+	if ip == nil || !peer.IsPublicIP(ip) {
 		return errtypes.BadRequest("refusing to connect to non-public address " + address)
 	}
 	return nil
-}
-
-// 64:ff9b::/96 embeds an IPv4 address in its low 32 bits (RFC 6052), so on a
-// NAT64 network it can still reach internal hosts.
-var nat64WellKnownPrefix = net.IPNet{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)}
-
-func isPublicIP(ip net.IP) bool {
-	if nat64WellKnownPrefix.Contains(ip) {
-		v6 := ip.To16()
-		return isPublicIP(net.IPv4(v6[12], v6[13], v6[14], v6[15]))
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
-		return false
-	}
-	// 100.64.0.0/10 is carrier-grade NAT, which net.IP.IsPrivate does not cover
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && ip4[1]&0xc0 == 64 {
-		return false
-	}
-	return true
 }
 
 // Discover returns the OCM discovery information for a remote endpoint.
@@ -150,6 +135,46 @@ func (c *OCMClient) Discover(ctx context.Context, endpoint string) (*wellknown.O
 
 	log.Debug().Str("sender", remoteurl).Any("response", disco).Msg("discovery response")
 	return &disco, nil
+}
+
+// NotificationDiscovery finds out where other servers get their notifications.
+type NotificationDiscovery struct {
+	Client          *OCMClient
+	GatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	Signs           bool // tells if we sign, which the format of the OCM specification needs
+}
+
+// Endpoint returns the OCM endpoint of the server at domain, and if we can use the format of the OCM specification there.
+func (d *NotificationDiscovery) Endpoint(ctx context.Context, domain string) (endpoint string, standard bool, err error) {
+	gatewayClient, err := d.GatewaySelector.Next()
+	if err != nil {
+		return "", false, err
+	}
+	providerInfoResp, err := gatewayClient.GetInfoByDomain(ctx, &ocmprovider.GetInfoByDomainRequest{
+		Domain: domain,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if providerInfoResp.Status.Code != rpc.Code_CODE_OK {
+		return "", false, errors.New("error getting provider info: " + providerInfoResp.Status.Message)
+	}
+	endpoint, err = GetOCMEndpoint(providerInfoResp.GetProviderInfo())
+	if err != nil || !d.Signs {
+		return endpoint, false, err
+	}
+	discovery, err := d.Client.Discover(ctx, "https://"+domain)
+	return endpoint, err == nil && slices.Contains(discovery.Capabilities, "notifications"), nil
+}
+
+// GetOCMEndpoint returns the URL of the OCM API of a provider.
+func GetOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
+	for _, s := range originProvider.Services {
+		if s.Endpoint.Type.Name == "OCM" {
+			return s.Endpoint.Path, nil
+		}
+	}
+	return "", errors.New("ocm endpoint not specified for mesh provider")
 }
 
 func (c *OCMClient) discover(ctx context.Context, url string) ([]byte, error) {
