@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import { connect } from "react-redux";
+import queryString from "query-string";
 
 import { useTranslation } from "react-i18next";
 
@@ -63,6 +64,7 @@ function Login(props) {
     username,
     password,
     passwordResetLink,
+    authorities,
     branding,
   } = props;
 
@@ -199,6 +201,23 @@ function Login(props) {
           )}
         </div>
       </form>
+      {/* Without a client, there is nowhere to go after the provider. */}
+      {query.client_id &&
+        authorities.map(({ id, name }) => (
+          <Button
+            key={id}
+            variant="contained"
+            className="oc-button-secondary oc-mt-l"
+            href={`./identifier/oauth2/start?${queryString.stringify({
+              ...query,
+              authority_id: id,
+            })}`}
+          >
+            {t("konnect.login.authorityButton.label", "Sign in with {{name}}", {
+              name,
+            })}
+          </Button>
+        ))}
     </div>
   );
 }
@@ -210,6 +229,12 @@ Login.propTypes = {
   username: PropTypes.string.isRequired,
   password: PropTypes.string.isRequired,
   passwordResetLink: PropTypes.string.isRequired,
+  authorities: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      name: PropTypes.string.isRequired,
+    })
+  ).isRequired,
   errors: PropTypes.object.isRequired,
   branding: PropTypes.object,
   hello: PropTypes.object,
@@ -221,7 +246,8 @@ Login.propTypes = {
 
 const mapStateToProps = (state) => {
   const { loading, username, password, errors } = state.login;
-  const { branding, hello, query, passwordResetLink } = state.common;
+  const { branding, hello, query, passwordResetLink, authorities } =
+    state.common;
 
   return {
     loading,
@@ -232,6 +258,7 @@ const mapStateToProps = (state) => {
     hello,
     query,
     passwordResetLink,
+    authorities,
   };
 };
 

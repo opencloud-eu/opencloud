@@ -2,6 +2,9 @@ package parser
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
@@ -43,6 +46,23 @@ func Validate(cfg *config.Config) error {
 		if cfg.Ldap.BindPassword == "" {
 			return shared.MissingLDAPBindPassword(cfg.Service.Name)
 		}
+	}
+
+	ids := make(map[string]bool, len(cfg.Authorities))
+	for _, authority := range cfg.Authorities {
+		switch {
+		case authority.ID == "":
+			return fmt.Errorf("the %s service has an authority without id", cfg.Service.Name)
+		case ids[authority.ID]:
+			return fmt.Errorf("the %s service has more than one authority with the id %q", cfg.Service.Name, authority.ID)
+		case !strings.HasPrefix(authority.Iss, "https://"):
+			return fmt.Errorf("the iss of the %s authority %q must start with https://", cfg.Service.Name, authority.ID)
+		case authority.ClientID == "":
+			return fmt.Errorf("the %s service has the authority %q without client_id", cfg.Service.Name, authority.ID)
+		case len(authority.Scopes) > 0 && !slices.Contains(authority.Scopes, "openid"):
+			return fmt.Errorf("the scopes of the %s authority %q must include openid", cfg.Service.Name, authority.ID)
+		}
+		ids[authority.ID] = true
 	}
 
 	return nil

@@ -22,10 +22,11 @@ type Config struct {
 
 	MachineAuthAPIKey string `yaml:"machine_auth_api_key" env:"OC_MACHINE_AUTH_API_KEY;IDP_MACHINE_AUTH_API_KEY" desc:"Machine auth API key used to validate internal requests necessary for the access to resources from other services." introductionVersion:"1.0.0"`
 
-	Asset   Asset    `yaml:"asset"`
-	IDP     Settings `yaml:"idp"`
-	Clients []Client `yaml:"clients"`
-	Ldap    Ldap     `yaml:"ldap"`
+	Asset       Asset       `yaml:"asset"`
+	IDP         Settings    `yaml:"idp"`
+	Clients     []Client    `yaml:"clients"`
+	Authorities []Authority `yaml:"authorities"`
+	Ldap        Ldap        `yaml:"ldap"`
 
 	Context context.Context `yaml:"-"`
 }
@@ -67,6 +68,20 @@ type Client struct {
 	PostLogoutRedirectURIs []string `yaml:"post_logout_redirect_uris"`
 	Origins                []string `yaml:"origins"`
 	ApplicationType        string   `yaml:"application_type"`
+}
+
+// Authority is an external OpenID Connect provider that users can sign in with
+// instead of their password.
+type Authority struct {
+	ID                    string            `yaml:"id"`
+	Name                  string            `yaml:"name"`
+	Iss                   string            `yaml:"iss"`
+	ClientID              string            `yaml:"client_id"`
+	ClientSecret          string            `yaml:"client_secret"`
+	Scopes                []string          `yaml:"scopes"`
+	IdentityClaimName     string            `yaml:"identity_claim_name"`
+	IdentityAliases       map[string]string `yaml:"identity_aliases"`
+	IdentityAliasRequired bool              `yaml:"identity_alias_required"`
 }
 
 type Settings struct {

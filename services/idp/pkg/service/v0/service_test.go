@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/libregraph/lico/identity/authorities"
 	"github.com/libregraph/lico/identity/clients"
 	"github.com/onsi/gomega"
 	"github.com/sirupsen/logrus"
@@ -75,4 +77,63 @@ func TestInitMuxValidatesRedirectURI(t *testing.T) {
 			g.Expect(providerCalled).To(gomega.Equal(tt.wantToProvider))
 		})
 	}
+}
+
+// TestCreateTemporaryClientsConfigRegistersAuthorities checks that lico reads
+// the authorities from the file and does not use one as the default.
+func TestCreateTemporaryClientsConfigRegistersAuthorities(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	registrationConf := filepath.Join(t.TempDir(), "tmp", "identifier-registration.yaml")
+	authority := config.Authority{
+		ID:                    "pocket-id",
+		Name:                  "Pocket ID",
+		Iss:                   "https://id.example.com",
+		ClientID:              "opencloud",
+		ClientSecret:          "s3cret",
+		Scopes:                []string{"openid", "email"},
+		IdentityClaimName:     "email",
+		IdentityAliases:       map[string]string{"alan@example.com": "alan"},
+		IdentityAliasRequired: true,
+	}
+	g.Expect(createTemporaryClientsConfig(registrationConf, "https://cloud.example.com", nil, []config.Authority{authority})).To(gomega.Succeed())
+
+	logger := logrus.New()
+	logger.SetOutput(io.Discard)
+	ctx, cancel := context.WithCancel(context.Background())
+	// keeps the registry from fetching the metadata of the authority
+	cancel()
+	registry, err := authorities.NewRegistry(ctx, nil, registrationConf, logger)
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+
+	g.Expect(registry.Default(ctx)).To(gomega.BeNil())
+	details, err := registry.Lookup(ctx, "pocket-id")
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+	g.Expect(details.AuthorityType).To(gomega.Equal(authorities.AuthorityTypeOIDC))
+	g.Expect(details.Name).To(gomega.Equal("Pocket ID"))
+	g.Expect(details.ClientID).To(gomega.Equal("opencloud"))
+	g.Expect(details.ClientSecret).To(gomega.Equal("s3cret"))
+	g.Expect(details.Scopes).To(gomega.Equal([]string{"openid", "email"}))
+
+	registration, ok := registry.Get(ctx, "pocket-id")
+	g.Expect(ok).To(gomega.BeTrue())
+	g.Expect(registration.Issuer()).To(gomega.Equal("https://id.example.com"))
+	username, _, err := registration.IdentityClaimValue(&jwt.Token{Claims: jwt.MapClaims{"email": "alan@example.com"}})
+	g.Expect(err).ToNot(gomega.HaveOccurred())
+	g.Expect(username).To(gomega.Equal("alan"))
+	_, _, err = registration.IdentityClaimValue(&jwt.Token{Claims: jwt.MapClaims{"email": "mary@example.com"}})
+	g.Expect(err).To(gomega.HaveOccurred())
+}
+
+func TestCookieSameSite(t *testing.T) {
+	cfg := &config.Config{IDP: config.Settings{CookieSameSite: http.SameSiteStrictMode}}
+
+	t.Run("keeps the configured mode without authorities", func(t *testing.T) {
+		gomega.NewWithT(t).Expect(cookieSameSite(cfg)).To(gomega.Equal(http.SameSiteStrictMode))
+	})
+
+	t.Run("lets an authority on another site redirect back", func(t *testing.T) {
+		cfg.Authorities = []config.Authority{{ID: "pocket-id"}}
+		gomega.NewWithT(t).Expect(cookieSameSite(cfg)).To(gomega.Equal(http.SameSiteLaxMode))
+	})
 }
