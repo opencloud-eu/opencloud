@@ -2,10 +2,12 @@ package parser
 
 import (
 	"errors"
+	"fmt"
 
 	occfg "github.com/opencloud-eu/opencloud/pkg/config"
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/structs"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/ocm/pkg/config/defaults"
 
@@ -36,6 +38,20 @@ func ParseConfig(cfg *config.Config) error {
 
 // Validate validates the config
 func Validate(cfg *config.Config) error {
+	switch cfg.HTTPSigMode {
+	case "", "permissive":
+	case "strict":
+		if !cfg.HTTPSigEnabled {
+			return errors.New("OCM_HTTP_SIG_MODE=strict needs OCM_HTTP_SIG_ENABLED=true")
+		}
+	default:
+		return fmt.Errorf("OCM_HTTP_SIG_MODE has to be permissive or strict, not %q", cfg.HTTPSigMode)
+	}
+
+	if _, err := peer.New(0, false, cfg.HTTPSigPrivatePeers); err != nil {
+		return fmt.Errorf("http_sig_private_peers: %w", err)
+	}
+
 	if cfg.GRPCClientTLS == nil && cfg.Commons != nil {
 		cfg.GRPCClientTLS = structs.CopyOrZeroValue(cfg.Commons.GRPCClientTLS)
 	}

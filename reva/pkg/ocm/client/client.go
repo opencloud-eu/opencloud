@@ -19,17 +19,21 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/httpsig"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rhttp"
 	"github.com/pkg/errors"
 )
@@ -56,47 +60,78 @@ var ErrInvalidParameters = errors.New("invalid parameters")
 
 // OCMClient is the client for an OCM provider.
 type OCMClient struct {
-	client *http.Client
+	client     *http.Client
+	discovery  *ocmd.OCMClient
+	signingKey *httpsig.Key
 }
 
 // Config is the configuration to be used for the OCMClient.
 type Config struct {
 	Timeout  time.Duration
 	Insecure bool
+	// SigningKey is the path of the key that signs the requests. Without one they are sent unsigned.
+	SigningKey string
 }
 
 // New returns a new OCMClient.
-func New(c *Config) *OCMClient {
-	return &OCMClient{
-		client: rhttp.GetHTTPClient(
-			rhttp.Timeout(c.Timeout),
-			rhttp.Insecure(c.Insecure),
-		),
+func New(c *Config) (*OCMClient, error) {
+	client := rhttp.GetHTTPClient(
+		rhttp.Timeout(c.Timeout),
+		rhttp.Insecure(c.Insecure),
+	)
+	if c.SigningKey == "" {
+		return &OCMClient{client: client}, nil
 	}
+	key, err := httpsig.LoadKey(c.SigningKey)
+	if err != nil {
+		return nil, errors.Wrap(err, "signing_key")
+	}
+	// a signature is only good for the URL it was made for
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &OCMClient{client: client, discovery: ocmd.NewClient(5*time.Second, c.Insecure), signingKey: key}, nil
+}
+
+func (c *OCMClient) post(ctx context.Context, endpoint, route string, payload io.Reader) (*http.Response, error) {
+	target, err := url.JoinPath(endpoint, route)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.Wrap(err, "error creating request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.signingKey != nil && c.takesSignature(ctx, req.URL) {
+		if err := c.signingKey.Sign(req, body); err != nil {
+			return nil, errors.Wrap(err, "error signing request")
+		}
+	}
+	resp, err := c.client.Do(req)
+	return resp, errors.Wrap(err, "error doing request")
+}
+
+// takesSignature is false for a server that only announces the older signatures, by its publicKey: Nextcloud 32 refuses
+// ours. All others get signed requests. CERNBox needs that from us even if it doesn't announce signing itself.
+func (c *OCMClient) takesSignature(ctx context.Context, target *url.URL) bool {
+	discovery, err := c.discovery.Discover(ctx, target.Scheme+"://"+target.Host)
+	return err != nil || discovery.PublicKey == nil || slices.Contains(discovery.Capabilities, "http-sig")
 }
 
 // InviteAccepted informs the sender that the invitation was accepted to start sharing
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1invite-accepted/post
 func (c *OCMClient) InviteAccepted(ctx context.Context, endpoint string, r *InviteAcceptedRequest) (*User, error) {
-	url, err := url.JoinPath(endpoint, "invite-accepted")
-	if err != nil {
-		return nil, err
-	}
-
 	body, err := r.toJSON()
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+	resp, err := c.post(ctx, endpoint, "invite-accepted", body)
 	if err != nil {
-		return nil, errors.Wrap(err, "error creating request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, errors.Wrap(err, "error doing request")
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -131,27 +166,16 @@ func (c *OCMClient) parseInviteAcceptedResponse(r *http.Response) (*User, error)
 // NewShare creates a new share.
 // https://github.com/cs3org/OCM-API/blob/develop/spec.yaml
 func (c *OCMClient) NewShare(ctx context.Context, endpoint string, r *NewShareRequest) (*NewShareResponse, error) {
-	url, err := url.JoinPath(endpoint, "shares")
-	if err != nil {
-		return nil, err
-	}
-
 	body, err := r.toJSON()
 	if err != nil {
 		return nil, err
 	}
 
-	log := appctx.GetLogger(ctx)
-	log.Debug().Msgf("Sending OCM /shares POST to %s: %s", url, body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+	appctx.GetLogger(ctx).Debug().Str("shareWith", r.ShareWith).Str("providerId", r.ProviderID).Str("resourceType", r.ResourceType).
+		Msgf("Sending OCM /shares POST to %s", endpoint)
+	resp, err := c.post(ctx, endpoint, "shares", body)
 	if err != nil {
-		return nil, errors.Wrap(err, "error creating request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, errors.Wrap(err, "error doing request")
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -187,23 +211,13 @@ func (c *OCMClient) parseNewShareResponse(r *http.Response) (*NewShareResponse, 
 // The recipient MAY reciprocally remove that provider from the list of trusted users, along with any related share.
 // https://cs3org.github.io/OCM-API/docs.html?branch=develop&repo=OCM-API&user=cs3org#/paths/~1notifications/post
 func (c *OCMClient) NotifyRemote(ctx context.Context, endpoint string, r *NotificationRequest) error {
-	url, err := url.JoinPath(endpoint, "notifications")
-	if err != nil {
-		return err
-	}
 	body, err := r.ToJSON()
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+	resp, err := c.post(ctx, endpoint, "notifications", body)
 	if err != nil {
-		return errors.Wrap(err, "error creating request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return errors.Wrap(err, "error doing request")
+		return err
 	}
 	defer resp.Body.Close()
 

@@ -19,12 +19,15 @@
 package ocmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
@@ -37,8 +40,10 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/opencloud-eu/opencloud/reva/internal/http/services/reqres"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/peer"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"github.com/studio-b12/gowebdav"
 )
 
 var validate = validator.New()
@@ -46,6 +51,8 @@ var validate = validator.New()
 type sharesHandler struct {
 	gatewaySelector            *pool.Selector[gateway.GatewayAPIClient]
 	exposeRecipientDisplayName bool
+	webdavTransport            http.RoundTripper
+	signatures                 *signatures
 }
 
 func (h *sharesHandler) init(c *config) error {
@@ -58,6 +65,7 @@ func (h *sharesHandler) init(c *config) error {
 	h.gatewaySelector = gatewaySelector
 
 	h.exposeRecipientDisplayName = c.ExposeRecipientDisplayName
+	h.webdavTransport = newOCMTransport(c.WebDAVInsecure)
 	return nil
 }
 
@@ -81,18 +89,53 @@ type createShareRequest struct {
 func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
+	body, ok := h.signatures.readBody(w, r)
+	if !ok {
+		return
+	}
 	req, err := getCreateShareRequest(r)
 	if err != nil {
 		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
 		return
 	}
 
-	_, meshProvider, err := getIDAndMeshProvider(req.Sender)
-	log.Debug().Msgf("Determined Mesh Provider '%s' from req.Sender '%s'", meshProvider, req.Sender)
+	for _, p := range req.Protocols {
+		dav, ok := p.(*WebDAV)
+		if !ok {
+			continue
+		}
+		for _, requirement := range dav.Requirements {
+			// the token exchange needs signing
+			if requirement != peer.MustExchangeToken || h.signatures == nil {
+				reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "the share has a requirement that this server can't meet", nil)
+				return
+			}
+		}
+	}
+
+	// all three addresses have to be fine before anything is looked up
+	sender, err := getUserIDFromOCMUser(req.Sender)
 	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with sender: "+err.Error(), nil)
 		return
 	}
+	owner, err := getUserIDFromOCMUser(req.Owner)
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with owner: "+err.Error(), nil)
+		return
+	}
+	shareWith, recipientHost, err := getLocalUserID(req.ShareWith)
+	if err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "error with shareWith: "+err.Error(), nil)
+		return
+	}
+	for _, host := range []string{sender.Idp, owner.Idp, recipientHost} {
+		if _, err := peer.Host(host); err != nil {
+			reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, "an address is not in the form <id>@<host> or <id>@<host>:<port>", err)
+			return
+		}
+	}
+	log.Debug().Msgf("Determined Mesh Provider '%s' from req.Sender '%s'", sender.Idp, req.Sender)
 
 	clientIP, err := utils.GetClientIP(r)
 	if err != nil {
@@ -100,7 +143,7 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	providerInfo := ocmprovider.ProviderInfo{
-		Domain: meshProvider,
+		Domain: sender.Idp,
 		Services: []*ocmprovider.Service{
 			{
 				Host: clientIP,
@@ -124,9 +167,8 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shareWith, _, err := getLocalUserID(req.ShareWith)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
+	if err := h.signatures.verify(ctx, r, body, sender.Idp); err != nil {
+		reqres.WriteError(w, r, reqres.APIErrorUnauthenticated, "invalid HTTP signature", err)
 		return
 	}
 
@@ -142,16 +184,8 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owner, err := getUserIDFromOCMUser(req.Owner)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
-		return
-	}
-
-	sender, err := getUserIDFromOCMUser(req.Sender)
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, err.Error(), nil)
-		return
+	if req.ResourceType == "file" && h.isFolder(ctx, sender.Idp, req.Protocols) {
+		req.ResourceType = "folder"
 	}
 
 	o := &types.Opaque{}
@@ -193,8 +227,9 @@ func (h *sharesHandler) CreateShare(w http.ResponseWriter, r *http.Request) {
 		response["recipientDisplayName"] = userRes.User.DisplayName
 	}
 
-	_ = json.NewEncoder(w).Encode(response)
+	// before the body, which would send a 200
 	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func getLocalUserID(user string) (id, provider string, err error) {
@@ -238,6 +273,40 @@ func getIDAndMeshProvider(user string) (id, provider string, err error) {
 		return "", "", errors.New("empty provider")
 	}
 	return user[:last], user[last+1:], nil
+}
+
+// isFolder asks Nextcloud whether a share it offers as "file" is a folder, it says "file" for both.
+// It takes the secret only as the user name of Basic. CERNBox would refuse the question, there the
+// share exists only after our answer.
+func (h *sharesHandler) isFolder(ctx context.Context, sender string, protocols Protocols) bool {
+	for _, p := range protocols {
+		dav, ok := p.(*WebDAV)
+		if !ok {
+			continue
+		}
+		if len(dav.Requirements) > 0 {
+			return false // the secret alone doesn't open the share
+		}
+		// anyone can offer a share, so only the sender's server is asked
+		u, err := url.Parse(dav.URI)
+		if err != nil || !strings.EqualFold(u.Host, sender) || !strings.HasSuffix(u.Path, "/public.php/webdav/") {
+			return false
+		}
+		c := gowebdav.NewAuthClient("https://"+u.Host+u.Path, gowebdav.NewPreemptiveAuth(&gowebdav.BasicAuth{}))
+		c.SetInterceptor(func(_ string, rq *http.Request) {
+			rq.SetBasicAuth(dav.SharedSecret, "") // gowebdav has no way to fill in its BasicAuth
+			rq.Header.Set(gowebdav.XInhibitRedirect, "1")
+		})
+		c.SetTransport(h.webdavTransport)
+		c.SetTimeout(3 * time.Second) // Nextcloud waits 5 seconds for our answer
+		info, err := c.Stat("")
+		if err != nil {
+			appctx.GetLogger(ctx).Debug().Err(err).Str("host", u.Host).Msg("could not ask for the type of a new share, taking it as a file")
+			return false
+		}
+		return info.IsDir()
+	}
+	return false
 }
 
 func getCreateShareRequest(r *http.Request) (*createShareRequest, error) {

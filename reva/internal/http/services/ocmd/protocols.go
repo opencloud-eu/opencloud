@@ -49,6 +49,7 @@ type WebDAV struct {
 	SharedSecret string   `json:"sharedSecret" validate:"required"`
 	Permissions  []string `json:"permissions" validate:"required,dive,required,oneof=read write share"`
 	URI          string   `json:"uri" validate:"required"`
+	Requirements []string `json:"requirements,omitempty"`
 }
 
 // UnmarshalJSON implements custom JSON unmarshaling for backward compatibility.
@@ -60,6 +61,7 @@ func (w *WebDAV) UnmarshalJSON(data []byte) error {
 		Permissions  []string `json:"permissions"`
 		URL          string   `json:"url"`
 		URI          string   `json:"uri"`
+		Requirements []string `json:"requirements"`
 	}
 
 	var alias WebDAVAlias
@@ -70,6 +72,7 @@ func (w *WebDAV) UnmarshalJSON(data []byte) error {
 	// Copy common fields
 	w.SharedSecret = alias.SharedSecret
 	w.Permissions = alias.Permissions
+	w.Requirements = alias.Requirements
 
 	// Use URI if present, otherwise fall back to URL for backward compatibility
 	if alias.URI != "" {
@@ -107,7 +110,9 @@ func (w *WebDAV) ToOCMProtocol(o *typesv1beta1.Opaque) *ocm.Protocol {
 		}
 	}
 
-	return ocmshare.NewWebDAVProtocol(w.URI, w.SharedSecret, perms)
+	p := ocmshare.NewWebDAVProtocol(w.URI, w.SharedSecret, perms)
+	p.GetWebdavOptions().Requirements = w.Requirements
+	return p
 }
 
 // Webapp contains the parameters for the Webapp protocol.

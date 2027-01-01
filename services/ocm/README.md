@@ -21,6 +21,43 @@ To enable OpenCloudMesh, you have to set the following environment variable.
 OC_ENABLE_OCM=true
 ```
 
+## HTTP Signatures
+
+OCM servers can sign the invites, shares and notifications they send each other. The receiver then knows that a request really comes from the server it names. This is off by default. To turn it on, set:
+
+```console
+OCM_HTTP_SIG_ENABLED=true
+```
+
+OpenCloud then signs what it sends, except to servers that only know the older signatures, like Nextcloud 31 to 34, verifies the signatures of the invites and shares it receives and publishes its public key at `/.well-known/jwks.json`. `OC_URL` has to be the public HTTPS address of the instance, since the signatures cover it.
+
+*   `OCM_HTTP_SIG_KEY_FILE` is the private key, by default `$OC_BASE_DATA_PATH/ocm/httpsig-ed25519.pem`. It is created on the first start. Keep it on persistent storage.
+*   `OCM_HTTP_SIG_MODE=permissive` is the default. Invites and shares without a signature are only accepted from servers that do not announce signing.
+*   `OCM_HTTP_SIG_MODE=strict` refuses every invite and share without a valid signature. It also refuses all notifications about changed or removed shares, because these do not name their sender. Changes made on the other server then only take effect there.
+
+Four things to know about Nextcloud 35:
+
+*   It remembers for a day what other servers support. If it knows your server already, shares in both directions can be refused for up to a day after you turned signing on.
+*   While signing is on, your users can't accept invites from it. It refuses the signed answer.
+*   While signing is on, its users can't accept invites from your server until the Contacts app signs that request, see [nextcloud/contacts#5957](https://github.com/nextcloud/contacts/pull/5957).
+*   While signing is on, a new share from your server disappears there after about an hour, because it can't renew the access token. The files stay on your server, but a new share is gone after an hour too.
+
+The discovery document and the public key of another server are only fetched from public addresses, and its certificate has to be valid. `OC_INSECURE` does not change that. OpenCloud connects to them directly, `HTTPS_PROXY` is not used. A trusted server on a private address has to be listed in `ocm.yaml`, even if it does not sign:
+
+```yaml
+http_sig_private_peers:
+  "peer.example.org":
+    - "192.168.10.3:443"
+```
+
+The name has no `https://` and no `:443`, other ports belong to it. The address always needs its port.
+
+### Token Exchange
+
+With signing turned on, OpenCloud asks a server that announces the token exchange for an access token, with a signed request, and opens the share with that token instead of its secret. Shares from other servers work as before.
+
+Once a token was asked for, the secret is not used for that share any more, also not after a restart or with signing turned off again. If the other server hands out no token, the share is not available until it does. For this, the storage provider keeps an empty file for each such share in `exchanged` below its storage root. A share that demands the token exchange is refused while signing is off.
+
 ## Trust Between Instances
 
 The `ocm` services implements an invitation workflow which needs to be followed before creating federated shares. Invitations are limited to trusted instances, however.

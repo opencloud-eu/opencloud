@@ -29,8 +29,6 @@ var (
 
 	_publicPaths = [...]string{
 		"/dav/public-files/",
-		"/remote.php/dav/ocm/",
-		"/dav/ocm/",
 		"/ocm/",
 		"/remote.php/dav/public-files/",
 		"/ocs/v1.php/apps/files_sharing/api/v1/tokeninfo/unprotected",
@@ -271,13 +269,18 @@ func isOIDCTokenAuth(req *http.Request) bool {
 	return req.URL.Path == "/konnect/v1/token"
 }
 
+// isOCMDAVPath matches the shares for other servers. For a single file Nextcloud leaves the last slash out.
+func isOCMDAVPath(p string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(p, "/remote.php")+"/", "/dav/ocm/")
+}
+
 func isPublicPath(p string) bool {
 	for _, pp := range _publicPaths {
 		if strings.HasPrefix(p, pp) {
 			return true
 		}
 	}
-	return false
+	return isOCMDAVPath(p)
 }
 
 // configureSupportedChallenges adds known authentication challenges to the current session.

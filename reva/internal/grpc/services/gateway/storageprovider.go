@@ -820,7 +820,11 @@ func (s *svc) Move(ctx context.Context, req *provider.MoveRequest) (*provider.Mo
 
 	req.Source = sref
 	req.Destination = dref
-	return c.Move(ctx, req)
+	res, err := c.Move(ctx, req)
+	if gstatus.Code(err) == codes.PermissionDenied {
+		return &provider.MoveResponse{Status: &rpc.Status{Code: rpc.Code_CODE_PERMISSION_DENIED}}, nil
+	}
+	return res, err
 }
 
 func (s *svc) SetArbitraryMetadata(ctx context.Context, req *provider.SetArbitraryMetadataRequest) (*provider.SetArbitraryMetadataResponse, error) {
