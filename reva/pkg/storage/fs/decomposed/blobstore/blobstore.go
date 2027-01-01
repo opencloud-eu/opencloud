@@ -22,13 +22,14 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/lookup"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/pkg/decomposedfs/node"
-	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	"github.com/pkg/errors"
 )
 
@@ -38,6 +39,7 @@ var ErrBlobIDEmpty = fmt.Errorf("blobstore: BlobID is empty")
 // Blobstore provides an interface to an filesystem based blobstore
 type Blobstore struct {
 	root string
+	dirs sync.RWMutex
 }
 
 // New returns a new Blobstore
@@ -60,13 +62,12 @@ func (bs *Blobstore) Upload(node *node.Node, source, _copyTarget string) (err er
 
 	dest := bs.Path(node)
 
-	// ensure parent path exists
-	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-		return errors.Wrap(err, "Decomposed blobstore: error creating parent folders for blob")
-	}
-
-	if err := os.Rename(source, dest); err == nil {
+	err = bs.inParentDir(dest, func() error { return os.Rename(source, dest) })
+	if err == nil {
 		return nil
+	}
+	if errors.Is(err, errParentDir) {
+		return err
 	}
 
 	// Rename failed, file needs to be copied.
@@ -76,8 +77,11 @@ func (bs *Blobstore) Upload(node *node.Node, source, _copyTarget string) (err er
 	}
 	defer file.Close()
 
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY, 0700)
-	if err != nil {
+	var f *os.File
+	if err := bs.inParentDir(dest, func() (err error) {
+		f, err = os.OpenFile(dest, os.O_CREATE|os.O_WRONLY, 0700)
+		return err
+	}); err != nil {
 		return errors.Wrapf(err, "could not open blob '%s' for writing", dest)
 	}
 	defer func() {
@@ -109,11 +113,11 @@ func (bs *Blobstore) UploadFromReader(n *node.Node, r io.Reader, size int64) err
 		return ErrBlobIDEmpty
 	}
 	dest := bs.Path(n)
-	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-		return errors.Wrap(err, "Decomposed blobstore: error creating parent folders for blob")
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".upload-*")
-	if err != nil {
+	var tmp *os.File
+	if err := bs.inParentDir(dest, func() (err error) {
+		tmp, err = os.CreateTemp(filepath.Dir(dest), ".upload-*")
+		return err
+	}); err != nil {
 		return errors.Wrap(err, "Decomposed blobstore: could not create temporary blob")
 	}
 	tmpPath := tmp.Name()
@@ -161,8 +165,16 @@ func (bs *Blobstore) Delete(node *node.Node) error {
 		return ErrBlobIDEmpty
 	}
 	dest := bs.Path(node)
-	if err := utils.RemoveItem(dest); err != nil {
+	if err := os.RemoveAll(dest); err != nil {
 		return errors.Wrapf(err, "could not delete blob '%s'", dest)
+	}
+	blobsDir := bs.blobsDir(node)
+	bs.dirs.Lock()
+	defer bs.dirs.Unlock()
+	for dir := filepath.Dir(dest); strings.HasPrefix(dir, blobsDir+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if err := os.Remove(dir); err != nil {
+			break
+		}
 	}
 	return nil
 }
@@ -187,11 +199,36 @@ func (bs *Blobstore) List() ([]*node.Node, error) {
 	return blobids, nil
 }
 
+const parentDirAttempts = 10
+
+var errParentDir = errors.New("Decomposed blobstore: error creating parent folders for blob")
+
+// inParentDir creates the parent folders of path and calls fn, which must put an
+// entry into them. Delete removes the folders of a blob that become empty, so a
+// blob deleted next to it at the same time can remove them again before fn is
+// done: in this process the lock prevents that, another process sharing the
+// storage can still do it. inParentDir then creates them again and retries fn.
+func (bs *Blobstore) inParentDir(path string, fn func() error) error {
+	bs.dirs.RLock()
+	defer bs.dirs.RUnlock()
+	for attempt := 1; ; attempt++ {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			if errors.Is(err, fs.ErrNotExist) && attempt < parentDirAttempts {
+				continue
+			}
+			return fmt.Errorf("%w: %w", errParentDir, err)
+		}
+		err := fn()
+		if !errors.Is(err, fs.ErrNotExist) || attempt == parentDirAttempts {
+			return err
+		}
+	}
+}
+
 func (bs *Blobstore) Path(node *node.Node) string {
-	return filepath.Join(
-		bs.root,
-		filepath.Clean(filepath.Join(
-			"/", "spaces", lookup.Pathify(node.SpaceID, 1, 2), "blobs", lookup.Pathify(node.BlobID, 4, 2)),
-		),
-	)
+	return filepath.Join(bs.blobsDir(node), filepath.Clean(filepath.Join("/", lookup.Pathify(node.BlobID, 4, 2))))
+}
+
+func (bs *Blobstore) blobsDir(node *node.Node) string {
+	return filepath.Join(bs.root, filepath.Clean(filepath.Join("/", "spaces", lookup.Pathify(node.SpaceID, 1, 2), "blobs")))
 }
