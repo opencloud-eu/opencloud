@@ -1,4 +1,5 @@
 # coverage reports
+/coverage.out
 */coverage.out
 services/*/coverage.out
 
