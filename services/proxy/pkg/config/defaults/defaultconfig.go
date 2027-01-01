@@ -67,6 +67,7 @@ func DefaultConfig() *config.Config {
 			},
 			MaxAccessTokenLifetime: time.Hour * 24,
 			JWKS: config.JWKS{
+				Uri:               "",
 				RefreshInterval:   60, // minutes
 				RefreshRateLimit:  60, // seconds
 				RefreshTimeout:    10, // seconds
