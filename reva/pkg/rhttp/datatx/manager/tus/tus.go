@@ -282,7 +282,9 @@ func setHeaders(coord upload.Coordinator, createsNode bool, w http.ResponseWrite
 	}
 	expires := info.MetaData["expires"]
 	if expires != "" {
-		w.Header().Set(net.HeaderTusUploadExpires, expires)
+		if t, err := utils.MTimeToTime(expires); err == nil {
+			w.Header().Set(net.HeaderTusUploadExpires, t.UTC().Format(http.TimeFormat))
+		}
 	}
 	if id := fileID(info, createsNode); id != "" {
 		w.Header().Set(net.HeaderOCFileID, id)
