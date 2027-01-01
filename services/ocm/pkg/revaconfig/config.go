@@ -191,8 +191,10 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 					"upload_directory": filepath.Join(cfg.OCMStorageProvider.StorageRoot, "uploads"),
 					"drivers": map[string]any{
 						"ocmreceived": map[string]any{
-							"insecure":     cfg.OCMStorageProvider.Insecure,
-							"storage_root": cfg.OCMStorageProvider.StorageRoot,
+							"insecure":               cfg.OCMStorageProvider.Insecure,
+							"storage_root":           cfg.OCMStorageProvider.StorageRoot,
+							"service_account_id":     cfg.ServiceAccount.ID,
+							"service_account_secret": cfg.ServiceAccount.Secret,
 						},
 					},
 					"data_server_url":    cfg.OCMStorageProvider.DataServerURL,
