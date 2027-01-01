@@ -132,6 +132,21 @@ var _ = Describe("Searchprovider", func() {
 		})
 	})
 
+	Describe("RestoreItem", func() {
+		It("moves the item to the path it was restored to", func() {
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(&sprovider.StatResponse{
+				Status: status.NewOK(ctx),
+				Info:   ri,
+			}, nil)
+			move := indexClient.On("Move", "storageid$!opaqueid", "storageid$!parentopaqueid", "./foo.pdf").Return(nil)
+			indexClient.On("Restore", "storageid$!opaqueid").Return(nil).NotBefore(move)
+
+			s.RestoreItem(&sprovider.Reference{ResourceId: ri.Id})
+
+			indexClient.AssertCalled(GinkgoT(), "Restore", "storageid$!opaqueid")
+		})
+	})
+
 	Describe("IndexSpace", func() {
 		It("walks the space and indexes all files", func() {
 			batch := &engineMocks.BatchOperator{}

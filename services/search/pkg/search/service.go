@@ -1068,7 +1068,15 @@ func (s *Service) RestoreItem(ref *provider.Reference) {
 		return
 	}
 
-	if err := s.engine.Restore(storagespace.FormatResourceID(stat.Info.Id)); err != nil {
+	id := storagespace.FormatResourceID(stat.GetInfo().GetId())
+	// the item can be restored to another location. Move it while it is still marked as deleted, so
+	// that a live folder at the original path keeps its descendants.
+	if err := s.engine.Move(id, storagespace.FormatResourceID(stat.GetInfo().GetParentId()), path); err != nil {
+		s.logger.Error().Err(err).Msg("failed to move the restored resource in the index")
+		return
+	}
+
+	if err := s.engine.Restore(id); err != nil {
 		s.logger.Error().Err(err).Msg("failed to restore the changed resource in the index")
 	}
 }
