@@ -3,6 +3,7 @@ package connector_test
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"path"
@@ -2090,6 +2091,134 @@ var _ = Describe("FileConnector", func() {
 			expectedFileInfo.UserExtraInfo.Avatar = ""
 			Expect(body).To(Equal(expectedFileInfo))
 		})
+		It("Stat success of a file in processing", func() {
+			// the token allows editing, but the new version of the file isn't available yet
+			ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+			ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{
+				Id:          &userv1beta1.UserId{Idp: "example.com", OpaqueId: "aabbcc"},
+				DisplayName: "Pet Shaft",
+			})
+
+			gatewayClient.On("CheckPermission", mock.Anything, mock.Anything).Return(
+				&permissions.CheckPermissionResponse{Status: status.NewOK(ctx)},
+				nil,
+			)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(ctx),
+				Info: &providerv1beta1.ResourceInfo{
+					Owner:    &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+					Size:     uint64(998877),
+					Mtime:    &typesv1beta1.Timestamp{Seconds: uint64(16273849)},
+					Path:     "/path/to/test.odp",
+					Id:       &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					ParentId: &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "parentopaqueid", SpaceId: "spaceid"},
+					Opaque:   utils.AppendPlainToOpaque(nil, "status", "processing"),
+				},
+			}, nil)
+
+			cfg.App.Name = "Collabora"
+			cfg.App.Product = "Collabora"
+
+			response, err := fc.CheckFileInfo(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.Status).To(Equal(200))
+			body := response.Body.(*fileinfo.Collabora)
+			Expect(body.ReadOnly).To(BeTrue())
+			Expect(body.UserCanWrite).To(BeFalse())
+			Expect(body.UserCanRename).To(BeFalse())
+			Expect(body.SupportsLinkAccess).To(BeFalse())
+			Expect(body.DisableExport).To(BeTrue())
+			Expect(body.DisablePrint).To(BeTrue())
+			Expect(body.DownloadURL).To(BeEmpty())
+			Expect(body.UserCanNotWriteRelative).To(BeTrue())
+			// the Edit button would only open it read-only again
+			Expect(body.EditModePostMessage).To(BeFalse())
+		})
+
+		statFileInProcessing := func(ctx context.Context) {
+			gatewayClient.On("CheckPermission", mock.Anything, mock.Anything).Return(
+				&permissions.CheckPermissionResponse{Status: status.NewOK(ctx)},
+				nil,
+			)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Times(1).Return(&providerv1beta1.StatResponse{
+				Status: status.NewOK(ctx),
+				Info: &providerv1beta1.ResourceInfo{
+					Owner:    &userv1beta1.UserId{Idp: "customIdp", OpaqueId: "aabbcc"},
+					Size:     uint64(998877),
+					Mtime:    &typesv1beta1.Timestamp{Seconds: uint64(16273849)},
+					Path:     "/path/to/test.docx",
+					Id:       &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "opaqueid", SpaceId: "spaceid"},
+					ParentId: &providerv1beta1.ResourceId{StorageId: "storageid", OpaqueId: "parentopaqueid", SpaceId: "spaceid"},
+					Opaque:   utils.AppendPlainToOpaque(nil, "status", "processing"),
+				},
+			}, nil)
+		}
+
+		DescribeTable("Stat success of a file in processing in the other products",
+			func(product string) {
+				// the token allows editing, but the new version of the file isn't available yet
+				ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{
+					Id:          &userv1beta1.UserId{Idp: "example.com", OpaqueId: "aabbcc"},
+					DisplayName: "Pet Shaft",
+				})
+				statFileInProcessing(ctx)
+				cfg.App.Name = product
+				cfg.App.Product = product
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Status).To(Equal(200))
+				// each product has a fileinfo of its own, compare what the app gets
+				b, err := json.Marshal(response.Body)
+				Expect(err).ToNot(HaveOccurred())
+				var body map[string]any
+				Expect(json.Unmarshal(b, &body)).To(Succeed())
+				Expect(body).To(HaveKeyWithValue("ReadOnly", true))
+				Expect(body).To(HaveKeyWithValue("UserCanWrite", false))
+				Expect(body).To(HaveKeyWithValue("UserCanRename", false))
+				Expect(body).To(HaveKeyWithValue("DisablePrint", true))
+				Expect(body).To(HaveKeyWithValue("UserCanNotWriteRelative", true))
+				Expect(body).ToNot(HaveKey("DownloadUrl"))
+			},
+			Entry("OnlyOffice", "OnlyOffice"),
+			Entry("Microsoft, the default", "Microsoft"),
+		)
+
+		DescribeTable("Stat success of a file in processing with a token that doesn't allow editing",
+			func(viewMode appproviderv1beta1.ViewMode, viewOnlyToken string) {
+				wopiCtx.ViewMode = viewMode
+				wopiCtx.ViewOnlyToken = viewOnlyToken
+				ctx := middleware.WopiContextToCtx(context.Background(), wopiCtx)
+				ctx = ctxpkg.ContextSetUser(ctx, &userv1beta1.User{
+					Id:          &userv1beta1.UserId{Idp: "example.com", OpaqueId: "aabbcc"},
+					DisplayName: "Pet Shaft",
+				})
+				statFileInProcessing(ctx)
+				cfg.App.Name = "Collabora"
+				cfg.App.Product = "Collabora"
+
+				response, err := fc.CheckFileInfo(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.Status).To(Equal(200))
+				body := response.Body.(*fileinfo.Collabora)
+				Expect(body.ReadOnly).To(BeTrue())
+				Expect(body.UserCanWrite).To(BeFalse())
+				Expect(body.UserCanRename).To(BeFalse())
+				Expect(body.DisableExport).To(BeTrue())
+				Expect(body.DisablePrint).To(BeTrue())
+				Expect(body.DownloadURL).To(BeEmpty())
+				Expect(body.UserCanNotWriteRelative).To(BeTrue())
+				Expect(body.EditModePostMessage).To(BeFalse())
+				// the view mode stays as it is
+				Expect(body.DisableCopy).To(Equal(viewMode == appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY))
+				Expect(body.IsUserLocked).To(Equal(viewOnlyToken != ""))
+			},
+			Entry("read-only", appproviderv1beta1.ViewMode_VIEW_MODE_READ_ONLY, ""),
+			Entry("view only", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, ""),
+			Entry("secure view", appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY, "ABC123"),
+		)
+
 		It("Stat success authenticated user with a viewer role", func() {
 			// a viewer role opens view only without a view-only token, no secure view, no watermark
 			wopiCtx.ViewMode = appproviderv1beta1.ViewMode_VIEW_MODE_VIEW_ONLY

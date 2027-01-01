@@ -3,7 +3,9 @@ package connector
 import (
 	"strconv"
 
+	providerv1beta1 "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
 // coolStatusDocChanged is the status code Collabora expects in the body of a
@@ -207,4 +209,10 @@ func (c *Connector) GetContentConnector() ContentConnectorService {
 func getVersion(timestamp *types.Timestamp) string {
 	return "v" + strconv.FormatUint(timestamp.GetSeconds(), 10) +
 		strconv.FormatUint(uint64(timestamp.GetNanos()), 10)
+}
+
+// isProcessing tells whether the file is in postprocessing, e.g. scanned by the
+// antivirus. Its new version is not available before processing finished.
+func isProcessing(info *providerv1beta1.ResourceInfo) bool {
+	return utils.ReadPlainFromOpaque(info.GetOpaque(), "status") == "processing"
 }
