@@ -23,6 +23,7 @@ import (
 // all events we care about
 var _registeredEvents = []events.Unmarshaller{
 	events.SendSSE{},
+	events.BroadcastSSE{},
 }
 
 // Server is the entrypoint for the server command.

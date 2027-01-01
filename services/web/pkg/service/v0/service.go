@@ -2,6 +2,8 @@ package svc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -22,6 +24,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/announcement"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/assets"
+	"github.com/opencloud-eu/opencloud/services/web/pkg/clientreload"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/web/pkg/theme"
 )
@@ -57,13 +60,22 @@ func NewService(opts ...Option) (Service, error) {
 		mux:               m,
 		gatewaySelector:   options.GatewaySelector,
 		announcementStore: options.AnnouncementStore,
+		fingerprint:       options.Fingerprint,
 	}
 
-	themeService, err := theme.NewService(
-		theme.ServiceOptions{}.
-			WithThemeFS(options.ThemeFS).
-			WithGatewaySelector(options.GatewaySelector),
-	)
+	themeOptions := theme.ServiceOptions{}.
+		WithThemeFS(options.ThemeFS).
+		WithGatewaySelector(options.GatewaySelector)
+	if options.Publisher != nil {
+		// a new or reset logo: the web clients load theme.json again
+		themeOptions = themeOptions.WithOnChange(func(ctx context.Context) {
+			ev := options.SpreadPolicy.Event(ctx, clientreload.ModeTheme)
+			if err := options.Publisher.Publish(ctx, ev); err != nil {
+				options.Logger.Error().Err(err).Msg("could not tell the web clients about the changed theme")
+			}
+		})
+	}
+	themeService, err := theme.NewService(themeOptions)
 	if err != nil {
 		return svc, err
 	}
@@ -72,7 +84,8 @@ func NewService(opts ...Option) (Service, error) {
 		announcement.ServiceOptions{}.
 			WithLogger(options.Logger).
 			WithStore(options.AnnouncementStore).
-			WithGatewaySelector(options.GatewaySelector),
+			WithGatewaySelector(options.GatewaySelector).
+			WithPublisher(options.Publisher),
 	)
 	if err != nil {
 		return svc, err
@@ -132,6 +145,8 @@ type Web struct {
 	mux               *chi.Mux
 	gatewaySelector   pool.Selectable[gateway.GatewayAPIClient]
 	announcementStore *announcement.Store
+	// fingerprint is the Page part of the fingerprint of the running configuration and version
+	fingerprint string
 }
 
 // ServeHTTP implements the Service interface.
@@ -174,18 +189,14 @@ func (p Web) currentAnnouncement(ctx context.Context) *config.Announcement {
 		return nil
 	}
 
-	a, err := p.announcementStore.Get(ctx)
+	a, err := p.announcementStore.Current(ctx)
 	if err != nil {
 		p.logger.Error().Err(err).Msg("could not read announcement from store")
 		return nil
 	}
 
 	// only live (enabled) announcements with a banner line are exposed in the public config.json
-	if !a.Enabled || a.BannerText == "" {
-		return nil
-	}
-
-	return &config.Announcement{BannerText: a.BannerText, InfoText: a.InfoText}
+	return a.Live()
 }
 
 // Config implements the Service interface.
@@ -196,11 +207,44 @@ func (p Web) Config(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// the web clients check the configuration regularly, an unchanged one is answered without a body
+	etag := configETag(payload)
+	w.Header().Set("ETag", etag)
+	if p.fingerprint != "" {
+		w.Header().Set(clientreload.FingerprintHeader, p.fingerprint)
+	}
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(payload); err != nil {
 		p.logger.Error().Err(err).Msg("could not write config response")
 	}
+}
+
+// configETag returns a weak ETag for the config payload. It is weak, because the compression
+// middleware changes the bytes on the wire.
+func configETag(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return `W/"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+// etagMatches reports whether the If-None-Match header contains the given ETag, using the weak
+// comparison of RFC 9110.
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" {
+		return false
+	}
+	for _, candidate := range strings.Split(ifNoneMatch, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" || strings.TrimPrefix(candidate, "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Static simply serves all static files.

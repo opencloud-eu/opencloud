@@ -8,10 +8,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
 	"github.com/opencloud-eu/opencloud/pkg/account"
 	"github.com/opencloud-eu/opencloud/pkg/cors"
+	"github.com/opencloud-eu/opencloud/pkg/generators"
 	"github.com/opencloud-eu/opencloud/pkg/middleware"
+	natspkg "github.com/opencloud-eu/opencloud/pkg/nats"
 	"github.com/opencloud-eu/opencloud/pkg/service/http"
+	"github.com/opencloud-eu/opencloud/pkg/sseconnections"
 	"github.com/opencloud-eu/opencloud/pkg/tracing"
 	"github.com/opencloud-eu/opencloud/pkg/version"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
@@ -92,9 +96,40 @@ func Server(opts ...Option) (http.Service, error) {
 		return http.Service{}, err
 	}
 
+	// other services ask for the number of open connections, e.g. the web service to spread
+	// the reloads of the web clients. Without the answer they fall back to their defaults.
+	if err := respondToConnectionCount(options, handle); err != nil {
+		options.Logger.Warn().Err(err).Msg("could not answer requests for the number of sse connections")
+	}
+
 	if err := micro.RegisterHandler(service.Server(), handle); err != nil {
 		return http.Service{}, err
 	}
 
 	return service, nil
+}
+
+// respondToConnectionCount answers the requests for the number of open connections until the
+// context of the service is done. It needs a connection of its own: the event bus is only
+// available through the go-micro events interface, which offers no plain NATS request/reply.
+func respondToConnectionCount(options Options, handle svc.SSE) error {
+	cfg := options.Config.Events
+	nc, err := nats.Connect(
+		cfg.Endpoint,
+		natspkg.Secure(cfg.EnableTLS, cfg.TLSInsecure, cfg.TLSRootCACertificate),
+		nats.UserInfo(cfg.AuthUsername, cfg.AuthPassword),
+		nats.Name(generators.GenerateConnectionName(options.Config.Service.Name, generators.NTypeBus)),
+	)
+	if err != nil {
+		return err
+	}
+	if _, err := sseconnections.Respond(nc, handle.ConnectionCount); err != nil {
+		nc.Close()
+		return err
+	}
+	go func() {
+		<-options.Context.Done()
+		nc.Close()
+	}()
+	return nil
 }
