@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	libregraph "github.com/opencloud-eu/libre-graph-api-go"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	"golang.org/x/net/idna"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/opencloud-eu/opencloud/pkg/log"
@@ -129,10 +131,24 @@ func federatedIdToIdentity(ctx context.Context, cache cache.IdentityCache, cs3Us
 func guestMailToIdentity(cs3UserID *cs3User.UserId) (libregraph.Identity, error) {
 	lgIdentity := libregraph.Identity{
 		Id:                 libregraph.PtrString(cs3UserID.GetOpaqueId()),
-		DisplayName:        cs3UserID.GetOpaqueId(),
+		DisplayName:        readableMail(cs3UserID.GetOpaqueId()),
 		LibreGraphUserType: libregraph.PtrString(identity.UserTypeGuest),
 	}
 	return lgIdentity, nil
+}
+
+// readableMail turns the punycode domain of a canonical mail address back into
+// Unicode for display. The id keeps the canonical ASCII form.
+func readableMail(email string) string {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return email
+	}
+	domain, err := idna.Display.ToUnicode(email[at+1:])
+	if err != nil {
+		return email
+	}
+	return email[:at+1] + domain
 }
 
 // cs3UserIdToIdentity looks up the user for the supplied cs3 userid using the cache and returns it
