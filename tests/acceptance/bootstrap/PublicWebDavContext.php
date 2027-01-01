@@ -686,8 +686,8 @@ class PublicWebDavContext implements Context {
 	): void {
 		$this->tryingToDownloadUsingWebDAVAPI(
 			$path,
-			"new",
 			$password,
+			"",
 			$expectedHttpCode,
 			true
 		);
