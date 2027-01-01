@@ -37,6 +37,7 @@ type config struct {
 	Prefix                     string `mapstructure:"prefix"`
 	GatewaySvc                 string `mapstructure:"gatewaysvc"                    validate:"required"`
 	ExposeRecipientDisplayName bool   `mapstructure:"expose_recipient_display_name"`
+	WebDAVInsecure             bool   `mapstructure:"webdav_insecure"`
 }
 
 func (c *config) ApplyDefaults() {

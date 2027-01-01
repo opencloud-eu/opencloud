@@ -30,12 +30,12 @@ import (
 	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 )
 
-// propfindResponse is a PROPFIND answer for one resource, with lockdiscovery
+// propfindResponse is a PROPFIND answer for one file, with lockdiscovery
 // in the 200 propstat when lock is set, and in a 404 propstat otherwise, the
 // way ocdav answers it.
 func propfindResponse(prefix, lock string) string {
 	p := prefix
-	ok := fmt.Sprintf(`<%[1]s:getetag>"abc"</%[1]s:getetag>`, p)
+	ok := fmt.Sprintf(`<%[1]s:resourcetype/><%[1]s:getetag>"abc"</%[1]s:getetag>`, p)
 	notFound := ""
 	if lock != "" {
 		ok += fmt.Sprintf(`<%[1]s:lockdiscovery>%[2]s</%[1]s:lockdiscovery>`, p, lock)
