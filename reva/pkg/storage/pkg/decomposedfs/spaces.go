@@ -119,6 +119,17 @@ func (fs *Decomposedfs) CreateStorageSpace(ctx context.Context, req *provider.Cr
 	case !fs.p.CreateSpace(ctx, spaceID):
 		return nil, errtypes.PermissionDenied(spaceID)
 	case root.Exists:
+		if req.Type == _spaceTypePersonal {
+			// AlreadyExists tells callers that the user has a personal space, so
+			// it must not be used when another space holds the id.
+			spaceType, err := root.XattrString(ctx, prefixes.SpaceTypeAttr)
+			if err != nil {
+				return nil, errors.Wrap(err, "Decomposedfs: error reading the type of the existing space")
+			}
+			if spaceType != _spaceTypePersonal || root.Owner().GetOpaqueId() != req.GetOwner().GetId().GetOpaqueId() {
+				return nil, errtypes.PreconditionFailed("decomposedfs: spaces: id " + spaceID + " is taken by another space")
+			}
+		}
 		return nil, errtypes.AlreadyExists("decomposedfs: spaces: space already exists")
 	}
 
