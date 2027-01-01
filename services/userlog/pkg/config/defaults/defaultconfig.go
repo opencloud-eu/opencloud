@@ -36,7 +36,8 @@ func DefaultConfig() *config.Config {
 		},
 		MaxConcurrency: 1,
 		Persistence: config.Persistence{
-			Store:    "memory",
+			Store:    "nats-js-kv",
+			Nodes:    []string{"127.0.0.1:9233"},
 			Database: "userlog",
 			Table:    "events",
 			TTL:      time.Hour * 336,
