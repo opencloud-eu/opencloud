@@ -3,6 +3,7 @@ package dsig
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
@@ -78,33 +79,18 @@ func dispatchRSASign(key any, info AlgorithmInfo, payload []byte, rr io.Reader) 
 	if !ok {
 		return nil, fmt.Errorf(`dsig.Sign: invalid RSA metadata`)
 	}
-
-	cs, isCryptoSigner, err := rsaGetSignerCryptoSignerKey(key)
+	signer, _, err := signerKey(key, pointerPublicKey[rsa.PublicKey])
 	if err != nil {
 		return nil, fmt.Errorf(`dsig.Sign: %w`, err)
 	}
-	if isCryptoSigner {
-		var options crypto.SignerOpts = meta.Hash
-		if meta.PSS {
-			rsaopts := rsaPSSOptions(meta.Hash)
-			options = &rsaopts
-		}
-		return SignCryptoSigner(cs, payload, meta.Hash, options, rr)
-	}
-
-	privkey, ok := key.(*rsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf(`dsig.Sign: invalid key type %T. *rsa.PrivateKey is required`, key)
-	}
-	return SignRSA(privkey, payload, meta.Hash, meta.PSS, rr)
+	return SignCryptoSigner(signer, payload, meta.Hash, rsaSignerOptions(meta), rr)
 }
 
 func dispatchEdDSASign(key any, _ AlgorithmInfo, payload []byte, rr io.Reader) ([]byte, error) {
-	signer, err := eddsaGetSigner(key)
+	signer, _, err := signerKey(key, exactPublicKey[ed25519.PublicKey])
 	if err != nil {
 		return nil, fmt.Errorf(`dsig.Sign: %w`, err)
 	}
-
 	return SignCryptoSigner(signer, payload, crypto.Hash(0), crypto.Hash(0), rr)
 }
 
@@ -113,15 +99,15 @@ func dispatchECDSASign(key any, info AlgorithmInfo, payload []byte, rr io.Reader
 	if !ok {
 		return nil, fmt.Errorf(`dsig.Sign: invalid ECDSA metadata`)
 	}
-
-	privkey, cs, isCryptoSigner, err := ecdsaGetSignerKey(key)
+	signer, pub, err := signerKey(key, pointerPublicKey[ecdsa.PublicKey])
 	if err != nil {
 		return nil, fmt.Errorf(`dsig.Sign: %w`, err)
 	}
-	if isCryptoSigner {
-		return SignECDSACryptoSigner(cs, payload, meta.Hash, rr)
+	signed, err := SignCryptoSigner(signer, payload, meta.Hash, meta.Hash, rr)
+	if err != nil {
+		return nil, fmt.Errorf(`dsig.Sign: %w`, err)
 	}
-	return SignECDSA(privkey, payload, meta.Hash, rr)
+	return packECDSASignerSignature(pub, signed)
 }
 
 func dispatchMetaSign(key any, info AlgorithmInfo, payload []byte, opts crypto.SignerOpts, rr io.Reader) ([]byte, error) {
@@ -190,33 +176,14 @@ func dispatchRSASignDigest(key any, info AlgorithmInfo, digest []byte, rr io.Rea
 	if !ok {
 		return nil, fmt.Errorf(`dsig.SignDigest: invalid RSA metadata`)
 	}
-
-	if rr == nil {
-		rr = rand.Reader
-	}
-
-	cs, isCryptoSigner, err := rsaGetSignerCryptoSignerKey(key)
+	signer, _, err := signerKey(key, pointerPublicKey[rsa.PublicKey])
 	if err != nil {
 		return nil, fmt.Errorf(`dsig.SignDigest: %w`, err)
 	}
-	if isCryptoSigner {
-		var opts crypto.SignerOpts = meta.Hash
-		if meta.PSS {
-			rsaopts := rsaPSSOptions(meta.Hash)
-			opts = &rsaopts
-		}
-		return cs.Sign(rr, digest, opts)
+	if rr == nil {
+		rr = rand.Reader
 	}
-
-	privkey, ok := key.(*rsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf(`dsig.SignDigest: invalid key type %T. *rsa.PrivateKey is required`, key)
-	}
-	if meta.PSS {
-		rsaopts := rsaPSSOptions(meta.Hash)
-		return rsa.SignPSS(rr, privkey, meta.Hash, digest, &rsaopts)
-	}
-	return rsa.SignPKCS1v15(rr, privkey, meta.Hash, digest)
+	return signer.Sign(rr, digest, rsaSignerOptions(meta))
 }
 
 func dispatchECDSASignDigest(key any, info AlgorithmInfo, digest []byte, rr io.Reader) ([]byte, error) {
@@ -224,26 +191,16 @@ func dispatchECDSASignDigest(key any, info AlgorithmInfo, digest []byte, rr io.R
 	if !ok {
 		return nil, fmt.Errorf(`dsig.SignDigest: invalid ECDSA metadata`)
 	}
-
-	if rr == nil {
-		rr = rand.Reader
-	}
-
-	privkey, cs, isCryptoSigner, err := ecdsaGetSignerKey(key)
+	signer, pub, err := signerKey(key, pointerPublicKey[ecdsa.PublicKey])
 	if err != nil {
 		return nil, fmt.Errorf(`dsig.SignDigest: %w`, err)
 	}
-	if isCryptoSigner {
-		signed, err := cs.Sign(rr, digest, meta.Hash)
-		if err != nil {
-			return nil, fmt.Errorf(`dsig.SignDigest: failed to sign digest using crypto.Signer: %w`, err)
-		}
-		return signECDSACryptoSigner(cs, signed)
+	if rr == nil {
+		rr = rand.Reader
 	}
-
-	r, s, err := ecdsa.Sign(rr, privkey, digest)
+	signed, err := signer.Sign(rr, digest, meta.Hash)
 	if err != nil {
-		return nil, fmt.Errorf(`dsig.SignDigest: failed to sign digest using ecdsa: %w`, err)
+		return nil, fmt.Errorf(`dsig.SignDigest: failed to sign digest using crypto.Signer: %w`, err)
 	}
-	return PackECDSASignature(r, s, privkey.Curve.Params().BitSize)
+	return packECDSASignerSignature(pub, signed)
 }

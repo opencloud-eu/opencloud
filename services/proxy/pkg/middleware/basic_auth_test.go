@@ -39,6 +39,15 @@ var _ = Describe("Authenticating requests", Label("BasicAuthenticator"), func() 
 		}
 	})
 
+	When("the request is for an OCM share", func() {
+		It("does not take the secret for a user name", func() {
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/dav/ocm/a.txt", http.NoBody)
+			req.SetBasicAuth("shared-secret", "")
+
+			Expect(authenticator.Authenticate(req).State).To(Equal(AuthenticationNotApplicable))
+		})
+	})
+
 	When("the request contains correct data", func() {
 		It("should successfully authenticate", func() {
 			req := httptest.NewRequest(http.MethodGet, "http://example.com/example/path", http.NoBody)

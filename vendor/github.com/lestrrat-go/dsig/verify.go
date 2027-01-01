@@ -106,50 +106,19 @@ func dispatchRSAVerifyDigest(key any, info AlgorithmInfo, digest, signature []by
 	if !ok {
 		return fmt.Errorf(`dsig.VerifyDigest: invalid RSA metadata`)
 	}
-
-	var pubkey *rsa.PublicKey
-
-	if cs, ok := key.(crypto.Signer); ok {
-		cpub := cs.Public()
-		switch cpub := cpub.(type) {
-		case rsa.PublicKey:
-			pubkey = &cpub
-		case *rsa.PublicKey:
-			pubkey = cpub
-		default:
-			return fmt.Errorf(`dsig.VerifyDigest: failed to retrieve rsa.PublicKey out of crypto.Signer %T`, key)
-		}
-	} else {
-		var ok bool
-		pubkey, ok = key.(*rsa.PublicKey)
-		if !ok {
-			return fmt.Errorf(`dsig.VerifyDigest: failed to retrieve *rsa.PublicKey out of %T`, key)
-		}
-	}
-
-	return VerifyRSADigest(pubkey, digest, signature, meta.Hash, meta.PSS)
-}
-
-// Note: the crypto.Signer → *ecdsa.PublicKey extraction below duplicates
-// logic in VerifyECDSACryptoSigner. We can't call that function because it
-// hashes the payload internally. If the extraction logic changes, update both.
-func dispatchECDSAVerifyDigest(key any, info AlgorithmInfo, digest, signature []byte) error {
-	pubkey, cs, isCryptoSigner, err := ecdsaGetVerifierKey(key)
+	pub, err := verificationKey(key, pointerPublicKey[rsa.PublicKey])
 	if err != nil {
 		return fmt.Errorf(`dsig.VerifyDigest: %w`, err)
 	}
-	if isCryptoSigner {
-		cpub := cs.Public()
-		switch cpub := cpub.(type) {
-		case ecdsa.PublicKey:
-			pubkey = &cpub
-		case *ecdsa.PublicKey:
-			pubkey = cpub
-		default:
-			return fmt.Errorf(`dsig.VerifyDigest: expected *ecdsa.PublicKey from crypto.Signer, got %T`, cpub)
-		}
+	return VerifyRSADigest(pub, digest, signature, meta.Hash, meta.PSS)
+}
+
+func dispatchECDSAVerifyDigest(key any, info AlgorithmInfo, digest, signature []byte) error {
+	pub, err := verificationKey(key, pointerPublicKey[ecdsa.PublicKey])
+	if err != nil {
+		return fmt.Errorf(`dsig.VerifyDigest: %w`, err)
 	}
-	return VerifyECDSADigest(pubkey, digest, signature)
+	return VerifyECDSADigest(pub, digest, signature)
 }
 
 func dispatchHMACVerify(key any, info AlgorithmInfo, payload, signature []byte) error {
@@ -170,28 +139,11 @@ func dispatchRSAVerify(key any, info AlgorithmInfo, payload, signature []byte) e
 	if !ok {
 		return fmt.Errorf(`dsig.Verify: invalid RSA metadata`)
 	}
-
-	var pubkey *rsa.PublicKey
-
-	if cs, ok := key.(crypto.Signer); ok {
-		cpub := cs.Public()
-		switch cpub := cpub.(type) {
-		case rsa.PublicKey:
-			pubkey = &cpub
-		case *rsa.PublicKey:
-			pubkey = cpub
-		default:
-			return fmt.Errorf(`dsig.Verify: failed to retrieve rsa.PublicKey out of crypto.Signer %T`, key)
-		}
-	} else {
-		var ok bool
-		pubkey, ok = key.(*rsa.PublicKey)
-		if !ok {
-			return fmt.Errorf(`dsig.Verify: failed to retrieve *rsa.PublicKey out of %T`, key)
-		}
+	pub, err := verificationKey(key, pointerPublicKey[rsa.PublicKey])
+	if err != nil {
+		return fmt.Errorf(`dsig.Verify: %w`, err)
 	}
-
-	return VerifyRSA(pubkey, payload, signature, meta.Hash, meta.PSS)
+	return VerifyRSA(pub, payload, signature, meta.Hash, meta.PSS)
 }
 
 func dispatchECDSAVerify(key any, info AlgorithmInfo, payload, signature []byte) error {
@@ -199,35 +151,19 @@ func dispatchECDSAVerify(key any, info AlgorithmInfo, payload, signature []byte)
 	if !ok {
 		return fmt.Errorf(`dsig.Verify: invalid ECDSA metadata`)
 	}
-
-	pubkey, cs, isCryptoSigner, err := ecdsaGetVerifierKey(key)
+	pub, err := verificationKey(key, pointerPublicKey[ecdsa.PublicKey])
 	if err != nil {
 		return fmt.Errorf(`dsig.Verify: %w`, err)
 	}
-	if isCryptoSigner {
-		return VerifyECDSACryptoSigner(cs, payload, signature, meta.Hash)
-	}
-	return VerifyECDSA(pubkey, payload, signature, meta.Hash)
+	return VerifyECDSA(pub, payload, signature, meta.Hash)
 }
 
 func dispatchEdDSAVerify(key any, _ AlgorithmInfo, payload, signature []byte) error {
-	var pubkey ed25519.PublicKey
-	signer, ok := key.(crypto.Signer)
-	if ok {
-		v := signer.Public()
-		pubkey, ok = v.(ed25519.PublicKey)
-		if !ok {
-			return fmt.Errorf(`dsig.Verify: expected crypto.Signer.Public() to return ed25519.PublicKey, but got %T`, v)
-		}
-	} else {
-		var ok bool
-		pubkey, ok = key.(ed25519.PublicKey)
-		if !ok {
-			return fmt.Errorf(`dsig.Verify: failed to retrieve ed25519.PublicKey out of %T`, key)
-		}
+	pub, err := verificationKey(key, exactPublicKey[ed25519.PublicKey])
+	if err != nil {
+		return fmt.Errorf(`dsig.Verify: %w`, err)
 	}
-
-	return VerifyEdDSA(pubkey, payload, signature)
+	return VerifyEdDSA(pub, payload, signature)
 }
 
 func dispatchMetaVerify(key any, info AlgorithmInfo, payload, signature []byte, opts crypto.SignerOpts) error {
@@ -239,27 +175,4 @@ func dispatchMetaVerify(key any, info AlgorithmInfo, payload, signature []byte, 
 		return fmt.Errorf(`dsig.Verify: algorithm has no verifier registered`)
 	}
 	return verifier.Verify(key, payload, signature)
-}
-
-func ecdsaGetVerifierKey(key any) (*ecdsa.PublicKey, crypto.Signer, bool, error) {
-	cs, isCryptoSigner := key.(crypto.Signer)
-	if isCryptoSigner {
-		switch key.(type) {
-		case ecdsa.PublicKey, *ecdsa.PublicKey:
-			// if it's ecdsa.PublicKey, it's more efficient to
-			// go through the non-crypto.Signer route. Set isCryptoSigner to false
-			isCryptoSigner = false
-		}
-	}
-
-	if isCryptoSigner {
-		return nil, cs, true, nil
-	}
-
-	pubkey, ok := key.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, nil, false, fmt.Errorf(`invalid key type %T. *ecdsa.PublicKey is required`, key)
-	}
-
-	return pubkey, nil, false, nil
 }

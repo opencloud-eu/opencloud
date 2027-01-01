@@ -251,6 +251,50 @@ func TestWebDAVToOCMProtocol(t *testing.T) {
 				InitiateFileUpload: true, RestoreRecycleItem: true,
 			},
 		},
+		{
+			name:         "update on a file",
+			resourceType: "file",
+			permissions:  []string{"read", "update"},
+			expected: &providerv1beta1.ResourcePermissions{
+				GetPath: true, GetQuota: true, InitiateFileDownload: true, ListContainer: true, ListRecycle: true, Stat: true,
+				InitiateFileUpload: true, RestoreRecycleItem: true,
+			},
+		},
+		{
+			name:         "update on a folder, which has no such right",
+			resourceType: "folder",
+			permissions:  []string{"read", "update"},
+			expected: &providerv1beta1.ResourcePermissions{
+				GetPath: true, GetQuota: true, InitiateFileDownload: true, ListContainer: true, ListRecycle: true, Stat: true,
+			},
+		},
+		{
+			name:         "create and update on a folder",
+			resourceType: "folder",
+			permissions:  []string{"read", "create", "update"},
+			expected: &providerv1beta1.ResourcePermissions{
+				GetPath: true, GetQuota: true, InitiateFileDownload: true, ListContainer: true, ListRecycle: true, Stat: true,
+				InitiateFileUpload: true, CreateContainer: true,
+			},
+		},
+		{
+			name:         "create, update and delete on a folder",
+			resourceType: "folder",
+			permissions:  []string{"read", "create", "update", "delete"},
+			expected: &providerv1beta1.ResourcePermissions{
+				GetPath: true, GetQuota: true, InitiateFileDownload: true, ListContainer: true, ListRecycle: true, Stat: true,
+				InitiateFileUpload: true, RestoreRecycleItem: true,
+				CreateContainer: true, Delete: true, Move: true,
+			},
+		},
+		{
+			name:         "a name that isn't a permission",
+			resourceType: "folder",
+			permissions:  []string{"{http://open-cloud-mesh.org/ns}share-permissions", "read"},
+			expected: &providerv1beta1.ResourcePermissions{
+				GetPath: true, GetQuota: true, InitiateFileDownload: true, ListContainer: true, ListRecycle: true, Stat: true,
+			},
+		},
 	}
 
 	for _, tt := range tests {

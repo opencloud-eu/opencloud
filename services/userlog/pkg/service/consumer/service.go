@@ -165,9 +165,15 @@ func (s *Service) processEvent(event events.Event) {
 	case events.OCMCoreShareCreated:
 		executant = e.Executant
 		users = append(users, e.GranteeUserID.GetOpaqueId())
+	case events.OCMCoreShareUpdated:
+		executant = e.Executant
+		users = append(users, e.Grantee.GetOpaqueId())
 	case events.OCMCoreShareDelete:
 		executant = e.Executant
 		users = append(users, e.Grantee.GetOpaqueId())
+	case events.OCMContactRemoved:
+		executant = e.Executant
+		users = append(users, e.Recipient.GetOpaqueId())
 	}
 
 	if err != nil {

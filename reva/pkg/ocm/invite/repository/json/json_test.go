@@ -192,4 +192,8 @@ func TestDeleteRemoteUser(t *testing.T) {
 	assert.Error(t, err)
 	_, err = mgr.GetRemoteUser(ctx, initiator, remoteUser3.Id)
 	assert.NoError(t, err)
+
+	// a removal that can't be saved fails
+	assert.NoError(t, os.RemoveAll(filepath.Dir(mgr.config.File)))
+	assert.Error(t, mgr.DeleteRemoteUser(ctx, initiator, remoteUser3.Id))
 }

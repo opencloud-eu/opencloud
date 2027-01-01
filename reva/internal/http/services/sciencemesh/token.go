@@ -325,15 +325,16 @@ func (h *tokenHandler) DeleteAccepted(w http.ResponseWriter, r *http.Request) {
 			Type:     userpb.UserType_USER_TYPE_FEDERATED,
 		},
 	})
-	if err != nil {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc get invite by domain info request", err)
-		return
+	switch {
+	case err != nil:
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "error sending a grpc delete accepted user request", err)
+	case res.GetStatus().GetCode() == rpc.Code_CODE_INVALID_ARGUMENT:
+		reqres.WriteError(w, r, reqres.APIErrorInvalidParameter, res.GetStatus().GetMessage(), nil)
+	case res.GetStatus().GetCode() != rpc.Code_CODE_OK:
+		reqres.WriteError(w, r, reqres.APIErrorServerError, "grpc delete accepted user request failed", errors.New(res.GetStatus().GetMessage()))
+	default:
+		w.WriteHeader(http.StatusOK)
 	}
-	if res.Status.Code != rpc.Code_CODE_OK {
-		reqres.WriteError(w, r, reqres.APIErrorServerError, "grpc forward invite request failed", errors.New(res.Status.Message))
-		return
-	}
-	w.WriteHeader(http.StatusOK)
 }
 
 type deleteAcceptedRequest struct {

@@ -2,6 +2,8 @@
 
 Go module providing low-level digital signature operations.
 
+The module requires Go 1.26.10 or later.
+
 While there are many standards for generating and verifying digital signatures, the core operations are virtually the same. This module implements the core functionality of digital signature generation / verifications in a framework agnostic way.
 
 # Features
@@ -13,6 +15,10 @@ While there are many standards for generating and verifying digital signatures, 
 * HMAC signatures (SHA-256, SHA-384, SHA-512)
 * Support for crypto.Signer interface
 * Custom algorithm registration via `Signer`/`Verifier` interfaces
+
+RSA, ECDSA, and EdDSA signing returns an error when a `crypto.Signer` reports
+a public key from a different algorithm family. RSA and ECDSA verification
+accept public key values as well as pointers.
 
 # SYNOPSIS
 
@@ -151,6 +157,9 @@ source: [examples/dsig_readme_example_test.go](https://github.com/lestrrat-go/ds
 The three ML-DSA algorithms need Go 1.27 or later, which is when `crypto/mldsa`
 joins the standard library. On earlier toolchains the constants are not declared
 and the algorithms are not registered.
+
+ML-DSA signing and verification also accept a `crypto.Signer` whose public key
+is an ML-DSA key. Signing without options passes an empty `mldsa.Options` to it.
 
 Name the constant that matches the key you generated. A key knows its own
 parameter set, and naming a different one is an error, so a key cannot be used

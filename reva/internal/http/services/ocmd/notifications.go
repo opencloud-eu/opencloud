@@ -26,11 +26,15 @@ import (
 	"net/http"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	ocmcore "github.com/cs3org/go-cs3apis/cs3/ocm/core/v1beta1"
 	rpc "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	ocm "github.com/cs3org/go-cs3apis/cs3/sharing/ocm/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/go-chi/render"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	ocmuser "github.com/opencloud-eu/opencloud/reva/pkg/ocm/user"
+	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 )
@@ -38,12 +42,16 @@ import (
 const (
 	SHARE_UNSHARED          = "SHARE_UNSHARED"
 	SHARE_CHANGE_PERMISSION = "SHARE_CHANGE_PERMISSION"
+	CONTACT_REMOVED         = "CONTACT_REMOVED"
 )
 
 // var validate = validator.New()
 
 type notifHandler struct {
-	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	gatewaySelector      *pool.Selector[gateway.GatewayAPIClient]
+	signatures           *signatures
+	serviceAccountID     string
+	serviceAccountSecret string
 }
 
 func (h *notifHandler) init(c *config) error {
@@ -52,6 +60,8 @@ func (h *notifHandler) init(c *config) error {
 		return err
 	}
 	h.gatewaySelector = gatewaySelector
+	h.serviceAccountID = c.ServiceAccountID
+	h.serviceAccountSecret = c.ServiceAccountSecret
 
 	return nil
 }
@@ -93,6 +103,29 @@ type ValidationError struct {
 func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	log := appctx.GetLogger(ctx)
+	body, ok := h.signatures.readBody(w, r)
+	if !ok {
+		return
+	}
+	if h.signatures != nil {
+		n := &standardNotification{}
+		if err := json.Unmarshal(body, n); err == nil && n.SenderDomain != "" {
+			status, err := h.handleStandard(ctx, r, body, n)
+			if err != nil {
+				log.Err(err).Str("notificationType", n.Type).Str("sender", n.SenderDomain).Msg("error handling the notification")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			writeStatus(w, r, n.Type, status)
+			return
+		}
+		if h.signatures.strict {
+			// Other notifications don't say which server sent them, so there is no key to verify them with.
+			log.Info().Msg("refused an OCM notification, its sender can't be verified")
+			renderErrorBadRequest(w, r, http.StatusBadRequest, "senderDomain is required")
+			return
+		}
+	}
 	req, err := getNotification(r)
 	if err != nil {
 		renderErrorBadRequest(w, r, http.StatusBadRequest, err.Error())
@@ -108,6 +141,15 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 	var status *rpc.Status
 	if req.Notification == nil || req.Notification.Grantee == "" {
 		renderErrorBadRequest(w, r, http.StatusBadRequest, "grantee is required")
+		return
+	}
+	if status, err = h.checkSender(ctx, r, body, req); err != nil {
+		sublog.Err(err).Msg("error checking the sender of the notification")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	if status != nil {
+		writeStatus(w, r, req.NotificationType, status)
 		return
 	}
 	switch req.NotificationType {
@@ -133,7 +175,11 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 		renderErrorBadRequest(w, r, http.StatusBadRequest, "NotificationType "+req.NotificationType+" is not supported")
 		return
 	}
-	// parse the response status
+	writeStatus(w, r, req.NotificationType, status)
+}
+
+// writeStatus turns the result of a notification into the answer to its sender.
+func writeStatus(w http.ResponseWriter, r *http.Request, notificationType string, status *rpc.Status) {
 	switch status.GetCode() {
 	case rpc.Code_CODE_OK:
 		w.WriteHeader(http.StatusCreated)
@@ -150,8 +196,11 @@ func (h *notifHandler) Notifications(w http.ResponseWriter, r *http.Request) {
 	case rpc.Code_CODE_PERMISSION_DENIED:
 		w.WriteHeader(http.StatusForbidden)
 		return
+	case rpc.Code_CODE_UNIMPLEMENTED:
+		w.WriteHeader(http.StatusNotImplemented)
+		return
 	default:
-		log.Error().Str("code", status.GetCode().String()).Str("message", status.GetMessage()).Str("NotificationType", req.NotificationType).Msg("error handling notification")
+		appctx.GetLogger(r.Context()).Error().Str("code", status.GetCode().String()).Str("message", status.GetMessage()).Str("NotificationType", notificationType).Msg("error handling notification")
 		w.WriteHeader(http.StatusInternalServerError)
 	}
 }
@@ -198,6 +247,38 @@ func (h *notifHandler) handleShareChangePermission(ctx context.Context, req *not
 		return nil, fmt.Errorf("error calling DeleteOCMCoreShare: %w", err)
 	}
 	return res.GetStatus(), nil
+}
+
+// checkSender refuses a notification in the old format if the server that made the share announces signing
+// and didn't sign it. It returns nil if the notification can be applied.
+func (h *notifHandler) checkSender(ctx context.Context, r *http.Request, body []byte, req *notificationRequest) (*rpc.Status, error) {
+	if h.signatures == nil {
+		return nil, nil
+	}
+	gatewayClient, err := h.gatewaySelector.Next()
+	if err != nil {
+		return nil, err
+	}
+	serviceCtx, err := utils.GetServiceUserContextWithContext(ctx, gatewayClient, h.serviceAccountID, h.serviceAccountSecret)
+	if err != nil {
+		return nil, err
+	}
+	res, err := gatewayClient.GetReceivedOCMShare(serviceCtx, &ocm.GetReceivedOCMShareRequest{
+		Ref:    &ocm.ShareReference{Spec: &ocm.ShareReference_Id{Id: &ocm.ShareId{OpaqueId: req.ProviderId}}},
+		Opaque: utils.AppendJSONToOpaque(nil, "userid", ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: req.Notification.Grantee})),
+	})
+	if err != nil || res.GetStatus().GetCode() != rpc.Code_CODE_OK {
+		return res.GetStatus(), err
+	}
+	// servers can use the same id, so go on with the share that is checked here
+	req.ProviderId = res.GetShare().GetId().GetOpaqueId()
+	host := res.GetShare().GetCreator().GetIdp()
+	if err := h.signatures.verify(ctx, r, body, host); err != nil {
+		appctx.GetLogger(ctx).Info().Err(err).Str("sender", host).Msg("refused an OCM notification")
+		// strangers must not learn that the share exists
+		return status.NewNotFound(ctx, "share not found"), nil
+	}
+	return nil, nil
 }
 
 func getNotification(r *http.Request) (*notificationRequest, error) {

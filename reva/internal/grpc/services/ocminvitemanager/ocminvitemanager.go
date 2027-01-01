@@ -20,15 +20,20 @@ package ocminvitemanager
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"time"
 
 	gateway "github.com/cs3org/go-cs3apis/cs3/gateway/v1beta1"
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	invitepb "github.com/cs3org/go-cs3apis/cs3/ocm/invite/v1beta1"
-	ocmprovider "github.com/cs3org/go-cs3apis/cs3/ocm/provider/v1beta1"
 	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	"github.com/opencloud-eu/opencloud/reva/internal/http/services/ocmd"
+	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events/stream"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/client"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/invite"
 	"github.com/opencloud-eu/opencloud/reva/pkg/ocm/invite/repository/registry"
@@ -54,8 +59,10 @@ type config struct {
 	TokenExpiration   string                            `mapstructure:"token_expiration"`
 	OCMClientTimeout  int                               `mapstructure:"ocm_timeout"`
 	OCMClientInsecure bool                              `mapstructure:"ocm_insecure"`
+	SigningKey        string                            `mapstructure:"signing_key" docs:";Path of the Ed25519 private key (PKCS#8 PEM) that signs OCM requests. Empty turns signing off."`
 	GatewaySVC        string                            `mapstructure:"gatewaysvc"       validate:"required"`
 	ProviderDomain    string                            `mapstructure:"provider_domain"  validate:"required" docs:"The same domain registered in the provider authorizer"`
+	Events            stream.NatsConfig                 `mapstructure:"events"`
 
 	tokenExpiration time.Duration
 }
@@ -63,8 +70,11 @@ type config struct {
 type service struct {
 	conf            *config
 	repo            invite.Repository
+	removeMu        sync.Mutex
 	ocmClient       *client.OCMClient
+	discovery       *ocmd.NotificationDiscovery
 	gatewaySelector *pool.Selector[gateway.GatewayAPIClient]
+	eventStream     events.Stream
 }
 
 func (c *config) ApplyDefaults() {
@@ -73,6 +83,9 @@ func (c *config) ApplyDefaults() {
 	}
 	if c.TokenExpiration == "" {
 		c.TokenExpiration = "24h"
+	}
+	if c.OCMClientTimeout == 0 {
+		c.OCMClientTimeout = 10
 	}
 
 	c.GatewaySVC = sharedconf.GetGatewaySVC(c.GatewaySVC)
@@ -107,19 +120,36 @@ func New(m map[string]interface{}, ss *grpc.Server, _ *zerolog.Logger) (rgrpc.Se
 		return nil, err
 	}
 
+	ocmClient, err := client.New(&client.Config{
+		Timeout:    time.Duration(c.OCMClientTimeout) * time.Second,
+		Insecure:   c.OCMClientInsecure,
+		SigningKey: c.SigningKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	gatewaySelector, err := pool.GatewaySelector(c.GatewaySVC)
 	if err != nil {
 		return nil, err
 	}
 
 	service := &service{
-		conf: &c,
-		repo: repo,
-		ocmClient: client.New(&client.Config{
-			Timeout:  time.Duration(c.OCMClientTimeout) * time.Second,
-			Insecure: c.OCMClientInsecure,
-		}),
+		conf:      &c,
+		repo:      repo,
+		ocmClient: ocmClient,
+		discovery: &ocmd.NotificationDiscovery{
+			Client:          ocmd.NewClient(time.Duration(c.OCMClientTimeout)*time.Second, c.OCMClientInsecure),
+			GatewaySelector: gatewaySelector,
+			Signs:           c.SigningKey != "",
+		},
 		gatewaySelector: gatewaySelector,
+	}
+	if c.Events.Endpoint != "" {
+		service.eventStream, err = stream.NatsFromConfig("ocminvitemanager-handler", false, c.Events)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return service, nil
 }
@@ -165,7 +195,7 @@ func (s *service) ListInviteTokens(ctx context.Context, req *invitepb.ListInvite
 func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInviteRequest) (*invitepb.ForwardInviteResponse, error) {
 	user := ctxpkg.ContextMustGetUser(ctx)
 
-	ocmEndpoint, err := getOCMEndpoint(req.GetOriginSystemProvider())
+	ocmEndpoint, err := ocmd.GetOCMEndpoint(req.GetOriginSystemProvider())
 	if err != nil {
 		return nil, err
 	}
@@ -249,15 +279,6 @@ func (s *service) ForwardInvite(ctx context.Context, req *invitepb.ForwardInvite
 	}, nil
 }
 
-func getOCMEndpoint(originProvider *ocmprovider.ProviderInfo) (string, error) {
-	for _, s := range originProvider.Services {
-		if s.Endpoint.Type.Name == "OCM" {
-			return s.Endpoint.Path, nil
-		}
-	}
-	return "", errors.New("ocm endpoint not specified for mesh provider")
-}
-
 func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRequest) (*invitepb.AcceptInviteResponse, error) {
 	token, err := s.repo.GetToken(ctx, req.InviteToken.Token)
 	if err != nil {
@@ -305,6 +326,11 @@ func (s *service) AcceptInvite(ctx context.Context, req *invitepb.AcceptInviteRe
 	}, nil
 }
 
+// userNotFoundError is the unchanged message of the gateway, AcceptInvite passes it on.
+type userNotFoundError string
+
+func (e userNotFoundError) Error() string { return string(e) }
+
 func (s *service) getUserInfo(ctx context.Context, id *userpb.UserId) (*userpb.User, error) {
 	gw, err := s.gatewaySelector.Next()
 	if err != nil {
@@ -315,6 +341,9 @@ func (s *service) getUserInfo(ctx context.Context, id *userpb.UserId) (*userpb.U
 	})
 	if err != nil {
 		return nil, err
+	}
+	if res.Status.Code == rpcv1beta1.Code_CODE_NOT_FOUND {
+		return nil, userNotFoundError(res.Status.Message)
 	}
 	if res.Status.Code != rpcv1beta1.Code_CODE_OK {
 		return nil, errors.New(res.Status.Message)
@@ -337,7 +366,7 @@ func (s *service) GetAcceptedUser(ctx context.Context, req *invitepb.GetAccepted
 	remoteUser, err := s.repo.GetRemoteUser(ctx, user.GetId(), req.GetRemoteUserId())
 	if err != nil {
 		return &invitepb.GetAcceptedUserResponse{
-			Status: status.NewInternal(ctx, "error fetching remote user details"),
+			Status: status.NewStatusFromErrType(ctx, "error fetching remote user details", err),
 		}, nil
 	}
 
@@ -385,14 +414,103 @@ func (s *service) FindAcceptedUsers(ctx context.Context, req *invitepb.FindAccep
 }
 
 func (s *service) DeleteAcceptedUser(ctx context.Context, req *invitepb.DeleteAcceptedUserRequest) (*invitepb.DeleteAcceptedUserResponse, error) {
-	user := ctxpkg.ContextMustGetUser(ctx)
-	if err := s.repo.DeleteRemoteUser(ctx, user.Id, req.RemoteUserId); err != nil {
+	owner := ctxpkg.ContextMustGetUser(ctx).GetId()
+	target := utils.ReadPlainFromOpaque(req.GetOpaque(), "target")
+	if target != "" {
+		// the remote user removed the contact, only the service account that verified the notification may say so
+		if owner.GetType() != userpb.UserType_USER_TYPE_SERVICE {
+			return &invitepb.DeleteAcceptedUserResponse{
+				Status: status.NewPermissionDenied(ctx, nil, "only for the service account"),
+			}, nil
+		}
+		owner = ocmuser.DecodeRemoteUserFederatedID(&userpb.UserId{OpaqueId: target})
+		if owner.OpaqueId != target {
+			// Look up the local ID without trusting the issuer supplied by the peer.
+			owner.Idp = ""
+			local, err := s.getUserInfo(ctx, owner)
+			if errors.As(err, new(userNotFoundError)) {
+				return &invitepb.DeleteAcceptedUserResponse{Status: status.NewOK(ctx)}, nil
+			}
+			if err != nil || local.GetId() == nil {
+				return &invitepb.DeleteAcceptedUserResponse{Status: status.NewInternal(ctx, "error looking up local user")}, nil
+			}
+			owner = local.GetId()
+			if ocmuser.FormatOCMUser(owner) != target {
+				return &invitepb.DeleteAcceptedUserResponse{Status: status.NewOK(ctx)}, nil
+			}
+		}
+	}
+	removed, err := s.removeContact(ctx, owner, req.GetRemoteUserId())
+	if err != nil {
 		return &invitepb.DeleteAcceptedUserResponse{
-			Status: status.NewInternal(ctx, "error deleting remote users: "+err.Error()),
+			Status: status.NewStatusFromErrType(ctx, "error deleting remote user", err),
 		}, nil
+	}
+	if removed != nil && target == "" && s.conf.SigningKey != "" {
+		// the user doesn't have to wait for the other server
+		go s.notifyRemoval(context.WithoutCancel(ctx), owner, removed)
+	}
+	if removed != nil && target != "" && s.eventStream != nil {
+		if err := events.Publish(ctx, s.eventStream, events.OCMContactRemoved{Executant: removed, Recipient: owner, Timestamp: utils.TSNow()}); err != nil {
+			appctx.GetLogger(ctx).Error().Err(err).Msg("failed to publish the ocm contact removed event")
+		}
 	}
 
 	return &invitepb.DeleteAcceptedUserResponse{
 		Status: status.NewOK(ctx),
 	}, nil
+}
+
+// removeContact returns the stored ID of the removed contact, or nil if there was none.
+func (s *service) removeContact(ctx context.Context, owner, remote *userpb.UserId) (*userpb.UserId, error) {
+	s.removeMu.Lock()
+	defer s.removeMu.Unlock()
+
+	contacts, err := s.repo.FindRemoteUsers(ctx, owner, "")
+	if err != nil {
+		return nil, err
+	}
+	var match *userpb.UserId
+	for _, c := range contacts {
+		if !sameContact(c.GetId(), remote) {
+			continue
+		}
+		if match != nil {
+			return nil, errtypes.BadRequest("ambiguous contact, specify the provider")
+		}
+		match = c.GetId()
+	}
+	if match == nil {
+		return nil, nil
+	}
+	if err := s.repo.DeleteRemoteUser(ctx, owner, match); err != nil {
+		return nil, err
+	}
+	return match, nil
+}
+
+func sameContact(stored, requested *userpb.UserId) bool {
+	return stored.GetOpaqueId() == requested.GetOpaqueId() &&
+		(requested.GetIdp() == "" || strings.EqualFold(stored.GetIdp(), requested.GetIdp()))
+}
+
+// notifyRemoval tells the server of remote that owner removed the contact.
+func (s *service) notifyRemoval(ctx context.Context, owner, remote *userpb.UserId) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.conf.OCMClientTimeout)*time.Second)
+	defer cancel()
+	ocmEndpoint, standard, err := s.discovery.Endpoint(ctx, remote.GetIdp())
+	if err == nil && standard {
+		err = s.ocmClient.NotifyRemote(ctx, ocmEndpoint, &client.NotificationRequest{
+			NotificationType: ocmd.CONTACT_REMOVED,
+			SenderDomain:     s.conf.ProviderDomain,
+			ShareType:        "user",
+			Notification: &client.Notification{User: &client.NotificationUser{
+				UserID:       ocmuser.FormatOCMUser(owner) + "@" + s.conf.ProviderDomain,
+				TargetUserID: ocmuser.FormatOCMUser(remote),
+			}},
+		})
+	}
+	if err != nil {
+		appctx.GetLogger(ctx).Info().Err(err).Str("server", remote.GetIdp()).Msg("error notifying the server of a removed contact")
+	}
 }
