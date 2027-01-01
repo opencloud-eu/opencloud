@@ -40,8 +40,24 @@ func Execute() error {
 		app.AddCommand(command)
 	}
 	app.SetArgs(os.Args[1:])
-	ctx, _ := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
+	ctx, stop := signalContext()
+	defer stop()
 	return app.ExecuteContext(ctx)
+}
+
+// signalContext returns the context of a command, cancelled when one of stopSignals arrives.
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), stopSignals(signal.Ignored(syscall.SIGHUP))...)
+}
+
+// stopSignals returns the signals that cancel the context of a command. SIGHUP is left out
+// when it is ignored, e.g. under nohup: listening to it would undo that.
+func stopSignals(hupIgnored bool) []os.Signal {
+	signals := []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT}
+	if !hupIgnored {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signals
 }
 
 // logLevelFlagName is the flag that sets the log level of a CLI command, see addLogLevelFlag.

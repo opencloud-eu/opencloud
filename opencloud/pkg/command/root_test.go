@@ -1,6 +1,9 @@
 package command
 
 import (
+	"os"
+	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -61,5 +64,23 @@ func TestLoggerIgnoresTheConfiguredLevel(t *testing.T) {
 	}
 	if l.GetLevel() != zerolog.InfoLevel {
 		t.Errorf("logger level = %v, want %v", l.GetLevel(), zerolog.InfoLevel)
+	}
+}
+
+func TestStopSignals(t *testing.T) {
+	tests := []struct {
+		name       string
+		hupIgnored bool
+		want       []os.Signal
+	}{
+		{name: "listens to SIGHUP", want: []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP}},
+		{name: "leaves out an ignored SIGHUP", hupIgnored: true, want: []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stopSignals(tt.hupIgnored); !slices.Equal(got, tt.want) {
+				t.Errorf("stopSignals(%v) = %v, want %v", tt.hupIgnored, got, tt.want)
+			}
+		})
 	}
 }
