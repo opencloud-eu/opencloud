@@ -120,6 +120,8 @@ func newGuestShare(expiry time.Time) *collaboration.Share {
 	}
 }
 
+// newToken returns a link that was just created, so it is neither used nor
+// expired, and the record stored for it.
 func newToken(t *testing.T) (string, storage.Record) {
 	ts := token.NewTokenService()
 	tok, err := ts.Generate(testShareID)
@@ -129,7 +131,7 @@ func newToken(t *testing.T) (string, storage.Record) {
 		ShareID:     testShareID,
 		ShareIDHash: tok.ShareIDHash,
 		SecretHash:  tok.SecretHash(),
-		Expiry:      time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC),
+		Expiry:      time.Now().Add(guestLinkTokenTTL),
 	}
 
 	return tok.String(), rec
