@@ -20,8 +20,8 @@ Feature: reset user password via CLI command
   Scenario: try to reset password of non-existing user
     Given the administrator has stopped the server
     When the administrator resets the password of non-existing user "Alice" to "newpass" using the CLI
-    Then the command should be successful
-    But the command output should contain "Failed to update user password: entry does not exist"
+    Then the command should not be successful
+    And the command output should contain "Failed to update user password: entry does not exist"
 
 
   Scenario: reset password of admin user
