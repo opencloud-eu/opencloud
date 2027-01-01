@@ -79,6 +79,31 @@ type testConfigOverride struct {
 	OverrideString string `env:"TEST_OVERRIDE_A;TEST_OVERRIDE_B,default=override_default"`
 }
 
+type testConfigFileEnv struct {
+	SensitiveValueString string `env:"SENSITIVE_VALUE"`
+}
+
+// testConfigDeclaredFileEnv declares variables that end with `_FILE` next to the ones without
+// the suffix. The names say where the variable with the suffix is declared.
+type testConfigDeclaredFileEnv struct {
+	SameStruct     string `env:"DECLARED_IN_SAME_STRUCT"`
+	SameStructFile string `env:"DECLARED_IN_SAME_STRUCT_FILE"`
+	SecondName     string `env:"DECLARED_AS_SECOND_NAME"`
+	SecondNameFile string `env:"DECLARED_AS_FIRST_NAME_FILE;DECLARED_AS_SECOND_NAME_FILE"`
+	InNestedPtr    string `env:"DECLARED_IN_NESTED_PTR"`
+	InOuterFile    string `env:"DECLARED_IN_OUTER_FILE"`
+	NotDeclared    string `env:"NOT_DECLARED"`
+
+	Nested struct {
+		InOuter string `env:"DECLARED_IN_OUTER"`
+	}
+	NestedPtr *testConfigDeclaredFileEnvNested
+}
+
+type testConfigDeclaredFileEnvNested struct {
+	InNestedPtrFile string `env:"DECLARED_IN_NESTED_PTR_FILE"`
+}
+
 type testNoExportedFields struct {
 	// following unexported fields are used for tests
 	aString  string  `env:"TEST_STRING"`  //nolint:structcheck,unused
@@ -354,6 +379,178 @@ func TestDecode(t *testing.T) {
 	if tco.OverrideString != "override_b" {
 		t.Fatalf(`Expected "override_b" but got %s`, tco.OverrideString)
 	}
+}
+
+func TestDecodeFileEnv(t *testing.T) {
+	os.Setenv("SENSITIVE_VALUE", "foo")
+
+	// test retrieving value directly from environment variable
+	tcfe := testConfigFileEnv{}
+	err := Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "foo" {
+		t.Fatalf(`Expected "foo" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// test retrieving value from file pointed to by environment variable suffixed with `_FILE`
+	os.Unsetenv("SENSITIVE_VALUE")
+	secretFile := createFileWithContent(t, "sensitive secret")
+	os.Setenv("SENSITIVE_VALUE_FILE", secretFile)
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "sensitive secret" {
+		t.Fatalf(`Expected "sensitive secret" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// test precedence: retrieve value directly from environment
+	os.Setenv("SENSITIVE_VALUE", "foo")
+	secretFile = createFileWithContent(t, "sensitive secret")
+	os.Setenv("SENSITIVE_VALUE_FILE", secretFile)
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "foo" {
+		t.Fatalf(`Expected "foo" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// test trimming carriage return from parsed file
+	os.Unsetenv("SENSITIVE_VALUE")
+	secretFile = createFileWithContent(t, "sensitive secret CR\r")
+	os.Setenv("SENSITIVE_VALUE_FILE", secretFile)
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "sensitive secret CR" {
+		t.Fatalf(`Expected "foo" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// test trimming line feed from parsed file
+	secretFile = createFileWithContent(t, "sensitive secret LF\n")
+	os.Setenv("SENSITIVE_VALUE_FILE", secretFile)
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "sensitive secret LF" {
+		t.Fatalf(`Expected "foo" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// test trimming carriage return and line feed from parsed file
+	secretFile = createFileWithContent(t, "sensitive secret CR LF\r\n")
+	os.Setenv("SENSITIVE_VALUE_FILE", secretFile)
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tcfe.SensitiveValueString != "sensitive secret CR LF" {
+		t.Fatalf(`Expected "foo" but got "%s"`, tcfe.SensitiveValueString)
+	}
+
+	// (error) test referencing non-existent file
+	os.Setenv("SENSITIVE_VALUE_FILE", "/path/that/does/not/exist")
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err == nil {
+		t.Fatal("Expected to fail at reading non-existing file")
+	}
+
+	// (error) test referencing ""
+	os.Setenv("SENSITIVE_VALUE_FILE", "")
+
+	tcfe = testConfigFileEnv{}
+	err = Decode(&tcfe)
+	if err == nil {
+		t.Fatal("Expected to fail at reading not provided file")
+	}
+}
+
+// A variable `XYZ_FILE` that is declared itself is a separate parameter: it must not set `XYZ`.
+func TestDecodeDeclaredFileEnv(t *testing.T) {
+	sameStructFile := createFileWithContent(t, "same struct")
+	secondNameFile := createFileWithContent(t, "second name")
+	inNestedPtrFile := createFileWithContent(t, "in nested ptr")
+	inOuterFile := createFileWithContent(t, "in outer")
+	notDeclaredFile := createFileWithContent(t, "not declared")
+	t.Setenv("DECLARED_IN_SAME_STRUCT_FILE", sameStructFile)
+	t.Setenv("DECLARED_AS_SECOND_NAME_FILE", secondNameFile)
+	t.Setenv("DECLARED_IN_NESTED_PTR_FILE", inNestedPtrFile)
+	t.Setenv("DECLARED_IN_OUTER_FILE", inOuterFile)
+	// not declared, so it provides the value to the same field as NOT_DECLARED would
+	t.Setenv("NOT_DECLARED_FILE", notDeclaredFile)
+
+	tc := testConfigDeclaredFileEnv{NestedPtr: &testConfigDeclaredFileEnvNested{}}
+	if err := Decode(&tc); err != nil {
+		t.Fatal(err)
+	}
+
+	if tc.SameStruct != "" {
+		t.Fatal("Expected _FILE suffix not to override variable (declared with _FILE suffix in same struct)")
+	}
+	if tc.SameStructFile != sameStructFile {
+		t.Fatal("Expected path to file 'SameStructFile'")
+	}
+	if tc.SecondName != "" {
+		t.Fatal("Expected _FILE suffix not to override variable (declared with _FILE suffix in same struct as second variable name)")
+	}
+	if tc.SecondNameFile != secondNameFile {
+		t.Fatal("Expected path to file 'SecondNameFile'")
+	}
+	if tc.InNestedPtr != "" {
+		t.Fatal("Expected _FILE suffix not to override variable (declared with _FILE suffix in nested Ptr)")
+	}
+	if tc.NestedPtr.InNestedPtrFile != inNestedPtrFile {
+		t.Fatal("Expected path to 'InNestedPtrFile' in nested Ptr")
+	}
+	if tc.Nested.InOuter != "" {
+		t.Fatal("Expected _FILE suffix not to override variable (declared with _FILE suffix in outer struct)")
+	}
+	if tc.InOuterFile != inOuterFile {
+		t.Fatal("Expected path to file 'InOuterFile'")
+	}
+	if tc.NotDeclared != "not declared" {
+		t.Fatal("Expected _FILE suffix to override variable (not declared with _FILE suffix)")
+	}
+}
+
+func createFileWithContent(t *testing.T, content string) string {
+	t.Helper()
+
+	file, err := os.CreateTemp(t.TempDir(), "secret")
+	if err != nil {
+		t.Fatal("Failed to write temporary file")
+	}
+	_, err = file.WriteString(content)
+	if err != nil {
+		t.Fatal("Failed to write content to temporary file")
+	}
+	err = file.Close()
+	if err != nil {
+		t.Fatal("Failed to close temporary file")
+	}
+	return file.Name()
 }
 
 func TestDecodeErrors(t *testing.T) {
