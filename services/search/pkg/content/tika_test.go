@@ -37,6 +37,7 @@ var _ = Describe("Tika", func() {
 			rmetaStatus   int
 			rmetaHangs    bool
 			versionHangs  bool
+			versionStatus int
 			rmetaPath     string
 			rmetaBytes    int
 			srv           *httptest.Server
@@ -52,12 +53,17 @@ var _ = Describe("Tika", func() {
 			rmetaStatus = 0
 			rmetaHangs = false
 			versionHangs = false
+			versionStatus = 0
 			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				out := ""
 				switch req.URL.Path {
 				case "/version":
 					if versionHangs {
 						<-req.Context().Done()
+						return
+					}
+					if versionStatus != 0 {
+						w.WriteHeader(versionStatus)
 						return
 					}
 					out = version
@@ -171,9 +177,29 @@ var _ = Describe("Tika", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(errors.Is(err, content.ErrUnreachable)).To(Equal(unreachable))
 			},
-			Entry("server error", http.StatusServiceUnavailable, true),
 			Entry("too many requests", http.StatusTooManyRequests, true),
 			Entry("unprocessable file", http.StatusUnprocessableEntity, false),
+		)
+
+		DescribeTable("counts a server error as a failure of the file while tika answers its version",
+			func(status int, versionDown bool, unreachable bool) {
+				rmetaStatus = status
+				if versionDown {
+					versionStatus = http.StatusServiceUnavailable
+				}
+
+				_, err := tika.Extract(context.TODO(), &provider.ResourceInfo{
+					Type: provider.ResourceType_RESOURCE_TYPE_FILE,
+					Size: 1,
+				})
+				Expect(err).To(HaveOccurred())
+				Expect(errors.Is(err, content.ErrUnreachable)).To(Equal(unreachable))
+			},
+			Entry("503, tika answers its version", http.StatusServiceUnavailable, false, false),
+			Entry("503, tika does not answer its version", http.StatusServiceUnavailable, true, true),
+			Entry("500, tika answers its version", http.StatusInternalServerError, false, false),
+			Entry("500, tika does not answer its version", http.StatusInternalServerError, true, true),
+			Entry("429, tika answers its version", http.StatusTooManyRequests, false, true),
 		)
 
 		It("counts a tika that does not answer in time as a failure of the file", func() {
@@ -241,9 +267,18 @@ var _ = Describe("Tika", func() {
 
 			It("still reports an unreachable tika", func() {
 				rmetaStatus = http.StatusServiceUnavailable
+				versionStatus = http.StatusServiceUnavailable
 
 				_, err := tika.Extract(context.TODO(), oversized)
 				Expect(err).To(MatchError(content.ErrUnreachable))
+			})
+
+			It("keeps a server error tika answers its version after as a failure", func() {
+				rmetaStatus = http.StatusServiceUnavailable
+
+				_, err := tika.Extract(context.TODO(), oversized)
+				Expect(err).To(HaveOccurred())
+				Expect(errors.Is(err, content.ErrUnreachable)).To(BeFalse())
 			})
 		})
 
