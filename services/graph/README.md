@@ -42,8 +42,9 @@ that is bundled with OpenCloud in the `idm` service which provides all the requi
 It is also possible to setup up an external LDAP server with write access for use with OpenCloud. It is
 recommend to use OpenLDAP for this. The LDAP server needs to fulfill a couple of requirements with
 respect to the available schema:
-  * The LDAP server must provide the `inetOrgPerson` object class for users and the `groupOfNames`
-    object class for groups.
+  * The LDAP server must provide the `inetOrgPerson` object class for users and the object class
+    configured in `GRAPH_LDAP_GROUP_OBJECTCLASS` for groups, `groupOfNames` by default. New groups
+    are created with that object class.
   * The graph service maintains a few additional attributes for users and groups that are not
     available in the standard LDAP schema. An schema file, ready to use with OpenLDAP, defining those
     additional attributes is available [here](https://github.com/opencloud-eu/opencloud-compose/blob/main/config/ldap/schemas/10_opencloud_schema.ldif)

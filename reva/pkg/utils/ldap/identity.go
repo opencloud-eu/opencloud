@@ -413,7 +413,8 @@ func (i *Identity) IsLDAPUserInDisabledGroup(ctx context.Context, lc ldap.Client
 		return false
 	}
 
-	filter := fmt.Sprintf("(&(objectClass=groupOfNames)(%s=%s))", i.Group.Schema.Member, userEntry.DN)
+	// the group is identified by its DN, a mismatching object class must not enable its members
+	filter := fmt.Sprintf("(%s=%s)", i.Group.Schema.Member, userEntry.DN)
 	searchRequest := ldap.NewSearchRequest(
 		i.Group.LocalDisabledDN,
 		i.Group.scopeVal,
