@@ -188,17 +188,24 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 		return nil, errtypes.BadRequest("empty query provided")
 	}
 
-	var scope *searchScope
+	// a scope in the query overrides the folder or share the request is for
+	var scopeID, pinnedShare *provider.ResourceId
 	if len(rawScope) > 0 {
 		scopedID, err := storagespace.ParseID(rawScope)
 		if err != nil {
 			s.logger.Error().Err(err).Msg("failed to parse scope")
 		}
+		scopeID = &scopedID
+	} else if scopeID, pinnedShare = requestedOf(req.GetRef()); pinnedShare != nil {
+		req.Ref = nil
+	}
 
+	var scope *searchScope
+	if scopeID != nil {
 		// Stat the scope to get the resource id
 		statRes, err := gatewayClient.Stat(ctx, &provider.StatRequest{
 			Ref: &provider.Reference{
-				ResourceId: &scopedID,
+				ResourceId: scopeID,
 			},
 			FieldMask: &fieldmaskpb.FieldMask{Paths: []string{"id"}},
 		})
@@ -237,11 +244,12 @@ func (s *Service) Search(ctx context.Context, req *searchsvc.SearchRequest) (*se
 	}
 	// drive-pinned queries only need that space's index; the restriction
 	// stays in the query, mountpoints are kept for path mapping. The drive of
-	// a received share pins the search to that share.
-	var pinnedRoot, pinnedShare *provider.ResourceId
+	// a received share pins the search to that share, as does a request for it.
+	var pinnedRoot *provider.ResourceId
 	if pinned := PinnedRootID(queryAst); pinned != "" {
 		if rid, err := storagespace.ParseID(pinned); err == nil {
 			switch {
+			case pinnedShare != nil:
 			case isShareDrive(&rid):
 				pinnedShare = &rid
 			case req.GetRef() == nil:
@@ -598,6 +606,23 @@ func isShareDrive(id *provider.ResourceId) bool {
 		id.GetOpaqueId() != "" && id.GetOpaqueId() != id.GetSpaceId()
 }
 
+// requestedOf is the folder or the received share a request is for. A request
+// for a whole space names neither.
+func requestedOf(ref *searchmsg.Reference) (folder, share *provider.ResourceId) {
+	id := &provider.ResourceId{
+		StorageId: ref.GetResourceId().GetStorageId(),
+		SpaceId:   ref.GetResourceId().GetSpaceId(),
+		OpaqueId:  ref.GetResourceId().GetOpaqueId(),
+	}
+	switch {
+	case isShareDrive(id):
+		return nil, id
+	case id.GetOpaqueId() == "", id.GetOpaqueId() == id.GetSpaceId():
+		return nil, nil
+	}
+	return id, nil
+}
+
 // grantSpacesOf leaves the grant spaces of the share with the given drive.
 func grantSpacesOf(spaces []*provider.StorageSpace, mounted map[string]mountpoints, drive *provider.ResourceId) []*provider.StorageSpace {
 	var grants []*provider.StorageSpace
@@ -665,7 +690,8 @@ func (s *Service) searchIndex(ctx context.Context, req *searchsvc.SearchRequest,
 		remoteItemId     *searchmsg.ResourceID
 	)
 	mountpointPrefix := ""
-	searchPathPrefix := req.Ref.GetPath()
+	// a path of the request is not checked against what the user may see
+	searchPathPrefix := ""
 	if scope != nil {
 		searchPathPrefix = scope.path
 	}

@@ -8,13 +8,20 @@ import (
 	"time"
 
 	userv1beta1 "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
+	rpcv1beta1 "github.com/cs3org/go-cs3apis/cs3/rpc/v1beta1"
+	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/mock"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	merrors "go-micro.dev/v4/errors"
+
+	"github.com/opencloud-eu/opencloud/reva/pkg/storagespace"
+	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
+	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 
 	"github.com/opencloud-eu/opencloud/pkg/conversions"
 	searchmsg "github.com/opencloud-eu/opencloud/protogen/gen/opencloud/messages/search/v0"
@@ -47,6 +54,77 @@ var _ = Describe("SpacesSearchRegex", func() {
 		Entry("prefix match only", "/dav/spaces", "", false),
 		Entry("unrelated path", "/dav/files/123", "", false),
 	)
+})
+
+var _ = Describe("searchRefOf", func() {
+	jail := utils.ShareStorageProviderID
+	partsOf := func(url string) (*provider.ResourceId, string) {
+		GinkgoHelper()
+		matches := spacesSearchRegex.FindStringSubmatch(url)
+		Expect(matches).To(HaveLen(3))
+		rid, err := storagespace.ParseID(matches[1])
+		Expect(err).ToNot(HaveOccurred())
+		return &rid, matches[2]
+	}
+	answering := func(code rpcv1beta1.Code, root *provider.ResourceId, below string) *cs3mocks.GatewayAPIClient {
+		gatewayClient := cs3mocks.NewGatewayAPIClient(GinkgoT())
+		gatewayClient.On("Stat", mock.Anything, mock.MatchedBy(func(in *provider.StatRequest) bool {
+			return proto.Equal(in.GetRef(), &provider.Reference{ResourceId: root, Path: below})
+		})).Return(&provider.StatResponse{
+			Status: &rpcv1beta1.Status{Code: code},
+			Info:   &provider.ResourceInfo{Id: &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "found"}},
+		}, nil)
+		return gatewayClient
+	}
+	spaceRoot := &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "space"}
+
+	DescribeTable("names what the URL names by its ID, without asking the storage",
+		func(url string, want *searchmsg.ResourceID) {
+			rid, below := partsOf(url)
+			ref, found, err := searchRefOf(context.Background(), cs3mocks.NewGatewayAPIClient(GinkgoT()), rid, below)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+			Expect(ref).To(BeComparableTo(&searchmsg.Reference{ResourceId: want}, protocmp.Transform()))
+		},
+		Entry("a space", "/dav/spaces/storage$space", &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "space"}),
+		Entry("a space with a trailing slash", "/remote.php/dav/spaces/storage$space/", &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "space"}),
+		Entry("a folder", "/dav/spaces/storage$space!folder", &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "folder"}),
+		Entry("a received share", "/dav/spaces/"+jail+"$"+jail+"!storage:space:share", &searchmsg.ResourceID{StorageId: jail, SpaceId: jail, OpaqueId: "storage:space:share"}),
+		Entry("the space around all shares", "/dav/spaces/"+jail+"$"+jail, &searchmsg.ResourceID{StorageId: jail, SpaceId: jail, OpaqueId: jail}),
+	)
+
+	DescribeTable("looks up a folder below that ID and names it by its own ID, without a path",
+		func(url string, root *provider.ResourceId, below string) {
+			rid, subpath := partsOf(url)
+			ref, found, err := searchRefOf(context.Background(), answering(rpcv1beta1.Code_CODE_OK, root, below), rid, subpath)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+			Expect(ref).To(BeComparableTo(&searchmsg.Reference{
+				ResourceId: &searchmsg.ResourceID{StorageId: "storage", SpaceId: "space", OpaqueId: "found"},
+			}, protocmp.Transform()))
+		},
+		Entry("in a space", "/remote.php/dav/spaces/storage$space/some/folder/", spaceRoot, "./some/folder"),
+		Entry("below another folder", "/dav/spaces/storage$space!folder/sub", &provider.ResourceId{StorageId: "storage", SpaceId: "space", OpaqueId: "folder"}, "./sub"),
+		Entry("in a received share", "/dav/spaces/"+jail+"$"+jail+"!storage:space:share/sub", &provider.ResourceId{StorageId: jail, SpaceId: jail, OpaqueId: "storage:space:share"}, "./sub"),
+		Entry("with a path that tries to leave the space", "/dav/spaces/storage$space/../../other", spaceRoot, "./other"),
+	)
+
+	DescribeTable("finds nothing to search when the storage answers",
+		func(code rpcv1beta1.Code) {
+			ref, found, err := searchRefOf(context.Background(), answering(code, spaceRoot, "./folder"), spaceRoot, "/folder")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeFalse())
+			Expect(ref).To(BeNil())
+		},
+		Entry("not found", rpcv1beta1.Code_CODE_NOT_FOUND),
+		Entry("permission denied", rpcv1beta1.Code_CODE_PERMISSION_DENIED),
+	)
+
+	It("fails when the storage fails", func() {
+		_, found, err := searchRefOf(context.Background(), answering(rpcv1beta1.Code_CODE_INTERNAL, spaceRoot, "./folder"), spaceRoot, "/folder")
+		Expect(err).To(HaveOccurred())
+		Expect(found).To(BeFalse())
+	})
 })
 
 var _ = Describe("multistatusResponse", func() {
