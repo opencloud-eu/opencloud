@@ -31,6 +31,7 @@ import (
 type Verifier func(context.Context, *authpb.Scope, interface{}, *zerolog.Logger) (bool, error)
 
 var supportedScopes = map[string]Verifier{
+	wopiUnlock:     verifyWOPIUnlock,
 	"user":         userScope,
 	"publicshare":  publicshareScope,
 	"resourceinfo": resourceinfoScope,

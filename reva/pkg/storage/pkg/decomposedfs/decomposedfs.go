@@ -48,6 +48,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/events"
@@ -1175,7 +1176,7 @@ func (fs *Decomposedfs) Unlock(ctx context.Context, ref *provider.Reference, loc
 	switch {
 	case err != nil:
 		return nil, err
-	case !rp.InitiateFileUpload: // TODO do we need a dedicated permission?
+	case !rp.InitiateFileUpload && !scope.AllowsWOPIUnlock(ctx, ref, lock):
 		f, _ := storagespace.FormatReference(ref)
 		if rp.Stat {
 			return nil, errtypes.PermissionDenied(f)

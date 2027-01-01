@@ -27,6 +27,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typesv1beta1 "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
@@ -100,9 +101,6 @@ func (s *svc) ListExistingShares(_ context.Context, _ *collaboration.ListSharesR
 }
 
 func (s *svc) updateShare(ctx context.Context, req *collaboration.UpdateShareRequest) (*collaboration.UpdateShareResponse, error) {
-	// TODO: update wopi server
-	// FIXME This is a workaround that should prevent removing or changing the share permissions when the file is locked.
-	// https://github.com/owncloud/ocis/issues/8474
 	if status, err := s.checkLock(ctx, req.GetShare().GetId()); err != nil {
 		return &collaboration.UpdateShareResponse{
 			Status: status,
@@ -504,9 +502,6 @@ func (s *svc) removeShare(ctx context.Context, req *collaboration.RemoveShareReq
 		share = getShareRes.Share
 	}
 
-	// TODO: update wopi server
-	// FIXME This is a workaround that should prevent removing or changing the share permissions when the file is locked.
-	// https://github.com/owncloud/ocis/issues/8474
 	if status, err := s.checkShareLock(ctx, share); err != nil {
 		return &collaboration.RemoveShareResponse{
 			Status: status,
@@ -581,7 +576,8 @@ func (s *svc) checkShareLock(ctx context.Context, share *collaboration.Share) (*
 		return status.NewInternal(ctx, msg), errors.New(msg)
 	}
 
-	if sRes.GetInfo().GetLock() != nil {
+	// Only WOPI can release its lock after the editor loses write access.
+	if lock := sRes.GetInfo().GetLock(); lock != nil && !scope.IsWOPILock(lock) {
 		msg := "can not change grants, the shared resource is locked"
 		logger.Debug().Interface("lock", sRes.GetInfo().GetLock()).Msg(msg)
 		return status.NewLocked(ctx, msg), errors.New(msg)

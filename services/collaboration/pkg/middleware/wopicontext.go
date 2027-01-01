@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"crypto/md5"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ const (
 
 // WopiContext wraps all the information we need for WOPI
 type WopiContext struct {
+	LockSession       string
 	AccessToken       string
 	ViewOnlyToken     string
 	FileReference     *providerv1beta1.Reference
@@ -235,6 +237,11 @@ func GenerateWopiToken(wopiContext WopiContext, cfg *config.Config, st microstor
 		return "", 0, err
 	}
 
+	// A new token must not inherit the right to release a previous session's lock.
+	wopiContext.LockSession = ""
+	if wopiContext.ViewMode == appproviderv1beta1.ViewMode_VIEW_MODE_READ_WRITE {
+		wopiContext.LockSession = rand.Text()
+	}
 	wopiContext.AccessToken = cryptedReqAccessToken
 	claims := &Claims{
 		WopiContext: wopiContext,

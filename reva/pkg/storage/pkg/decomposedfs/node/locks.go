@@ -29,6 +29,7 @@ import (
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	types "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
+	"github.com/opencloud-eu/opencloud/reva/pkg/auth/scope"
 	ctxpkg "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/errtypes"
 	"github.com/opencloud-eu/opencloud/reva/pkg/storage/utils/filelocks"
@@ -274,6 +275,11 @@ func (n *Node) Unlock(ctx context.Context, lock *provider.Lock) error {
 	oldLock := &provider.Lock{}
 	if err := json.NewDecoder(f).Decode(oldLock); err != nil {
 		return errors.Wrap(err, "Decomposedfs: could not read lock")
+	}
+
+	// Check the stored lock under the same file lock as the removal.
+	if scope.HasWOPIUnlockScope(ctx) && (!scope.IsWOPILock(oldLock) || scope.WOPILockSession(oldLock) != scope.WOPILockSession(lock)) {
+		return errtypes.PermissionDenied("WOPI lock does not belong to this session")
 	}
 
 	// check lock
