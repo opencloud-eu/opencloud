@@ -17,6 +17,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/uuid"
 	"github.com/hashicorp/golang-lru/v2/expirable"
+	"github.com/opencloud-eu/opencloud/pkg/crypto"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appauth"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appauth/manager/registry"
 	"github.com/opencloud-eu/opencloud/reva/pkg/appctx"
@@ -169,7 +170,7 @@ func (m *manager) GenerateAppPassword(ctx context.Context, scope map[string]*aut
 		return nil, errors.Wrap(err, "error creating new token")
 	}
 
-	tokenHashed, err := argon2id.CreateHash(token, argon2id.DefaultParams)
+	tokenHashed, err := argon2id.CreateHash(token, crypto.Argon2Params)
 	if err != nil {
 		logger.Debug().Err(err).Msg("error generating password hash")
 		return nil, errors.Wrap(err, "error creating new token")

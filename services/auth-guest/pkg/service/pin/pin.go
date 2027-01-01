@@ -11,6 +11,8 @@ import (
 	"math/big"
 
 	"github.com/alexedwards/argon2id"
+
+	"github.com/opencloud-eu/opencloud/pkg/crypto"
 )
 
 const Length = 6
@@ -32,7 +34,7 @@ func Hash(p string) (string, error) {
 		return "", ErrInvalidPin
 	}
 
-	return argon2id.CreateHash(p, argon2id.DefaultParams)
+	return argon2id.CreateHash(p, crypto.Argon2Params)
 }
 
 func Verify(candidate, hash string) (bool, error) {

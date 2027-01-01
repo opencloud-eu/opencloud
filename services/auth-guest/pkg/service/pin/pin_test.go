@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/alexedwards/argon2id"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,15 @@ func TestHashProducesArgon2id(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(h, "$argon2id$"))
 	assert.NotEqual(t, "123456", h)
+}
+
+func TestHashParamsDoNotDependOnCPUCount(t *testing.T) {
+	h, err := Hash("123456")
+	require.NoError(t, err)
+	params, _, _, err := argon2id.DecodeHash(h)
+	require.NoError(t, err)
+	assert.Equal(t, uint8(4), params.Parallelism)
+	assert.Equal(t, argon2id.DefaultParams.Memory, params.Memory)
 }
 
 func TestHashInvalidLength(t *testing.T) {
