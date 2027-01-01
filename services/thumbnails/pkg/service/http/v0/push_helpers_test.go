@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -52,6 +53,53 @@ func jpegSource(width, height int) []byte {
 	}
 
 	return buf.Bytes()
+}
+
+// cornerSource is a blue 60x30 jpeg with a red top left corner, so a rotation
+// can be told from the corner the red ends up in.
+func cornerSource() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 60, 30))
+	for y := range 30 {
+		for x := range 60 {
+			c := color.RGBA{B: 255, A: 255}
+			if x < 16 && y < 16 {
+				c = color.RGBA{R: 255, A: 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
+		panic(err)
+	}
+
+	return buf.Bytes()
+}
+
+// withSegment puts an application segment in front of everything else in a jpeg.
+func withSegment(source []byte, marker byte, payload string) []byte {
+	size := len(payload) + 2
+
+	return slices.Concat(source[:2], []byte{0xff, marker, byte(size >> 8), byte(size)}, []byte(payload), source[2:])
+}
+
+// withOrientation adds EXIF data that holds nothing but the orientation.
+func withOrientation(source []byte, orientation byte) []byte {
+	return withSegment(source, 0xe1, "Exif\x00\x00II*\x00\x08\x00\x00\x00"+
+		"\x01\x00"+orientationTag(orientation)+"\x00\x00\x00\x00")
+}
+
+// withOrientationAndBrokenTag adds EXIF data with a readable orientation and a
+// sub-IFD whose only tag has no value.
+func withOrientationAndBrokenTag(source []byte, orientation byte) []byte {
+	return withSegment(source, 0xe1, "Exif\x00\x00II*\x00\x08\x00\x00\x00"+
+		"\x02\x00"+orientationTag(orientation)+"\x69\x87\x04\x00\x01\x00\x00\x00\x26\x00\x00\x00\x00\x00\x00\x00"+
+		"\x01\x00\x86\x92\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+}
+
+func orientationTag(orientation byte) string {
+	return "\x12\x01\x03\x00\x01\x00\x00\x00" + string([]byte{orientation}) + "\x00\x00\x00"
 }
 
 // bmpSource is a bmp, a format this service reads but cannot write.
@@ -180,6 +228,32 @@ func postTo(handler http.Handler, path string, source []byte, partType string) *
 	handler.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// redCorner names the corner of a cornerSource thumbnail that is red, along with
+// the size of the thumbnail.
+func redCorner(rec *httptest.ResponseRecorder) (string, image.Point) {
+	GinkgoHelper()
+
+	Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+	img, err := png.Decode(bytes.NewReader(rec.Body.Bytes()))
+	Expect(err).ToNot(HaveOccurred())
+
+	size := img.Bounds().Size()
+	red := []string{}
+	for corner, p := range map[string]image.Point{
+		"top left":     {4, 4},
+		"top right":    {size.X - 5, 4},
+		"bottom left":  {4, size.Y - 5},
+		"bottom right": {size.X - 5, size.Y - 5},
+	} {
+		if r, _, b, _ := img.At(p.X, p.Y).RGBA(); r > b {
+			red = append(red, corner)
+		}
+	}
+	Expect(red).To(HaveLen(1))
+
+	return red[0], size
 }
 
 // decodedGIF is the animation in a response.

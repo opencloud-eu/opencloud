@@ -2,6 +2,7 @@ package svc
 
 import (
 	"context"
+	"image"
 	"net/http"
 	"net/http/httptest"
 
@@ -99,6 +100,32 @@ var _ = Describe("the push endpoint", func() {
 
 			Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity), rec.Body.String())
 		})
+	})
+
+	Describe("the metadata of a JPEG", func() {
+		landscape, portrait := image.Pt(60, 30), image.Pt(30, 60)
+
+		DescribeTable("turns the image upright as far as the orientation can be read",
+			func(source []byte, wantCorner string, wantSize image.Point) {
+				corner, size := redCorner(postTo(testService(0, 0), "/unsafe/fit-in/60x60/filters:format(png)/", source, "image/jpeg"))
+
+				Expect(corner).To(Equal(wantCorner))
+				Expect(size).To(Equal(wantSize))
+			},
+			Entry("no EXIF data", cornerSource(), "top left", landscape),
+			Entry("1, upright", withOrientation(cornerSource(), 1), "top left", landscape),
+			Entry("2, mirrored", withOrientation(cornerSource(), 2), "top right", landscape),
+			Entry("3, upside down", withOrientation(cornerSource(), 3), "bottom right", landscape),
+			Entry("4, upside down and mirrored", withOrientation(cornerSource(), 4), "bottom left", landscape),
+			Entry("5, on its side and mirrored", withOrientation(cornerSource(), 5), "top left", portrait),
+			Entry("6, on its side", withOrientation(cornerSource(), 6), "top right", portrait),
+			Entry("7, on its other side and mirrored", withOrientation(cornerSource(), 7), "bottom right", portrait),
+			Entry("8, on its other side", withOrientation(cornerSource(), 8), "bottom left", portrait),
+			Entry("9, undefined", withOrientation(cornerSource(), 9), "top left", landscape),
+			Entry("6 next to a broken tag", withOrientationAndBrokenTag(cornerSource(), 6), "top right", portrait),
+			Entry("unreadable EXIF data", withSegment(cornerSource(), 0xe1, "Exif\x00\x00garbage"), "top left", landscape),
+			Entry("an unreadable color profile", withSegment(cornerSource(), 0xe2, "ICC_PROFILE\x00\x01\x01garbage"), "top left", landscape),
+		)
 	})
 
 	Describe("the concurrency limiter", func() {

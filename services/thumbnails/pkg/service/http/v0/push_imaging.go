@@ -72,8 +72,8 @@ func extForSourceFormatImaging(src *imagingSource) string {
 // every frame in memory to return the first, and the frame guard only sees a
 // gif. The stdlib decoders read the first frame alone: gif.Decode stops after
 // it, png.Decode reads IDAT and ignores an animation's later fdAT chunks. The
-// rest keeps the imaging path, which is also what reads a JPEG's orientation
-// and its color profile.
+// rest keeps the imaging path, but only for the pixels: it fails the whole
+// decode over an orientation or a color profile it cannot read.
 func decodeStill(src *imagingSource) (image.Image, error) {
 	switch src.format {
 	case "gif":
@@ -92,14 +92,19 @@ func decodeStill(src *imagingSource) (image.Image, error) {
 		return toSRGB(src.data, img), nil
 	}
 
-	return imaging.Decode(bytes.NewReader(src.data), imaging.AutoOrientation(true))
+	img, err := imaging.Decode(bytes.NewReader(src.data),
+		imaging.AutoOrientation(false), imaging.ColorSpace(imaging.NO_CHANGE_OF_COLORSPACE))
+	if err != nil {
+		return nil, err
+	}
+
+	return toUpright(src.data, toSRGB(src.data, img)), nil
 }
 
-// toSRGB converts the colors through an embedded ICC profile, which the stdlib
+// toSRGB converts the colors through an embedded ICC profile, which the
 // decoders above hand back untouched: a wide gamut source would be read as sRGB
-// and come out oversaturated. imaging.Decode does this for the formats it
-// reads, with the same intent and blackpoint setting. A profile that cannot be
-// read leaves the colors alone, an uncorrected thumbnail beats none.
+// and come out oversaturated. A profile that cannot be read leaves the colors
+// alone, an uncorrected thumbnail beats none.
 func toSRGB(data []byte, img image.Image) image.Image {
 	md, _, err := autometa.Load(bytes.NewReader(data))
 	if err != nil || md == nil {
@@ -117,6 +122,51 @@ func toSRGB(data []byte, img image.Image) image.Image {
 	}
 
 	return converted
+}
+
+// toUpright turns the image the way its EXIF orientation says. Without one that
+// can be read it stays as it is.
+func toUpright(data []byte, img image.Image) image.Image {
+	md, _, err := autometa.Load(bytes.NewReader(data))
+	if err != nil || md == nil {
+		return img
+	}
+
+	// the error is ignored on purpose: one broken tag is reported as an error,
+	// but the tags that could be read come along with it
+	tags, _ := md.Exif()
+	if tags == nil {
+		return img
+	}
+
+	tag, err := tags.Get("Orientation")
+	if err != nil {
+		return img
+	}
+
+	orientation, err := tag.Int(0)
+	if err != nil {
+		return img
+	}
+
+	switch orientation {
+	case 2:
+		return imaging.FlipH(img)
+	case 3:
+		return imaging.Rotate180(img)
+	case 4:
+		return imaging.FlipV(img)
+	case 5:
+		return imaging.Transpose(img)
+	case 6:
+		return imaging.Rotate270(img)
+	case 7:
+		return imaging.Transverse(img)
+	case 8:
+		return imaging.Rotate90(img)
+	default:
+		return img
+	}
 }
 
 // resizeSourceImaging resizes with the imaging backend. The operation selects the
