@@ -29,6 +29,7 @@ var DefaultTypeMapping = []string{
 	"audio/flac:image/jpeg",
 	"audio/mpeg:image/jpeg",
 	"audio/ogg:image/jpeg",
+	"audio/x-flac:image/jpeg", // deprecated, see DefaultSourceTypes
 	"application/vnd.geogebra.slides:image/jpeg",
 	"application/vnd.geogebra.pinboard:image/jpeg",
 }

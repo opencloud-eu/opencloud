@@ -26,6 +26,9 @@ var DefaultSourceTypes = slices.Concat(GeneratorImageTypes, []string{
 	"audio/flac",
 	"audio/mpeg",
 	"audio/ogg",
+	// deprecated name of audio/flac, only left in search entries from before reva
+	// changed the type. Remove it after the next bump of search.SchemaVersion.
+	"audio/x-flac",
 	"application/vnd.geogebra.slides",
 	"application/vnd.geogebra.pinboard",
 })

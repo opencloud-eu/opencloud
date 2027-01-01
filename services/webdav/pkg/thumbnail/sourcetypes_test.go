@@ -18,6 +18,7 @@ var _ = Describe("SourceTypes", func() {
 		Entry("an image both backends read", defaults, "image/jpeg", true),
 		Entry("with parameters", defaults, "image/png; charset=binary", true),
 		Entry("built-in audio", defaults, "audio/mpeg", true),
+		Entry("flac under its deprecated name", defaults, "audio/x-flac", true),
 		Entry("not a camera raw by default", defaults, "image/x-nikon-nef", false),
 		Entry("an image type the deployment added", withHeic, "image/heic", true),
 		Entry("and the built-in ones are still in there", withHeic, "image/tiff", true),
