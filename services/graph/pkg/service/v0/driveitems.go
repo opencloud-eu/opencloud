@@ -49,6 +49,7 @@ var shareTypesFieldMask = &fieldmaskpb.FieldMask{Paths: []string{"share-types"}}
 const (
 	_expandChildren   = "children"
 	_expandThumbnails = "thumbnails"
+	_expandExtensions = "extensions"
 )
 
 func odataListContains(r *http.Request, parameter, value string) bool {
@@ -314,6 +315,10 @@ func (g Graph) GetDriveItem(w http.ResponseWriter, r *http.Request) {
 		setDriveItemThumbnails(driveItem, res.GetInfo(), g.config.Commons.OpenCloudURL, g.sourceTypes)
 	}
 
+	if driveItemRelationExpanded(r, _expandExtensions) {
+		setDriveItemExtensions(driveItem, res.GetInfo())
+	}
+
 	render.Status(r, http.StatusOK)
 	render.JSON(w, r, &driveItem)
 }
@@ -404,6 +409,14 @@ func (g Graph) listDriveItemChildren(w http.ResponseWriter, r *http.Request, dri
 	g.SetDriveItemsDownloadURL(r, files)
 
 	g.setDriveItemsThumbnails(r, files, res.GetInfos())
+
+	if driveItemRelationExpanded(r, _expandExtensions) {
+		for i := range files {
+			if i < len(res.GetInfos()) {
+				setDriveItemExtensions(&files[i], res.GetInfos()[i])
+			}
+		}
+	}
 
 	return files, true
 }

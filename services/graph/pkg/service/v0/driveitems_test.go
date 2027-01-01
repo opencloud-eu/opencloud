@@ -25,6 +25,7 @@ import (
 	revactx "github.com/opencloud-eu/opencloud/reva/pkg/ctx"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/status"
 	"github.com/opencloud-eu/opencloud/reva/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/opencloud/reva/pkg/typedmetadata"
 	"github.com/opencloud-eu/opencloud/reva/pkg/utils"
 	cs3mocks "github.com/opencloud-eu/opencloud/reva/tests/cs3mocks/mocks"
 
@@ -392,6 +393,47 @@ var _ = Describe("Driveitems", func() {
 				Status: status.NewOK(ctx),
 				Infos:  []*provider.ResourceInfo{childInfo},
 			}, nil)
+		})
+
+		It("leaves the extensions unset without $expand", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/status": "reviewed",
+			}}
+			Expect(getItem(newRequest("")).Extensions).To(BeNil())
+		})
+
+		It("returns the extensions when requested via $expand, of the children too", func() {
+			folderInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/status":   "reviewed",
+				"http://opencloud.eu/ns/extensions/com.example.project/priority": "3",
+				"http://opencloud.eu/ns/extensions/org.other.app/note":           "hello",
+				"tags": "a,b",
+			}}
+			folderInfo.Opaque = typedmetadata.AppendTypesToOpaque(nil, map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/priority": "double",
+			})
+			childInfo.ArbitraryMetadata = &provider.ArbitraryMetadata{Metadata: map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/done": "true",
+			}}
+			childInfo.Opaque = typedmetadata.AppendTypesToOpaque(nil, map[string]string{
+				"http://opencloud.eu/ns/extensions/com.example.project/done": "boolean",
+			})
+
+			item := getItem(newRequest("?$expand=children,extensions"))
+			Expect(item.Extensions).To(Equal([]map[string]any{
+				{"extensionName": "com.example.project", "status": "reviewed", "priority": float64(3)},
+				{"extensionName": "org.other.app", "note": "hello"},
+			}))
+			Expect(item.Children).To(HaveLen(1))
+			Expect(item.Children[0].Extensions).To(Equal([]map[string]any{
+				{"extensionName": "com.example.project", "done": true},
+			}))
+		})
+
+		It("returns an empty list for an item without extensions", func() {
+			item := getItem(newRequest("?$expand=extensions"))
+			Expect(item.Extensions).To(BeEmpty())
+			Expect(item.Extensions).NotTo(BeNil())
 		})
 
 		It("leaves children unset without $expand", func() {

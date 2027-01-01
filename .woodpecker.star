@@ -320,6 +320,12 @@ config = {
             ],
             "skip": False,
         },
+        "openExtensions": {
+            "suites": [
+                "apiOpenExtensions",
+            ],
+            "skip": False,
+        },
         "search1": {
             "storageIndependent": True,
             "suites": [
