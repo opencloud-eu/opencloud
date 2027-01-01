@@ -8,6 +8,8 @@ import {
   ERROR_LOGIN_VALIDATE_MISSINGUSERNAME,
   ERROR_LOGIN_VALIDATE_MISSINGPASSWORD,
   ERROR_LOGIN_FAILED,
+  ERROR_LOGIN_MFA_INVALID,
+  ERROR_LOGIN_MFA_LOCKED,
   ERROR_HTTP_UNEXPECTED_RESPONSE_STATUS,
   ERROR_HTTP_UNEXPECTED_RESPONSE_STATE
 } from '../errors';
@@ -19,6 +21,39 @@ import { handleAxiosError } from './utils';
 // Modes for logon.
 export const ModeLogonUsernameEmptyPasswordCookie = '0';
 export const ModeLogonUsernamePassword = '1';
+// Continues a logon whose password was correct with the ticket of its reply in place of
+// the password, together with the code of the second factor.
+export const ModeLogonSecondFactorTicket = '2';
+
+// Results in the 'second_factor' of a logon reply whose password was correct. They tell
+// why the second factor (two-factor authentication) of the user rejected it: 'required'
+// when no code was sent, or one of these.
+const MFAResultInvalid = 'invalid';
+const MFAResultLocked = 'locked';
+
+// encodeCode returns the code as the second factor of the logon request: its digits,
+// without the spaces some authenticator apps show, as bytes in base64. Recovery codes are
+// entered as a code as well.
+function encodeCode(code) {
+  const bytes = new TextEncoder().encode(code.replace(/\s+/g, ''));
+  return { type: 'totp', value: btoa(String.fromCharCode(...bytes)) };
+}
+
+// mfaAttempt is the result of a logon whose password was correct, but whose second
+// factor is still missing or was not accepted. The ticket stands in for the password when
+// the code is sent, so the password is not kept.
+function mfaAttempt(state, { result, ticket }) {
+  const errors = {};
+  if (result === MFAResultInvalid) {
+    errors.code = new Error(ERROR_LOGIN_MFA_INVALID);
+  } else if (result === MFAResultLocked) {
+    errors.code = new Error(ERROR_LOGIN_MFA_LOCKED);
+  }
+  return { success: false, state, mfaRequired: true, mfaTicket: ticket, errors };
+}
+
+// Route of the page to manage the two-factor authentication.
+export const MFARoute = '/mfa';
 
 export function updateInput(name, value) {
   return {
@@ -44,12 +79,21 @@ export function requestLogon(username, password) {
 }
 
 export function receiveLogon(logon) {
-  const { success, errors } = logon;
+  const { success, errors, mfaRequired, mfaTicket } = logon;
 
   return {
     type: types.RECEIVE_LOGON,
     success,
-    errors
+    errors,
+    mfaRequired: !success && !!mfaRequired,
+    mfaTicket: !success && mfaRequired ? mfaTicket : ''
+  };
+}
+
+// Leaves the two-factor authentication step of the login.
+export function resetMFA() {
+  return {
+    type: types.RESET_MFA
   };
 }
 
@@ -69,7 +113,7 @@ export function receiveConsent(logon) {
   };
 }
 
-export function executeLogon(username, password, mode=ModeLogonUsernamePassword) {
+export function executeLogon(username, password, mode=ModeLogonUsernamePassword, code='') {
   return function(dispatch, getState) {
     dispatch(requestLogon(username, password));
     dispatch(receiveHello({
@@ -82,7 +126,8 @@ export function executeLogon(username, password, mode=ModeLogonUsernamePassword)
     const params = [];
     switch (mode) {
       case ModeLogonUsernamePassword:
-        // Username with password.
+      case ModeLogonSecondFactorTicket:
+        // Username with password, or with the ticket of a logon whose password was correct.
         params.push(username, password, mode);
         break;
 
@@ -98,6 +143,9 @@ export function executeLogon(username, password, mode=ModeLogonUsernamePassword)
       params: params,
       hello: newHelloRequest(flow, query)
     });
+    if (code) {
+      r.second_factor = encodeCode(code);
+    }
     return axios.post('./identifier/_/logon', r, {
       headers: {
         'Kopano-Konnect-XSRF': '1'
@@ -105,6 +153,10 @@ export function executeLogon(username, password, mode=ModeLogonUsernamePassword)
     }).then(response => {
       switch (response.status) {
         case 200:
+          if (response.data.second_factor) {
+            // the password was correct, the second factor is missing or was not accepted.
+            return mfaAttempt(response.data.state, response.data.second_factor);
+          }
           // success.
           return response.data;
         case 204:
@@ -227,6 +279,14 @@ export function validateUsernamePassword(username, password, isSignedIn) {
   };
 }
 
+// executeSecondFactor sends the code of the second step of a logon with the ticket of its
+// first step instead of the password.
+export function executeSecondFactor(username, code) {
+  return (dispatch, getState) => {
+    return dispatch(executeLogon(username, getState().login.mfaTicket, ModeLogonSecondFactorTicket, code));
+  };
+}
+
 export function executeLogonIfFormValid(username, password, isSignedIn) {
   return (dispatch) => {
     return dispatch(
@@ -282,7 +342,16 @@ export function advanceLogonFlow(success, history, done=false, extraQuery={}) {
     }
 
     // Default action.
+    if (history.location.pathname === MFARoute) {
+      // The flow is advanced by the logon and by the hello it triggers. The
+      // first one already brought the user back, see below.
+      return;
+    }
     let target = '/welcome';
+    if (history.location.state && history.location.state.returnTo === MFARoute) {
+      // The two-factor authentication page sent the user here to sign in.
+      target = MFARoute;
+    }
     if (history.action === 'REPLACE') {
       target = target + history.location.search + history.location.hash;
     }

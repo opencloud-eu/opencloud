@@ -110,7 +110,8 @@ func NewIdentityManager(bs bootstrap.Bootstrap) (identity.Manager, error) {
 		DefaultUsernameHintText: config.IdentifierDefaultUsernameHintText,
 		UILocales:               config.IdentifierUILocales,
 
-		Backend: identifierBackend,
+		Backend:      identifierBackend,
+		SecondFactor: config.IdentifierSecondFactor,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create identifier: %v", err)
@@ -119,6 +120,9 @@ func NewIdentityManager(bs bootstrap.Bootstrap) (identity.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid --encryption-secret parameter value for identifier: %v", err)
 	}
+
+	// Expose the identifier in the managers registry like the other lico backends do.
+	bs.Managers().Set("identifier", activeIdentifier)
 
 	identityManagerConfig := &identity.Config{
 		SignInFormURI: fullSignInFormURL,
