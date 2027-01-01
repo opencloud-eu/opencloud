@@ -87,6 +87,18 @@ var _ = Describe("Sharecache", func() {
 		})
 	})
 
+	Describe("Remove", func() {
+		It("ignores a share of a space without an entry", func() {
+			Expect(c.Add(ctx, userid, shareID)).To(Succeed())
+
+			Expect(c.Remove(ctx, userid, "storageid:otherspaceid:share2")).To(Succeed())
+
+			shares, err := c.List(ctx, userid)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(shares).To(HaveLen(1))
+		})
+	})
+
 	Describe("List", func() {
 		Context("when no cache file exists yet", func() {
 			It("creates the cache file on first call", func() {
