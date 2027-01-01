@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/formatter"
+	"github.com/onsi/ginkgo/v2/internal/planreport"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -127,7 +129,7 @@ func (r *DefaultReporter) SuiteWillBegin(report types.Report) {
 
 func (r *DefaultReporter) SuiteDidEnd(report types.Report) {
 	failures := report.SpecReports.WithState(types.SpecStateFailureStates)
-	if !r.conf.FdOutput && len(failures) > 0 {
+	if len(failures) > 0 {
 		r.emitBlock("\n")
 		if len(failures) > 1 {
 			r.emitBlock(r.f("{{red}}{{bold}}Summarizing %d Failures:{{/}}", len(failures)))
@@ -148,6 +150,12 @@ func (r *DefaultReporter) SuiteDidEnd(report types.Report) {
 			}
 			locationBlock := r.codeLocationBlock(specReport, highlightColor, false, true)
 			r.emitBlock(r.fi(1, highlightColor+"%s{{/}} %s", heading, locationBlock))
+			if r.conf.FdOutput { // the other modes have already shown each failure's details
+				r.emitFailureMessages(2, specReport.State, specReport.Failure)
+				if len(specReport.AdditionalFailures) > 0 {
+					r.emitBlock(r.fi(2, "There were {{bold}}{{red}}additional failures{{/}} detected.  To view them in detail run {{bold}}ginkgo -vv{{/}}"))
+				}
+			}
 		}
 	}
 
@@ -195,8 +203,16 @@ func (r *DefaultReporter) SuiteDidEnd(report types.Report) {
 	}
 }
 
+// isPlanFailureReport is true of the node that writes the failed specs of a plan's suite for the CLI, which no output of the suite shows
+func (r *DefaultReporter) isPlanFailureReport(report types.SpecReport) bool {
+	return report.LeafNodeType.Is(types.NodeTypeReportAfterSuite) && report.LeafNodeLocation.CustomMessage == planreport.NodeLocation
+}
+
 func (r *DefaultReporter) WillRun(report types.SpecReport) {
 	v := r.conf.Verbosity()
+	if r.isPlanFailureReport(report) {
+		return
+	}
 	if v.LT(types.VerbosityLevelVerbose) || report.State.Is(types.SpecStatePending|types.SpecStateSkipped) || report.RunningInParallel {
 		return
 	}
@@ -222,6 +238,9 @@ func (r *DefaultReporter) wrapTextBlock(sectionName string, fn func()) {
 }
 
 func (r *DefaultReporter) DidRun(report types.SpecReport) {
+	if r.isPlanFailureReport(report) && !report.Failed() {
+		return
+	}
 	v := r.conf.Verbosity()
 	inParallel := report.RunningInParallel
 
@@ -247,7 +266,7 @@ func (r *DefaultReporter) DidRun(report types.SpecReport) {
 	var timeline types.Timeline
 	showTimeline := !timelineHasBeenStreaming && (v.GTE(types.VerbosityLevelVerbose) || report.Failed())
 	if showTimeline {
-		timeline = report.Timeline().WithoutHiddenReportEntries()
+		timeline = withoutWarnings(report.Timeline().WithoutHiddenReportEntries())
 		keepVeryVerboseSpecEvents := v.Is(types.VerbosityLevelVeryVerbose) ||
 			(v.Is(types.VerbosityLevelVerbose) && r.conf.ShowNodeEvents) ||
 			(report.Failed() && r.conf.ShowNodeEvents)
@@ -397,7 +416,7 @@ func (r *DefaultReporter) didRunFd(report types.SpecReport) {
 	label := report.LeafNodeText
 
 	switch report.State {
-	case types.SpecStateFailed, types.SpecStatePanicked:
+	case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateTimedout, types.SpecStateInterrupted, types.SpecStateAborted:
 		label = fmt.Sprintf("%s (FAILED)", label)
 	case types.SpecStatePending:
 		label = fmt.Sprintf("%s (PENDING)", label)
@@ -498,6 +517,18 @@ func (r *DefaultReporter) emitShortFailure(indent uint, state types.SpecState, f
 	))
 }
 
+// emitFailureMessages emits just the messages of a failure and of any follow-on failure recorded in the same node, such as what a timed out node was waiting for
+func (r *DefaultReporter) emitFailureMessages(indent uint, state types.SpecState, failure types.Failure) {
+	highlightColor := r.highlightColorForState(state)
+	r.emitBlock(r.fi(indent, highlightColor+"%s{{/}}", failure.Message))
+	if failure.ForwardedPanic != "" {
+		r.emitBlock(r.fi(indent, highlightColor+"%s{{/}}", failure.ForwardedPanic))
+	}
+	if failure.AdditionalFailure != nil {
+		r.emitFailureMessages(indent, failure.AdditionalFailure.State, failure.AdditionalFailure.Failure)
+	}
+}
+
 func (r *DefaultReporter) emitFailure(indent uint, state types.SpecState, failure types.Failure, includeAdditionalFailure bool) {
 	highlightColor := r.highlightColorForState(state)
 	r.emitBlock(r.fi(indent, highlightColor+"[%s] %s{{/}}", r.humanReadableState(state), failure.Message))
@@ -533,6 +564,12 @@ func (r *DefaultReporter) emitFailure(indent uint, state types.SpecState, failur
 }
 
 func (r *DefaultReporter) EmitProgressReport(report types.ProgressReport) {
+	if isWarning(report) {
+		r.emitDelimiter(1)
+		r.emitBlock(r.fi(1, report.Message))
+		r.emitDelimiter(1)
+		return
+	}
 	r.emitDelimiter(1)
 
 	if report.RunningInParallel {
@@ -541,6 +578,18 @@ func (r *DefaultReporter) EmitProgressReport(report types.ProgressReport) {
 	shouldEmitGW := report.RunningInParallel || r.conf.Verbosity().LT(types.VerbosityLevelVerbose)
 	r.emitProgressReport(1, shouldEmitGW, true, report)
 	r.emitDelimiter(1)
+}
+
+// isWarning is true of a report that Ginkgo emits to say something about the run, rather than to show where a node is
+func isWarning(report types.ProgressReport) bool {
+	return report.Message != "" && report.IsZero() && report.LeafNodeText == "" && len(report.Goroutines) == 0
+}
+
+func withoutWarnings(timeline types.Timeline) types.Timeline {
+	return slices.DeleteFunc(slices.Clone(timeline), func(entry types.TimelineEvent) bool {
+		report, ok := entry.(types.ProgressReport)
+		return ok && isWarning(report)
+	})
 }
 
 func (r *DefaultReporter) emitProgressReport(indent uint, emitGinkgoWriterOutput, emitGroup bool, report types.ProgressReport) {

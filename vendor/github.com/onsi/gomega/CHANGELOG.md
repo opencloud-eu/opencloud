@@ -6,6 +6,43 @@
 
 ### Maintenance
 
+## 1.47.6
+
+### Fixes
+- `gmeasure`'s tables keep the end of a word that is too long for its column, such as a long experiment name or annotation, instead of cutting it off.  Thanks @Mohanad49! (#964, #966)
+- `MatchYAML` compares timestamps by the instant they represent.  A timestamp with an offset such as `+05:30` now matches itself whatever the machine's time zone, and also matches the same instant written with another offset, so `MatchYAML` no longer tells two offsets apart.  Thanks @Mohanad49! (#965, #967)
+
+## 1.47.5
+
+### Fixes
+- `MatchXML` no longer takes what follows the root element for a part of it.  A newline after a root element that has no child elements, as in `<a>text</a>\n`, no longer makes the document differ from the same one without it, and `<a/><b/>`, which used to match `<a><b/></a>`, no longer does.  Thanks @Mohanad49! (#960, #962)
+- `ghttp`'s `RespondWithJSONEncoded`, `RespondWithJSONEncodedPtr` and `RespondWithProto` no longer add their `Content-Type` to the `http.Header` they are given, so handlers can share one, and they accept `nil` headers instead of panicking.  Thanks @Mohanad49! (#961, #963)
+
+## 1.47.4
+
+### Fixes
+- `gstruct`'s `MatchFields`, `MatchKeys`, `MatchElements` and their variants return their usual wrong-type error instead of panicking when ACTUAL is `nil`, so `Eventually` keeps polling while a value is still `nil`.  Thanks @Mohanad49! (#956, #958)
+- `HaveField` and `HaveExistingField` return an error instead of panicking when the field is unexported, or belongs to an embedded pointer that is `nil`.  Thanks @Mohanad49! (#957, #959)
+
+## 1.47.3
+
+### Fixes
+- `HaveExactElements` returns an error when ACTUAL is not an array, slice or `iter.Seq`, instead of panicking on a value such as an `int` or `nil`.  This includes strings, which were compared byte by byte: `Expect("ab").To(HaveExactElements(byte('a'), byte('b')))` used to pass and is now an error, as it already was with `ConsistOf`.  Pass `[]byte(s)` to compare a string's bytes.  Thanks @Mohanad49! (#954, #955)
+
+### Maintenance
+- Gomega's own tests now run as Ginkgo plans (`make test`, `make test-race` and CI, from `.ginkgo/plans.jsonc`), on Ginkgo v2.40.0.
+- gbytes: the spec for `Detect` fast-forwarding the buffer waits for the detection goroutine to finish instead of racing it, and format's specs for the cost of formatting shared pointers compare how the cost grows with size rather than timing against a fixed second, fixing flakes under load.
+
+## 1.47.2
+
+### Fixes
+- `gleak` ignores the goroutine that Ginkgo's CLI-launched suite processes use to read the lifeline from the CLI, so `HaveLeaked()` no longer reports it as a leak.
+
+## 1.47.1
+
+### Fixes
+- `HaveHTTPStatus`, `HaveHTTPBody`, `HaveHTTPHeaderWithValue`, `gbytes.Say`, `gexec.Exit` and the `gleak` goroutine matchers (`IgnoringTopFunction`, `IgnoringInBacktrace`, `IgnoringGoroutines`, `IgnoringCreator`) return their usual wrong-type error instead of panicking when ACTUAL is a typed nil, such as the `*http.Response` of a failed request.  Thanks @Mohanad49! (#952, #953)
+
 ## 1.47.0
 
 ### Behaviour change

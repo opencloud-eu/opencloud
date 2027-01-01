@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 func formattedMessage(comparisonMessage string, failurePath []any) string {
@@ -87,6 +88,10 @@ func deepEqual(a any, b any) (bool, []any) {
 			}
 		}
 		return true, errorPath
+
+	case time.Time:
+		// == also compares the *time.Location pointers, which differ for each parsed timestamp
+		return a.(time.Time).Equal(b.(time.Time)), errorPath
 
 	default:
 		return a == b, errorPath

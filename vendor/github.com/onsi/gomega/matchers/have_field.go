@@ -53,9 +53,18 @@ func extractField(actual any, field string, matchername string) (any, error) {
 		}
 		extractedValue = extractedValue.Call([]reflect.Value{})[0]
 	} else {
-		extractedValue = actualValue.FieldByName(fields[0])
-		if extractedValue == (reflect.Value{}) {
+		structField, found := actualValue.Type().FieldByName(fields[0])
+		if !found {
 			return nil, missingFieldError(fmt.Sprintf("%s could not find field named '%s' in struct:\n%s", matchername, fields[0], format.Object(actual, 1)))
+		}
+		var err error
+		extractedValue, err = actualValue.FieldByIndexErr(structField.Index)
+		if err != nil {
+			// the field belongs to an embedded struct pointer that is nil
+			return nil, fmt.Errorf("%s could not read field '%s': %w", matchername, fields[0], err)
+		}
+		if !extractedValue.CanInterface() {
+			return nil, fmt.Errorf("%s can't read unexported field '%s' of struct:\n%s", matchername, fields[0], format.Object(actual, 1))
 		}
 	}
 

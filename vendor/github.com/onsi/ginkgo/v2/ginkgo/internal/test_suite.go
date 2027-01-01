@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/build"
+	"io"
 	"math/rand"
 	"os"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/types"
@@ -20,6 +22,7 @@ import (
 const TIMEOUT_ELAPSED_FAILURE_REASON = "Suite did not run because the timeout elapsed"
 const PRIOR_FAILURES_FAILURE_REASON = "Suite did not run because prior suites failed and --keep-going is not set"
 const EMPTY_SKIP_FAILURE_REASON = "Suite did not run go test reported that no test files were found"
+const INTERRUPTED_FAILURE_REASON = "Suite did not run because the run was interrupted"
 
 type TestSuiteState uint
 
@@ -38,9 +41,11 @@ const (
 	TestSuiteStateFailed
 	TestSuiteStateFailedDueToTimeout
 	TestSuiteStateFailedToCompile
+
+	TestSuiteStateSkippedDueToInterrupt
 )
 
-var TestSuiteStateFailureStates = []TestSuiteState{TestSuiteStateFailed, TestSuiteStateFailedDueToTimeout, TestSuiteStateFailedToCompile}
+var TestSuiteStateFailureStates = []TestSuiteState{TestSuiteStateFailed, TestSuiteStateFailedDueToTimeout, TestSuiteStateFailedToCompile, TestSuiteStateSkippedDueToInterrupt}
 
 func (state TestSuiteState) Is(states ...TestSuiteState) bool {
 	return slices.Contains(states, state)
@@ -54,18 +59,50 @@ type TestSuite struct {
 	Precompiled        bool
 	PathToCompiledTest string
 	CompilationError   error
+	// CompileInterrupted marks a compile that did not finish: an interrupt kept it from starting, or a signal ended it
+	CompileInterrupted bool
 
 	// GoTestEntrypoint is the name of the Test function that calls RunSpecs, when the CLI could determine it at compile time
 	GoTestEntrypoint string
 
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+	// Interrupted marks a suite that was running when the CLI was interrupted
+	Interrupted bool
 
 	// ReportPrefix names this suite's reports among the suites of a run; NamespacedName when empty
 	ReportPrefix string
 
 	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
 	ReportOfVanishedPrimaryProc *types.Report
+
+	// RunError is why a plan's suite could not run to the end.  Such a suite has failed, and contributes no profiles.
+	RunError error
+
+	// ContributesNoProfiles marks a plan's failed suite that left no profiles to merge
+	ContributesNoProfiles bool
+
+	// AssetPrefix names a plan's suite's profiles and binary in --output-dir; NamespacedName when empty
+	AssetPrefix string
+
+	// SuiteConfig is a plan's suite's own configuration, which the reports the CLI writes for it carry; the run's when nil
+	SuiteConfig *types.SuiteConfig
+
+	// deferredProfiles merges the profiles of a suite that ran when the CLI was interrupted
+	deferredProfiles *deferredProfiles
+	collidingReports *collidingReports
+
+	started time.Time
+	inPlan  bool
+}
+
+// deferredProfiles is held by pointer, so that a TestSuite stays comparable
+type deferredProfiles struct {
+	merge func(suite *TestSuite, out io.Writer)
+}
+
+func (ts TestSuite) ProfilesDeferred() bool {
+	return ts.deferredProfiles != nil
 }
 
 func (ts TestSuite) AbsPath() string {
@@ -82,6 +119,20 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) suiteConfigOr(runConfig types.SuiteConfig) types.SuiteConfig {
+	if ts.SuiteConfig != nil {
+		return *ts.SuiteConfig
+	}
+	return runConfig
+}
+
+func (ts TestSuite) assetPrefix() string {
+	if ts.AssetPrefix != "" {
+		return ts.AssetPrefix
+	}
+	return ts.NamespacedName()
 }
 
 func (ts TestSuite) reportPrefix() string {
@@ -162,6 +213,16 @@ func (ts TestSuites) WithoutState(states ...TestSuiteState) TestSuites {
 	return out
 }
 
+func (ts TestSuites) withProfiles() TestSuites {
+	out := TestSuites{}
+	for _, suite := range ts {
+		if suite.RunError == nil && !suite.ContributesNoProfiles {
+			out = append(out, suite)
+		}
+	}
+	return out
+}
+
 func (ts TestSuites) ShuffledCopy(seed int64) TestSuites {
 	out := make(TestSuites, len(ts))
 	permutation := rand.New(rand.NewSource(seed)).Perm(len(ts))
@@ -197,16 +258,18 @@ func FindSuites(args []string, cliConfig types.CLIConfig, excluded BuildConstrai
 
 	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
 		for idx := range suites {
-			for _, skipFilter := range skipFilters {
-				if strings.Contains(suites[idx].Path, skipFilter) {
-					suites[idx].State = TestSuiteStateSkippedByFilter
-					break
-				}
+			if matchesSkipPackage(suites[idx].Path, skipFilters) {
+				suites[idx].State = TestSuiteStateSkippedByFilter
 			}
 		}
 	}
 
 	return suites
+}
+
+// matchesSkipPackage reports whether the --skip-package names skip the package at path
+func matchesSkipPackage(path string, names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return strings.Contains(path, name) })
 }
 
 // VerifyPackagePathsExist aborts when a package argument does not exist; FindSuites would skip it without a word.
@@ -235,6 +298,43 @@ func SplitSkipPackage(value string) []string {
 		}
 	}
 	return filters
+}
+
+// UnmatchedSkipPackages returns, each once, the --skip-package names that are in the path of no suite in found.
+// Only when there are such names does it call lookAgain, and it leaves out those in the path of a suite found then.
+func UnmatchedSkipPackages(names []string, found TestSuites, lookAgain func() TestSuites) []string {
+	matches := func(suites TestSuites, name string) bool {
+		return slices.ContainsFunc(suites, func(suite TestSuite) bool { return strings.Contains(suite.Path, name) })
+	}
+	unmatched := []string{}
+	for _, name := range names {
+		if !slices.Contains(unmatched, name) && !matches(found, name) {
+			unmatched = append(unmatched, name)
+		}
+	}
+	if len(unmatched) == 0 {
+		return unmatched
+	}
+	again := lookAgain()
+	return slices.DeleteFunc(unmatched, func(name string) bool { return matches(again, name) })
+}
+
+// SkipPackageWarning says that name, from --skip-package, matches no package
+func SkipPackageWarning(name string) string {
+	warning := fmt.Sprintf(`--skip-package: "%s" matches no package`, name)
+	if strings.ContainsAny(name, `()|[]^$*+?\`) {
+		warning += " (it is matched as plain text, not as a regular expression)"
+	}
+	return warning
+}
+
+// WarnOfUnmatchedSkipPackages prints a warning for each --skip-package name that matches no package in args, of which found are the suites already found
+func WarnOfUnmatchedSkipPackages(args []string, found TestSuites, cliConfig types.CLIConfig, allowPrecompiled bool) {
+	// No build-constraint filter in this second look: a name for a package of another platform or set of tags is not a mistake
+	lookAgain := func() TestSuites { return FindSuites(args, cliConfig, nil, allowPrecompiled) }
+	for _, name := range UnmatchedSkipPackages(SplitSkipPackage(cliConfig.SkipPackage), found, lookAgain) {
+		fmt.Println(SkipPackageWarning(name))
+	}
 }
 
 func precompiledTestSuite(path string) (TestSuite, error) {
@@ -286,10 +386,33 @@ func NewBuildConstraintFilter(tags string) BuildConstraintFilter {
 			ctx := BuildContextForTags(tags)
 			buildContext = &ctx
 		}
-		pkg, err := buildContext.ImportDir(dir, 0)
-		var noGoError *build.NoGoError
-		return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
+		return excludesPackage(*buildContext, dir)
 	}
+}
+
+// NewPlanBuildConstraintFilter returns a filter for a plan's go flags and build-env.
+func NewPlanBuildConstraintFilter(goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv) BuildConstraintFilter {
+	if len(buildEnv) == 0 {
+		return NewBuildConstraintFilter(goFlagsConfig.Tags)
+	}
+	var buildContext *build.Context
+	return func(dir string) bool {
+		if buildContext == nil {
+			ctx, ok := buildContextForBuildEnv(dir, goFlagsConfig, buildEnv)
+			if !ok {
+				// compiling the package reports why go refuses
+				return false
+			}
+			buildContext = &ctx
+		}
+		return excludesPackage(*buildContext, dir)
+	}
+}
+
+func excludesPackage(buildContext build.Context, dir string) bool {
+	pkg, err := buildContext.ImportDir(dir, 0)
+	var noGoError *build.NoGoError
+	return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
 }
 
 func suitesInDir(dir string, recurse bool, excluded BuildConstraintFilter) TestSuites {

@@ -55,8 +55,10 @@ func isAlphabet(r rune) bool {
 // Width returns string width in monotype font.
 // Multi-byte characters are usually twice the width of single byte characters.
 //
-// Algorithm comes from `mb_strwidth` in PHP.
-// http://php.net/manual/en/function.mb-strwidth.php
+// The width table is derived from `mb_strwidth` in PHP
+// (http://php.net/manual/en/function.mb-strwidth.php), but follows the Unicode
+// standard for control codes: all Unicode control codes have zero width.
+// See RuneWidth for details on the differences from PHP.
 func Width(str string) int {
 	var r rune
 	var size, n int
@@ -70,28 +72,44 @@ func Width(str string) int {
 	return n
 }
 
+// Boundaries of the mb_strwidth-derived width table used by RuneWidth.
+const (
+	wideStart      = '\u2000' // start of the double-width range
+	halfwidthStart = '\uFF61' // start of the halfwidth range (Halfwidth Katakana)
+	wideResume     = '\uFFA0' // end of the halfwidth range; double-width resumes here
+)
+
 // RuneWidth returns character width in monotype font.
 // Multi-byte characters are usually twice the width of single byte characters.
 //
-// Algorithm comes from `mb_strwidth` in PHP.
-// http://php.net/manual/en/function.mb-strwidth.php
+// The width table is derived from `mb_strwidth` in PHP
+// (http://php.net/manual/en/function.mb-strwidth.php), but follows the Unicode
+// standard for control codes and thus differs slightly from PHP, where the
+// Unicode-based behavior is more correct:
+//
+//   - Unicode control codes (General_Category=Cc: C0, DEL and C1) have no
+//     visible glyph and therefore zero width. PHP's mb_strwidth reports
+//     width 1 for DEL and C1.
+//   - The Unicode replacement character (utf8.RuneError) has zero width.
+//
+// Other differences from PHP, such as ambiguous-width characters like
+// U+2018 (2 here, 1 in PHP), are kept for backward compatibility.
 func RuneWidth(r rune) int {
 	switch {
-	case r == utf8.RuneError || r < '\x20':
+	case r == utf8.RuneError || unicode.IsControl(r):
+		// Control codes and the replacement character have no visible glyph.
 		return 0
 
-	case '\x20' <= r && r < '\u2000':
+	case r < wideStart:
 		return 1
 
-	case '\u2000' <= r && r < '\uFF61':
+	case r < halfwidthStart:
 		return 2
 
-	case '\uFF61' <= r && r < '\uFFA0':
+	case r < wideResume:
 		return 1
 
-	case '\uFFA0' <= r:
+	default:
 		return 2
 	}
-
-	return 0
 }

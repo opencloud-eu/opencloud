@@ -1,7 +1,6 @@
 package pretty
 
 import (
-	"bytes"
 	"encoding/json"
 	"sort"
 	"strconv"
@@ -24,14 +23,20 @@ type Options struct {
 }
 
 // DefaultOptions is the default options for pretty formats.
-var DefaultOptions = &Options{Width: 80, Prefix: "", Indent: "  ", SortKeys: false}
+var DefaultOptions = &Options{
+	Width: 80, Prefix: "", Indent: "  ", SortKeys: false,
+}
+
+const maxDepth = 10000
 
 // Pretty converts the input json into a more human readable format where each
 // element is on it's own line with clear indentation.
-func Pretty(json []byte) []byte { return PrettyOptions(json, nil) }
+func Pretty[T string | []byte](json T) T {
+	return PrettyOptions(json, nil)
+}
 
 // PrettyOptions is like Pretty but with customized options.
-func PrettyOptions(json []byte, opts *Options) []byte {
+func PrettyOptions[T string | []byte](json T, opts *Options) T {
 	if opts == nil {
 		opts = DefaultOptions
 	}
@@ -41,27 +46,29 @@ func PrettyOptions(json []byte, opts *Options) []byte {
 	}
 	buf, _, _, _ = appendPrettyAny(buf, json, 0, true,
 		opts.Width, opts.Prefix, opts.Indent, opts.SortKeys,
-		0, 0, -1)
+		0, 0, -1, 0)
 	if len(buf) > 0 {
 		buf = append(buf, '\n')
 	}
-	return buf
+	return T(buf)
 }
 
 // Ugly removes insignificant space characters from the input json byte slice
 // and returns the compacted result.
-func Ugly(json []byte) []byte {
+func Ugly[T string | []byte](json T) T {
 	buf := make([]byte, 0, len(json))
-	return ugly(buf, json)
+	return T(ugly(buf, json))
 }
 
 // UglyInPlace removes insignificant space characters from the input json
 // byte slice and returns the compacted result. This method reuses the
 // input json buffer to avoid allocations. Do not use the original bytes
 // slice upon return.
-func UglyInPlace(json []byte) []byte { return ugly(json, json) }
+func UglyInPlace(json []byte) []byte {
+	return ugly(json, json)
+}
 
-func ugly(dst, src []byte) []byte {
+func ugly[T string | []byte](dst []byte, src T) []byte {
 	dst = dst[:0]
 	for i := 0; i < len(src); i++ {
 		if src[i] > ' ' {
@@ -84,7 +91,7 @@ func ugly(dst, src []byte) []byte {
 	return dst
 }
 
-func isNaNOrInf(src []byte) bool {
+func isNaNOrInf[T string | []byte](src T) bool {
 	return src[0] == 'i' || //Inf
 		src[0] == 'I' || // inf
 		src[0] == '+' || // +Inf
@@ -92,7 +99,12 @@ func isNaNOrInf(src []byte) bool {
 		(src[0] == 'n' && len(src) > 1 && src[1] != 'u') // nan
 }
 
-func appendPrettyAny(buf, json []byte, i int, pretty bool, width int, prefix, indent string, sortkeys bool, tabs, nl, max int) ([]byte, int, int, bool) {
+func appendPrettyAny[T string | []byte](buf []byte, json T, i int, pretty bool,
+	width int, prefix, indent string, sortkeys bool, tabs, nl, max, depth int,
+) ([]byte, int, int, bool) {
+	if depth > maxDepth {
+		return nil, 0, 0, false
+	}
 	for ; i < len(json); i++ {
 		if json[i] <= ' ' {
 			continue
@@ -101,14 +113,17 @@ func appendPrettyAny(buf, json []byte, i int, pretty bool, width int, prefix, in
 			return appendPrettyString(buf, json, i, nl)
 		}
 
-		if (json[i] >= '0' && json[i] <= '9') || json[i] == '-' || isNaNOrInf(json[i:]) {
+		if (json[i] >= '0' && json[i] <= '9') || json[i] == '-' ||
+			isNaNOrInf(json[i:]) {
 			return appendPrettyNumber(buf, json, i, nl)
 		}
 		if json[i] == '{' {
-			return appendPrettyObject(buf, json, i, '{', '}', pretty, width, prefix, indent, sortkeys, tabs, nl, max)
+			return appendPrettyObject(buf, json, i, '{', '}', pretty, width,
+				prefix, indent, sortkeys, tabs, nl, max, depth)
 		}
 		if json[i] == '[' {
-			return appendPrettyObject(buf, json, i, '[', ']', pretty, width, prefix, indent, sortkeys, tabs, nl, max)
+			return appendPrettyObject(buf, json, i, '[', ']', pretty, width,
+				prefix, indent, sortkeys, tabs, nl, max, depth)
 		}
 		switch json[i] {
 		case 't':
@@ -127,17 +142,17 @@ type pair struct {
 	vstart, vend int
 }
 
-type byKeyVal struct {
+type byKeyVal[T string | []byte] struct {
 	sorted bool
-	json   []byte
+	json   T
 	buf    []byte
 	pairs  []pair
 }
 
-func (arr *byKeyVal) Len() int {
+func (arr *byKeyVal[T]) Len() int {
 	return len(arr.pairs)
 }
-func (arr *byKeyVal) Less(i, j int) bool {
+func (arr *byKeyVal[T]) Less(i, j int) bool {
 	if arr.isLess(i, j, byKey) {
 		return true
 	}
@@ -146,7 +161,7 @@ func (arr *byKeyVal) Less(i, j int) bool {
 	}
 	return arr.isLess(i, j, byVal)
 }
-func (arr *byKeyVal) Swap(i, j int) {
+func (arr *byKeyVal[T]) Swap(i, j int) {
 	arr.pairs[i], arr.pairs[j] = arr.pairs[j], arr.pairs[i]
 	arr.sorted = true
 }
@@ -169,7 +184,7 @@ const (
 	jjson
 )
 
-func getjtype(v []byte) jtype {
+func getjtype[T string | []byte](v T) jtype {
 	if len(v) == 0 {
 		return jnull
 	}
@@ -189,23 +204,17 @@ func getjtype(v []byte) jtype {
 	}
 }
 
-func (arr *byKeyVal) isLess(i, j int, kind byKind) bool {
-	k1 := arr.json[arr.pairs[i].kstart:arr.pairs[i].kend]
-	k2 := arr.json[arr.pairs[j].kstart:arr.pairs[j].kend]
-	var v1, v2 []byte
-	if kind == byKey {
-		v1 = k1
-		v2 = k2
-	} else {
-		v1 = bytes.TrimSpace(arr.buf[arr.pairs[i].vstart:arr.pairs[i].vend])
-		v2 = bytes.TrimSpace(arr.buf[arr.pairs[j].vstart:arr.pairs[j].vend])
-		if len(v1) >= len(k1)+1 {
-			v1 = bytes.TrimSpace(v1[len(k1)+1:])
-		}
-		if len(v2) >= len(k2)+1 {
-			v2 = bytes.TrimSpace(v2[len(k2)+1:])
-		}
+func trim[T string | []byte](s T) T {
+	for len(s) > 0 && s[0] <= ' ' {
+		s = s[1:]
 	}
+	for len(s) > 0 && s[len(s)-1] <= ' ' {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+func isLess2[T string | []byte](v1, v2 T) bool {
 	t1 := getjtype(v1)
 	t2 := getjtype(v2)
 	if t1 < t2 {
@@ -225,25 +234,42 @@ func (arr *byKeyVal) isLess(i, j int, kind byKind) bool {
 		return n1 < n2
 	}
 	return string(v1) < string(v2)
-
 }
 
-func parsestr(s []byte) []byte {
+func (arr *byKeyVal[T]) isLess(i, j int, kind byKind) bool {
+	k1 := arr.json[arr.pairs[i].kstart:arr.pairs[i].kend]
+	k2 := arr.json[arr.pairs[j].kstart:arr.pairs[j].kend]
+	if kind == byKey {
+		return isLess2(k1, k2)
+	}
+	v1 := trim(arr.buf[arr.pairs[i].vstart:arr.pairs[i].vend])
+	v2 := trim(arr.buf[arr.pairs[j].vstart:arr.pairs[j].vend])
+	if len(v1) >= len(k1)+1 {
+		v1 = trim(v1[len(k1)+1:])
+	}
+	if len(v2) >= len(k2)+1 {
+		v2 = trim(v2[len(k2)+1:])
+	}
+	return isLess2(v1, v2)
+}
+
+func parsestr[T string | []byte](s T) T {
 	for i := 1; i < len(s); i++ {
 		if s[i] == '\\' {
 			var str string
-			json.Unmarshal(s, &str)
-			return []byte(str)
+			json.Unmarshal([]byte(s), &str)
+			return T(str)
 		}
 		if s[i] == '"' {
 			return s[1:i]
 		}
 	}
-	return nil
+	return T("")
 }
 
-func appendPrettyObject(buf, json []byte, i int, open, close byte, pretty bool,
-	width int, prefix, indent string, sortkeys bool, tabs, nl, max int,
+func appendPrettyObject[T string | []byte](buf []byte, json T, i int,
+	open, close byte, pretty bool, width int, prefix, indent string,
+	sortkeys bool, tabs, nl, max, depth int,
 ) ([]byte, int, int, bool) {
 	var ok bool
 	if width > 0 {
@@ -253,9 +279,11 @@ func appendPrettyObject(buf, json []byte, i int, open, close byte, pretty bool,
 			if max > 3 {
 				s1, s2 := len(buf), i
 				buf, i, _, ok = appendPrettyObject(buf, json, i, open, close,
-					false, width, prefix, "", sortkeys, 0, 0, max)
+					false, width, prefix, "", sortkeys, 0, 0, max, depth)
 				if ok && len(buf)-s1 <= max {
 					return buf, i, nl, true
+				} else if buf == nil {
+					return nil, 0, 0, false
 				}
 				buf = buf[:s1]
 				i = s2
@@ -328,7 +356,7 @@ func appendPrettyObject(buf, json []byte, i int, open, close byte, pretty bool,
 				buf = append(buf, ' ')
 			}
 			buf, i, nl, ok = appendPrettyAny(buf, json, i, pretty, width,
-				prefix, indent, sortkeys, tabs+1, nl, max)
+				prefix, indent, sortkeys, tabs+1, nl, max, depth+1)
 			if max != -1 && !ok {
 				return buf, i, nl, false
 			}
@@ -347,13 +375,14 @@ func appendPrettyObject(buf, json []byte, i int, open, close byte, pretty bool,
 	}
 	return buf, i, nl, open != '{'
 }
-func sortPairs(json, buf []byte, pairs []pair, pretty bool) []byte {
+func sortPairs[T string | []byte](json T, buf []byte, pairs []pair, pretty bool,
+) []byte {
 	if len(pairs) == 0 {
 		return buf
 	}
 	vstart := pairs[0].vstart
 	vend := pairs[len(pairs)-1].vend
-	arr := byKeyVal{false, json, buf, pairs}
+	arr := byKeyVal[T]{false, json, buf, pairs}
 	sort.Stable(&arr)
 	if !arr.sorted {
 		return buf
@@ -373,7 +402,8 @@ func sortPairs(json, buf []byte, pairs []pair, pretty bool) []byte {
 	return append(buf[:vstart], nbuf...)
 }
 
-func appendPrettyString(buf, json []byte, i, nl int) ([]byte, int, int, bool) {
+func appendPrettyString[T string | []byte](buf []byte, json T, i, nl int,
+) ([]byte, int, int, bool) {
 	s := i
 	i++
 	for ; i < len(json); i++ {
@@ -396,11 +426,13 @@ func appendPrettyString(buf, json []byte, i, nl int) ([]byte, int, int, bool) {
 	return append(buf, json[s:i]...), i, nl, true
 }
 
-func appendPrettyNumber(buf, json []byte, i, nl int) ([]byte, int, int, bool) {
+func appendPrettyNumber[T string | []byte](buf []byte, json T, i, nl int,
+) ([]byte, int, int, bool) {
 	s := i
 	i++
 	for ; i < len(json); i++ {
-		if json[i] <= ' ' || json[i] == ',' || json[i] == ':' || json[i] == ']' || json[i] == '}' {
+		if json[i] <= ' ' || json[i] == ',' || json[i] == ':' ||
+			json[i] == ']' || json[i] == '}' {
 			break
 		}
 	}
@@ -468,7 +500,7 @@ func init() {
 // Color will colorize the json. The style parma is used for customizing
 // the colors. Passing nil to the style param will use the default
 // TerminalStyle.
-func Color(src []byte, style *Style) []byte {
+func Color[T string | []byte](src T, style *Style) T {
 	if style == nil {
 		style = TerminalStyle
 	}
@@ -551,14 +583,16 @@ func Color(src []byte, style *Style) []byte {
 			dst = append(dst, style.Brackets[0]...)
 			dst = apnd(dst, src[i])
 			dst = append(dst, style.Brackets[1]...)
-		} else if (src[i] == ':' || src[i] == ',') && len(stack) > 0 && stack[len(stack)-1].kind == '{' {
+		} else if (src[i] == ':' || src[i] == ',') && len(stack) > 0 &&
+			stack[len(stack)-1].kind == '{' {
 			stack[len(stack)-1].key = !stack[len(stack)-1].key
 			dst = append(dst, style.Brackets[0]...)
 			dst = apnd(dst, src[i])
 			dst = append(dst, style.Brackets[1]...)
 		} else {
 			var kind byte
-			if (src[i] >= '0' && src[i] <= '9') || src[i] == '-' || isNaNOrInf(src[i:]) {
+			if (src[i] >= '0' && src[i] <= '9') || src[i] == '-' ||
+				isNaNOrInf(src[i:]) {
 				kind = '0'
 				dst = append(dst, style.Number[0]...)
 			} else if src[i] == 't' {
@@ -575,25 +609,27 @@ func Color(src []byte, style *Style) []byte {
 			}
 			if kind != 0 {
 				for ; i < len(src); i++ {
-					if src[i] <= ' ' || src[i] == ',' || src[i] == ':' || src[i] == ']' || src[i] == '}' {
+					if src[i] <= ' ' || src[i] == ',' || src[i] == ':' ||
+						src[i] == ']' || src[i] == '}' {
 						i--
 						break
 					}
 					dst = apnd(dst, src[i])
 				}
-				if kind == '0' {
+				switch kind {
+				case '0':
 					dst = append(dst, style.Number[1]...)
-				} else if kind == 't' {
+				case 't':
 					dst = append(dst, style.True[1]...)
-				} else if kind == 'f' {
+				case 'f':
 					dst = append(dst, style.False[1]...)
-				} else if kind == 'n' {
+				case 'n':
 					dst = append(dst, style.Null[1]...)
 				}
 			}
 		}
 	}
-	return dst
+	return T(dst)
 }
 
 // Spec strips out comments and trailing commas and convert the input to a
@@ -603,7 +639,7 @@ func Color(src []byte, style *Style) []byte {
 // include all of the same line breaks at matching offsets. This is to ensure
 // the result can be later processed by a external parser and that that
 // parser will report messages or errors with the correct offsets.
-func Spec(src []byte) []byte {
+func Spec[T string | []byte](src T) T {
 	return spec(src, nil)
 }
 
@@ -613,7 +649,7 @@ func SpecInPlace(src []byte) []byte {
 	return spec(src, src)
 }
 
-func spec(src, dst []byte) []byte {
+func spec[T string | []byte](src T, dst []byte) T {
 	dst = dst[:0]
 	for i := 0; i < len(src); i++ {
 		if src[i] == '/' {
@@ -680,5 +716,5 @@ func spec(src, dst []byte) []byte {
 			}
 		}
 	}
-	return dst
+	return T(dst)
 }

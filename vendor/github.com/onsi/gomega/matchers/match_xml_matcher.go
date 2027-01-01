@@ -61,7 +61,9 @@ func (matcher *MatchXMLMatcher) formattedPrint(actual any) (actualString, expect
 }
 
 func parseXmlContent(content string) (*xmlNode, error) {
-	allNodes := []*xmlNode{}
+	// the document is the parent of the root element, so that nothing after the root is taken for a part of it
+	document := &xmlNode{}
+	allNodes := []*xmlNode{document}
 
 	dec := newXmlDecoder(strings.NewReader(content))
 	for {
@@ -74,11 +76,9 @@ func parseXmlContent(content string) (*xmlNode, error) {
 		}
 
 		lastNodeIndex := len(allNodes) - 1
-		var lastNode *xmlNode
-		if len(allNodes) > 0 {
-			lastNode = allNodes[lastNodeIndex]
-		} else {
-			lastNode = &xmlNode{}
+		lastNode := allNodes[lastNodeIndex]
+		if lastNode == document && len(document.Nodes) == 0 {
+			lastNode = &xmlNode{} // whatever precedes the root element is ignored
 		}
 
 		switch tok := tok.(type) {
@@ -87,10 +87,8 @@ func parseXmlContent(content string) (*xmlNode, error) {
 			sort.Sort(attrs)
 			allNodes = append(allNodes, &xmlNode{XMLName: tok.Name, XMLAttr: attrs})
 		case xml.EndElement:
-			if len(allNodes) > 1 {
-				allNodes[lastNodeIndex-1].Nodes = append(allNodes[lastNodeIndex-1].Nodes, lastNode)
-				allNodes = allNodes[:lastNodeIndex]
-			}
+			allNodes[lastNodeIndex-1].Nodes = append(allNodes[lastNodeIndex-1].Nodes, lastNode)
+			allNodes = allNodes[:lastNodeIndex]
 		case xml.CharData:
 			lastNode.Content = append(lastNode.Content, tok.Copy()...)
 		case xml.Comment:
@@ -100,13 +98,12 @@ func parseXmlContent(content string) (*xmlNode, error) {
 		}
 	}
 
-	if len(allNodes) == 0 {
+	if len(document.Nodes) == 0 {
 		return nil, errors.New("found no nodes")
 	}
-	firstNode := allNodes[0]
-	trimParentNodesContentSpaces(firstNode)
+	trimParentNodesContentSpaces(document)
 
-	return firstNode, nil
+	return document, nil
 }
 
 // withNormalizedNamespaceDeclarations replaces the name of each xmlns="..." and

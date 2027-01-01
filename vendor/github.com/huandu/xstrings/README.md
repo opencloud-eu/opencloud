@@ -65,6 +65,8 @@ _Keep this table sorted by Function in ascending order._
 | [WordCount](https://godoc.org/github.com/huandu/xstrings#WordCount)               | `str_word_count` in PHP                                                         | [#14](https://github.com/huandu/xstrings/issues/14) |
 | [WordSplit](https://godoc.org/github.com/huandu/xstrings#WordSplit)               | -                                                                               | [#14](https://github.com/huandu/xstrings/issues/14) |
 
+Note: `Width` and `RuneWidth` derive their width table from PHP's `mb_strwidth`, but follow the Unicode standard for control codes: all Unicode control codes (`General_Category=Cc`) have zero width, whereas PHP's `mb_strwidth` reports width 1 for DEL and C1. The Unicode-based behavior is more correct. See the `RuneWidth` documentation for details.
+
 ### Package `strings` functions
 
 _Keep this table sorted by Function in ascending order._

@@ -5,7 +5,7 @@ import os
 import subprocess
 
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 
 
 def run(*args: str):

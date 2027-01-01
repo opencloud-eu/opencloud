@@ -1,21 +1,22 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/formatter"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
 var versiorRe = regexp.MustCompile(`v(\d+\.\d+\.\d+)`)
 var ginkgoV1ImportRe = regexp.MustCompile(`"github\.com/onsi/ginkgo(/[^v"][^"]*)?"`)
 
-func VerifyCLIAndFrameworkVersion(suites TestSuites) {
+func VerifyCLIAndFrameworkVersion(suites TestSuites, buildEnv BuildEnv) {
 	cliVersion := types.VERSION
 	mismatches := map[string][]string{}
 	v1Packages := []string{}
@@ -26,9 +27,10 @@ func VerifyCLIAndFrameworkVersion(suites TestSuites) {
 			continue
 		}
 
-		cmd := exec.Command("go", "list", "-m", "github.com/onsi/ginkgo/v2")
-		cmd.Dir = suite.Path
-		output, err := cmd.CombinedOutput()
+		if cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+			return
+		}
+		output, err := childOutput(buildEnv.command(context.Background(), suite.Path, "go", "list", "-m", "github.com/onsi/ginkgo/v2"), true)
 		if err != nil {
 			continue
 		}
@@ -44,6 +46,10 @@ func VerifyCLIAndFrameworkVersion(suites TestSuites) {
 		if cliVersion != libraryVersion {
 			mismatches[libraryVersion] = append(mismatches[libraryVersion], suite.PackageName)
 		}
+	}
+
+	if cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+		return
 	}
 
 	if len(v1Packages) > 0 {

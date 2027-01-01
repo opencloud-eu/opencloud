@@ -1,11 +1,11 @@
 package internal
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -34,11 +34,18 @@ func EntrypointLinkerStamp(entrypoint string) string {
 // The files come from `go list` rather than go/build: go/build cannot see the go env file, cgo being disabled automatically, or the
 // toolchain's release tags, and an entrypoint chosen from the wrong files makes processes 2..N run nothing.
 func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string {
-	files, ok := goTestFiles(dir, goFlagsConfig)
+	return findGoTestEntrypoint(context.Background(), dir, goFlagsConfig, nil)
+}
+
+func findGoTestEntrypoint(ctx context.Context, dir string, goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv) string {
+	files, ok := goTestFiles(ctx, dir, goFlagsConfig, buildEnv)
 	if !ok {
 		return ""
 	}
+	return entrypointFromTestFiles(dir, files)
+}
 
+func entrypointFromTestFiles(dir string, files []string) string {
 	fset := token.NewFileSet()
 	allTests := []string{}
 	testsCallingRunSpecs := []string{}
@@ -79,24 +86,26 @@ func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string 
 
 // goTestFiles asks the go command which _test.go files of the package in dir it compiles into the test binary,
 // given the build flags that decide which files are selected.
-func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool) {
-	selection := types.GoFlagsConfig{
-		Tags: goFlagsConfig.Tags, Race: goFlagsConfig.Race, MSan: goFlagsConfig.MSan, ASan: goFlagsConfig.ASan,
-		Mod: goFlagsConfig.Mod, ModFile: goFlagsConfig.ModFile, Compiler: goFlagsConfig.Compiler,
-	}
-	buildFlags, err := types.GenerateFlagArgs(types.GoBuildFlags, map[string]any{"Go": &selection})
+func goTestFiles(ctx context.Context, dir string, goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv) ([]string, bool) {
+	buildFlags, err := fileSelectionFlags(goFlagsConfig)
 	if err != nil {
 		return nil, false
 	}
 	args := append([]string{"list"}, buildFlags...)
 	args = append(args, "-find", "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = dir
-	output, err := cmd.Output()
+	output, err := childOutput(buildEnv.command(ctx, dir, "go", args...), false)
 	if err != nil {
 		return nil, false
 	}
 	return strings.Fields(string(output)), true
+}
+
+func fileSelectionFlags(goFlagsConfig types.GoFlagsConfig) ([]string, error) {
+	selection := types.GoFlagsConfig{
+		Tags: goFlagsConfig.Tags, Race: goFlagsConfig.Race, MSan: goFlagsConfig.MSan, ASan: goFlagsConfig.ASan,
+		Mod: goFlagsConfig.Mod, ModFile: goFlagsConfig.ModFile, Compiler: goFlagsConfig.Compiler,
+	}
+	return types.GenerateFlagArgs(types.GoBuildFlags, map[string]any{"Go": &selection})
 }
 
 func isTestFuncName(name string) bool {
@@ -177,10 +186,8 @@ func LDFlagsWithEntrypointStamp(goFlagsConfig types.GoFlagsConfig, preserveSymbo
 
 // goFlagsSetLDFlags reports whether the GOFLAGS the go command will use in dir, which include those set with go env -w, contain -ldflags.
 // It reports true when that cannot be determined.
-func goFlagsSetLDFlags(dir string) bool {
-	cmd := exec.Command("go", "env", "GOFLAGS")
-	cmd.Dir = dir
-	output, err := cmd.Output()
+func goFlagsSetLDFlags(ctx context.Context, dir string, buildEnv BuildEnv) bool {
+	output, err := childOutput(buildEnv.command(ctx, dir, "go", "env", "GOFLAGS"), false)
 	return err != nil || strings.Contains(string(output), "ldflags")
 }
 

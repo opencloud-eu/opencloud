@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kovidgoyal/imaging/apng"
+	"github.com/kovidgoyal/imaging/exif"
 	myjpeg "github.com/kovidgoyal/imaging/jpeg"
 	"github.com/kovidgoyal/imaging/magick"
 	_ "github.com/kovidgoyal/imaging/netpbm"
@@ -27,9 +28,6 @@ import (
 	"github.com/kovidgoyal/imaging/streams"
 	"github.com/kovidgoyal/imaging/types"
 	"github.com/kovidgoyal/imaging/webp"
-
-	"github.com/rwcarlsen/goexif/exif"
-	exif_tiff "github.com/rwcarlsen/goexif/tiff"
 
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
@@ -256,7 +254,7 @@ func fix_orientation(ans *Image, md *meta.Data, cfg *decodeConfig) error {
 	var oval orientation = orientationUnspecified
 	if exif_data != nil {
 		orient, err := exif_data.Get(exif.Orientation)
-		if err == nil && orient != nil && orient.Format() == exif_tiff.IntVal {
+		if err == nil {
 			if x, err := orient.Int(0); err == nil && x > 0 && x < 9 {
 				oval = orientation(x)
 			}

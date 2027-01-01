@@ -333,6 +333,7 @@ func MatchXML(xml any) types.GomegaMatcher {
 // MatchYAML succeeds if actual is a string, []byte, fmt.Stringer or json.RawMessage of YAML that matches
 // the expected YAML.  The YAML's are decoded and the resulting objects are compared via
 // reflect.DeepEqual so things like key-ordering and whitespace shouldn't matter.
+// Timestamps are compared by the instant they represent, whatever their offsets.
 // Multi-document YAML streams are compared document by document; empty documents
 // (e.g. from a leading or trailing "---") are ignored.
 func MatchYAML(yaml any) types.GomegaMatcher {
@@ -456,7 +457,7 @@ func ConsistOf(elements ...any) types.GomegaMatcher {
 //	Expect([]string{"Foo", "FooBar"}).Should(HaveExactElements("Foo", ContainSubstring("Bar")))
 //	Expect([]string{"Foo", "FooBar"}).Should(HaveExactElements(ContainSubstring("Foo"), ContainSubstring("Foo")))
 //
-// Actual must be an array or slice.
+// Actual must be an array, slice or iter.Seq (but not iter.Seq2).
 func HaveExactElements(elements ...any) types.GomegaMatcher {
 	return &matchers.HaveExactElementsMatcher{
 		Elements: elements,

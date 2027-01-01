@@ -7,6 +7,7 @@ import (
 
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/prism/meta/icc"
+	"github.com/kovidgoyal/jxl"
 )
 
 // ICC PCS illuminant (D50) as specified in ICC.1
@@ -114,7 +115,7 @@ func mlucTag(text string) []byte {
 	return b
 }
 
-func buildICC(gray bool, intent RenderingIntent, tags []iccTag) []byte {
+func buildICC(gray bool, intent jxl.RenderingIntent, tags []iccTag) []byte {
 	const header_size = 128
 	table_size := 4 + 12*len(tags)
 	offset := header_size + table_size
@@ -164,7 +165,7 @@ func buildICC(gray bool, intent RenderingIntent, tags []iccTag) []byte {
 // synthesizeICC creates a matrix/TRC (or gray TRC) ICC profile for the
 // specified color space, the same way libjxl does for ColourEncodings that
 // cannot be represented as CICP.
-func synthesizeICC(gray bool, p meta.Primaries, trc curve, intent RenderingIntent, description string) ([]byte, error) {
+func synthesizeICC(gray bool, p meta.Primaries, trc curve, intent jxl.RenderingIntent, description string) ([]byte, error) {
 	chad, err := bradford(p.White)
 	if err != nil {
 		return nil, err
