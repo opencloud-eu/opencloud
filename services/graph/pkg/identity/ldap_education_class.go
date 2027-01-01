@@ -67,7 +67,7 @@ func (i *LDAP) GetEducationClasses(ctx context.Context) ([]*libregraph.Education
 }
 
 // CreateEducationClass implements the EducationBackend interface for the LDAP backend.
-// An EducationClass is mapped to an LDAP entry of the "groupOfNames" structural ObjectClass.
+// An EducationClass is mapped to an LDAP entry of the configured group ObjectClass.
 // With a few additional Attributes added on top via the "openCloudEducationClass" auxiliary ObjectClass.
 func (i *LDAP) CreateEducationClass(ctx context.Context, class libregraph.EducationClass) (*libregraph.EducationClass, error) {
 	logger := i.logger.SubloggerWithRequestID(ctx)
@@ -289,7 +289,7 @@ func (i *LDAP) educationClassToLDAPAttrValues(class libregraph.EducationClass, a
 	if classification, ok := class.GetClassificationOk(); ok {
 		attrs[i.educationConfig.classAttributeMap.classification] = []string{*classification}
 	}
-	attrs["objectClass"] = append(attrs["objectClass"], i.educationConfig.classObjectClass)
+	attrs["objectClass"] = addObjectClasses(attrs["objectClass"], i.educationConfig.classObjectClass)
 	return attrs, nil
 }
 

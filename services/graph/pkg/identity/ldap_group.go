@@ -188,9 +188,9 @@ func (i *LDAP) GetGroupMembers(ctx context.Context, groupID string, req *godata.
 }
 
 // CreateGroup implements the Backend Interface for the LDAP Backend
-// It is currently restricted to managing groups based on the "groupOfNames" ObjectClass.
-// As "groupOfNames" requires a "member" Attribute to be present. Empty Groups (groups
-// without a member) a represented by adding an empty DN as the single member.
+// New groups get the configured group ObjectClass. Classes like "groupOfNames" require a
+// "member" Attribute to be present, so empty Groups (groups without a member) are
+// represented by adding an empty DN as the single member.
 func (i *LDAP) CreateGroup(ctx context.Context, group libregraph.Group) (*libregraph.Group, error) {
 	logger := i.logger.SubloggerWithRequestID(ctx)
 	logger.Debug().Msg("create group")
@@ -462,10 +462,26 @@ func (i *LDAP) getGroupCreateLDAPDN(group libregraph.Group) string {
 	return fmt.Sprintf("%s,%s", attributeTypeAndValue.String(), i.groupCreateBaseDN)
 }
 
+// groupObjectClasses returns the object classes set on newly created groups
+func (i *LDAP) groupObjectClasses() []string {
+	return addObjectClasses([]string{i.groupObjectClass}, append([]string{topObjectClass}, i.groupAdditionalObjectClasses...)...)
+}
+
+// addObjectClasses adds the object classes that aren't in classes yet. LDAP compares them
+// case-insensitively and rejects duplicates.
+func addObjectClasses(classes []string, add ...string) []string {
+	for _, class := range add {
+		if !slices.ContainsFunc(classes, func(c string) bool { return strings.EqualFold(c, class) }) {
+			classes = append(classes, class)
+		}
+	}
+	return classes
+}
+
 func (i *LDAP) groupToLDAPAttrValues(group libregraph.Group) (map[string][]string, error) {
 	attrs := map[string][]string{
 		i.groupAttributeMap.name: {group.GetDisplayName()},
-		"objectClass":            {"groupOfNames", "top"},
+		objectClassAttribute:     i.groupObjectClasses(),
 		// This is a crutch to allow groups without members for LDAP servers
 		// that apply strict Schema checking. The RFCs define "member/uniqueMember"
 		// as required attribute for groupOfNames/groupOfUniqueNames. So we
@@ -478,7 +494,7 @@ func (i *LDAP) groupToLDAPAttrValues(group libregraph.Group) (map[string][]strin
 
 	if !i.useServerUUID {
 		attrs["openCloudUUID"] = []string{uuid.NewString()}
-		attrs["objectClass"] = append(attrs["objectClass"], "openCloudObject")
+		attrs[objectClassAttribute] = addObjectClasses(attrs[objectClassAttribute], "openCloudObject")
 	}
 	return attrs, nil
 }
