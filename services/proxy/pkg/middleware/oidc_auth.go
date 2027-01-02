@@ -68,7 +68,8 @@ type OIDCAuthenticator struct {
 	maxAccessTokenLifetime  time.Duration
 	// auditLogins makes the authenticator tell new logins from renewed tokens
 	auditLogins bool
-	// loginStore keeps the sessions already recorded as logins
+	// loginStore keeps the access tokens already reported as sign-ins and the
+	// sessions already recorded as logins
 	loginStore store.Store
 	TimeFunc   func() time.Time
 }
@@ -211,9 +212,9 @@ func (m *OIDCAuthenticator) getClaims(token string, req *http.Request) (map[stri
 		}
 	}()
 
-	// If we get here this was a new login (or a renewal of the token)
-	// add a flag about that to the claims, to be able to distinguish
-	// it in the accountresolver middleware
+	// If we get here the claims were not cached: this is a new login, a renewal
+	// of the token, or only the cache entry has expired. Authenticate tells them
+	// apart and sets the flag for the accountresolver middleware.
 
 	m.Logger.Debug().Interface("claims", claims).Msg("extracted claims")
 	return claims, true, nil
@@ -347,7 +348,7 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		return NotApplicable()
 	}
 
-	claims, newSession, err := m.getClaims(token, r)
+	claims, cacheMiss, err := m.getClaims(token, r)
 	if err != nil {
 		host, port, _ := net.SplitHostPort(r.RemoteAddr)
 
@@ -377,17 +378,23 @@ func (m *OIDCAuthenticator) Authenticate(r *http.Request) AuthenticationResult {
 		Msg("successfully authenticated request")
 
 	ctx := r.Context()
-	if newSession {
-		ctx = oidc.NewContextSessionFlag(ctx, true)
-		if m.auditLogins && m.newLogin(claims) {
-			ctx = contextSetNewLogin(ctx)
+	if cacheMiss {
+		// The claims can expire in the userinfo cache long before the token
+		// does, so only a token that was not reported yet is a sign-in.
+		if key := signInKey(token); !m.loginRecorded(key) {
+			ctx = oidc.NewContextSessionFlag(ctx, true)
+			ctx = contextSetSignInReported(ctx, func() { m.recordLogin(key) })
+			if m.auditLogins && m.newLogin(claims) {
+				ctx = contextSetNewLogin(ctx)
+			}
 		}
 	}
 
 	return Succeeded(r.WithContext(oidc.NewContext(ctx, claims)))
 }
 
-// AuditLoginTTL is how long a session counts as logged in for the audit log.
+// AuditLoginTTL is how long a session counts as logged in for the audit log,
+// and how long an access token counts as already reported as a sign-in.
 // It only has to outlive the session at the identity provider; a session that
 // lasts longer is recorded as a new login once a day. Stores that only support
 // a TTL per bucket, like nats-js-kv, need it as the TTL of the login store.
@@ -403,17 +410,41 @@ func (m *OIDCAuthenticator) newLogin(claims map[string]any) bool {
 		return true
 	}
 	key := loginKey(sid, oidcClientID(claims))
-	records, err := m.loginStore.Read(key)
-	switch {
-	case err == nil && len(records) > 0:
+	if m.loginRecorded(key) {
 		return false
-	case err != nil && !errors.Is(err, store.ErrNotFound):
+	}
+	m.recordLogin(key)
+	return true
+}
+
+// loginRecorded reports whether the login store has the key. If the store
+// cannot be read, the login is reported again rather than lost.
+func (m *OIDCAuthenticator) loginRecorded(key string) bool {
+	if m.loginStore == nil {
+		return false
+	}
+	records, err := m.loginStore.Read(key)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		m.Logger.Error().Err(err).Msg("could not read the login record, recording a login")
+	}
+	return err == nil && len(records) > 0
+}
+
+func (m *OIDCAuthenticator) recordLogin(key string) {
+	if m.loginStore == nil {
+		return
 	}
 	if err := m.loginStore.Write(&store.Record{Key: key, Value: []byte{1}, Expiry: AuditLoginTTL}); err != nil {
 		m.Logger.Error().Err(err).Msg("could not write the login record")
 	}
-	return true
+}
+
+// signInKey is the login store key of an access token. Like the loginKey it has
+// no dot, so the backchannel logout never finds it.
+func signInKey(token string) string {
+	hash := make([]byte, 64)
+	sha3.ShakeSum256(hash, []byte(token))
+	return "signin-" + base64.RawURLEncoding.EncodeToString(hash)
 }
 
 // loginKey is the cache key of a session and client. It has no dot, so the
@@ -422,6 +453,22 @@ func loginKey(sid, client string) string {
 	hash := make([]byte, 32)
 	sha3.ShakeSum256(hash, []byte(sid+"\x00"+client))
 	return "auditlogin-" + base64.RawURLEncoding.EncodeToString(hash)
+}
+
+type signInReportedKey struct{}
+
+// contextSetSignInReported adds the function that records the access token as
+// reported. The request can still fail after the authentication, so only the
+// accountresolver middleware knows when the sign-in was reported.
+func contextSetSignInReported(ctx context.Context, record func()) context.Context {
+	return context.WithValue(ctx, signInReportedKey{}, record)
+}
+
+// signInReported records that the sign-in of the request was reported.
+func signInReported(ctx context.Context) {
+	if record, ok := ctx.Value(signInReportedKey{}).(func()); ok {
+		record()
+	}
 }
 
 type newLoginKey struct{}

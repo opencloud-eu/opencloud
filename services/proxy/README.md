@@ -486,6 +486,12 @@ Store specific notes:
   -   When using `nats-js-kv` it is recommended to set `OC_CACHE_STORE_NODES` to the same value as `OC_EVENTS_ENDPOINT`. That way the cache uses the same nats instance as the event bus.
   -   When using the `nats-js-kv` store, it is possible to set `OC_CACHE_DISABLE_PERSISTENCE` to instruct nats to not persist cache data on disc.
 
+### Sign-in Records
+
+The `proxy` service publishes a `UserSignedIn` event for every new access token. To not repeat it when the cached claims of a token expire, the service keeps a hash of every reported token for 24 hours. A token that is used for longer is reported again.
+
+These records use the store configured via `PROXY_OIDC_USERINFO_CACHE_STORE`, in a separate database named `audit-logins`. The database is always created, also when auditing is disabled. With auditing, it holds the recorded logins as well. With the `noop` store, the records are kept in memory. With the `memory` store, they are lost on restart and not shared between instances, so a token is reported again after a restart and once by every instance.
+
 ### Backchannel Logout
 
 When the IDP sends a backchannel logout, the `proxy` service stores a logout marker and checks it on every authenticated request. Tokens issued at or before the logout are rejected, even if the service has not seen them before. Tokens issued later stay valid, because the IDP only issues them for sessions it still considers alive, for example for a client with an offline token.

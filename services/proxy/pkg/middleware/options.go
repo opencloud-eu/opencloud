@@ -27,8 +27,8 @@ type Option func(o *Options)
 type Options struct {
 	// AuditEmitter reports logins and failed logins
 	AuditEmitter audit.Emitter
-	// AuditLoginStore keeps the OIDC sessions already recorded as logins, the
-	// UserInfoCache if not set
+	// AuditLoginStore keeps the access tokens already reported as sign-ins and
+	// the OIDC sessions already recorded as logins, the UserInfoCache if not set
 	AuditLoginStore store.Store
 	// Logger to use for logging, must be set
 	Logger log.Logger
@@ -313,7 +313,8 @@ func AuditEmitter(e audit.Emitter) Option {
 	}
 }
 
-// AuditLoginStore sets the store for the OIDC sessions already recorded as logins.
+// AuditLoginStore sets the store for the access tokens already reported as
+// sign-ins and the OIDC sessions already recorded as logins.
 func AuditLoginStore(s store.Store) Option {
 	return func(o *Options) {
 		o.AuditLoginStore = s

@@ -360,17 +360,12 @@ func newOIDCAuthenticator(logger log.Logger, cfg *config.Config, userInfoCache m
 		logger.Warn().Msg("OIDC access token audience validation is disabled. Configure PROXY_OIDC_AUDIENCES to enable it; this is recommended for production.")
 	}
 
-	var loginStore microstore.Store
-	if cfg.Audit.Enabled {
-		loginStore = auditLoginStore(cfg)
-	}
-
 	return middleware.NewOIDCAuthenticator(
 		middleware.Logger(logger),
 		middleware.UserInfoCache(userInfoCache),
 		middleware.LogoutMarkers(logoutMarkers),
 		middleware.MaxAccessTokenLifetime(cfg.OIDC.MaxAccessTokenLifetime),
-		middleware.AuditLoginStore(loginStore),
+		middleware.AuditLoginStore(auditLoginStore(cfg)),
 		middleware.DefaultAccessTokenTTL(cfg.OIDC.UserinfoCache.TTL),
 		middleware.HTTPClient(httpClient),
 		middleware.OIDCIss(cfg.OIDC.Issuer),
@@ -381,14 +376,22 @@ func newOIDCAuthenticator(logger log.Logger, cfg *config.Config, userInfoCache m
 	), nil
 }
 
-// auditLoginStore keeps the OIDC sessions already recorded as logins in the
-// audit log. It uses the store of the userinfo cache, but a database of its
-// own: nats-js-kv only supports a TTL per database (bucket), and the one of the
-// userinfo cache is far shorter than a session.
+// auditLoginStore keeps the access tokens already reported as sign-ins and the
+// OIDC sessions already recorded as logins in the audit log. It uses the store
+// of the userinfo cache, but a database of its own: nats-js-kv only supports a
+// TTL per database (bucket), and the one of the userinfo cache is far shorter
+// than a session.
 func auditLoginStore(cfg *config.Config) microstore.Store {
 	c := cfg.OIDC.UserinfoCache
+
+	storeType := c.Store
+	// Without claims caching every request would count as a sign-in.
+	if storeType == store.TypeNoop {
+		storeType = store.TypeMemory
+	}
+
 	return store.Create(
-		store.Store(c.Store),
+		store.Store(storeType),
 		store.TTL(middleware.AuditLoginTTL),
 		microstore.Nodes(c.Nodes...),
 		microstore.Database("audit-logins"),

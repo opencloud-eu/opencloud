@@ -2,10 +2,12 @@ package command
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,19 +17,25 @@ import (
 	"testing"
 	"time"
 
+	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/opencloud-eu/opencloud/pkg/log"
 	"github.com/opencloud-eu/opencloud/pkg/oidc"
 	"github.com/opencloud-eu/opencloud/reva/pkg/audit"
+	"github.com/opencloud-eu/opencloud/reva/pkg/events"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/config/defaults"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/middleware"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/router"
 	"github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes"
 	bcl "github.com/opencloud-eu/opencloud/services/proxy/pkg/staticroutes/backchannellogout"
+	backendmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/user/backend/mocks"
+	userrolesmocks "github.com/opencloud-eu/opencloud/services/proxy/pkg/userroles/mocks"
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vmihailenco/msgpack/v5"
+	microevents "go-micro.dev/v4/events"
 	"go-micro.dev/v4/store"
 	"golang.org/x/crypto/sha3"
 )
@@ -155,6 +163,106 @@ func TestOIDCAudienceRefreshesExpiredOrCorruptCachedClaims(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Without verification the expiry of the token is unknown, so its claims are only
+// cached for the TTL of the userinfo cache. Looking them up again is not a sign-in,
+// unless the sign-in could not be reported before.
+func TestOIDCExpiredUserinfoCacheIsNoNewSession(t *testing.T) {
+	for _, storeType := range []string{"memory", "noop"} {
+		t.Run(storeType, func(t *testing.T) {
+			idp := newAudienceTestIDP(t, "opencloud")
+			cfg := audienceTestConfig(idp, nil, false)
+			cfg.OIDC.AccessTokenVerifyMethod = config.AccessTokenVerificationNone
+			cfg.OIDC.UserinfoCache.Store = storeType
+			cache := newAudienceTestCache()
+			if storeType == "noop" {
+				cache.Store = store.NewNoopStore()
+			}
+			auth, err := newOIDCAuthenticator(log.NopLogger(), cfg, cache, nil, idp.server.Client(), audit.Discard{})
+			require.NoError(t, err)
+
+			user := &userpb.User{Id: &userpb.UserId{OpaqueId: "alice-id"}, Username: "alice"}
+			var lookupErr error
+			users := &backendmocks.UserBackend{}
+			users.EXPECT().GetUserByClaims(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+				func(context.Context, string, string) (*userpb.User, string, error) {
+					return user, "reva-token", lookupErr
+				},
+			)
+			roles := &userrolesmocks.UserRoleAssigner{}
+			roles.On("UpdateUserRoleAssignment", mock.Anything, mock.Anything, mock.Anything).Return(user, nil)
+			publisher := &signInTestPublisher{}
+			handler := middleware.Authentication([]middleware.Authenticator{auth})(middleware.AccountResolver(
+				middleware.Logger(log.NopLogger()),
+				middleware.UserProvider(users),
+				middleware.UserRoleAssigner(roles),
+				middleware.UserOIDCClaim(oidc.PreferredUsername),
+				middleware.UserCS3Claim("username"),
+				middleware.EventsPublisher(publisher),
+			)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })))
+
+			// request sends a request with the token and then expires its cached claims.
+			request := func(token string) int {
+				t.Helper()
+				before := idp.userinfoRequests.Load()
+				req := httptest.NewRequest(http.MethodGet, "/protected", http.NoBody)
+				req = req.WithContext(router.SetRoutingInfo(req.Context(), router.RoutingInfo{}))
+				req.Header.Set("Authorization", "Bearer "+token)
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, req)
+				require.Equal(t, before+1, idp.userinfoRequests.Load(), "the claims must be looked up again")
+
+				// The claims are written asynchronously. Nothing else may be written to this
+				// cache: nats-js-kv would expire it together with the claims.
+				key := audienceTokenCacheKey(token)
+				select {
+				case written := <-cache.writes:
+					require.Equal(t, key, written)
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for the userinfo cache write")
+				}
+				require.Empty(t, cache.writes, "only the claims belong in the userinfo cache")
+				require.NoError(t, cache.Delete(key)) // what the store does when the TTL is over
+				return recorder.Code
+			}
+
+			lookupErr = errors.New("user backend unavailable")
+			require.Equal(t, http.StatusInternalServerError, request("opaque-token"))
+			require.Zero(t, publisher.signIns, "a failed request is no sign-in")
+			lookupErr = nil
+
+			publisher.err = errors.New("event bus unavailable")
+			require.Equal(t, http.StatusOK, request("opaque-token"))
+			require.Zero(t, publisher.signIns)
+			publisher.err = nil
+
+			require.Equal(t, http.StatusOK, request("opaque-token"))
+			require.Equal(t, 1, publisher.signIns, "a sign-in that was not reported yet must not be lost")
+
+			require.Equal(t, http.StatusOK, request("opaque-token"))
+			require.Equal(t, 1, publisher.signIns, "the same token must not sign in again")
+
+			require.Equal(t, http.StatusOK, request("other-token"))
+			require.Equal(t, 2, publisher.signIns, "another token is a sign-in")
+		})
+	}
+}
+
+// signInTestPublisher counts the published sign-ins.
+type signInTestPublisher struct {
+	signIns int
+	err     error
+}
+
+func (p *signInTestPublisher) Publish(_ string, message any, _ ...microevents.PublishOption) error {
+	if p.err != nil {
+		return p.err
+	}
+	if _, ok := message.(events.UserSignedIn); ok {
+		p.signIns++
+	}
+	return nil
 }
 
 func TestOIDCAudiencePreservesBackchannelLogout(t *testing.T) {
