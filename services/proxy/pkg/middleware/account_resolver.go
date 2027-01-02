@@ -215,6 +215,7 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 		// If this is a new session, publish user login event
 		if newSession := oidc.NewSessionFlagFromContext(ctx); newSession {
+			reported := true
 			if m.eventsPublisher != nil {
 				event := events.UserSignedIn{
 					Executant: user.Id,
@@ -222,10 +223,14 @@ func (m accountResolver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				}
 				if err := events.Publish(req.Context(), m.eventsPublisher, event); err != nil {
 					m.logger.Error().Err(err).Msg("could not publish user signin event.")
+					reported = false
 				}
 			}
 			if newLoginFromContext(ctx) {
 				auditLogin(revactx.ContextSetUser(ctx, user), m.auditEmitter, user)
+			}
+			if reported {
+				signInReported(ctx)
 			}
 		}
 
